@@ -16,41 +16,41 @@ def _css(builder, name):
     return builder.field(builder.use("css"), name)
 
 
-def _as(builder, v, ty):
-    return builder.module_builder.as_(v, _css(builder, ty))
+def _as(builder, value, type_name):
+    return builder.module_builder.as_(value, _css(builder, type_name))
 
 
-def _n(builder, v, ty):
-    return _as(builder, builder.number(v), ty)
+def _number_as(builder, value, type_name):
+    return _as(builder, builder.number(value), type_name)
 
 
-def _s(builder, v, ty):
-    return _as(builder, builder.string(v), ty)
+def _string_as(builder, value, type_name):
+    return _as(builder, builder.string(value), type_name)
 
 
-def _decl(builder, name, *values):
+def _declaration(builder, name, *values):
     return builder.call(_css(builder, "decl"), builder.tuple(builder.string(name), builder.tuple(*values)))
 
 
-def _rule(builder, parent, selector, *decls):
+def _rule(builder, parent, selector, *declarations):
     return builder.call(
         _css(builder, "rule"),
-        builder.tuple(parent, builder.string(selector), builder.list_new(_css(builder, "decl_t"), *decls)),
+        builder.tuple(parent, builder.string(selector), builder.list_new(_css(builder, "decl_t"), *declarations)),
     )
 
 
-def _dir(builder):
-    bytes_t = builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
+def _directory(builder):
+    bytes_type = builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
-    def utf8(s):
-        return builder.call(builder.module_builder.eval_str_utf8(), s)
+    def utf8(text):
+        return builder.call(builder.module_builder.eval_str_utf8(), text)
 
     return builder.return_(
         builder.call(
             builder.module_builder.builtin("dir"),
             builder.map_new(
                 builder.module_builder.types_string(),
-                bytes_t,
+                bytes_type,
                 entry(
                     "style.css",
                     utf8(
@@ -67,12 +67,12 @@ def _dir(builder):
     )
 
 
-def _fn(builder, name, *args):
-    return builder.call(_css(builder, "fn"), builder.tuple(builder.string(name), builder.tuple(*args)))
+def _function(builder, name, *arguments):
+    return builder.call(_css(builder, "fn"), builder.tuple(builder.string(name), builder.tuple(*arguments)))
 
 
-def _decls(builder, *decls):
-    return builder.list_new(_css(builder, "decl_t"), *decls)
+def _declarations(builder, *declarations):
+    return builder.list_new(_css(builder, "decl_t"), *declarations)
 
 
 def _app(builder):
@@ -90,26 +90,28 @@ def _app(builder):
                 builder.use("sheet"),
                 builder.string("@font-face"),
                 builder.string(""),
-                _decls(
+                _declarations(
                     builder,
-                    _decl(builder, "font-family", _s(builder, "Body", "str")),
-                    _decl(builder, "font-weight", _n(builder, 400, "int"), _n(builder, 700, "int")),
-                    _decl(
+                    _declaration(builder, "font-family", _string_as(builder, "Body", "str")),
+                    _declaration(
+                        builder, "font-weight", _number_as(builder, 400, "int"), _number_as(builder, 700, "int")
+                    ),
+                    _declaration(
                         builder,
                         "src",
-                        _s(builder, "body.woff2", "url"),
-                        _fn(builder, "format", _s(builder, "woff2", "str")),
-                        _s(builder, ",", "delim"),
-                        _fn(builder, "local", _s(builder, "Body", "str")),
+                        _string_as(builder, "body.woff2", "url"),
+                        _function(builder, "format", _string_as(builder, "woff2", "str")),
+                        _string_as(builder, ",", "delim"),
+                        _function(builder, "local", _string_as(builder, "Body", "str")),
                     ),
-                    _decl(
+                    _declaration(
                         builder,
                         "unicode-range",
-                        _s(builder, "U+0000-00FF", "urange"),
-                        _s(builder, ",", "delim"),
-                        _s(builder, "U+4??", "urange"),
+                        _string_as(builder, "U+0000-00FF", "urange"),
+                        _string_as(builder, ",", "delim"),
+                        _string_as(builder, "U+4??", "urange"),
                     ),
-                    _decl(builder, "font-display", _s(builder, "swap", "ident")),
+                    _declaration(builder, "font-display", _string_as(builder, "swap", "ident")),
                 ),
             ),
         )
@@ -121,8 +123,10 @@ def _app(builder):
                 builder,
                 builder.use("sheet"),
                 ":root",
-                _decl(builder, "--gap", _n(builder, 8, "px")),
-                _decl(builder, "color-scheme", _s(builder, "light", "ident"), _s(builder, "dark", "ident")),
+                _declaration(builder, "--gap", _number_as(builder, 8, "px")),
+                _declaration(
+                    builder, "color-scheme", _string_as(builder, "light", "ident"), _string_as(builder, "dark", "ident")
+                ),
             ),
         )
     )
@@ -157,10 +161,10 @@ def _app(builder):
                         builder.field(builder.use("cls"), "class_"),
                         builder.tuple(
                             builder.use("mk"),
-                            _decls(
+                            _declarations(
                                 builder,
-                                _decl(builder, "width", _as(builder, builder.use("w"), "px")),
-                                _decl(builder, "z-index", _as(builder, builder.use("i"), "int")),
+                                _declaration(builder, "width", _as(builder, builder.use("w"), "px")),
+                                _declaration(builder, "z-index", _as(builder, builder.use("i"), "int")),
                             ),
                         ),
                     ),
@@ -175,38 +179,43 @@ def _app(builder):
                 builder.field(builder.use("cls"), "class_"),
                 builder.tuple(
                     builder.use("mk"),
-                    _decls(
+                    _declarations(
                         builder,
-                        _decl(builder, "display", _s(builder, "inline", "ident"), _s(builder, "flex", "ident")),
-                        _decl(builder, "gap", _fn(builder, "var", _s(builder, "--gap", "ident"))),
-                        _decl(
+                        _declaration(
+                            builder,
+                            "display",
+                            _string_as(builder, "inline", "ident"),
+                            _string_as(builder, "flex", "ident"),
+                        ),
+                        _declaration(builder, "gap", _function(builder, "var", _string_as(builder, "--gap", "ident"))),
+                        _declaration(
                             builder,
                             "background",
-                            _fn(
+                            _function(
                                 builder,
                                 "rgb",
-                                _n(builder, 255, "int"),
-                                _n(builder, 0, "int"),
-                                _n(builder, 0, "int"),
-                                _s(builder, "/", "delim"),
-                                _n(builder, 50, "pct"),
+                                _number_as(builder, 255, "int"),
+                                _number_as(builder, 0, "int"),
+                                _number_as(builder, 0, "int"),
+                                _string_as(builder, "/", "delim"),
+                                _number_as(builder, 50, "pct"),
                             ),
                         ),
-                        _decl(
+                        _declaration(
                             builder,
                             "border",
-                            _n(builder, 1, "px"),
-                            _s(builder, "solid", "ident"),
-                            _s(builder, "currentColor", "ident"),
+                            _number_as(builder, 1, "px"),
+                            _string_as(builder, "solid", "ident"),
+                            _string_as(builder, "currentColor", "ident"),
                         ),
                         builder.call(
                             _css(builder, "important"),
                             builder.tuple(
                                 builder.string("transition"),
                                 builder.tuple(
-                                    _s(builder, "opacity", "ident"),
-                                    _n(builder, 200, "ms"),
-                                    _s(builder, "ease-in-out", "ident"),
+                                    _string_as(builder, "opacity", "ident"),
+                                    _number_as(builder, 200, "ms"),
+                                    _string_as(builder, "ease-in-out", "ident"),
                                 ),
                             ),
                         ),
@@ -224,7 +233,7 @@ def _app(builder):
                 builder.tuple(
                     builder.use("sheet"),
                     builder.concatenate(builder.string("."), builder.use("button"), builder.string(":hover")),
-                    _decls(builder, _decl(builder, "opacity", _n(builder, 0.75, "num"))),
+                    _declarations(builder, _declaration(builder, "opacity", _number_as(builder, 0.75, "num"))),
                 ),
             ),
         )
@@ -246,7 +255,9 @@ def _app(builder):
                 builder.tuple(
                     builder.use("media"),
                     builder.concatenate(builder.string("."), builder.use("button")),
-                    _decls(builder, _decl(builder, "flex-direction", _s(builder, "column", "ident"))),
+                    _declarations(
+                        builder, _declaration(builder, "flex-direction", _string_as(builder, "column", "ident"))
+                    ),
                 ),
             ),
         )
@@ -258,7 +269,7 @@ def _app(builder):
                 builder,
                 builder.use("narrow"),
                 "& > span",
-                _decl(builder, "margin", _n(builder, 0, "px"), _s(builder, "auto", "ident")),
+                _declaration(builder, "margin", _number_as(builder, 0, "px"), _string_as(builder, "auto", "ident")),
             ),
         )
     )
@@ -272,21 +283,27 @@ def _app(builder):
         )
     )
     out.append(
-        builder.let("k0", _rule(builder, builder.use("kf"), "from", _decl(builder, "opacity", _n(builder, 0, "num"))))
+        builder.let(
+            "k0",
+            _rule(builder, builder.use("kf"), "from", _declaration(builder, "opacity", _number_as(builder, 0, "num"))),
+        )
     )
     out.append(
-        builder.let("k1", _rule(builder, builder.use("kf"), "to", _decl(builder, "opacity", _n(builder, 1, "num"))))
+        builder.let(
+            "k1",
+            _rule(builder, builder.use("kf"), "to", _declaration(builder, "opacity", _number_as(builder, 1, "num"))),
+        )
     )
 
     # common declarations across the grammar's constructs
-    def num(v, ty):
-        return _n(builder, v, ty)
+    def number_value(value, type_name):
+        return _number_as(builder, value, type_name)
 
-    def sv(v, ty="ident"):
-        return _s(builder, v, ty)
+    def string_value(value, type_name="ident"):
+        return _string_as(builder, value, type_name)
 
-    comma = sv(",", "delim")
-    slash = sv("/", "delim")
+    comma = string_value(",", "delim")
+    slash = string_value("/", "delim")
     out.append(
         builder.let(
             "sample",
@@ -294,104 +311,169 @@ def _app(builder):
                 builder,
                 builder.use("sheet"),
                 ".sample",
-                _decl(builder, "grid-template-columns", _fn(builder, "repeat", num(3, "int"), comma, num(1, "fr"))),
-                _decl(
+                _declaration(
+                    builder,
+                    "grid-template-columns",
+                    _function(builder, "repeat", number_value(3, "int"), comma, number_value(1, "fr")),
+                ),
+                _declaration(
                     builder,
                     "transform",
-                    _fn(builder, "translate", num(10, "px"), comma, num(20, "pct")),
-                    _fn(builder, "rotate", num(45, "deg")),
+                    _function(builder, "translate", number_value(10, "px"), comma, number_value(20, "pct")),
+                    _function(builder, "rotate", number_value(45, "deg")),
                 ),
-                _decl(
+                _declaration(
                     builder,
                     "box-shadow",
-                    num(0, "int"),
-                    num(2, "px"),
-                    num(4, "px"),
-                    _fn(builder, "rgb", num(0, "int"), num(0, "int"), num(0, "int"), slash, num(20, "pct")),
+                    number_value(0, "int"),
+                    number_value(2, "px"),
+                    number_value(4, "px"),
+                    _function(
+                        builder,
+                        "rgb",
+                        number_value(0, "int"),
+                        number_value(0, "int"),
+                        number_value(0, "int"),
+                        slash,
+                        number_value(20, "pct"),
+                    ),
                     comma,
-                    sv("inset"),
-                    num(0, "int"),
-                    num(0, "int"),
-                    num(0, "int"),
-                    num(1, "px"),
-                    sv("#fff", "hex"),
+                    string_value("inset"),
+                    number_value(0, "int"),
+                    number_value(0, "int"),
+                    number_value(0, "int"),
+                    number_value(1, "px"),
+                    string_value("#fff", "hex"),
                 ),
-                _decl(
+                _declaration(
                     builder,
                     "font",
-                    sv("italic"),
-                    sv("bold"),
-                    num(12, "px"),
+                    string_value("italic"),
+                    string_value("bold"),
+                    number_value(12, "px"),
                     slash,
-                    num(1.5, "num"),
-                    sv("Helvetica", "str"),
+                    number_value(1.5, "num"),
+                    string_value("Helvetica", "str"),
                     comma,
-                    sv("sans-serif"),
+                    string_value("sans-serif"),
                 ),
-                _decl(builder, "margin", num(0, "int"), sv("auto")),
-                _decl(builder, "flex", num(1, "int"), num(1, "int"), num(0, "pct")),
-                _decl(builder, "aspect-ratio", num(16, "int"), slash, num(9, "int")),
-                _decl(
-                    builder, "animation", sv("fade"), num(1, "s"), sv("ease-in-out"), sv("infinite"), sv("alternate")
+                _declaration(builder, "margin", number_value(0, "int"), string_value("auto")),
+                _declaration(builder, "flex", number_value(1, "int"), number_value(1, "int"), number_value(0, "pct")),
+                _declaration(builder, "aspect-ratio", number_value(16, "int"), slash, number_value(9, "int")),
+                _declaration(
+                    builder,
+                    "animation",
+                    string_value("fade"),
+                    number_value(1, "s"),
+                    string_value("ease-in-out"),
+                    string_value("infinite"),
+                    string_value("alternate"),
                 ),
-                _decl(
+                _declaration(
                     builder,
                     "background",
-                    sv("a.png", "url"),
-                    sv("no-repeat"),
-                    sv("center"),
+                    string_value("a.png", "url"),
+                    string_value("no-repeat"),
+                    string_value("center"),
                     slash,
-                    sv("cover"),
+                    string_value("cover"),
                     comma,
-                    _fn(builder, "linear-gradient", sv("to"), sv("right"), comma, sv("red"), comma, sv("blue")),
+                    _function(
+                        builder,
+                        "linear-gradient",
+                        string_value("to"),
+                        string_value("right"),
+                        comma,
+                        string_value("red"),
+                        comma,
+                        string_value("blue"),
+                    ),
                 ),
-                _decl(
+                _declaration(
                     builder,
                     "grid-area",
-                    num(1, "int"),
+                    number_value(1, "int"),
                     slash,
-                    num(2, "int"),
+                    number_value(2, "int"),
                     slash,
-                    num(3, "int"),
+                    number_value(3, "int"),
                     slash,
-                    num(4, "int"),
+                    number_value(4, "int"),
                 ),
-                _decl(
+                _declaration(
                     builder,
                     "transition",
-                    sv("opacity"),
-                    num(0.3, "s"),
+                    string_value("opacity"),
+                    number_value(0.3, "s"),
                     comma,
-                    sv("transform"),
-                    num(0.3, "s"),
-                    sv("ease"),
+                    string_value("transform"),
+                    number_value(0.3, "s"),
+                    string_value("ease"),
                 ),
-                _decl(builder, "content", sv("a", "str"), _fn(builder, "counter", sv("item"))),
-                _decl(builder, "width", _fn(builder, "min", num(100, "pct"), comma, num(600, "px"))),
-                _decl(
-                    builder, "height", _fn(builder, "clamp", num(1, "rem"), comma, num(2, "vw"), comma, num(3, "rem"))
+                _declaration(
+                    builder, "content", string_value("a", "str"), _function(builder, "counter", string_value("item"))
                 ),
-                _decl(builder, "color", _fn(builder, "hsl", num(120, "deg"), num(50, "pct"), num(50, "pct"))),
-                _decl(builder, "inset", num(0, "int")),
-                _decl(builder, "position", sv("sticky")),
-                _decl(builder, "line-height", num(1.5, "num")),
-                _decl(builder, "opacity", num(50, "pct")),
-                _decl(builder, "cursor", sv("pointer")),
-                _decl(builder, "user-select", sv("none")),
-                _decl(builder, "border-radius", num(4, "px"), slash, num(2, "px")),
-                _decl(builder, "outline", sv("inherit")),
-                _decl(builder, "animation-range-start", sv("entry"), num(10, "pct")),
-                _decl(
+                _declaration(
+                    builder,
+                    "width",
+                    _function(builder, "min", number_value(100, "pct"), comma, number_value(600, "px")),
+                ),
+                _declaration(
+                    builder,
+                    "height",
+                    _function(
+                        builder,
+                        "clamp",
+                        number_value(1, "rem"),
+                        comma,
+                        number_value(2, "vw"),
+                        comma,
+                        number_value(3, "rem"),
+                    ),
+                ),
+                _declaration(
+                    builder,
+                    "color",
+                    _function(
+                        builder, "hsl", number_value(120, "deg"), number_value(50, "pct"), number_value(50, "pct")
+                    ),
+                ),
+                _declaration(builder, "inset", number_value(0, "int")),
+                _declaration(builder, "position", string_value("sticky")),
+                _declaration(builder, "line-height", number_value(1.5, "num")),
+                _declaration(builder, "opacity", number_value(50, "pct")),
+                _declaration(builder, "cursor", string_value("pointer")),
+                _declaration(builder, "user-select", string_value("none")),
+                _declaration(builder, "border-radius", number_value(4, "px"), slash, number_value(2, "px")),
+                _declaration(builder, "outline", string_value("inherit")),
+                _declaration(builder, "animation-range-start", string_value("entry"), number_value(10, "pct")),
+                _declaration(
                     builder,
                     "clip",
-                    _fn(builder, "rect", num(1, "px"), comma, sv("auto"), comma, num(2, "px"), comma, num(3, "px")),
+                    _function(
+                        builder,
+                        "rect",
+                        number_value(1, "px"),
+                        comma,
+                        string_value("auto"),
+                        comma,
+                        number_value(2, "px"),
+                        comma,
+                        number_value(3, "px"),
+                    ),
                 ),
-                _decl(builder, "nav-up", sv("#main", "id"), sv("current")),
-                _decl(
-                    builder, "cursor", _fn(builder, "image-set", sv("hand.png", "str"), num(1, "x")), comma, sv("auto")
+                _declaration(builder, "nav-up", string_value("#main", "id"), string_value("current")),
+                _declaration(
+                    builder,
+                    "cursor",
+                    _function(builder, "image-set", string_value("hand.png", "str"), number_value(1, "x")),
+                    comma,
+                    string_value("auto"),
                 ),
-                _decl(builder, "voice-family", sv("valley girl", "str"), comma, sv("male")),
-                _decl(builder, "animation-trigger", sv("--t"), sv("play"), sv("pause")),
+                _declaration(builder, "voice-family", string_value("valley girl", "str"), comma, string_value("male")),
+                _declaration(
+                    builder, "animation-trigger", string_value("--t"), string_value("play"), string_value("pause")
+                ),
             ),
         )
     )
@@ -403,7 +485,7 @@ def _app(builder):
                 builder,
                 builder.use("sheet"),
                 ".names::after",
-                _decl(builder, "content", _as(builder, builder.join(builder.use("cols"), " "), "str")),
+                _declaration(builder, "content", _as(builder, builder.join(builder.use("cols"), " "), "str")),
             ),
         )
     )
@@ -421,57 +503,88 @@ def module(builder, kind):
                 builder,
                 builder.use("sheet"),
                 "body",
-                _decl(builder, "margin", _n(builder, 0, "px")),
-                _decl(
+                _declaration(builder, "margin", _number_as(builder, 0, "px")),
+                _declaration(
                     builder,
                     "font-family",
-                    _s(builder, "Helvetica Neue", "str"),
-                    _s(builder, ",", "delim"),
-                    _s(builder, "sans-serif", "ident"),
+                    _string_as(builder, "Helvetica Neue", "str"),
+                    _string_as(builder, ",", "delim"),
+                    _string_as(builder, "sans-serif", "ident"),
                 ),
-                _decl(builder, "color", _s(builder, "#0af", "hex")),
-                _decl(builder, "padding", _n(builder, 1.5, "em"), _n(builder, 4, "px")),
-                _decl(
+                _declaration(builder, "color", _string_as(builder, "#0af", "hex")),
+                _declaration(builder, "padding", _number_as(builder, 1.5, "em"), _number_as(builder, 4, "px")),
+                _declaration(
                     builder,
                     "width",
                     builder.call(
                         _css(builder, "fn"),
                         builder.tuple(
                             builder.string("calc"),
-                            builder.tuple(_n(builder, 100, "pct"), _s(builder, "-", "delim"), _n(builder, 2, "rem")),
+                            builder.tuple(
+                                _number_as(builder, 100, "pct"),
+                                _string_as(builder, "-", "delim"),
+                                _number_as(builder, 2, "rem"),
+                            ),
                         ),
                     ),
                 ),
             )
         )
     if kind == "err_value":
-        top.append(_rule(builder, builder.use("sheet"), "a", _decl(builder, "display", _n(builder, 3, "px"))))
+        top.append(
+            _rule(builder, builder.use("sheet"), "a", _declaration(builder, "display", _number_as(builder, 3, "px")))
+        )
     if kind == "err_prop":
-        top.append(_rule(builder, builder.use("sheet"), "a", _decl(builder, "colr", _s(builder, "red", "ident"))))
+        top.append(
+            _rule(
+                builder, builder.use("sheet"), "a", _declaration(builder, "colr", _string_as(builder, "red", "ident"))
+            )
+        )
     if kind == "err_ident":
         top.append(builder.let("word", builder.concatenate(builder.string("a"), builder.string(" b"))))
         top.append(
             _rule(
-                builder, builder.use("sheet"), "a", _decl(builder, "color", _as(builder, builder.use("word"), "ident"))
+                builder,
+                builder.use("sheet"),
+                "a",
+                _declaration(builder, "color", _as(builder, builder.use("word"), "ident")),
             )
         )
     if kind == "err_unit":
-        top.append(_rule(builder, builder.use("sheet"), "a", _decl(builder, "border-width", _n(builder, 5, "pct"))))
+        top.append(
+            _rule(
+                builder, builder.use("sheet"), "a", _declaration(builder, "border-width", _number_as(builder, 5, "pct"))
+            )
+        )
     if kind == "err_range":
-        top.append(_rule(builder, builder.use("sheet"), "a", _decl(builder, "padding-top", _n(builder, -1, "px"))))
+        top.append(
+            _rule(
+                builder, builder.use("sheet"), "a", _declaration(builder, "padding-top", _number_as(builder, -1, "px"))
+            )
+        )
     if kind == "err_prose":
         top.append(
             _rule(
                 builder,
                 builder.use("sheet"),
                 "a",
-                _decl(builder, "animation-range-start", _s(builder, "sideways", "ident"), _n(builder, 10, "pct")),
+                _declaration(
+                    builder,
+                    "animation-range-start",
+                    _string_as(builder, "sideways", "ident"),
+                    _number_as(builder, 10, "pct"),
+                ),
             )
         )
     if kind == "err_urange":
         top.append(builder.let("r", builder.concatenate(builder.string("U+"), builder.string("GG"))))
         top.append(
-            _rule(builder, builder.use("sheet"), "a", _decl(builder, "color", _as(builder, builder.use("r"), "urange")))
+            _rule(
+                builder,
+                builder.use("sheet"),
+                "a",
+                _declaration(builder, "color", _as(builder, builder.use("r"), "urange")),
+            )
         )
     if kind == "err_at":
         top.append(
@@ -488,7 +601,9 @@ def module(builder, kind):
                     builder.use("sheet"),
                     builder.string("@font-face"),
                     builder.string(""),
-                    builder.list_new(_css(builder, "decl_t"), _decl(builder, "color", _s(builder, "red", "ident"))),
+                    builder.list_new(
+                        _css(builder, "decl_t"), _declaration(builder, "color", _string_as(builder, "red", "ident"))
+                    ),
                 ),
             )
         )
@@ -500,5 +615,5 @@ def module(builder, kind):
             ),
         )
     )
-    top.append(_dir(builder))
+    top.append(_directory(builder))
     return top

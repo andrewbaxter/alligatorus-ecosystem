@@ -8,8 +8,8 @@ from . import wasi_test, editor_mem
 
 # (function, arguments, expected): the libm values, to about one ulp.
 MATH_CASES = [
-    (fn, args, getattr(math, py)(*args))
-    for fn, py, args in [
+    (function, arguments, getattr(math, python_function)(*arguments))
+    for function, python_function, arguments in [
         ("m_exp", "exp", [1.0]),
         ("m_exp", "exp", [-3.25]),
         ("m_exp", "exp", [700.5]),
@@ -33,32 +33,37 @@ MATH_CASES = [
 
 
 def module(builder):
-    def checks(k):
-        M = "math"
+    def checks(kit):
+        math_binding = "math"
 
-        def c(f, *args):
-            return k.lib(M, f, *args)
+        def math_call(function, *arguments):
+            return kit.lib(math_binding, function, *arguments)
 
-        v = builder.use
+        use = builder.use
         return [
             # an allocation is zeroed, usable and freed
-            builder.let("a", k.lib("mem", "mem_alloc", builder.number(64))),
-            k.check(k.not_(k.is_null(v("a")))),
-            k.check(k.eq(k.at(v("a"), 15), builder.number(0))),
-            k.set(k.at(v("a"), 15), builder.number(7)),
-            k.check(k.eq(k.at(v("a"), 15), builder.number(7))),
-            k.lib("mem", "mem_free", v("a")),
-            k.check(k.eq(c("m_clamp", k.f64(5), k.f64(0), k.f64(2)), builder.number(2))),
-            k.check(k.eq(c("m_lerp", k.f64(2), k.f64(4), k.f64(0.25)), builder.number(2.5))),
-            k.check(k.eq(c("m_hypot", k.f64(3), k.f64(4)), builder.number(5))),
+            builder.let("a", kit.lib("mem", "mem_alloc", builder.number(64))),
+            kit.check(kit.not_(kit.is_null(use("a")))),
+            kit.check(kit.eq(kit.at(use("a"), 15), builder.number(0))),
+            kit.set(kit.at(use("a"), 15), builder.number(7)),
+            kit.check(kit.eq(kit.at(use("a"), 15), builder.number(7))),
+            kit.lib("mem", "mem_free", use("a")),
+            kit.check(kit.eq(math_call("m_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
+            kit.check(kit.eq(math_call("m_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
+            kit.check(kit.eq(math_call("m_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
             *[
-                k.check(
-                    k.le(
-                        k.fabs(k.sub(c(fn, *[k.f64(a) for a in args]), builder.number(want))),
+                kit.check(
+                    kit.le(
+                        kit.fabs(
+                            kit.sub(
+                                math_call(function, *[kit.f64(argument) for argument in arguments]),
+                                builder.number(want),
+                            )
+                        ),
                         builder.number(abs(want) * 2e-15 + 1e-300),
                     )
                 )
-                for fn, args, want in MATH_CASES
+                for function, arguments, want in MATH_CASES
             ],
         ]
 

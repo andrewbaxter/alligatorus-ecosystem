@@ -47,7 +47,7 @@ IMPORTS = [
 RENDER_FIELDS = ["ir", "libs", "meta", "frames"]
 
 
-def _render_field_t(builder, field):
+def _render_field_type(builder, field):
     if field == "meta":
         return builder.list_type(builder.field(builder.use("llvm"), "meta_t"))
     if field == "libs":
@@ -59,18 +59,18 @@ def module(builder):
     setup = []
     Kit(builder).bind(setup)
     entries = []
-    for name, params, ret in IMPORTS:
-        param_types = []
-        for param in params:
-            param_types.append(builder.use("t_" + param))
+    for name, parameters, result_type in IMPORTS:
+        parameter_types = []
+        for parameter in parameters:
+            parameter_types.append(builder.use("t_" + parameter))
         entries.append(
             builder.entry(
                 name,
                 builder.call(
                     builder.field(builder.use("llvm"), "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(*param_types)),
-                        builder.entry("ret", builder.use("t_" + ret)),
+                        builder.entry("params", builder.tuple(*parameter_types)),
+                        builder.entry("ret", builder.use("t_" + result_type)),
                     ),
                 ),
             )
@@ -97,7 +97,7 @@ def module(builder):
             builder.call(
                 builder.lower(builder.field(builder.use("web"), "module_build")),
                 builder.record(
-                    *[builder.entry(f, builder.field(builder.use("arg"), f)) for f in RENDER_FIELDS],
+                    *[builder.entry(field, builder.field(builder.use("arg"), field)) for field in RENDER_FIELDS],
                     builder.entry("host_module", builder.string(MODULE)),
                 ),
             ),
@@ -114,7 +114,7 @@ def module(builder):
     top.append(
         builder.function_implementation(
             builder.use("build_b"),
-            builder.record(*[builder.entry(f, _render_field_t(builder, f)) for f in RENDER_FIELDS]),
+            builder.record(*[builder.entry(field, _render_field_type(builder, field)) for field in RENDER_FIELDS]),
             builder.option_type_some(builder.field(builder.use("editor_o"), "type")),
             # a definition function: the web module it builds throws its compile errors to the module's top level
             builder.module_builder.option_some_type(tm.errors_type(builder)),

@@ -18,28 +18,30 @@ EXPORTS = ["mem_alloc", "mem_free"]
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    k.dep(
-        x,
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    kit.dep(
+        statements,
         "mem_alloc",
         ["n"],
         ["t_usize"],
         "t_pu8",
-        k.ret(
-            k.cast(
+        kit.ret(
+            kit.cast(
                 tm.allocate_or_trap(
                     builder,
-                    k.lib("libc", "calloc", builder.use("n"), k.num(1, "t_usize")),
-                    k.lof("llvm", "ptr_to_int"),
-                    k.lo("t_isize"),
-                    k.trap(),
+                    kit.lib("libc", "calloc", builder.use("n"), kit.num(1, "t_usize")),
+                    kit.lof("llvm", "ptr_to_int"),
+                    kit.lo("t_isize"),
+                    kit.trap(),
                 ),
                 "t_pu8",
             )
         ),
     )
-    k.dep(x, "mem_free", ["a"], ["t_pu8"], "t_void", k.lib("libc", "free", k.cast(builder.use("a"), "t_pv")))
-    return library(builder, x, [], EXPORTS)
+    kit.dep(
+        statements, "mem_free", ["a"], ["t_pu8"], "t_void", kit.lib("libc", "free", kit.cast(builder.use("a"), "t_pv"))
+    )
+    return library(builder, statements, [], EXPORTS)

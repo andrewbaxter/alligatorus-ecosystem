@@ -48,7 +48,7 @@ from .component import (
     imports,
     record,
     trap,
-    use,
+    import_names,
     vec,
     with_entry,
 )
@@ -67,16 +67,16 @@ from . import (
 from ..numeric import math_llvm
 from ..llvm.kit import library
 from .vector_spline import (
-    draw_segs,
+    draw_segments,
     NODE_COLUMNS,
     channel_at,
-    interp_at,
+    interpolation_at,
     node_at,
     sample_channel_at,
 )
 
 FILE = "editor-spline.atz"
-HIT_PX = 8.0
+HIT_PIXELS = 8.0
 GLYPH_SPACING = 4.0
 
 # What a drag moves (the enumeration `dragkind`; a drag is `dragging_t`, an option in the state: none between drags)
@@ -90,8 +90,8 @@ DRAGGING_FIELDS = [
     ("again", "t_bool"),
 ]
 KINDS = ["radius", "angle", "point"]
-GEOMS = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
-INTERPS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
+GEOMETRIES = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
+INTERPOLATIONS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
 
 TEXTS = {
     "t_delete": "Delete",
@@ -103,8 +103,8 @@ TEXTS = {
     "t_reset": "Remove this stroke's edits",
     "k_a": "a",
     "k_n": "n",
-    **{"g%d" % i: name for i, name in enumerate(GEOMS)},
-    **{"i%d" % i: name for i, name in enumerate(INTERPS)},
+    **{"g%d" % i: name for i, name in enumerate(GEOMETRIES)},
+    **{"i%d" % i: name for i, name in enumerate(INTERPOLATIONS)},
 }
 
 HOOKS = [
@@ -123,18 +123,18 @@ UI_TYPES = [
     "ev_cb_t",
     "button_t",
 ]
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "ref", "mut"]] + [
+SPLINE_TYPES = [prefix + "_" + part for prefix in ["spline", "segs", "samples"] for part in ["t", "ref", "mut"]] + [
     "pt_t",
     "near_t",
 ]
 # The fixed node values of an edit's JSON, in order: the columns, the geometry; the interpolations and the channel
 # values (the spline's channel count of each) follow.
-NODE_FIXED = [("col", c) for c in NODE_COLUMNS] + [("geom", None)]
+NODE_FIXED = [("col", column) for column in NODE_COLUMNS] + [("geom", None)]
 
 TYPE_EXPORTS = (
     ["ed_t", "ed_sref", "ed_ref", "ed_rguard", "edc_t", "eff_ref", "chk_t"]
     + ["chk_" + kind for kind in KINDS]
-    + ["chds_" + f for f in ["t", "new", "ref", "mut"]]
+    + ["chds_" + part for part in ["t", "new", "ref", "mut"]]
 )
 EXPORTS = [
     "ed_chd",
@@ -153,13 +153,13 @@ EXPORTS = [
 
 
 def module(builder):
-    k = component.StateKit(builder, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
-    x = []
-    k.bind(x)
-    x.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    kit = component.StateKit(builder, "ed", [name for name in EXPORTS if name not in ("ed_chd", "ed_new")])
+    statements = []
+    kit.bind(statements)
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("idmap", "idmap-llvm.atz"),
@@ -179,9 +179,9 @@ def module(builder):
         ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),
     )
-    use(builder, x, "types", editor_types.EXPORTS)
+    import_names(builder, statements, "types", editor_types.EXPORTS)
     # the selection: a stroke id and a node index, none when nothing is selected
-    x.append(
+    statements.append(
         builder.let(
             "sel_t",
             builder.call(
@@ -190,13 +190,15 @@ def module(builder):
             ),
         )
     )
-    x.append(builder.let("sel_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sel_t"))))
-    for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("sel_opt_" + f, builder.field(builder.use("sel_opt_r"), g)))
-    use(builder, x, "ui", UI_TYPES)
-    use(
+    statements.append(
+        builder.let("sel_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("sel_t")))
+    )
+    for f64, field in [("t", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(builder.let("sel_opt_" + f64, builder.field(builder.use("sel_opt_r"), field)))
+    import_names(builder, statements, "ui", UI_TYPES)
+    import_names(
         builder,
-        x,
+        statements,
         "canvas",
         [
             "cv_sref",
@@ -206,42 +208,44 @@ def module(builder):
             "rect_opt_none",
         ],
     )
-    use(builder, x, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
-    use(builder, x, "state", ["st_t", "st_sref", "sec_t"])
-    use(builder, x, "spline", SPLINE_TYPES)
-    enum(builder, x, "chk", KINDS)
-    enum(builder, x, "dragkind", DRAG_KINDS)
+    import_names(builder, statements, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
+    import_names(builder, statements, "state", ["st_t", "st_sref", "sec_t"])
+    import_names(builder, statements, "spline", SPLINE_TYPES)
+    enum(builder, statements, "chk", KINDS)
+    enum(builder, statements, "dragkind", DRAG_KINDS)
     # a drag under way: what it moves, where it started, whether it moved past the tolerance, and whether it began on
     # the already selected node (a click there cycles the channel)
-    x.append(
+    statements.append(
         builder.let(
             "dragging_t",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(f, builder.use(t)) for f, t in DRAGGING_FIELDS]),
+                builder.record(*[entry(field, builder.use(type_name)) for field, type_name in DRAGGING_FIELDS]),
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.let("drag_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("dragging_t")))
     )
-    for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("drag_opt_" + f, builder.field(builder.use("drag_opt_r"), g)))
-    for pre, iface in HANDLES:
-        x.append(
-            builder.let("h_" + pre, builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(iface)))
+    for f64, field in [("t", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(builder.let("drag_opt_" + f64, builder.field(builder.use("drag_opt_r"), field)))
+    for prefix, interface in HANDLES:
+        statements.append(
+            builder.let(
+                "h_" + prefix, builder.call(builder.field(builder.use("webidl"), "handle"), builder.string(interface))
+            )
         )
-        for f in ["raw", "ref"]:
-            x.append(builder.let(pre + "_" + f, builder.field(builder.use("h_" + pre), f)))
+        for f64 in ["raw", "ref"]:
+            statements.append(builder.let(prefix + "_" + f64, builder.field(builder.use("h_" + prefix), f64)))
     record(
         builder,
-        x,
+        statements,
         "chd",
         [("kind", "chk_t"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "str_t")],
     )
     record(
         builder,
-        x,
+        statements,
         "eff",
         [
             ("id", "t_i32"),
@@ -251,12 +255,12 @@ def module(builder):
             ("segs", "segs_t"),
         ],
     )
-    vec(builder, x, "chds", "chd_t")
-    vec(builder, x, "effs", "eff_t", lib="idmap")
+    vec(builder, statements, "chds", "chd_t")
+    vec(builder, statements, "effs", "eff_t", library="idmap")
     # the controls' elements (the state's: what the handlers read)
     component.shared_record(
         builder,
-        x,
+        statements,
         "ed",
         [
             ("st", "st_t"),
@@ -275,12 +279,12 @@ def module(builder):
     )
     # the editor's callable, shared apart from the state: a control's closure calls it with the state released
     # (the editor then reads the layer again)
-    component.shared_cell(builder, x, "chg", "ev_cb_t")
+    component.shared_cell(builder, statements, "chg", "ev_cb_t")
     # the component: the controls (dropped first, in order: the geometry and interpolation selects, the reset
     # button), the state's owner and the editor's callable
     record(
         builder,
-        x,
+        statements,
         "edc",
         [
             ("geom_l", "listener_t"),
@@ -291,7 +295,7 @@ def module(builder):
         ],
     )
     # the controls as `ed_new` makes them under the state's writer
-    x.append(
+    statements.append(
         builder.let(
             "edctl_t",
             builder.call(
@@ -304,103 +308,105 @@ def module(builder):
             ),
         )
     )
-    for bind, kind, iface, member in HOOKS:
-        x.append(
+    for bind, kind, interface, member in HOOKS:
+        statements.append(
             builder.let(
                 bind,
                 builder.call(
                     builder.field(builder.use("webidl"), kind),
-                    builder.record(entry("iface", builder.string(iface)), entry("member", builder.string(member))),
+                    builder.record(entry("iface", builder.string(interface)), entry("member", builder.string(member))),
                 ),
             )
         )
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    v = builder.use
-    f = k.f64
+        kit.text(statements, name, text)
+    use = builder.use
+    f64 = kit.f64
 
-    def lib(name):
-        return lambda fn, *args: k.lib(name, fn, *args)
+    def library_call(name):
+        return lambda function, *arguments: kit.lib(name, function, *arguments)
 
-    J, S, U, C, SM, SP, T, M = (lib(n) for n in ["json", "state", "ui", "canvas", "smooth", "spline", "types", "math"])
+    json_call, state_call, ui_call, canvas_call, smooth_call, spline_call, types_call, math_call = (
+        library_call(name) for name in ["json", "state", "ui", "canvas", "smooth", "spline", "types", "math"]
+    )
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.sconst(name)
 
-    def down(pre, val):
-        return builder.module_builder.as_(val, k.lo(pre + "_ref"))
+    def down(prefix, value):
+        return builder.module_builder.as_(value, kit.lo(prefix + "_ref"))
 
-    def ed(name):
-        return builder.field(v("ed"), name)
+    def state_field(name):
+        return builder.field(use("ed"), name)
 
-    def setv(name, val):
-        return builder.module_builder.set(v(name), val)
+    def assign(name, value):
+        return builder.module_builder.set(use(name), value)
 
-    def at(vec_, name, i):
+    def element_field(elements, name, i):
         """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
-        return builder.field(k.m(vec_, "at", i), name)
+        return builder.field(kit.m(elements, "at", i), name)
 
-    def nat(sp, name, i):
+    def node_field(spline, name, i):
         """The place of the field `name` of node `i` of the spline `sp`."""
-        return builder.field(node_at(k, builder, sp, i), name)
+        return builder.field(node_at(kit, builder, spline, i), name)
 
-    def nch(sp):
-        return builder.field(sp, "nch")
+    def channel_count(spline):
+        return builder.field(spline, "nch")
 
-    def chan(sp, i, c):
-        return channel_at(k, builder, sp, i, c)
+    def channel_place(spline, i, channel):
+        return channel_at(kit, builder, spline, i, channel)
 
-    def chani(sp, i, c):
-        return interp_at(k, builder, sp, i, c)
+    def interpolation_place(spline, i, channel):
+        return interpolation_at(kit, builder, spline, i, channel)
 
-    def count(vec_):
-        return builder.field(vec_, "len")
+    def count(elements):
+        return builder.field(elements, "len")
 
-    def chd_at(i):
+    def descriptor_at(i):
         """Statements binding `ch` to a shared borrow of the channel descriptor `i`."""
-        return [builder.let("ch", k.ref(k.m(ed("chans"), "at", i), "chd"))]
+        return [builder.let("ch", kit.ref(kit.m(state_field("chans"), "at", i), "chd"))]
 
-    def with_eff(id_, kind, *body_):
+    def with_effective(id_, kind, *body_):
         """A statement running `body_` with `ea` a borrow (`kind`: ref or mut) of the edit record of stroke `id_`
         (one the order lists is in the map: a missing one traps)."""
-        return with_entry(builder, k, ed("effs"), id_, "ea", kind, "eff", *body_)
+        return with_entry(builder, kit, state_field("effs"), id_, "ea", kind, "eff", *body_)
 
-    def with_sp(id_, kind, *body_):
+    def with_spline(id_, kind, *body_):
         """`with_eff`, with `sp` a borrow of the same kind of the edit's spline too."""
-        return with_eff(
+        return with_effective(
             id_,
             kind,
-            builder.let("sp", getattr(k, kind)(builder.field(v("ea"), "sp"), "spline")),
+            builder.let("sp", getattr(kit, kind)(builder.field(use("ea"), "sp"), "spline")),
             *body_,
         )
 
-    def cd(name):
-        return builder.field(v("ch"), name)
+    def descriptor_field(name):
+        return builder.field(use("ch"), name)
 
-    def dk(name):
+    def drag_kind_constant(name):
         """The drag kind constant `name`."""
-        return constant(builder, k, "dragkind", name)
+        return constant(builder, kit, "dragkind", name)
 
     def drag_start(kind, again):
         """Statement: the drag of `kind` begins at the event's world position (`wx`, `wy`)."""
-        return k.set(
-            ed("drag"),
-            k.call(
+        return kit.set(
+            state_field("drag"),
+            kit.call(
                 "drag_opt_some",
-                k.make(
+                kit.make(
                     "dragging_t",
-                    kind=dk(kind),
-                    down_x=v("wx"),
-                    down_y=v("wy"),
-                    moved=k.b(False),
+                    kind=drag_kind_constant(kind),
+                    down_x=use("wx"),
+                    down_y=use("wy"),
+                    moved=kit.b(False),
                     again=again,
                 ),
             ),
         )
 
-    def kc(name):
+    def channel_kind_constant(name):
         """The channel kind constant `name`."""
-        return constant(builder, k, "chk", name)
+        return constant(builder, kit, "chk", name)
 
     def bezier():
         """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
@@ -413,577 +419,592 @@ def module(builder):
             builder.tuple(),
         )
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_chd",
         ["kind", "slot", "scale", "name"],
         ["chk_t", "t_usize", "t_f64", "str_t"],
         "chd_t",
         builder.return_(
-            k.call(
+            kit.call(
                 "chd_make",
                 builder.record(
-                    entry("kind", v("kind")),
-                    entry("slot", v("slot")),
-                    entry("scale", v("scale")),
-                    entry("name", v("name")),
+                    entry("kind", use("kind")),
+                    entry("slot", use("slot")),
+                    entry("scale", use("scale")),
+                    entry("name", use("name")),
                 ),
             )
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_has",
         ["ed", "id"],
         ["ed_ref", "t_i32"],
         "t_bool",
         builder.return_(
             builder.match_of(
-                k.m(ed("effs"), "index_of", v("id")),
+                kit.m(state_field("effs"), "index_of", use("id")),
                 "_",
                 None,
-                entry("some", k.b(True)),
-                entry("none", k.b(False)),
+                entry("some", kit.b(True)),
+                entry("none", kit.b(False)),
             )
         ),
     )
     # The strokes with splines, in id order.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_count",
         ["ed"],
         ["ed_ref"],
         "t_usize",
-        builder.return_(k.val(builder.field(ed("effs"), "len"), "t_usize")),
+        builder.return_(kit.val(builder.field(state_field("effs"), "len"), "t_usize")),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_id",
         ["ed", "i"],
         ["ed_ref", "t_usize"],
         "t_i32",
-        builder.return_(k.m(ed("effs"), "id_at", v("i"))),
+        builder.return_(kit.m(state_field("effs"), "id_at", use("i"))),
     )
     # The extent of what a component draws: an accumulating rectangle, none until a point joins it.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_extent",
         ["ed"],
         ["ed_ref"],
         "rect_opt_t",
         builder.sequence(
-            builder.let("x0", k.f64(1e300)),
-            builder.let("y0", k.f64(1e300)),
-            builder.let("x1", k.f64(-1e300)),
-            builder.let("y1", k.f64(-1e300)),
-            builder.let("any", k.b(False)),
-            k.for_(
+            builder.let("x0", kit.f64(1e300)),
+            builder.let("y0", kit.f64(1e300)),
+            builder.let("x1", kit.f64(-1e300)),
+            builder.let("y1", kit.f64(-1e300)),
+            builder.let("any", kit.b(False)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("ed_count", v("ed")),
+                kit.num(0, "t_usize"),
+                kit.call("ed_count", use("ed")),
                 "strokes",
-                with_sp(
-                    k.call("ed_id", v("ed"), v("i")),
+                with_spline(
+                    kit.call("ed_id", use("ed"), use("i")),
                     "ref",
-                    k.for_(
+                    kit.for_(
                         "n",
-                        k.num(0, "t_usize"),
-                        SP("sp_count", v("sp")),
+                        kit.num(0, "t_usize"),
+                        spline_call("sp_count", use("sp")),
                         "nodes",
-                        builder.module_builder.set(v("any"), k.b(True)),
-                        builder.module_builder.set(v("x0"), k.fmin(v("x0"), nat(v("sp"), "x", v("n")))),
-                        builder.module_builder.set(v("x1"), k.fmax(v("x1"), nat(v("sp"), "x", v("n")))),
-                        builder.module_builder.set(v("y0"), k.fmin(v("y0"), nat(v("sp"), "y", v("n")))),
-                        builder.module_builder.set(v("y1"), k.fmax(v("y1"), nat(v("sp"), "y", v("n")))),
+                        builder.module_builder.set(use("any"), kit.b(True)),
+                        builder.module_builder.set(
+                            use("x0"), kit.fmin(use("x0"), node_field(use("sp"), "x", use("n")))
+                        ),
+                        builder.module_builder.set(
+                            use("x1"), kit.fmax(use("x1"), node_field(use("sp"), "x", use("n")))
+                        ),
+                        builder.module_builder.set(
+                            use("y0"), kit.fmin(use("y0"), node_field(use("sp"), "y", use("n")))
+                        ),
+                        builder.module_builder.set(
+                            use("y1"), kit.fmax(use("y1"), node_field(use("sp"), "y", use("n")))
+                        ),
                     ),
                 ),
             ),
             builder.return_(
-                k.if_else(
-                    v("any"),
-                    k.call(
+                kit.if_else(
+                    use("any"),
+                    kit.call(
                         "rect_opt_some",
-                        k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
+                        kit.make("rect_t", x0=use("x0"), y0=use("y0"), x1=use("x1"), y1=use("y1")),
                     ),
-                    k.call("rect_opt_none", builder.tuple()),
+                    kit.call("rect_opt_none", builder.tuple()),
                 )
             ),
         ),
     )
 
-    def node_value(sp, i, what, c):
+    def node_value(spline, i, what, field):
         """The place of a fixed node value: a column or the geometry."""
-        return nat(sp, c if what == "col" else "geom", i)
+        return node_field(spline, field if what == "col" else "geom", i)
 
     # The edit of stroke `id` (section `sec` of the store `st`) read into `sp` (1), or 0 when it has none.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_read",
         ["st", "sec", "id", "sp"],
         ["st_sref", "sec_t", "t_i32", "spline_mut"],
         "t_bool",
         builder.match_of(
-            S("st_get", v("st"), v("sec"), v("id")),
+            state_call("st_get", use("st"), use("sec"), use("id")),
             "text",
             None,
             entry(
                 "some",
                 builder.sequence(
-                    SP("sp_clear", v("sp")),
-                    builder.let("p", J("jp_new", v("text"))),
+                    spline_call("sp_clear", use("sp")),
+                    builder.let("p", json_call("jp_new", use("text"))),
                     *read_object(
-                        k,
+                        kit,
                         builder,
-                        J,
-                        v("p"),
+                        json_call,
+                        use("p"),
                         [
                             (
-                                ts("k_n"),
+                                text_string("k_n"),
                                 read_array(
-                                    k,
+                                    kit,
                                     builder,
-                                    v("p"),
+                                    use("p"),
                                     "nodes",
                                     "array_begin",
                                     # a node: the fixed values, the interpolations, the channel values
-                                    builder.let("i", SP("sp_push", v("sp"))),
+                                    builder.let("i", spline_call("sp_push", use("sp"))),
                                     *[
                                         (
                                             expect(
-                                                k,
+                                                kit,
                                                 builder,
-                                                v("p"),
+                                                use("p"),
                                                 "string",
-                                                k.set(
-                                                    node_value(v("sp"), v("i"), what, c),
-                                                    SP("sp_geom_of_name", v("ev")),
+                                                kit.set(
+                                                    node_value(use("sp"), use("i"), what, field),
+                                                    spline_call("sp_geom_of_name", use("ev")),
                                                 ),
                                             )
                                             if what == "geom"
                                             else expect(
-                                                k,
+                                                kit,
                                                 builder,
-                                                v("p"),
+                                                use("p"),
                                                 "number",
-                                                k.set(
-                                                    node_value(v("sp"), v("i"), what, c),
-                                                    J("jr_num", v("ev")),
+                                                kit.set(
+                                                    node_value(use("sp"), use("i"), what, field),
+                                                    json_call("jr_num", use("ev")),
                                                 ),
                                             )
                                         )
-                                        for what, c in NODE_FIXED
+                                        for what, field in NODE_FIXED
                                     ],
-                                    k.for_(
+                                    kit.for_(
                                         "c",
-                                        k.num(0, "t_usize"),
-                                        nch(v("sp")),
+                                        kit.num(0, "t_usize"),
+                                        channel_count(use("sp")),
                                         "interps",
                                         expect(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("p"),
                                             "string",
-                                            k.set(
-                                                chani(v("sp"), v("i"), v("c")),
-                                                SP("sp_interp_of_name", v("ev")),
+                                            kit.set(
+                                                interpolation_place(use("sp"), use("i"), use("c")),
+                                                spline_call("sp_interp_of_name", use("ev")),
                                             ),
                                         ),
                                     ),
-                                    k.for_(
+                                    kit.for_(
                                         "c",
-                                        k.num(0, "t_usize"),
-                                        nch(v("sp")),
+                                        kit.num(0, "t_usize"),
+                                        channel_count(use("sp")),
                                         "values",
                                         expect(
-                                            k,
+                                            kit,
                                             builder,
-                                            v("p"),
+                                            use("p"),
                                             "number",
-                                            k.set(
-                                                chan(v("sp"), v("i"), v("c")),
-                                                J("jr_num", v("ev")),
+                                            kit.set(
+                                                channel_place(use("sp"), use("i"), use("c")),
+                                                json_call("jr_num", use("ev")),
                                             ),
                                         ),
                                     ),
-                                    expect(k, builder, v("p"), "array_end"),
+                                    expect(kit, builder, use("p"), "array_end"),
                                 ),
                             )
                         ],
                     ),
-                    k.ret(k.b(True)),
+                    kit.ret(kit.b(True)),
                 ),
             ),
-            entry("none", k.ret(k.b(False))),
+            entry("none", kit.ret(kit.b(False))),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_write",
         ["ed", "sm", "id"],
         ["ed_mut", "sm_sref", "t_i32"],
         "t_void",
-        with_sp(
-            v("id"),
+        with_spline(
+            use("id"),
             "ref",
-            builder.let("w", J("jw_new", k.call("bytes_new", builder.tuple()))),
-            J("jw_object_begin", v("w")),
-            J("jw_key", v("w"), ts("k_a")),
-            J("jw_num", v("w"), SM("sm_amount", v("sm"), v("id"))),
-            J("jw_key", v("w"), ts("k_n")),
-            J("jw_array_begin", v("w")),
-            k.for_(
+            builder.let("w", json_call("jw_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("jw_object_begin", use("w")),
+            json_call("jw_key", use("w"), text_string("k_a")),
+            json_call("jw_num", use("w"), smooth_call("sm_amount", use("sm"), use("id"))),
+            json_call("jw_key", use("w"), text_string("k_n")),
+            json_call("jw_array_begin", use("w")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                SP("sp_count", v("sp")),
+                kit.num(0, "t_usize"),
+                spline_call("sp_count", use("sp")),
                 "nodes",
-                J("jw_array_begin", v("w")),
+                json_call("jw_array_begin", use("w")),
                 *[
                     (
-                        J(
+                        json_call(
                             "jw_string",
-                            v("w"),
-                            SP("sp_geom_name", node_value(v("sp"), v("i"), what, c)),
+                            use("w"),
+                            spline_call("sp_geom_name", node_value(use("sp"), use("i"), what, field)),
                         )
                         if what == "geom"
-                        else J("jw_num", v("w"), node_value(v("sp"), v("i"), what, c))
+                        else json_call("jw_num", use("w"), node_value(use("sp"), use("i"), what, field))
                     )
-                    for what, c in NODE_FIXED
+                    for what, field in NODE_FIXED
                 ],
-                k.for_(
+                kit.for_(
                     "c",
-                    k.num(0, "t_usize"),
-                    nch(v("sp")),
+                    kit.num(0, "t_usize"),
+                    channel_count(use("sp")),
                     "interps",
-                    J(
+                    json_call(
                         "jw_string",
-                        v("w"),
-                        SP("sp_interp_name", chani(v("sp"), v("i"), v("c"))),
+                        use("w"),
+                        spline_call("sp_interp_name", interpolation_place(use("sp"), use("i"), use("c"))),
                     ),
                 ),
-                k.for_(
+                kit.for_(
                     "c",
-                    k.num(0, "t_usize"),
-                    nch(v("sp")),
+                    kit.num(0, "t_usize"),
+                    channel_count(use("sp")),
                     "values",
-                    J("jw_num", v("w"), chan(v("sp"), v("i"), v("c"))),
+                    json_call("jw_num", use("w"), channel_place(use("sp"), use("i"), use("c"))),
                 ),
-                J("jw_array_end", v("w")),
+                json_call("jw_array_end", use("w")),
             ),
-            J("jw_array_end", v("w")),
-            J("jw_object_end", v("w")),
-            S("st_put", ed("st"), ed("sec"), v("id"), written(builder, v("w"))),
+            json_call("jw_array_end", use("w")),
+            json_call("jw_object_end", use("w")),
+            state_call("st_put", state_field("st"), state_field("sec"), use("id"), written(builder, use("w"))),
         ),
     )
 
-    def enum_at(opt):
+    def enum_at(option):
         """The variant a select's index names (`opt`, an enumeration's `of_index`: the select's options are the
         variants, in order)."""
-        return builder.match_of(opt, "__v", None, entry("some", v("__v")), entry("none", trap(builder)))
+        return builder.match_of(option, "__v", None, entry("some", use("__v")), entry("none", trap(builder)))
 
-    def sel_widget(name):
+    def select_reference(name):
         """A select control's element (a reference): the state's `<name>_sel`."""
-        return builder.module_builder.as_(ed(name + "_sel"), k.lo("select_ref"))
+        return builder.module_builder.as_(state_field(name + "_sel"), kit.lo("select_ref"))
 
-    def with_sel(none, *body):
+    def with_selected(none, *body):
         """A statement running `body` with `stroke` and `node` the selection, `none` when there is none."""
         return builder.match_of(
-            ed("sel"),
+            state_field("sel"),
             "__sel",
             None,
             entry("none", none),
             entry(
                 "some",
                 builder.sequence(
-                    builder.let("stroke", builder.field(v("__sel"), "stroke")),
-                    builder.let("node", builder.field(v("__sel"), "node")),
+                    builder.let("stroke", builder.field(use("__sel"), "stroke")),
+                    builder.let("node", builder.field(use("__sel"), "node")),
                     *body,
                 ),
             ),
         )
 
-    def sel_set(stroke, node):
-        return k.set(ed("sel"), k.call("sel_opt_some", k.make("sel_t", stroke=stroke, node=node)))
+    def select_node(stroke, node):
+        return kit.set(state_field("sel"), kit.call("sel_opt_some", kit.make("sel_t", stroke=stroke, node=node)))
 
-    def sel_clear():
-        return k.set(ed("sel"), k.call("sel_opt_none"))
+    def clear_selection():
+        return kit.set(state_field("sel"), kit.call("sel_opt_none"))
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_show",
         ["ed"],
         ["ed_ref"],
         "t_void",
         builder.sequence(
-            *chd_at(ed("active")),
-            U("text", ed("label"), cd("name")),
-            with_sel(
-                k.ret(),
-                with_sp(
-                    v("stroke"),
+            *descriptor_at(state_field("active")),
+            ui_call("text", state_field("label"), descriptor_field("name")),
+            with_selected(
+                kit.ret(),
+                with_spline(
+                    use("stroke"),
                     "ref",
-                    U(
+                    ui_call(
                         "set_selected",
-                        sel_widget("geom"),
-                        SP("sp_geom_index", nat(v("sp"), "geom", v("node"))),
+                        select_reference("geom"),
+                        spline_call("sp_geom_index", node_field(use("sp"), "geom", use("node"))),
                     ),
-                    U(
+                    ui_call(
                         "set_selected",
-                        sel_widget("interp"),
-                        SP("sp_interp_index", chani(v("sp"), v("node"), cd("slot"))),
+                        select_reference("interp"),
+                        spline_call(
+                            "sp_interp_index", interpolation_place(use("sp"), use("node"), descriptor_field("slot"))
+                        ),
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_sync",
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_void",
         builder.sequence(
             # edited strokes rebuild
-            k.for_(
+            kit.for_(
                 "c",
-                k.num(0, "t_usize"),
-                S("st_changed_count", ed("st"), ed("sec")),
+                kit.num(0, "t_usize"),
+                state_call("st_changed_count", state_field("st"), state_field("sec")),
                 "changed",
-                builder.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
-                k.if_(
-                    k.call("ed_has", v("ed"), v("cid")),
-                    with_eff(
-                        v("cid"),
+                builder.let("cid", state_call("st_changed_at", state_field("st"), state_field("sec"), use("c"))),
+                kit.if_(
+                    kit.call("ed_has", use("ed"), use("cid")),
+                    with_effective(
+                        use("cid"),
                         "mut",
-                        k.set(builder.field(v("ea"), "fit_stamp"), k.call("opt_i32_none")),
+                        kit.set(builder.field(use("ea"), "fit_stamp"), kit.call("opt_i32_none")),
                     ),
                 ),
             ),
-            S("st_changed_clear", ed("st"), ed("sec")),
+            state_call("st_changed_clear", state_field("st"), state_field("sec")),
             # strokes the smoothing layer no longer fits go (from the end: the positions shift)
             builder.sequence(
-                builder.let("effs", k.mut(ed("effs"), "effs")),
-                builder.let("i", k.num(builder.field(v("effs"), "len"), "t_usize")),
-                k.loop(
+                builder.let("effs", kit.mut(state_field("effs"), "effs")),
+                builder.let("i", kit.num(builder.field(use("effs"), "len"), "t_usize")),
+                kit.loop(
                     "gone",
-                    k.if_(k.le(v("i"), builder.number(0)), k.brk("gone")),
-                    setv("i", k.sub(v("i"), builder.number(1))),
-                    builder.let("gid", k.m(v("effs"), "id_at", v("i"))),
-                    k.if_(
-                        k.not_(SM("sm_has", v("sm"), v("gid"))),
-                        builder.sequence(builder.let("was", k.m(v("effs"), "remove", v("gid")))),
-                        k.set(ed("version"), k.add(ed("version"), builder.number(1))),
+                    kit.if_(kit.le(use("i"), builder.number(0)), kit.brk("gone")),
+                    assign("i", kit.sub(use("i"), builder.number(1))),
+                    builder.let("gid", kit.m(use("effs"), "id_at", use("i"))),
+                    kit.if_(
+                        kit.not_(smooth_call("sm_has", use("sm"), use("gid"))),
+                        builder.sequence(builder.let("was", kit.m(use("effs"), "remove", use("gid")))),
+                        kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
                     ),
                 ),
             ),
-            k.for_(
+            kit.for_(
                 "s",
-                k.num(0, "t_usize"),
-                SM("sm_count", v("sm")),
+                kit.num(0, "t_usize"),
+                smooth_call("sm_count", use("sm")),
                 "fits",
-                builder.let("id", SM("sm_id", v("sm"), v("s"))),
-                k.if_(
-                    k.not_(k.call("ed_has", v("ed"), v("id"))),
-                    k.m(
-                        ed("effs"),
+                builder.let("id", smooth_call("sm_id", use("sm"), use("s"))),
+                kit.if_(
+                    kit.not_(kit.call("ed_has", use("ed"), use("id"))),
+                    kit.m(
+                        state_field("effs"),
                         "put",
                         builder.tuple(
-                            v("id"),
-                            k.call(
+                            use("id"),
+                            kit.call(
                                 "eff_make",
                                 builder.record(
-                                    entry("id", v("id")),
-                                    entry("fit_stamp", k.call("opt_i32_none")),
-                                    entry("own", k.b(False)),
+                                    entry("id", use("id")),
+                                    entry("fit_stamp", kit.call("opt_i32_none")),
+                                    entry("own", kit.b(False)),
                                     # the channel count is the fit's (a descriptor may span two channels)
-                                    entry("sp", SP("sp_new", SM("sm_nch", v("sm")))),
-                                    entry("segs", SP("segs_new")),
+                                    entry("sp", spline_call("sp_new", smooth_call("sm_nch", use("sm")))),
+                                    entry("segs", spline_call("segs_new")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                builder.let("fs", SM("sm_stamp", v("sm"), v("s"))),
-                with_eff(
-                    v("id"),
+                builder.let("fs", smooth_call("sm_stamp", use("sm"), use("s"))),
+                with_effective(
+                    use("id"),
                     "mut",
                     builder.match_of(
-                        builder.field(v("ea"), "fit_stamp"),
+                        builder.field(use("ea"), "fit_stamp"),
                         "efs",
                         None,
-                        entry("some", k.if_(k.eq(v("efs"), v("fs")), k.cont("fits"))),
+                        entry("some", kit.if_(kit.eq(use("efs"), use("fs")), kit.cont("fits"))),
                         entry("none", builder.sequence()),
                     ),
-                    k.set(builder.field(v("ea"), "fit_stamp"), k.call("opt_i32_some", v("fs"))),
-                    k.set(
-                        builder.field(v("ea"), "own"),
-                        k.call(
+                    kit.set(builder.field(use("ea"), "fit_stamp"), kit.call("opt_i32_some", use("fs"))),
+                    kit.set(
+                        builder.field(use("ea"), "own"),
+                        kit.call(
                             "ed_read",
-                            ed("st"),
-                            ed("sec"),
-                            v("id"),
-                            builder.field(v("ea"), "sp"),
+                            state_field("st"),
+                            state_field("sec"),
+                            use("id"),
+                            builder.field(use("ea"), "sp"),
                         ),
                     ),
-                    k.if_(
-                        k.not_(builder.field(v("ea"), "own")),
+                    kit.if_(
+                        kit.not_(builder.field(use("ea"), "own")),
                         # the smoothing layer's fit, borrowed through its map (its reader held)
                         builder.sequence(
-                            *component.guarded(builder, k, "sm", v("sm"), "smr", "ref"),
+                            *component.guarded(builder, kit, "sm", use("sm"), "smr", "ref"),
                             builder.match_of(
-                                k.m(builder.field(v("smr"), "fits"), "get", v("id")),
+                                kit.m(builder.field(use("smr"), "fits"), "get", use("id")),
                                 "fpl",
                                 None,
                                 entry(
                                     "some",
-                                    SP(
+                                    spline_call(
                                         "sp_copy",
-                                        builder.field(v("ea"), "sp"),
-                                        builder.field(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                        builder.field(use("ea"), "sp"),
+                                        builder.field(kit.ref(kit.at(use("fpl"), 0), "fit"), "sp"),
                                     ),
                                 ),
                                 entry("none", trap(builder)),
                             ),
                         ),
                     ),
-                    SP("sp_prepare", builder.field(v("ea"), "sp"), builder.field(v("ea"), "segs")),
+                    spline_call("sp_prepare", builder.field(use("ea"), "sp"), builder.field(use("ea"), "segs")),
                 ),
-                k.set(ed("version"), k.add(ed("version"), builder.number(1))),
+                kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
             ),
             # the selection follows
-            with_sel(
+            with_selected(
                 builder.sequence(),
-                k.if_else(
-                    k.not_(k.call("ed_has", v("ed"), v("stroke"))),
-                    sel_clear(),
+                kit.if_else(
+                    kit.not_(kit.call("ed_has", use("ed"), use("stroke"))),
+                    clear_selection(),
                     builder.sequence(
-                        builder.let("sn", k.num(0, "t_usize")),
-                        with_sp(
-                            v("stroke"),
+                        builder.let("sn", kit.num(0, "t_usize")),
+                        with_spline(
+                            use("stroke"),
                             "ref",
-                            builder.module_builder.set(v("sn"), SP("sp_count", v("sp"))),
+                            builder.module_builder.set(use("sn"), spline_call("sp_count", use("sp"))),
                         ),
-                        k.if_(
-                            k.ge(v("node"), v("sn")),
-                            k.if_else(
-                                k.eq(v("sn"), builder.number(0)),
-                                sel_clear(),
-                                sel_set(v("stroke"), k.sub(v("sn"), builder.number(1))),
+                        kit.if_(
+                            kit.ge(use("node"), use("sn")),
+                            kit.if_else(
+                                kit.eq(use("sn"), builder.number(0)),
+                                clear_selection(),
+                                select_node(use("stroke"), kit.sub(use("sn"), builder.number(1))),
                             ),
                         ),
                     ),
                 ),
             ),
-            k.call("ed_show", v("ed")),
+            kit.call("ed_show", use("ed")),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_stale",
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_void",
         builder.sequence(
-            builder.let("i", k.num(0, "t_usize")),
-            k.loop(
+            builder.let("i", kit.num(0, "t_usize")),
+            kit.loop(
                 "entries",
-                k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
-                builder.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
-                builder.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
-                builder.let("p", J("jp_new", v("text"))),
-                builder.let("base", f(0)),
+                kit.if_(
+                    kit.ge(use("i"), state_call("st_count", state_field("st"), state_field("sec"))), kit.brk("entries")
+                ),
+                builder.let("id", state_call("st_id_at", state_field("st"), state_field("sec"), use("i"))),
+                builder.let("text", state_call("st_text_at", state_field("st"), state_field("sec"), use("i"))),
+                builder.let("p", json_call("jp_new", use("text"))),
+                builder.let("base", f64(0)),
                 *read_object(
-                    k,
+                    kit,
                     builder,
-                    J,
-                    v("p"),
+                    json_call,
+                    use("p"),
                     [
                         (
-                            ts("k_a"),
+                            text_string("k_a"),
                             [
                                 expect(
-                                    k,
+                                    kit,
                                     builder,
-                                    v("p"),
+                                    use("p"),
                                     "number",
-                                    builder.module_builder.set(v("base"), J("jr_num", v("ev"))),
+                                    builder.module_builder.set(use("base"), json_call("jr_num", use("ev"))),
                                 )
                             ],
                         )
                     ],
                 ),
-                k.if_(
-                    k.or_(
-                        k.not_(SM("sm_has", v("sm"), v("id"))),
-                        k.ne(v("base"), SM("sm_amount", v("sm"), v("id"))),
+                kit.if_(
+                    kit.or_(
+                        kit.not_(smooth_call("sm_has", use("sm"), use("id"))),
+                        kit.ne(use("base"), smooth_call("sm_amount", use("sm"), use("id"))),
                     ),
-                    S("st_del", ed("st"), ed("sec"), v("id")),
-                    k.cont("entries"),
+                    state_call("st_del", state_field("st"), state_field("sec"), use("id")),
+                    kit.cont("entries"),
                 ),
-                setv("i", k.add(v("i"), builder.number(1))),
+                assign("i", kit.add(use("i"), builder.number(1))),
             ),
         ),
     )
 
     # --- controls ---
-    def with_selection(*body):
+    def edit_selection(*body):
         """Statements over the selected node (`ea` its edit record, `sp` its spline), then the spline re-prepared and
         the edit written (over the smoothing layer `sm`); false when nothing is selected, else true.
         """
-        return with_sel(
-            k.ret(k.b(False)),
-            with_sp(
-                v("stroke"),
+        return with_selected(
+            kit.ret(kit.b(False)),
+            with_spline(
+                use("stroke"),
                 "mut",
                 *body,
-                SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
+                spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
             ),
-            k.call("ed_write", v("ed"), v("sm"), v("stroke")),
-            k.ret(k.b(True)),
+            kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
+            kit.ret(kit.b(True)),
         )
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_on_geom",
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_bool",
-        with_selection(
-            k.set(
-                nat(v("sp"), "geom", v("node")),
-                enum_at(SP("geom_of_index", U("selected", sel_widget("geom")))),
+        edit_selection(
+            kit.set(
+                node_field(use("sp"), "geom", use("node")),
+                enum_at(spline_call("geom_of_index", ui_call("selected", select_reference("geom")))),
             )
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_on_interp",
         ["ed", "sm"],
         ["ed_mut", "sm_sref"],
         "t_bool",
-        with_selection(
-            *chd_at(ed("active")),
+        edit_selection(
+            *descriptor_at(state_field("active")),
             builder.let(
                 "mode",
-                enum_at(SP("interp_of_index", U("selected", sel_widget("interp")))),
+                enum_at(spline_call("interp_of_index", ui_call("selected", select_reference("interp")))),
             ),
-            k.set(chani(v("sp"), v("node"), cd("slot")), v("mode")),
+            kit.set(interpolation_place(use("sp"), use("node"), descriptor_field("slot")), use("mode")),
             # a 2D value's second slot goes along
-            k.if_(
-                k.eq(cd("kind"), kc("point")),
-                k.set(chani(v("sp"), v("node"), k.add(cd("slot"), builder.number(1))), v("mode")),
+            kit.if_(
+                kit.eq(descriptor_field("kind"), channel_kind_constant("point")),
+                kit.set(
+                    interpolation_place(use("sp"), use("node"), kit.add(descriptor_field("slot"), builder.number(1))),
+                    use("mode"),
+                ),
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_on_reset",
         ["ed"],
         ["ed_mut"],
         "t_bool",
-        with_sel(
-            k.ret(k.b(False)),
-            S("st_del", ed("st"), ed("sec"), v("stroke")),
-            k.ret(k.b(True)),
+        with_selected(
+            kit.ret(kit.b(False)),
+            state_call("st_del", state_field("st"), state_field("sec"), use("stroke")),
+            kit.ret(kit.b(True)),
         ),
     )
 
@@ -991,27 +1012,30 @@ def module(builder):
     # layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's writer
     # held); when it changed the document the editor's `changed` gets the event (the state released: the editor
     # reads the layer again), else the event is released.
-    for name, handler, with_sm in [
+    for name, handler, with_smooth in [
         ("geom_make", "ed_on_geom", True),
         ("interp_make", "ed_on_interp", True),
         ("reset_make", "ed_on_reset", False),
     ]:
-        cap = builder.field(builder.use("self"), "ed")
+        captured = builder.field(builder.use("self"), "ed")
         handled = (
-            k.call(handler, v("ed"), builder.field(builder.use("self"), "sm")) if with_sm else k.call(handler, v("ed"))
+            kit.call(handler, use("ed"), builder.field(builder.use("self"), "sm"))
+            if with_smooth
+            else kit.call(handler, use("ed"))
         )
-        call = builder.module_builder.labeled(
+        handler_call = builder.module_builder.labeled(
             "__hd",
             builder.sequence(
-                *component.guarded(builder, k, "ed", cap, "ed"), builder.module_builder.return_to("__hd", handled)
+                *component.guarded(builder, kit, "ed", captured, "ed"),
+                builder.module_builder.return_to("__hd", handled),
             ),
         )
         captures = (
             [entry("ed", builder.use("ed_t"))]
-            + ([entry("sm", builder.use("sm_t"))] if with_sm else [])
+            + ([entry("sm", builder.use("sm_t"))] if with_smooth else [])
             + [entry("chg", builder.use("chg_t"))]
         )
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.field(
@@ -1023,19 +1047,19 @@ def module(builder):
                             entry(
                                 "body",
                                 builder.stage(
-                                    k.if_else(
-                                        call,
+                                    kit.if_else(
+                                        handler_call,
                                         component.notify(
                                             builder,
-                                            k,
+                                            kit,
                                             "chg",
                                             builder.field(builder.use("self"), "chg"),
-                                            k.m(builder.use("arg"), "move", builder.tuple()),
+                                            kit.m(builder.use("arg"), "move", builder.tuple()),
                                         ),
                                         builder.sequence(
                                             builder.let(
                                                 "released",
-                                                k.m(builder.use("arg"), "move", builder.tuple()),
+                                                kit.m(builder.use("arg"), "move", builder.tuple()),
                                             )
                                         ),
                                     )
@@ -1048,59 +1072,61 @@ def module(builder):
             )
         )
 
-    def closure(name, with_sm=True):
+    def closure(name, with_smooth=True):
         """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`) and of the
         editor's callable (in `ed_new`)."""
-        extra = [("sm", component.share(builder, k, "sm", v("sm")))] if with_sm else []
-        return component.notifying_closure(builder, k, name, "ed", extra)
+        extra = [("sm", component.share(builder, kit, "sm", use("sm")))] if with_smooth else []
+        return component.notifying_closure(builder, kit, name, "ed", extra)
 
-    def select_el(text, name, options):
+    def select_element(text, name, options):
         """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_sel` (the
         state's field)."""
         return [
-            builder.let(name + "_sel", U("select_el", v("parent"), ts(text))),
-            *[U("option", v(name + "_sel"), ts(o)) for o in options],
+            builder.let(name + "_sel", ui_call("select_el", use("parent"), text_string(text))),
+            *[ui_call("option", use(name + "_sel"), text_string(option)) for option in options],
         ]
 
     def select_listener(name):
         """The select `name`'s change listener (its closure), bound as `<name>_l` (the component's)."""
         return builder.let(
             name + "_l",
-            U("listen_change", ed(name + "_sel"), closure(name + "_make")),
+            ui_call("listen_change", state_field(name + "_sel"), closure(name + "_make")),
         )
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_new",
         ["st", "key", "chans", "parent", "sm", "changed"],
         ["st_sref", "str_t", "chds_t", "node_ref", "sm_sref", "ev_cb_t"],
         "edc_t",
         builder.sequence(
-            builder.let("label", U("el", v("parent"), ts("t_div"), ts("c_status"))),
-            *select_el("t_geom", "geom", ["g%d" % i for i in range(len(GEOMS))]),
-            *select_el("t_interp", "interp", ["i%d" % i for i in range(len(INTERPS))]),
-            builder.let("sec", S("st_section", v("st"), v("key"))),
-            builder.let("chg_o", component.shared_value(builder, k, "chg", k.m(v("changed"), "move", builder.tuple()))),
+            builder.let("label", ui_call("el", use("parent"), text_string("t_div"), text_string("c_status"))),
+            *select_element("t_geom", "geom", ["g%d" % i for i in range(len(GEOMETRIES))]),
+            *select_element("t_interp", "interp", ["i%d" % i for i in range(len(INTERPOLATIONS))]),
+            builder.let("sec", state_call("st_section", use("st"), use("key"))),
+            builder.let(
+                "chg_o", component.shared_value(builder, kit, "chg", kit.m(use("changed"), "move", builder.tuple()))
+            ),
             builder.let(
                 "ed_o",
                 component.shared_new(
                     builder,
-                    k,
+                    kit,
                     "ed",
                     [
                         # the component is an owner of the shared store
-                        ("st", S("st_share", v("st"))),
-                        ("sec", v("sec")),
-                        ("chans", k.m(v("chans"), "move", builder.tuple())),
-                        ("effs", k.call("effs_new", builder.tuple())),
-                        ("smp", SP("samples_new")),
-                        ("sel", k.call("sel_opt_none")),
-                        ("active", k.num(0, "t_usize")),
-                        ("drag", k.call("drag_opt_none")),
-                        ("label", k.m(v("label"), "move", builder.tuple())),
-                        ("geom_sel", k.m(v("geom_sel"), "move", builder.tuple())),
-                        ("interp_sel", k.m(v("interp_sel"), "move", builder.tuple())),
-                        ("version", k.i32(0)),
+                        ("st", state_call("st_share", use("st"))),
+                        ("sec", use("sec")),
+                        ("chans", kit.m(use("chans"), "move", builder.tuple())),
+                        ("effs", kit.call("effs_new", builder.tuple())),
+                        ("smp", spline_call("samples_new")),
+                        ("sel", kit.call("sel_opt_none")),
+                        ("active", kit.num(0, "t_usize")),
+                        ("drag", kit.call("drag_opt_none")),
+                        ("label", kit.m(use("label"), "move", builder.tuple())),
+                        ("geom_sel", kit.m(use("geom_sel"), "move", builder.tuple())),
+                        ("interp_sel", kit.m(use("interp_sel"), "move", builder.tuple())),
+                        ("version", kit.i32(0)),
                     ],
                 ),
             ),
@@ -1110,24 +1136,29 @@ def module(builder):
                 "ctl",
                 component.made_under(
                     builder,
-                    k,
+                    kit,
                     "ed",
-                    v("ed_o"),
+                    use("ed_o"),
                     "ed",
                     "edctl_t",
                     ["geom_l", "interp_l", "reset"],
                     select_listener("geom"),
                     select_listener("interp"),
-                    builder.let("reset", U("button", v("parent"), ts("t_reset"), closure("reset_make", with_sm=False))),
+                    builder.let(
+                        "reset",
+                        ui_call(
+                            "button", use("parent"), text_string("t_reset"), closure("reset_make", with_smooth=False)
+                        ),
+                    ),
                 ),
             ),
             builder.return_(
-                k.call(
+                kit.call(
                     "edc_make",
                     builder.record(
-                        *[entry(c, builder.field(v("ctl"), c)) for c in ["geom_l", "interp_l", "reset"]],
-                        entry("state", k.m(v("ed_o"), "move", builder.tuple())),
-                        entry("chg", k.m(v("chg_o"), "move", builder.tuple())),
+                        *[entry(field, builder.field(use("ctl"), field)) for field in ["geom_l", "interp_l", "reset"]],
+                        entry("state", kit.m(use("ed_o"), "move", builder.tuple())),
+                        entry("chg", kit.m(use("chg_o"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -1136,13 +1167,13 @@ def module(builder):
 
     # --- channel widgets ---
     # The point the channel `ch`'s widget ends at, for node `i` of `sp` (into `hx`, `hy`).
-    def widget_end(sp, i):
-        kind = cd("kind")
-        slot = cd("slot")
-        scale = cd("scale")
-        val0 = chan(sp, i, slot)
-        val1 = chan(sp, i, k.add(slot, builder.number(1)))
-        rad = k.mul(val0, builder.number(0.017453292519943295))
+    def widget_end(spline, i):
+        kind = descriptor_field("kind")
+        slot = descriptor_field("slot")
+        scale = descriptor_field("scale")
+        first_value = channel_place(spline, i, slot)
+        second_value = channel_place(spline, i, kit.add(slot, builder.number(1)))
+        radians = kit.mul(first_value, builder.number(0.017453292519943295))
         return [
             builder.let(
                 "hx",
@@ -1150,9 +1181,9 @@ def module(builder):
                     kind,
                     "_",
                     None,
-                    entry("radius", k.add(nat(sp, "x", i), k.mul(val0, scale))),
-                    entry("angle", k.add(nat(sp, "x", i), k.mul(M("m_cos", rad), scale))),
-                    entry("point", k.add(nat(sp, "x", i), k.mul(val0, scale))),
+                    entry("radius", kit.add(node_field(spline, "x", i), kit.mul(first_value, scale))),
+                    entry("angle", kit.add(node_field(spline, "x", i), kit.mul(math_call("m_cos", radians), scale))),
+                    entry("point", kit.add(node_field(spline, "x", i), kit.mul(first_value, scale))),
                 ),
             ),
             builder.let(
@@ -1161,223 +1192,226 @@ def module(builder):
                     kind,
                     "_",
                     None,
-                    entry("radius", builder.module_builder.as_(nat(sp, "y", i), k.lo("t_f64"))),
-                    entry("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
-                    entry("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
+                    entry("radius", builder.module_builder.as_(node_field(spline, "y", i), kit.lo("t_f64"))),
+                    entry("angle", kit.add(node_field(spline, "y", i), kit.mul(math_call("m_sin", radians), scale))),
+                    entry("point", kit.add(node_field(spline, "y", i), kit.mul(second_value, scale))),
                 ),
             ),
         ]
 
-    def hit(px_, py_):
-        return k.lt(M("m_hypot", k.sub(px_, v("wx")), k.sub(py_, v("wy"))), v("tol"))
+    def hit(point_x, point_y):
+        return kit.lt(math_call("m_hypot", kit.sub(point_x, use("wx")), kit.sub(point_y, use("wy"))), use("tol"))
 
-    def bezier_before(sp, node):
+    def bezier_before(spline, node):
         """Whether `node` has a segment before it, a Bézier one (`and_` short-circuits: the index is read only when
         there is one)."""
-        return k.and_(k.gt(node, builder.number(0)), k.eq(nat(sp, "geom", k.sub(node, builder.number(1))), bezier()))
-
-    def bezier_after(sp, node):
-        return k.and_(
-            k.lt(node, k.sub(SP("sp_count", sp), builder.number(1))),
-            k.eq(nat(sp, "geom", node), bezier()),
+        return kit.and_(
+            kit.gt(node, builder.number(0)),
+            kit.eq(node_field(spline, "geom", kit.sub(node, builder.number(1))), bezier()),
         )
 
-    def handle(sp, i, which):
+    def bezier_after(spline, node):
+        return kit.and_(
+            kit.lt(node, kit.sub(spline_call("sp_count", spline), builder.number(1))),
+            kit.eq(node_field(spline, "geom", node), bezier()),
+        )
+
+    def handle(spline, i, which):
         """The in (`which` "i") or out ("o") handle point of node `i`."""
         return [
-            k.add(nat(sp, "x", i), nat(sp, "h" + which + "x", i)),
-            k.add(nat(sp, "y", i), nat(sp, "h" + which + "y", i)),
+            kit.add(node_field(spline, "x", i), node_field(spline, "h" + which + "x", i)),
+            kit.add(node_field(spline, "y", i), node_field(spline, "h" + which + "y", i)),
         ]
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_pointer",
         ["ed", "sm", "cv", "ptr"],
         ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         builder.sequence(
-            builder.let("kind", builder.field(v("ptr"), "kind")),
-            builder.let("wx", builder.field(v("ptr"), "x")),
-            builder.let("wy", builder.field(v("ptr"), "y")),
-            builder.let("tol", k.div(builder.number(HIT_PX), C("cv_scale", v("cv")))),
-            k.if_(
-                k.eq(v("kind"), constant(builder, k, "pkind", "down")),
-                k.if_(k.ne(builder.field(v("ptr"), "button"), builder.number(0)), k.ret(k.b(False))),
-                k.set(ed("drag"), k.call("drag_opt_none")),
+            builder.let("kind", builder.field(use("ptr"), "kind")),
+            builder.let("wx", builder.field(use("ptr"), "x")),
+            builder.let("wy", builder.field(use("ptr"), "y")),
+            builder.let("tol", kit.div(builder.number(HIT_PIXELS), canvas_call("cv_scale", use("cv")))),
+            kit.if_(
+                kit.eq(use("kind"), constant(builder, kit, "pkind", "down")),
+                kit.if_(kit.ne(builder.field(use("ptr"), "button"), builder.number(0)), kit.ret(kit.b(False))),
+                kit.set(state_field("drag"), kit.call("drag_opt_none")),
                 # the selected node's widgets first
-                with_sel(
+                with_selected(
                     builder.sequence(),
-                    with_sp(
-                        v("stroke"),
+                    with_spline(
+                        use("stroke"),
                         "ref",
-                        *chd_at(ed("active")),
-                        *widget_end(v("sp"), v("node")),
-                        k.if_(
-                            hit(v("hx"), v("hy")),
-                            drag_start("channel", k.b(False)),
-                            k.ret(k.b(False)),
+                        *descriptor_at(state_field("active")),
+                        *widget_end(use("sp"), use("node")),
+                        kit.if_(
+                            hit(use("hx"), use("hy")),
+                            drag_start("channel", kit.b(False)),
+                            kit.ret(kit.b(False)),
                         ),
-                        k.if_(
-                            bezier_before(v("sp"), v("node")),
-                            k.if_(
-                                hit(*handle(v("sp"), v("node"), "i")),
-                                drag_start("handle_in", k.b(False)),
-                                k.ret(k.b(False)),
+                        kit.if_(
+                            bezier_before(use("sp"), use("node")),
+                            kit.if_(
+                                hit(*handle(use("sp"), use("node"), "i")),
+                                drag_start("handle_in", kit.b(False)),
+                                kit.ret(kit.b(False)),
                             ),
                         ),
-                        k.if_(
-                            bezier_after(v("sp"), v("node")),
-                            k.if_(
-                                hit(*handle(v("sp"), v("node"), "o")),
-                                drag_start("handle_out", k.b(False)),
-                                k.ret(k.b(False)),
+                        kit.if_(
+                            bezier_after(use("sp"), use("node")),
+                            kit.if_(
+                                hit(*handle(use("sp"), use("node"), "o")),
+                                drag_start("handle_out", kit.b(False)),
+                                kit.ret(kit.b(False)),
                             ),
                         ),
                     ),
                 ),
                 # then the nodes, the selected stroke's first
-                builder.let("best", f(1e300)),
-                builder.let("found", k.b(False)),
-                builder.let("bs", k.i32(0)),
-                builder.let("bn", k.num(0, "t_usize")),
-                k.for_(
+                builder.let("best", f64(1e300)),
+                builder.let("found", kit.b(False)),
+                builder.let("bs", kit.i32(0)),
+                builder.let("bn", kit.num(0, "t_usize")),
+                kit.for_(
                     "i",
-                    k.num(0, "t_usize"),
-                    k.call("ed_count", v("ed")),
+                    kit.num(0, "t_usize"),
+                    kit.call("ed_count", use("ed")),
                     "strokes",
-                    builder.let("id", k.call("ed_id", v("ed"), v("i"))),
-                    with_sp(
-                        v("id"),
+                    builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                    with_spline(
+                        use("id"),
                         "ref",
                         builder.match_of(
-                            SP("sp_nearest_node", v("sp"), v("wx"), v("wy")),
+                            spline_call("sp_nearest_node", use("sp"), use("wx"), use("wy")),
                             "ni",
                             None,
-                            entry("none", k.cont("strokes")),
+                            entry("none", kit.cont("strokes")),
                             entry(
                                 "some",
                                 builder.sequence(
                                     builder.let(
                                         "d",
-                                        M(
+                                        math_call(
                                             "m_hypot",
-                                            k.sub(nat(v("sp"), "x", v("ni")), v("wx")),
-                                            k.sub(nat(v("sp"), "y", v("ni")), v("wy")),
+                                            kit.sub(node_field(use("sp"), "x", use("ni")), use("wx")),
+                                            kit.sub(node_field(use("sp"), "y", use("ni")), use("wy")),
                                         ),
                                     ),
-                                    with_sel(
+                                    with_selected(
                                         builder.sequence(),
-                                        k.if_(
-                                            k.eq(v("id"), v("stroke")),
-                                            setv("d", k.mul(v("d"), builder.number(0.5))),
+                                        kit.if_(
+                                            kit.eq(use("id"), use("stroke")),
+                                            assign("d", kit.mul(use("d"), builder.number(0.5))),
                                         ),
                                     ),
-                                    k.if_(
-                                        k.lt(v("d"), v("best")),
-                                        setv("best", v("d")),
-                                        setv("found", k.b(True)),
-                                        setv("bs", v("id")),
-                                        setv("bn", v("ni")),
+                                    kit.if_(
+                                        kit.lt(use("d"), use("best")),
+                                        assign("best", use("d")),
+                                        assign("found", kit.b(True)),
+                                        assign("bs", use("id")),
+                                        assign("bn", use("ni")),
                                     ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                k.if_(
-                    k.and_(v("found"), k.lt(v("best"), v("tol"))),
-                    builder.let("again", k.b(False)),
-                    with_sel(
+                kit.if_(
+                    kit.and_(use("found"), kit.lt(use("best"), use("tol"))),
+                    builder.let("again", kit.b(False)),
+                    with_selected(
                         builder.sequence(),
-                        setv(
+                        assign(
                             "again",
-                            k.and_(k.eq(v("bs"), v("stroke")), k.eq(v("bn"), v("node"))),
+                            kit.and_(kit.eq(use("bs"), use("stroke")), kit.eq(use("bn"), use("node"))),
                         ),
                     ),
-                    sel_set(v("bs"), v("bn")),
-                    drag_start("node", v("again")),
-                    SM("sm_select", v("sm"), k.call("opt_i32_some", v("bs"))),
-                    k.call("ed_show", v("ed")),
-                    k.ret(k.b(False)),
+                    select_node(use("bs"), use("bn")),
+                    drag_start("node", use("again")),
+                    smooth_call("sm_select", use("sm"), kit.call("opt_i32_some", use("bs"))),
+                    kit.call("ed_show", use("ed")),
+                    kit.ret(kit.b(False)),
                 ),
-                sel_clear(),
-                SM("sm_select", v("sm"), k.call("opt_i32_none")),
-                k.ret(k.b(False)),
+                clear_selection(),
+                smooth_call("sm_select", use("sm"), kit.call("opt_i32_none")),
+                kit.ret(kit.b(False)),
             ),
             builder.match_of(
-                ed("drag"),
+                state_field("drag"),
                 "dg",
                 None,
-                entry("none", k.ret(k.b(False))),
+                entry("none", kit.ret(kit.b(False))),
                 entry(
                     "some",
                     builder.sequence(
                         # the drag moved once it left the tolerance around its start
                         builder.let(
                             "moved",
-                            k.or_(
-                                builder.field(v("dg"), "moved"),
-                                k.gt(
-                                    M(
+                            kit.or_(
+                                builder.field(use("dg"), "moved"),
+                                kit.gt(
+                                    math_call(
                                         "m_hypot",
-                                        k.sub(v("wx"), builder.field(v("dg"), "down_x")),
-                                        k.sub(v("wy"), builder.field(v("dg"), "down_y")),
+                                        kit.sub(use("wx"), builder.field(use("dg"), "down_x")),
+                                        kit.sub(use("wy"), builder.field(use("dg"), "down_y")),
                                     ),
-                                    k.mul(v("tol"), builder.number(0.25)),
+                                    kit.mul(use("tol"), builder.number(0.25)),
                                 ),
                             ),
                         ),
-                        k.if_(
-                            k.and_(v("moved"), k.not_(builder.field(v("dg"), "moved"))),
-                            k.set(
-                                ed("drag"),
-                                k.call(
+                        kit.if_(
+                            kit.and_(use("moved"), kit.not_(builder.field(use("dg"), "moved"))),
+                            kit.set(
+                                state_field("drag"),
+                                kit.call(
                                     "drag_opt_some",
-                                    k.make(
+                                    kit.make(
                                         "dragging_t",
-                                        kind=builder.field(v("dg"), "kind"),
-                                        down_x=builder.field(v("dg"), "down_x"),
-                                        down_y=builder.field(v("dg"), "down_y"),
-                                        moved=k.b(True),
-                                        again=builder.field(v("dg"), "again"),
+                                        kind=builder.field(use("dg"), "kind"),
+                                        down_x=builder.field(use("dg"), "down_x"),
+                                        down_y=builder.field(use("dg"), "down_y"),
+                                        moved=kit.b(True),
+                                        again=builder.field(use("dg"), "again"),
                                     ),
                                 ),
                             ),
                         ),
-                        with_sel(
+                        with_selected(
                             builder.sequence(),
-                            builder.let("n", v("node")),
-                            k.if_(
-                                v("moved"),
-                                with_sp(
-                                    v("stroke"),
+                            builder.let("n", use("node")),
+                            kit.if_(
+                                use("moved"),
+                                with_spline(
+                                    use("stroke"),
                                     "mut",
                                     builder.match_of(
-                                        builder.field(v("dg"), "kind"),
+                                        builder.field(use("dg"), "kind"),
                                         "_",
                                         None,
                                         entry(
                                             "node",
                                             builder.sequence(
-                                                k.set(nat(v("sp"), "x", v("n")), v("wx")),
-                                                k.set(nat(v("sp"), "y", v("n")), v("wy")),
+                                                kit.set(node_field(use("sp"), "x", use("n")), use("wx")),
+                                                kit.set(node_field(use("sp"), "y", use("n")), use("wy")),
                                             ),
                                         ),
                                         entry(
                                             "handle_in",
                                             builder.sequence(
-                                                k.set(
-                                                    nat(v("sp"), "hix", v("n")),
-                                                    k.sub(
-                                                        v("wx"),
-                                                        nat(v("sp"), "x", v("n")),
+                                                kit.set(
+                                                    node_field(use("sp"), "hix", use("n")),
+                                                    kit.sub(
+                                                        use("wx"),
+                                                        node_field(use("sp"), "x", use("n")),
                                                     ),
                                                 ),
-                                                k.set(
-                                                    nat(v("sp"), "hiy", v("n")),
-                                                    k.sub(
-                                                        v("wy"),
-                                                        nat(v("sp"), "y", v("n")),
+                                                kit.set(
+                                                    node_field(use("sp"), "hiy", use("n")),
+                                                    kit.sub(
+                                                        use("wy"),
+                                                        node_field(use("sp"), "y", use("n")),
                                                     ),
                                                 ),
                                             ),
@@ -1385,18 +1419,18 @@ def module(builder):
                                         entry(
                                             "handle_out",
                                             builder.sequence(
-                                                k.set(
-                                                    nat(v("sp"), "hox", v("n")),
-                                                    k.sub(
-                                                        v("wx"),
-                                                        nat(v("sp"), "x", v("n")),
+                                                kit.set(
+                                                    node_field(use("sp"), "hox", use("n")),
+                                                    kit.sub(
+                                                        use("wx"),
+                                                        node_field(use("sp"), "x", use("n")),
                                                     ),
                                                 ),
-                                                k.set(
-                                                    nat(v("sp"), "hoy", v("n")),
-                                                    k.sub(
-                                                        v("wy"),
-                                                        nat(v("sp"), "y", v("n")),
+                                                kit.set(
+                                                    node_field(use("sp"), "hoy", use("n")),
+                                                    kit.sub(
+                                                        use("wy"),
+                                                        node_field(use("sp"), "y", use("n")),
                                                     ),
                                                 ),
                                             ),
@@ -1404,59 +1438,59 @@ def module(builder):
                                         entry(
                                             "channel",
                                             builder.sequence(
-                                                *chd_at(ed("active")),
+                                                *descriptor_at(state_field("active")),
                                                 builder.let(
                                                     "dx",
-                                                    k.div(
-                                                        k.sub(
-                                                            v("wx"),
-                                                            nat(v("sp"), "x", v("n")),
+                                                    kit.div(
+                                                        kit.sub(
+                                                            use("wx"),
+                                                            node_field(use("sp"), "x", use("n")),
                                                         ),
-                                                        cd("scale"),
+                                                        descriptor_field("scale"),
                                                     ),
                                                 ),
                                                 builder.let(
                                                     "dy",
-                                                    k.div(
-                                                        k.sub(
-                                                            v("wy"),
-                                                            nat(v("sp"), "y", v("n")),
+                                                    kit.div(
+                                                        kit.sub(
+                                                            use("wy"),
+                                                            node_field(use("sp"), "y", use("n")),
                                                         ),
-                                                        cd("scale"),
+                                                        descriptor_field("scale"),
                                                     ),
                                                 ),
                                                 builder.match_of(
-                                                    cd("kind"),
+                                                    descriptor_field("kind"),
                                                     "_",
                                                     None,
                                                     entry(
                                                         "radius",
-                                                        k.set(
-                                                            chan(
-                                                                v("sp"),
-                                                                v("n"),
-                                                                cd("slot"),
+                                                        kit.set(
+                                                            channel_place(
+                                                                use("sp"),
+                                                                use("n"),
+                                                                descriptor_field("slot"),
                                                             ),
-                                                            M(
+                                                            math_call(
                                                                 "m_hypot",
-                                                                v("dx"),
-                                                                v("dy"),
+                                                                use("dx"),
+                                                                use("dy"),
                                                             ),
                                                         ),
                                                     ),
                                                     entry(
                                                         "angle",
-                                                        k.set(
-                                                            chan(
-                                                                v("sp"),
-                                                                v("n"),
-                                                                cd("slot"),
+                                                        kit.set(
+                                                            channel_place(
+                                                                use("sp"),
+                                                                use("n"),
+                                                                descriptor_field("slot"),
                                                             ),
-                                                            k.mul(
-                                                                M(
+                                                            kit.mul(
+                                                                math_call(
                                                                     "m_atan2",
-                                                                    v("dy"),
-                                                                    v("dx"),
+                                                                    use("dy"),
+                                                                    use("dx"),
                                                                 ),
                                                                 builder.number(57.29577951308232),
                                                             ),
@@ -1465,24 +1499,24 @@ def module(builder):
                                                     entry(
                                                         "point",
                                                         builder.sequence(
-                                                            k.set(
-                                                                chan(
-                                                                    v("sp"),
-                                                                    v("n"),
-                                                                    cd("slot"),
+                                                            kit.set(
+                                                                channel_place(
+                                                                    use("sp"),
+                                                                    use("n"),
+                                                                    descriptor_field("slot"),
                                                                 ),
-                                                                v("dx"),
+                                                                use("dx"),
                                                             ),
-                                                            k.set(
-                                                                chan(
-                                                                    v("sp"),
-                                                                    v("n"),
-                                                                    k.add(
-                                                                        cd("slot"),
+                                                            kit.set(
+                                                                channel_place(
+                                                                    use("sp"),
+                                                                    use("n"),
+                                                                    kit.add(
+                                                                        descriptor_field("slot"),
                                                                         builder.number(1),
                                                                     ),
                                                                 ),
-                                                                v("dy"),
+                                                                use("dy"),
                                                             ),
                                                         ),
                                                     ),
@@ -1490,73 +1524,73 @@ def module(builder):
                                             ),
                                         ),
                                     ),
-                                    SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
+                                    spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
                                 ),
-                                k.set(ed("version"), k.add(ed("version"), builder.number(1))),
+                                kit.set(state_field("version"), kit.add(state_field("version"), builder.number(1))),
                             ),
                         ),
-                        k.if_(
-                            k.ne(v("kind"), constant(builder, k, "pkind", "up")),
-                            k.ret(k.b(False)),
+                        kit.if_(
+                            kit.ne(use("kind"), constant(builder, kit, "pkind", "up")),
+                            kit.ret(kit.b(False)),
                         ),
-                        k.set(ed("drag"), k.call("drag_opt_none")),
-                        k.if_(
-                            v("moved"),
-                            with_sel(
+                        kit.set(state_field("drag"), kit.call("drag_opt_none")),
+                        kit.if_(
+                            use("moved"),
+                            with_selected(
                                 builder.sequence(),
-                                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
+                                kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
                             ),
-                            k.ret(k.b(True)),
+                            kit.ret(kit.b(True)),
                         ),
                         # a click on the selected node: the next channel
-                        k.if_(
-                            k.and_(
-                                k.eq(builder.field(v("dg"), "kind"), dk("node")),
-                                builder.field(v("dg"), "again"),
+                        kit.if_(
+                            kit.and_(
+                                kit.eq(builder.field(use("dg"), "kind"), drag_kind_constant("node")),
+                                builder.field(use("dg"), "again"),
                             ),
-                            k.set(
-                                ed("active"),
-                                k.rem(
-                                    k.add(ed("active"), builder.number(1)),
-                                    builder.field(ed("chans"), "len"),
+                            kit.set(
+                                state_field("active"),
+                                kit.rem(
+                                    kit.add(state_field("active"), builder.number(1)),
+                                    builder.field(state_field("chans"), "len"),
                                 ),
                             ),
-                            k.call("ed_show", v("ed")),
+                            kit.call("ed_show", use("ed")),
                         ),
-                        k.ret(k.b(False)),
+                        kit.ret(kit.b(False)),
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_insert",
         ["ed", "sm", "cv", "ptr"],
         ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         builder.sequence(
-            builder.let("wx", builder.field(v("ptr"), "x")),
-            builder.let("wy", builder.field(v("ptr"), "y")),
-            builder.let("tol", k.div(builder.number(HIT_PX), C("cv_scale", v("cv")))),
+            builder.let("wx", builder.field(use("ptr"), "x")),
+            builder.let("wy", builder.field(use("ptr"), "y")),
+            builder.let("tol", kit.div(builder.number(HIT_PIXELS), canvas_call("cv_scale", use("cv")))),
             # the nearest point of any stroke's curve
-            builder.let("best", f(1e300)),
-            builder.let("found", k.b(False)),
-            builder.let("bid", k.i32(0)),
-            builder.let("bsi", k.num(0, "t_usize")),
-            builder.let("bu", f(0)),
-            k.for_(
+            builder.let("best", f64(1e300)),
+            builder.let("found", kit.b(False)),
+            builder.let("bid", kit.i32(0)),
+            builder.let("bsi", kit.num(0, "t_usize")),
+            builder.let("bu", f64(0)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("ed_count", v("ed")),
+                kit.num(0, "t_usize"),
+                kit.call("ed_count", use("ed")),
                 "strokes",
-                builder.let("id", k.call("ed_id", v("ed"), v("i"))),
-                with_sp(
-                    v("id"),
+                builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                with_spline(
+                    use("id"),
                     "ref",
-                    builder.let("segs", k.ref(builder.field(v("ea"), "segs"), "segs")),
+                    builder.let("segs", kit.ref(builder.field(use("ea"), "segs"), "segs")),
                     builder.match_of(
-                        SP("sp_nearest_seg", v("segs"), v("wx"), v("wy")),
+                        spline_call("sp_nearest_seg", use("segs"), use("wx"), use("wy")),
                         "near",
                         None,
                         entry("none", builder.sequence()),
@@ -1565,138 +1599,140 @@ def module(builder):
                             builder.sequence(
                                 builder.let(
                                     "pt",
-                                    SP(
+                                    spline_call(
                                         "sp_point",
-                                        v("segs"),
-                                        builder.field(v("near"), "seg"),
-                                        builder.field(v("near"), "u"),
+                                        use("segs"),
+                                        builder.field(use("near"), "seg"),
+                                        builder.field(use("near"), "u"),
                                     ),
                                 ),
                                 builder.let(
                                     "d",
-                                    M(
+                                    math_call(
                                         "m_hypot",
-                                        k.sub(builder.field(v("pt"), "x"), v("wx")),
-                                        k.sub(builder.field(v("pt"), "y"), v("wy")),
+                                        kit.sub(builder.field(use("pt"), "x"), use("wx")),
+                                        kit.sub(builder.field(use("pt"), "y"), use("wy")),
                                     ),
                                 ),
-                                k.if_(
-                                    k.lt(v("d"), v("best")),
-                                    builder.module_builder.set(v("best"), v("d")),
-                                    builder.module_builder.set(v("found"), k.b(True)),
-                                    builder.module_builder.set(v("bid"), v("id")),
-                                    builder.module_builder.set(v("bsi"), builder.field(v("near"), "seg")),
-                                    builder.module_builder.set(v("bu"), builder.field(v("near"), "u")),
+                                kit.if_(
+                                    kit.lt(use("d"), use("best")),
+                                    builder.module_builder.set(use("best"), use("d")),
+                                    builder.module_builder.set(use("found"), kit.b(True)),
+                                    builder.module_builder.set(use("bid"), use("id")),
+                                    builder.module_builder.set(use("bsi"), builder.field(use("near"), "seg")),
+                                    builder.module_builder.set(use("bu"), builder.field(use("near"), "u")),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            k.if_(k.not_(k.and_(v("found"), k.lt(v("best"), v("tol")))), k.ret(k.b(False))),
-            with_sp(
-                v("bid"),
+            kit.if_(kit.not_(kit.and_(use("found"), kit.lt(use("best"), use("tol")))), kit.ret(kit.b(False))),
+            with_spline(
+                use("bid"),
                 "mut",
-                builder.let("segs", k.mut(builder.field(v("ea"), "segs"), "segs")),
-                SP("sp_split", v("sp"), v("segs"), v("bsi"), v("bu")),
-                SP("sp_prepare", v("sp"), v("segs")),
-                sel_set(v("bid"), k.add(v("bsi"), builder.number(1))),
+                builder.let("segs", kit.mut(builder.field(use("ea"), "segs"), "segs")),
+                spline_call("sp_split", use("sp"), use("segs"), use("bsi"), use("bu")),
+                spline_call("sp_prepare", use("sp"), use("segs")),
+                select_node(use("bid"), kit.add(use("bsi"), builder.number(1))),
             ),
-            SM("sm_select", v("sm"), k.call("opt_i32_some", v("bid"))),
-            k.call("ed_write", v("ed"), v("sm"), v("bid")),
-            k.call("ed_show", v("ed")),
-            k.ret(k.b(True)),
+            smooth_call("sm_select", use("sm"), kit.call("opt_i32_some", use("bid"))),
+            kit.call("ed_write", use("ed"), use("sm"), use("bid")),
+            kit.call("ed_show", use("ed")),
+            kit.ret(kit.b(True)),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_key",
         ["ed", "sm", "ev"],
         ["ed_mut", "sm_sref", "key_ref"],
         "t_bool",
         builder.sequence(
-            builder.let("key", U("key", v("ev"))),
-            builder.let("name", k.bytes_str(v("key"))),
-            k.if_(
-                k.not_(
-                    k.or_(
-                        k.lib("types", "str_eq", v("name"), k.sconst("t_delete")),
-                        k.lib("types", "str_eq", v("name"), k.sconst("t_backspace")),
+            builder.let("key", ui_call("key", use("ev"))),
+            builder.let("name", kit.bytes_str(use("key"))),
+            kit.if_(
+                kit.not_(
+                    kit.or_(
+                        kit.lib("types", "str_eq", use("name"), kit.sconst("t_delete")),
+                        kit.lib("types", "str_eq", use("name"), kit.sconst("t_backspace")),
                     )
                 ),
-                k.ret(k.b(False)),
+                kit.ret(kit.b(False)),
             ),
-            with_sel(
-                k.ret(k.b(False)),
-                with_sp(
-                    v("stroke"),
+            with_selected(
+                kit.ret(kit.b(False)),
+                with_spline(
+                    use("stroke"),
                     "mut",
-                    k.if_(k.le(SP("sp_count", v("sp")), builder.number(2)), k.ret(k.b(False))),
-                    SP("sp_remove", v("sp"), v("node")),
-                    k.if_(
-                        k.gt(v("node"), builder.number(0)),
-                        sel_set(v("stroke"), k.sub(v("node"), builder.number(1))),
+                    kit.if_(kit.le(spline_call("sp_count", use("sp")), builder.number(2)), kit.ret(kit.b(False))),
+                    spline_call("sp_remove", use("sp"), use("node")),
+                    kit.if_(
+                        kit.gt(use("node"), builder.number(0)),
+                        select_node(use("stroke"), kit.sub(use("node"), builder.number(1))),
                     ),
-                    SP("sp_prepare", v("sp"), builder.field(v("ea"), "segs")),
+                    spline_call("sp_prepare", use("sp"), builder.field(use("ea"), "segs")),
                 ),
-                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
-                k.call("ed_show", v("ed")),
-                U("prevent", v("ev")),
-                k.ret(k.b(True)),
+                kit.call("ed_write", use("ed"), use("sm"), use("stroke")),
+                kit.call("ed_show", use("ed")),
+                ui_call("prevent", use("ev")),
+                kit.ret(kit.b(True)),
             ),
         ),
     )
-    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", builder.return_(k.val(ed("version"), "t_i32")))
+    kit.dep(
+        statements, "ed_version", ["ed"], ["ed_ref"], "t_i32", builder.return_(kit.val(state_field("version"), "t_i32"))
+    )
 
     # --- drawing ---
     # A channel's glyph at (x, y) for the values `v0` (the channel's slot) and `v1` (the next).
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_glyph",
         ["cv", "ch", "x", "y", "v0", "v1"],
         ["cv_sref", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("scale", cd("scale")),
+            builder.let("scale", descriptor_field("scale")),
             builder.match_of(
-                cd("kind"),
+                descriptor_field("kind"),
                 "_",
                 None,
                 entry(
                     "radius",
-                    C(
+                    canvas_call(
                         "cv_circle",
-                        v("cv"),
-                        v("x"),
-                        v("y"),
-                        k.fmax(k.mul(k.fabs(v("v0")), v("scale")), builder.number(0.01)),
-                        k.b(False),
+                        use("cv"),
+                        use("x"),
+                        use("y"),
+                        kit.fmax(kit.mul(kit.fabs(use("v0")), use("scale")), builder.number(0.01)),
+                        kit.b(False),
                     ),
                 ),
                 entry(
                     "angle",
                     builder.sequence(
-                        builder.let("rad", k.mul(v("v0"), builder.number(0.017453292519943295))),
-                        C(
+                        builder.let("rad", kit.mul(use("v0"), builder.number(0.017453292519943295))),
+                        canvas_call(
                             "cv_line",
-                            v("cv"),
-                            v("x"),
-                            v("y"),
-                            k.add(v("x"), k.mul(M("m_cos", v("rad")), v("scale"))),
-                            k.add(v("y"), k.mul(M("m_sin", v("rad")), v("scale"))),
+                            use("cv"),
+                            use("x"),
+                            use("y"),
+                            kit.add(use("x"), kit.mul(math_call("m_cos", use("rad")), use("scale"))),
+                            kit.add(use("y"), kit.mul(math_call("m_sin", use("rad")), use("scale"))),
                         ),
                     ),
                 ),
                 entry(
                     "point",
                     builder.sequence(
-                        C(
+                        canvas_call(
                             "cv_line",
-                            v("cv"),
-                            v("x"),
-                            v("y"),
-                            k.add(v("x"), k.mul(v("v0"), v("scale"))),
-                            k.add(v("y"), k.mul(v("v1"), v("scale"))),
+                            use("cv"),
+                            use("x"),
+                            use("y"),
+                            kit.add(use("x"), kit.mul(use("v0"), use("scale"))),
+                            kit.add(use("y"), kit.mul(use("v1"), use("scale"))),
                         ),
                     ),
                 ),
@@ -1704,168 +1740,173 @@ def module(builder):
         ),
     )
 
-    def glyph(ch, x_, y_, v0, v1):
-        return k.call("ed_glyph", v("cv"), ch, x_, y_, v0, v1)
+    def glyph(descriptor, x_, y_, first_value, second_value):
+        return kit.call("ed_glyph", use("cv"), descriptor, x_, y_, first_value, second_value)
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "ed_draw",
         ["ed", "cv", "alpha"],
         ["ed_mut", "cv_sref", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("px", k.div(builder.number(1), C("cv_scale", v("cv")))),
-            k.for_(
+            builder.let("px", kit.div(builder.number(1), canvas_call("cv_scale", use("cv")))),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("ed_count", v("ed")),
+                kit.num(0, "t_usize"),
+                kit.call("ed_count", use("ed")),
                 "strokes",
-                builder.let("id", k.call("ed_id", v("ed"), v("i"))),
-                with_sp(
-                    v("id"),
+                builder.let("id", kit.call("ed_id", use("ed"), use("i"))),
+                with_spline(
+                    use("id"),
                     "ref",
-                    builder.let("segs", k.ref(builder.field(v("ea"), "segs"), "segs")),
+                    builder.let("segs", kit.ref(builder.field(use("ea"), "segs"), "segs")),
                     # the sample scratch, written per stroke (the layer is taken mutably for it)
-                    builder.let("smp", k.mut(ed("smp"), "samples")),
-                    builder.let("selected", k.b(False)),
-                    with_sel(builder.sequence(), builder.module_builder.set(v("selected"), k.eq(v("id"), v("stroke")))),
-                    C(
-                        "cv_style",
-                        v("cv"),
-                        white(builder, k, v("alpha")),
-                        k.if_else(v("selected"), f(2), f(1.25)),
-                        constant(builder, k, "cblend", "normal"),
+                    builder.let("smp", kit.mut(state_field("smp"), "samples")),
+                    builder.let("selected", kit.b(False)),
+                    with_selected(
+                        builder.sequence(),
+                        builder.module_builder.set(use("selected"), kit.eq(use("id"), use("stroke"))),
                     ),
-                    draw_segs(builder, k, SP, C, v("cv"), v("segs")),
-                    C("cv_stroke", v("cv")),
-                    k.for_(
+                    canvas_call(
+                        "cv_style",
+                        use("cv"),
+                        white(builder, kit, use("alpha")),
+                        kit.if_else(use("selected"), f64(2), f64(1.25)),
+                        constant(builder, kit, "cblend", "normal"),
+                    ),
+                    draw_segments(builder, kit, spline_call, canvas_call, use("cv"), use("segs")),
+                    canvas_call("cv_stroke", use("cv")),
+                    kit.for_(
                         "n",
-                        k.num(0, "t_usize"),
-                        SP("sp_count", v("sp")),
+                        kit.num(0, "t_usize"),
+                        spline_call("sp_count", use("sp")),
                         "nodes",
-                        C(
+                        canvas_call(
                             "cv_circle",
-                            v("cv"),
-                            nat(v("sp"), "x", v("n")),
-                            nat(v("sp"), "y", v("n")),
-                            k.mul(v("px"), k.if_else(v("selected"), f(3.5), f(2))),
-                            k.b(True),
+                            use("cv"),
+                            node_field(use("sp"), "x", use("n")),
+                            node_field(use("sp"), "y", use("n")),
+                            kit.mul(use("px"), kit.if_else(use("selected"), f64(3.5), f64(2))),
+                            kit.b(True),
                         ),
                     ),
-                    k.if_(k.not_(v("selected")), k.cont("strokes")),
+                    kit.if_(kit.not_(use("selected")), kit.cont("strokes")),
                     # the active channel along the stroke, faded
-                    *chd_at(ed("active")),
-                    SP("sp_sample", v("sp"), v("segs"), f(GLYPH_SPACING), v("smp")),
-                    C(
+                    *descriptor_at(state_field("active")),
+                    spline_call("sp_sample", use("sp"), use("segs"), f64(GLYPH_SPACING), use("smp")),
+                    canvas_call(
                         "cv_style",
-                        v("cv"),
-                        white(builder, k, k.mul(v("alpha"), builder.number(0.3))),
-                        f(1),
-                        constant(builder, k, "cblend", "normal"),
+                        use("cv"),
+                        white(builder, kit, kit.mul(use("alpha"), builder.number(0.3))),
+                        f64(1),
+                        constant(builder, kit, "cblend", "normal"),
                     ),
-                    k.for_(
+                    kit.for_(
                         "g",
-                        k.num(0, "t_usize"),
-                        count(v("smp")),
+                        kit.num(0, "t_usize"),
+                        count(use("smp")),
                         "glyphs",
                         glyph(
-                            v("ch"),
-                            at(v("smp"), "x", v("g")),
-                            at(v("smp"), "y", v("g")),
-                            sample_channel_at(k, builder, v("smp"), v("g"), cd("slot")),
-                            sample_channel_at(k, builder, v("smp"), v("g"), k.add(cd("slot"), builder.number(1))),
+                            use("ch"),
+                            element_field(use("smp"), "x", use("g")),
+                            element_field(use("smp"), "y", use("g")),
+                            sample_channel_at(kit, builder, use("smp"), use("g"), descriptor_field("slot")),
+                            sample_channel_at(
+                                kit, builder, use("smp"), use("g"), kit.add(descriptor_field("slot"), builder.number(1))
+                            ),
                         ),
                     ),
                     # the selected node's channels: the active one strong with its handle, the others faint
-                    with_sel(
-                        k.cont("strokes"),
-                        builder.let("sn", v("node")),
-                        k.for_(
+                    with_selected(
+                        kit.cont("strokes"),
+                        builder.let("sn", use("node")),
+                        kit.for_(
                             "c",
-                            k.num(0, "t_usize"),
-                            builder.field(ed("chans"), "len"),
+                            kit.num(0, "t_usize"),
+                            builder.field(state_field("chans"), "len"),
                             "chans",
-                            builder.let("cc", k.ref(k.m(ed("chans"), "at", v("c")), "chd")),
-                            builder.let("strong", k.eq(v("c"), ed("active"))),
-                            C(
+                            builder.let("cc", kit.ref(kit.m(state_field("chans"), "at", use("c")), "chd")),
+                            builder.let("strong", kit.eq(use("c"), state_field("active"))),
+                            canvas_call(
                                 "cv_style",
-                                v("cv"),
+                                use("cv"),
                                 white(
                                     builder,
-                                    k,
-                                    k.mul(v("alpha"), k.if_else(v("strong"), f(1), f(0.2))),
+                                    kit,
+                                    kit.mul(use("alpha"), kit.if_else(use("strong"), f64(1), f64(0.2))),
                                 ),
-                                k.if_else(v("strong"), f(2), f(1)),
-                                constant(builder, k, "cblend", "normal"),
+                                kit.if_else(use("strong"), f64(2), f64(1)),
+                                constant(builder, kit, "cblend", "normal"),
                             ),
                             glyph(
-                                v("cc"),
-                                nat(v("sp"), "x", v("sn")),
-                                nat(v("sp"), "y", v("sn")),
-                                chan(v("sp"), v("sn"), builder.field(v("cc"), "slot")),
-                                chan(
-                                    v("sp"),
-                                    v("sn"),
-                                    k.add(builder.field(v("cc"), "slot"), builder.number(1)),
+                                use("cc"),
+                                node_field(use("sp"), "x", use("sn")),
+                                node_field(use("sp"), "y", use("sn")),
+                                channel_place(use("sp"), use("sn"), builder.field(use("cc"), "slot")),
+                                channel_place(
+                                    use("sp"),
+                                    use("sn"),
+                                    kit.add(builder.field(use("cc"), "slot"), builder.number(1)),
                                 ),
                             ),
                         ),
-                        *widget_end(v("sp"), v("sn")),
-                        C(
+                        *widget_end(use("sp"), use("sn")),
+                        canvas_call(
                             "cv_style",
-                            v("cv"),
-                            white(builder, k, v("alpha")),
-                            f(1),
-                            constant(builder, k, "cblend", "normal"),
+                            use("cv"),
+                            white(builder, kit, use("alpha")),
+                            f64(1),
+                            constant(builder, kit, "cblend", "normal"),
                         ),
-                        C(
+                        canvas_call(
                             "cv_circle",
-                            v("cv"),
-                            v("hx"),
-                            v("hy"),
-                            k.mul(v("px"), builder.number(4)),
-                            k.b(True),
+                            use("cv"),
+                            use("hx"),
+                            use("hy"),
+                            kit.mul(use("px"), builder.number(4)),
+                            kit.b(True),
                         ),
                         # Bézier handles of its segments
-                        C(
+                        canvas_call(
                             "cv_style",
-                            v("cv"),
-                            white(builder, k, k.mul(v("alpha"), builder.number(0.6))),
-                            f(1),
-                            constant(builder, k, "cblend", "normal"),
+                            use("cv"),
+                            white(builder, kit, kit.mul(use("alpha"), builder.number(0.6))),
+                            f64(1),
+                            constant(builder, kit, "cblend", "normal"),
                         ),
-                        k.if_(
-                            bezier_before(v("sp"), v("sn")),
-                            C(
+                        kit.if_(
+                            bezier_before(use("sp"), use("sn")),
+                            canvas_call(
                                 "cv_line",
-                                v("cv"),
-                                nat(v("sp"), "x", v("sn")),
-                                nat(v("sp"), "y", v("sn")),
-                                *handle(v("sp"), v("sn"), "i"),
+                                use("cv"),
+                                node_field(use("sp"), "x", use("sn")),
+                                node_field(use("sp"), "y", use("sn")),
+                                *handle(use("sp"), use("sn"), "i"),
                             ),
-                            C(
+                            canvas_call(
                                 "cv_circle",
-                                v("cv"),
-                                *handle(v("sp"), v("sn"), "i"),
-                                k.mul(v("px"), builder.number(3)),
-                                k.b(True),
+                                use("cv"),
+                                *handle(use("sp"), use("sn"), "i"),
+                                kit.mul(use("px"), builder.number(3)),
+                                kit.b(True),
                             ),
                         ),
-                        k.if_(
-                            bezier_after(v("sp"), v("sn")),
-                            C(
+                        kit.if_(
+                            bezier_after(use("sp"), use("sn")),
+                            canvas_call(
                                 "cv_line",
-                                v("cv"),
-                                nat(v("sp"), "x", v("sn")),
-                                nat(v("sp"), "y", v("sn")),
-                                *handle(v("sp"), v("sn"), "o"),
+                                use("cv"),
+                                node_field(use("sp"), "x", use("sn")),
+                                node_field(use("sp"), "y", use("sn")),
+                                *handle(use("sp"), use("sn"), "o"),
                             ),
-                            C(
+                            canvas_call(
                                 "cv_circle",
-                                v("cv"),
-                                *handle(v("sp"), v("sn"), "o"),
-                                k.mul(v("px"), builder.number(3)),
-                                k.b(True),
+                                use("cv"),
+                                *handle(use("sp"), use("sn"), "o"),
+                                kit.mul(use("px"), builder.number(3)),
+                                kit.b(True),
                             ),
                         ),
                     ),
@@ -1873,5 +1914,5 @@ def module(builder):
             ),
         ),
     )
-    k.finish(x)
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    kit.finish(statements)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

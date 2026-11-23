@@ -8,24 +8,24 @@ from ..eco_mb import entry
 def module(builder):
     """The vertex shader makes a strip over `u_rect` (clip space x0, y0, x1, y1) from the vertex index; the fragment
     shader samples `u_tex` scaled by `u_alpha` (premultiplied alpha)."""
-    x = []
+    statements = []
 
-    def g(name):
+    def glsl_type(name):
         return builder.lower(builder.field(builder.use("glsl"), name))
 
-    def fn(name, *args):
+    def builtin_call(name, *arguments):
         return builder.call(
             builder.lower(builder.field(builder.use("glsl"), "builtins", name)),
-            args[0] if len(args) == 1 else builder.tuple(*args),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    x.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    statements.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
     # The shader modules and the entry point's type are constants made in a lowered setup.
-    gs = []
-    gs.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
-    gs.append(builder.let("vs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
-    gs.append(builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
-    gs.append(
+    setup = []
+    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    setup.append(builder.let("vs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(builder.let("fs", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
+    setup.append(
         builder.let(
             "main_t",
             builder.call(
@@ -37,26 +37,27 @@ def module(builder):
             ),
         )
     )
-    gs.append(
+    setup.append(
         builder.return_(
             builder.record(
                 entry("vs", builder.use("vs")), entry("fs", builder.use("fs")), entry("main_t", builder.use("main_t"))
             )
         )
     )
-    x.append(builder.let("gsh", builder.lower(builder.module_builder.sequence(gs))))
-    for n in ["vs", "fs", "main_t"]:
-        x.append(builder.let(n, builder.field(builder.use("gsh"), n)))
-    for gv in ["gl_VertexID", "gl_Position"]:
-        x.append(
+    statements.append(builder.let("gsh", builder.lower(builder.module_builder.sequence(setup))))
+    for field_name in ["vs", "fs", "main_t"]:
+        statements.append(builder.let(field_name, builder.field(builder.use("gsh"), field_name)))
+    for builtin_variable in ["gl_VertexID", "gl_Position"]:
+        statements.append(
             builder.let(
-                gv,
+                builtin_variable,
                 builder.call(
-                    builder.field(builder.use("glsl"), "gl_fn"), builder.record(entry("name", builder.string(gv)))
+                    builder.field(builder.use("glsl"), "gl_fn"),
+                    builder.record(entry("name", builder.string(builtin_variable))),
                 ),
             )
         )
-    for name, kind, mod, ty_ in [
+    for name, kind, shader, type_ in [
         ("u_rect", "uniform_fn", "vs", "vec4"),
         ("v_uv_out", "out_fn", "vs", "vec2"),
         ("v_uv", "in_fn", "fs", "vec2"),
@@ -65,72 +66,84 @@ def module(builder):
         ("color", "out_fn", "fs", "vec4"),
     ]:
         glsl_name = "v_uv" if name == "v_uv_out" else name
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("glsl"), kind),
                     builder.record(
-                        entry("mod", builder.use(mod)),
+                        entry("mod", builder.use(shader)),
                         entry("name", builder.string(glsl_name)),
-                        entry("ty", builder.field(builder.use("glsl"), ty_)),
+                        entry("ty", builder.field(builder.use("glsl"), type_)),
                     ),
                 ),
             )
         )
-    id_ = builder.lower(builder.use("gl_VertexID"))
-    rect = builder.lower(builder.use("u_rect"))
+    vertex_id = builder.lower(builder.use("gl_VertexID"))
+    rectangle = builder.lower(builder.use("u_rect"))
     vertex = builder.sequence(
         builder.let(
             "fx",
             builder.call(
-                builder.field(builder.module_builder.operator_and(id_, builder.number(1)), "to_float"), g("float")
+                builder.field(builder.module_builder.operator_and(vertex_id, builder.number(1)), "to_float"),
+                glsl_type("float"),
             ),
         ),
         builder.let(
             "fy",
             builder.call(
-                builder.field(builder.module_builder.operator_shr(id_, builder.number(1)), "to_float"), g("float")
+                builder.field(builder.module_builder.operator_shr(vertex_id, builder.number(1)), "to_float"),
+                glsl_type("float"),
             ),
         ),
         builder.module_builder.set(
             builder.lower(builder.use("v_uv_out")),
-            builder.module_builder.as_(builder.tuple(builder.use("fx"), builder.use("fy")), g("vec2")),
+            builder.module_builder.as_(builder.tuple(builder.use("fx"), builder.use("fy")), glsl_type("vec2")),
         ),
         builder.module_builder.set(
             builder.lower(builder.use("gl_Position")),
             builder.module_builder.as_(
                 builder.tuple(
-                    fn("mix", builder.field(rect, "x"), builder.field(rect, "z"), builder.use("fx")),
-                    fn("mix", builder.field(rect, "y"), builder.field(rect, "w"), builder.use("fy")),
+                    builtin_call(
+                        "mix", builder.field(rectangle, "x"), builder.field(rectangle, "z"), builder.use("fx")
+                    ),
+                    builtin_call(
+                        "mix", builder.field(rectangle, "y"), builder.field(rectangle, "w"), builder.use("fy")
+                    ),
                     builder.number(0),
                     builder.number(1),
                 ),
-                g("vec4"),
+                glsl_type("vec4"),
             ),
         ),
     )
     fragment = builder.module_builder.set(
         builder.lower(builder.use("color")),
         builder.module_builder.operator_mul(
-            fn("texture", builder.lower(builder.use("u_tex")), builder.lower(builder.use("v_uv"))),
+            builtin_call("texture", builder.lower(builder.use("u_tex")), builder.lower(builder.use("v_uv"))),
             builder.lower(builder.use("u_alpha")),
         ),
     )
-    for mod, body_ in [("vs", vertex), ("fs", fragment)]:
-        x.append(
+    for shader, body in [("vs", vertex), ("fs", fragment)]:
+        statements.append(
             builder.call(
                 builder.field(builder.use("glsl"), "export_fn"),
                 builder.record(
-                    entry("mod", builder.use(mod)),
+                    entry("mod", builder.use(shader)),
                     entry("name", builder.string("main")),
                     entry("params", builder.tuple()),
                     entry("ty", builder.use("main_t")),
-                    entry("body", builder.stage(body_)),
+                    entry("body", builder.stage(body)),
                 ),
             )
         )
-    for mod, name in [("vs", "vs_text"), ("fs", "fs_text")]:
-        x.append(builder.let(name, builder.field(builder.call_method_no_argument(builder.use(mod), "render"), "glsl")))
-    x.append(builder.return_(builder.record(*[entry(n, builder.use(n)) for n in ["vs_text", "fs_text"]])))
-    return x
+    for shader, name in [("vs", "vs_text"), ("fs", "fs_text")]:
+        statements.append(
+            builder.let(name, builder.field(builder.call_method_no_argument(builder.use(shader), "render"), "glsl"))
+        )
+    statements.append(
+        builder.return_(
+            builder.record(*[entry(field_name, builder.use(field_name)) for field_name in ["vs_text", "fs_text"]])
+        )
+    )
+    return statements

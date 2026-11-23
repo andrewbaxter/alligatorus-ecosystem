@@ -11,40 +11,42 @@ RECORD_PARTS = ["t", "ref", "mut", "make"]
 VEC_PARTS = ["t", "new", "ref", "mut"]
 
 
-def imports(builder, x, *pairs):
+def imports(builder, statements, *pairs):
     """Binds each (name, file) as a local import."""
     for name, file in pairs:
-        x.append(builder.let(name, builder.import_local(name, file)))
+        statements.append(builder.let(name, builder.import_local(name, file)))
 
 
-def use(builder, x, module, names):
+def import_names(builder, statements, module, names):
     """Binds `names` from the imported `module` under the same names."""
-    for n in names:
-        x.append(builder.let(n, builder.field(builder.use(module), n)))
+    for name in names:
+        statements.append(builder.let(name, builder.field(builder.use(module), name)))
 
 
-def record(builder, x, name, fields):
+def record(builder, statements, name, fields):
     """A record type `name` over `fields` ((field, type binding) pairs; record-llvm.atz under `record`): binds
     `<name>_t` (owned), `_ref`, `_mut` and `_make` (the constructor, its result owned)."""
-    x.append(
+    statements.append(
         builder.let(
             name + "_r",
             builder.call(
                 builder.field(builder.use("record"), "type"),
-                builder.record(entry("fields", builder.record(*[entry(f, builder.use(t)) for f, t in fields]))),
+                builder.record(
+                    entry("fields", builder.record(*[entry(part, builder.use(type_)) for part, type_ in fields]))
+                ),
             ),
         )
     )
-    for f in RECORD_PARTS:
-        x.append(
+    for part in RECORD_PARTS:
+        statements.append(
             builder.let(
-                name + "_" + f,
-                builder.field(builder.use(name + "_r"), {"t": "type", "make": "new"}.get(f, f)),
+                name + "_" + part,
+                builder.field(builder.use(name + "_r"), {"t": "type", "make": "new"}.get(part, part)),
             )
         )
 
 
-def shared_record(builder, x, name, fields):
+def shared_record(builder, statements, name, fields):
     """A component's state `name` over `fields`: an owned record (record-llvm.atz) in a cell (cell-llvm.atz, under
     `cell`) shared by reference count (shared-llvm.atz, under `shared`): `shared(cell(record))`, Rust's
     `Rc<RefCell<T>>`. Binds `<name>_t` (an owner of the shared state), `<name>_sref` (a borrow of an owner),
@@ -55,25 +57,27 @@ def shared_record(builder, x, name, fields):
     one owner and every closure it registers another (`share`), so the state lives while any of them does; code
     reaches the record only through a guard (`guarded`), so no two mutable views of it ever exist: taking a writer
     while any guard lives traps."""
-    x.append(
+    statements.append(
         builder.let(
             name + "_rec_r",
             builder.call(
                 builder.field(builder.use("record"), "type"),
-                builder.record(entry("fields", builder.record(*[entry(f, builder.use(t)) for f, t in fields]))),
+                builder.record(
+                    entry("fields", builder.record(*[entry(part, builder.use(type_)) for part, type_ in fields]))
+                ),
             ),
         )
     )
-    for f, g in [("rec_t", "type"), ("ref", "ref"), ("mut", "mut"), ("rec_make", "new")]:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_rec_r"), g)))
-    x.append(
+    for part, key in [("rec_t", "type"), ("ref", "ref"), ("mut", "mut"), ("rec_make", "new")]:
+        statements.append(builder.let(name + "_" + part, builder.field(builder.use(name + "_rec_r"), key)))
+    statements.append(
         builder.let(
             name + "_cell_r", builder.call(builder.field(builder.use("cell"), "type"), builder.use(name + "_rec_t"))
         )
     )
-    for f, g in [("cnew", "new"), ("rguard", "read"), ("wguard", "write")]:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_cell_r"), g)))
-    x.append(
+    for part, key in [("cnew", "new"), ("rguard", "read"), ("wguard", "write")]:
+        statements.append(builder.let(name + "_" + part, builder.field(builder.use(name + "_cell_r"), key)))
+    statements.append(
         builder.let(
             name + "_sh",
             builder.call(
@@ -81,21 +85,21 @@ def shared_record(builder, x, name, fields):
             ),
         )
     )
-    for f, g in [("t", "type"), ("sref", "ref"), ("snew", "new"), ("clone", "clone")]:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_sh"), g)))
+    for part, key in [("t", "type"), ("sref", "ref"), ("snew", "new"), ("clone", "clone")]:
+        statements.append(builder.let(name + "_" + part, builder.field(builder.use(name + "_sh"), key)))
 
 
-def shared_cell(builder, x, name, value_t):
+def shared_cell(builder, statements, name, value_type):
     """A value of the type binding `value_t` in a cell, shared by reference count (`shared(cell(value))`, as
     `shared_record` without the record): binds `<name>_t` (an owner), `<name>_sref`, `<name>_cnew`, `<name>_snew`,
     `<name>_clone` and `<name>_rguard`/`<name>_wguard` (the reader and writer; a guard's `get()` is the value in
     place)."""
-    x.append(
-        builder.let(name + "_cell_r", builder.call(builder.field(builder.use("cell"), "type"), builder.use(value_t)))
+    statements.append(
+        builder.let(name + "_cell_r", builder.call(builder.field(builder.use("cell"), "type"), builder.use(value_type)))
     )
-    for f, g in [("cnew", "new"), ("rguard", "read"), ("wguard", "write")]:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_cell_r"), g)))
-    x.append(
+    for part, key in [("cnew", "new"), ("rguard", "read"), ("wguard", "write")]:
+        statements.append(builder.let(name + "_" + part, builder.field(builder.use(name + "_cell_r"), key)))
+    statements.append(
         builder.let(
             name + "_sh",
             builder.call(
@@ -103,90 +107,99 @@ def shared_cell(builder, x, name, value_t):
             ),
         )
     )
-    for f, g in [("t", "type"), ("sref", "ref"), ("snew", "new"), ("clone", "clone")]:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_sh"), g)))
+    for part, key in [("t", "type"), ("sref", "ref"), ("snew", "new"), ("clone", "clone")]:
+        statements.append(builder.let(name + "_" + part, builder.field(builder.use(name + "_sh"), key)))
 
 
-def shared_value(builder, k, name, value):
+def shared_value(builder, kit, name, value):
     """Staged expression: a new shared `name` cell (`shared_cell`), an owner, holding `value` (moved)."""
-    return builder.call(k.lo(name + "_snew"), builder.call(k.lo(name + "_cnew"), value))
+    return builder.call(kit.lo(name + "_snew"), builder.call(kit.lo(name + "_cnew"), value))
 
 
-def notify(builder, k, name, owner, arg):
+def notify(builder, kit, name, owner, argument):
     """Staged statement: the callable in the shared `name` cell `owner` (`shared_cell` over a closure) called with
     `arg`, its writer held for the call (the caller holds no guard the callee takes)."""
     return builder.sequence(
         builder.let(
-            "__cb", builder.call(k.lo(name + "_wguard"), builder.call(builder.field(owner, "get"), builder.tuple()))
+            "__cb", builder.call(kit.lo(name + "_wguard"), builder.call(builder.field(owner, "get"), builder.tuple()))
         ),
         builder.call(
-            builder.field(builder.call(builder.field(builder.use("__cb"), "get"), builder.tuple()), "call"), arg
+            builder.field(builder.call(builder.field(builder.use("__cb"), "get"), builder.tuple()), "call"), argument
         ),
     )
 
 
-def locked(builder, k, name, owner, bind, kind, value, returns):
+def locked(builder, kit, name, owner, bind, kind, value, returns):
     """Staged body: `value` (an expression over `bind`, the record of the shared `name` state `owner` under its
     reader or writer, `guarded`) computed in a block, so the borrow and then the guard end with it, and returned
     when `returns` (else run as a statement)."""
     if not returns:
-        return builder.sequence(*guarded(builder, k, name, owner, bind, kind), value)
+        return builder.sequence(*guarded(builder, kit, name, owner, bind, kind), value)
     return builder.return_(
         builder.module_builder.labeled(
             "__lk",
             builder.sequence(
-                *guarded(builder, k, name, owner, bind, kind), builder.module_builder.return_to("__lk", value)
+                *guarded(builder, kit, name, owner, bind, kind), builder.module_builder.return_to("__lk", value)
             ),
         )
     )
 
 
-def made_under(builder, k, name, owner, bind, out_t, names, *stmts):
+def made_under(builder, kit, name, owner, bind, out_type, names, *statements):
     """Staged expression: `stmts` run over `bind`, the record of the shared `name` state `owner` under its writer
     (`guarded`), in a block yielding the owned values they bound under `names` as a record of the type binding
     `out_t` (`llvm.record` of those fields): the block ends the borrow and the guard, so the caller can move the
     owner afterwards (into its component record, say)."""
-    out = builder.module_builder.as_(builder.record(*[entry(n, builder.use(n)) for n in names]), k.lo(out_t))
+    out = builder.module_builder.as_(
+        builder.record(*[entry(name, builder.use(name)) for name in names]), kit.lo(out_type)
+    )
     return builder.module_builder.labeled(
         "__mu",
         builder.sequence(
-            *guarded(builder, k, name, owner, bind), *stmts, builder.module_builder.return_to("__mu", out)
+            *guarded(builder, kit, name, owner, bind), *statements, builder.module_builder.return_to("__mu", out)
         ),
     )
 
 
-def notifying_closure(builder, k, make, name, extra=()):
+def notifying_closure(builder, kit, make, name, extra=()):
     """Staged expression: the owned closure of the constructor `make` over a share of the shared `name` state (its
     owner bound as `<name>_o`) and of the editor's callable (`chg_o`), plus `extra` captures ((name, value) pairs)."""
-    captures = [entry(name, share(builder, k, name, builder.use(name + "_o"))), *[entry(n, val) for n, val in extra]]
-    captures.append(entry("chg", share(builder, k, "chg", builder.use("chg_o"))))
-    return closure(builder, k, make, builder.record(*captures))
+    captures = [
+        entry(name, share(builder, kit, name, builder.use(name + "_o"))),
+        *[entry(name, value) for name, value in extra],
+    ]
+    captures.append(entry("chg", share(builder, kit, "chg", builder.use("chg_o"))))
+    return closure(builder, kit, make, builder.record(*captures))
 
 
-def shared_new(builder, k, name, fields):
+def shared_new(builder, kit, name, fields):
     """Staged expression: a new shared `name` state (`shared_record`), an owner, holding `fields` ((field, value)
     pairs, owned values moved)."""
-    record_ = builder.call(k.lo(name + "_rec_make"), builder.record(*[entry(f, val) for f, val in fields]))
-    return builder.call(k.lo(name + "_snew"), builder.call(k.lo(name + "_cnew"), record_))
+    record_ = builder.call(
+        kit.lo(name + "_rec_make"), builder.record(*[entry(field, value) for field, value in fields])
+    )
+    return builder.call(kit.lo(name + "_snew"), builder.call(kit.lo(name + "_cnew"), record_))
 
 
-def share(builder, k, name, ref):
+def share(builder, kit, name, ref):
     """Staged expression: another owner of the shared `name` state `ref` (an owner, or a borrow of one)."""
-    return builder.call(k.lo(name + "_clone"), ref)
+    return builder.call(kit.lo(name + "_clone"), ref)
 
 
-def guarded(builder, k, name, owner, bind, kind="mut"):
+def guarded(builder, kit, name, owner, bind, kind="mut"):
     """Statements binding `bind` to the record of the shared `name` state `owner` (an owner, or a borrow of one) as
     `<name>_mut` (a writer held as `<bind>_g`) or, for `kind` "ref", `<name>_ref` (a reader); the guard is released
     where the enclosing block ends. A guard taken while a writer lives (or a writer while any guard lives) traps:
     code holding one must not call back into anything that takes the state again."""
     guard = name + ("_wguard" if kind == "mut" else "_rguard")
     return [
-        builder.let(bind + "_g", builder.call(k.lo(guard), builder.call(builder.field(owner, "get"), builder.tuple()))),
+        builder.let(
+            bind + "_g", builder.call(kit.lo(guard), builder.call(builder.field(owner, "get"), builder.tuple()))
+        ),
         builder.let(
             bind,
             builder.module_builder.as_(
-                builder.call(builder.field(builder.use(bind + "_g"), "get"), builder.tuple()), k.lo(name + "_" + kind)
+                builder.call(builder.field(builder.use(bind + "_g"), "get"), builder.tuple()), kit.lo(name + "_" + kind)
             ),
         ),
     ]
@@ -205,106 +218,124 @@ class StateKit(Kit):
         self.ops = set(ops)
         self.defined = []
 
-    def dep(self, out, name, params, param_types, ret, *stmts):
+    def dep(self, out, name, parameters, parameter_types, return_type, *statements):
         if name not in self.ops:
-            super().dep(out, name, params, param_types, ret, *stmts)
+            super().dep(out, name, parameters, parameter_types, return_type, *statements)
             return
-        kind = {self.state + "_ref": "ref", self.state + "_mut": "mut"}.get(param_types[0])
+        kind = {self.state + "_ref": "ref", self.state + "_mut": "mut"}.get(parameter_types[0])
         if kind is None:
             raise ValueError(f"{name}: an operation over {self.state} takes it first (its _ref or _mut)")
-        self.defined.append((name, params, param_types, ret, kind))
-        super().dep(out, name + "_in", params, param_types, ret, *stmts)
+        self.defined.append((name, parameters, parameter_types, return_type, kind))
+        super().dep(out, name + "_in", parameters, parameter_types, return_type, *statements)
 
-    def call(self, f, *args):
-        return super().call(f + "_in" if f in self.ops else f, *args)
+    def call(self, function, *arguments):
+        return super().call(function + "_in" if function in self.ops else function, *arguments)
 
-    def finish(self, x):
+    def finish(self, statements):
         missing = self.ops - {name for name, *_ in self.defined}
         if missing:
             raise ValueError(f"operations over {self.state} never defined: {sorted(missing)}")
         builder = self.builder
-        for op, params, types, ret, kind in self.defined:
-            call_ = Kit.call(self, op + "_in", builder.use("__s"), *[builder.use(pn) for pn in params[1:]])
+        for operation, parameters, types, return_type, kind in self.defined:
+            operation_call = Kit.call(
+                self,
+                operation + "_in",
+                builder.use("__s"),
+                *[builder.use(parameter_name) for parameter_name in parameters[1:]],
+            )
             Kit.dep(
                 self,
-                x,
-                op,
-                [params[0] + "_o"] + params[1:],
+                statements,
+                operation,
+                [parameters[0] + "_o"] + parameters[1:],
                 [self.state + "_sref"] + types[1:],
-                ret,
-                locked(builder, self, self.state, builder.use(params[0] + "_o"), "__s", kind, call_, ret != "t_void"),
+                return_type,
+                locked(
+                    builder,
+                    self,
+                    self.state,
+                    builder.use(parameters[0] + "_o"),
+                    "__s",
+                    kind,
+                    operation_call,
+                    return_type != "t_void",
+                ),
             )
 
 
-def _lib_type(builder, x, name, lib, arg):
+def _lib_type(builder, statements, name, library, argument):
     """A collection type `name` from the library `lib`'s `type` over `arg`: binds `<name>_t`, `_new`,
     `_ref`, `_mut`."""
-    x.append(builder.let(name + "_r", builder.call(builder.field(builder.use(lib), "type"), arg)))
-    for f in VEC_PARTS:
-        x.append(builder.let(name + "_" + f, builder.field(builder.use(name + "_r"), "type" if f == "t" else f)))
+    statements.append(builder.let(name + "_r", builder.call(builder.field(builder.use(library), "type"), argument)))
+    for part in VEC_PARTS:
+        statements.append(
+            builder.let(name + "_" + part, builder.field(builder.use(name + "_r"), "type" if part == "t" else part))
+        )
 
 
-def vec(builder, x, name, elem, lib="vec"):
+def vec(builder, statements, name, element, library="vec"):
     """A vec (or idmap: `lib`) type `name` of the element type binding `elem`."""
-    _lib_type(builder, x, name, lib, builder.use(elem))
+    _lib_type(builder, statements, name, library, builder.use(element))
 
 
-def map_(builder, x, name, key, value):
+def map_(builder, statements, name, key, value):
     """A map type `name` from the type binding `key` to `value` (map-llvm.atz under `map`)."""
-    _lib_type(builder, x, name, "map", builder.tuple(builder.use(key), builder.use(value)))
+    _lib_type(builder, statements, name, "map", builder.tuple(builder.use(key), builder.use(value)))
 
 
-def enum(builder, x, name, variants):
+def enum(builder, statements, name, variants):
     """An enumeration `name` (enum-llvm.atz under `enum`) of `variants`: binds `<name>_t`, a constructor
     `<name>_<variant>` per variant (`constant` calls one) and `<name>_of_index` (the variant at an index, an
     option)."""
-    x.append(
+    statements.append(
         builder.let(
             name,
             builder.call(
-                builder.field(builder.use("enum"), "type"), builder.tuple(*[builder.string(v) for v in variants])
+                builder.field(builder.use("enum"), "type"),
+                builder.tuple(*[builder.string(variant) for variant in variants]),
             ),
         )
     )
-    x.append(builder.let(name + "_t", builder.field(builder.use(name), "type")))
-    x.append(builder.let(name + "_of_index", builder.field(builder.use(name), "of_index")))
-    for v in variants:
-        x.append(
+    statements.append(builder.let(name + "_t", builder.field(builder.use(name), "type")))
+    statements.append(builder.let(name + "_of_index", builder.field(builder.use(name), "of_index")))
+    for variant in variants:
+        statements.append(
             builder.let(
-                name + "_" + v, builder.call_method(builder.field(builder.use(name), "make"), "get", builder.string(v))
+                name + "_" + variant,
+                builder.call_method(builder.field(builder.use(name), "make"), "get", builder.string(variant)),
             )
         )
 
 
-def white(builder, k, alpha):
+def white(builder, kit, alpha):
     """White at `alpha` as an `rgba_t` (editor-types), in a staged body."""
     return builder.module_builder.as_(
-        builder.tuple(builder.number(1), builder.number(1), builder.number(1), alpha), k.lo("rgba_t")
+        builder.tuple(builder.number(1), builder.number(1), builder.number(1), alpha), kit.lo("rgba_t")
     )
 
 
-def constant(builder, k, name, variant):
+def constant(builder, kit, name, variant):
     """The enumeration constant `variant` of `name`, in a staged body."""
-    return builder.call(k.lo(name + "_" + variant), builder.tuple())
+    return builder.call(kit.lo(name + "_" + variant), builder.tuple())
 
 
-def closure(builder, k, name, capture):
+def closure(builder, kit, name, capture):
     """An owned closure (an owned temporary, for a control or a listener that takes it): the constructor `name` over
     the `capture` record (a component's state among its fields as another owner of it, `share`: the closure never
     reaches freed state, and it holds no bare pointer)."""
-    return builder.call(k.lo(name), capture)
+    return builder.call(kit.lo(name), capture)
 
 
-def with_entry(builder, k, map_, key, bind, kind, elem, *body):
+def with_entry(builder, kit, map_, key, bind, kind, element, *body):
     """A statement running `body` with `bind` a borrow (`kind`: `ref` or `mut`) of the `elem` value under `key` in
     the map `map_` (one the order lists is in the map: a missing key traps)."""
     return builder.match_of(
-        k.m(map_, "get", key),
+        kit.m(map_, "get", key),
         "__pl",
         None,
         entry(
             "some",
-            builder.sequence(builder.let(bind, getattr(k, kind)(k.at(builder.use("__pl"), 0), elem)), *body),
+            builder.sequence(builder.let(bind, getattr(kit, kind)(kit.at(builder.use("__pl"), 0), element)), *body),
         ),
         entry("none", trap(builder)),
     )
@@ -315,14 +346,19 @@ def trap(builder):
     return builder.call(builder.lower(builder.field(builder.use("llvm"), "trap")), builder.tuple())
 
 
-def check_utf8(k, builder, s, text):
+def check_utf8(kit, builder, value, text):
     """Test statements: the `str` or byte buffer `s` (fields `len`, method `at`) holds exactly the UTF-8 of `text`
     (one check per byte, plus the length)."""
-    b = text.encode()
-    out = [k.check(k.eq(builder.field(s, "len"), builder.number(len(b))))]
-    for i, c in enumerate(b):
+    encoded = text.encode()
+    out = [kit.check(kit.eq(builder.field(value, "len"), builder.number(len(encoded))))]
+    for i, byte in enumerate(encoded):
         out.append(
-            k.check(k.eq(builder.module_builder.as_(k.m(s, "at", builder.number(i)), k.lo("t_i32")), builder.number(c)))
+            kit.check(
+                kit.eq(
+                    builder.module_builder.as_(kit.m(value, "at", builder.number(i)), kit.lo("t_i32")),
+                    builder.number(byte),
+                )
+            )
         )
     return out
 

@@ -24,24 +24,24 @@ def module(builder):
         [("canvas", editor_canvas.FILE), ("rec", editor_record.FILE)],
         [("cv", "canvas.cvc_t"), ("rec", "rec.rc_t"), ("b_clear", "button_t")],
     )
-    k = app.k
-    v = builder.use
+    kit = app.kit
+    use = builder.use
     for name, text in TEXTS.items():
         app.text(name, text)
 
-    def cvs():
+    def canvas_state():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
         return builder.module_builder.as_(
-            builder.field(app.g("cv"), "state"), builder.lower(app._type("canvas.cv_sref"))
+            builder.field(app.field("cv"), "state"), builder.lower(app._type("canvas.cv_sref"))
         )
 
-    def CV(fn, *args):
-        return k.lib("canvas", fn, cvs(), *args)
+    def canvas_operation(function, *arguments):
+        return kit.lib("canvas", function, canvas_state(), *arguments)
 
-    def REC(fn, *args):
-        return k.lib("rec", fn, app.g("rec"), *args)
+    def recorder_operation(function, *arguments):
+        return kit.lib("rec", function, app.field("rec"), *arguments)
 
-    refresh = REC("rec_sync")
+    refresh = recorder_operation("rec_sync")
     # the canvas's child: the pointer events the canvas did not take record strokes
     app.implement(
         "tool",
@@ -49,44 +49,46 @@ def module(builder):
         [
             *[
                 (
-                    m,
+                    method,
                     "ptr",
                     "pointer_t",
                     builder.match_of(
-                        REC("rec_pointer", v("ptr")),
+                        recorder_operation("rec_pointer", use("ptr")),
                         "_",
                         None,
                         builder.entry("some", builder.sequence(app.commit(), refresh)),
                         builder.entry("none", builder.sequence()),
                     ),
                 )
-                for m in ["down", "move", "up"]
+                for method in ["down", "move", "up"]
             ],
             ("dblclick", "ptr", "pointer_t", builder.sequence()),
         ],
     )
     start = builder.sequence(
-        builder.let("main", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
+        builder.let("main", app.ui_call("el", use("root"), app.string("s_div"), app.string("s_app"))),
         builder.let(
             "cv",
-            k.lib(
+            kit.lib(
                 "canvas",
                 "cv_new",
-                v("main"),
+                use("main"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(builder, k, builder.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_options(builder, kit, builder.lower(app._type("canvas.cv_opts_t"))),
             ),
         ),
-        builder.let("side", app.ui("el", v("main"), app.s("s_div"), app.s("s_side"))),
+        builder.let("side", app.ui_call("el", use("main"), app.string("s_div"), app.string("s_side"))),
         builder.let(
             "b_clear",
-            app.ui("button", v("side"), app.s("t_clear"), app.handler("on_clear")),
+            app.ui_call("button", use("side"), app.string("t_clear"), app.handler("on_clear")),
         ),
-        builder.let("rec", k.lib("rec", "rec_new", v("st"), app.s("k_strokes"))),
+        builder.let("rec", kit.lib("rec", "rec_new", use("st"), app.string("k_strokes"))),
     )
-    fields = {name: k.m(v(name), "move", builder.tuple()) for name in ["cv", "rec", "b_clear"]}
-    app.event("on_fit", CV("cv_fit", REC("rec_extent")))
-    app.event("on_clear", builder.sequence(REC("rec_clear"), app.commit(), refresh))
-    app.frame(builder.sequence(CV("cv_begin"), REC("rec_draw", cvs(), k.f64(1))))
+    fields = {name: kit.m(use(name), "move", builder.tuple()) for name in ["cv", "rec", "b_clear"]}
+    app.event("on_fit", canvas_operation("cv_fit", recorder_operation("rec_extent")))
+    app.event("on_clear", builder.sequence(recorder_operation("rec_clear"), app.commit(), refresh))
+    app.frame(
+        builder.sequence(canvas_operation("cv_begin"), recorder_operation("rec_draw", canvas_state(), kit.f64(1)))
+    )
     return app.finish(start, fields, refresh, builder.sequence(), builder.sequence())

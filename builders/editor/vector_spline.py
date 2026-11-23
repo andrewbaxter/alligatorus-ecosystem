@@ -50,7 +50,7 @@ segment `i` (a Bézier segment keeps its curve).
 """
 
 from ..eco_mb import entry
-from .component import enum, imports, record, trap, use, vec
+from .component import enum, imports, record, trap, import_names, vec
 from . import component, editor_types
 from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
@@ -58,26 +58,26 @@ from ..llvm.kit import Kit, library
 FILE = "vector-spline.atz"
 
 # The fields of a point on a spline (`pt_t`): the position and the unit tangent.
-PT_FIELDS = ["x", "y", "tx", "ty"]
+POINT_FIELDS = ["x", "y", "tx", "ty"]
 
 # The arc length table: lengths at SUBDIV + 1 evenly spaced parameters.
-SUBDIV = 32
+SUBDIVISIONS = 32
 NODE_COLUMNS = ["x", "y", "hix", "hiy", "hox", "hoy", "t"]
-CTRL_COLUMNS = ["x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"]
+CONTROL_COLUMNS = ["x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"]
 SAMPLE_COLUMNS = ["x", "y", "tx", "ty", "s", "u", "t"]
 
 # The geometries of a segment (enum-llvm.atz `geom`) and the interpolations of a channel over one (`interp`), in
 # the order their indices (the document's, the editor's dropdowns') count.
-GEOMS = ["line", "catmull", "bezier", "bspline", "natural", "hobby"]
+GEOMETRIES = ["line", "catmull", "bezier", "bspline", "natural", "hobby"]
 # Newton steps refining the nearest point of a segment (sp_nearest_seg) from the nearest of its SUBDIV + 1 samples
 NEWTON_STEPS = 8
-SQRT2 = 2**0.5
+SQUARE_ROOT_TWO = 2**0.5
 # Hobby's velocity denominator coefficients: (sqrt 5 - 1) / 2 and (3 - sqrt 5) / 2.
-HOBBY_A = (5**0.5 - 1) / 2
-HOBBY_B = (3 - 5**0.5) / 2
-INTERPS = ["step", "linear", "smooth", "catmull"]
+HOBBY_DEPARTURE_WEIGHT = (5**0.5 - 1) / 2
+HOBBY_ARRIVAL_WEIGHT = (3 - 5**0.5) / 2
+INTERPOLATIONS = ["step", "linear", "smooth", "catmull"]
 
-TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "ref", "mut"]] + [
+TYPE_EXPORTS = [prefix + "_" + part for prefix in ["spline", "segs", "samples"] for part in ["t", "ref", "mut"]] + [
     "node_t",
     "node_mut",
     "geom",
@@ -116,59 +116,61 @@ EXPORTS = [
 ]
 
 
-def node_at(k, builder, sp, i):
+def node_at(kit, builder, spline, i):
     """Builders: the place of node `i` of the spline `sp` (a reference to the record): a borrow of the node record,
     read and assigned through its fields."""
-    return k.m(builder.field(sp, "nodes"), "at", i)
+    return kit.m(builder.field(spline, "nodes"), "at", i)
 
 
-def channel_at(k, builder, sp, i, c):
+def channel_at(kit, builder, spline, i, channel):
     """Builders: the place of channel `c` of node `i` of the spline `sp` (a raw record)."""
-    return k.m(builder.field(node_at(k, builder, sp, i), "c"), "at", c)
+    return kit.m(builder.field(node_at(kit, builder, spline, i), "c"), "at", channel)
 
 
-def interp_at(k, builder, sp, i, c):
+def interpolation_at(kit, builder, spline, i, channel):
     """Builders: the place of the interpolation of channel `c` over the segment from node `i`."""
-    return k.m(builder.field(node_at(k, builder, sp, i), "ci"), "at", c)
+    return kit.m(builder.field(node_at(kit, builder, spline, i), "ci"), "at", channel)
 
 
-def sample_channel_at(k, builder, out, j, c):
+def sample_channel_at(kit, builder, samples, j, channel):
     """Builders: the place of channel `c` of sample `j` of the samples vec `out` (and of editor-fit's track)."""
-    return k.m(builder.field(k.m(out, "at", j), "c"), "at", c)
+    return kit.m(builder.field(kit.m(samples, "at", j), "c"), "at", channel)
 
 
-def draw_segs(builder, k, SP, C, cv, segs):
+def draw_segments(builder, kit, spline_call, canvas_call, canvas, segments):
     """Builders: the statement drawing the curve of the segments `segs` on the canvas `cv` as a polyline (sixteen
     steps per segment; `SP` and `C` the spline's and the canvas's call helpers), as one path to stroke.
     """
-    v = builder.use
-    return k.for_(
+    use = builder.use
+    return kit.for_(
         "s",
-        k.num(0, "t_usize"),
-        builder.field(segs, "len"),
+        kit.num(0, "t_usize"),
+        builder.field(segments, "len"),
         "segs",
-        k.for_(
+        kit.for_(
             "j",
-            k.num(0, "t_usize"),
+            kit.num(0, "t_usize"),
             builder.number(17),
             "steps",
-            builder.let("pt", SP("sp_point", segs, v("s"), k.div(k.to_f64(v("j")), builder.number(16)))),
-            k.if_else(
-                k.and_(k.eq(v("s"), builder.number(0)), k.eq(v("j"), builder.number(0))),
-                C("cv_move", cv, builder.field(v("pt"), "x"), builder.field(v("pt"), "y")),
-                C("cv_line_to", cv, builder.field(v("pt"), "x"), builder.field(v("pt"), "y")),
+            builder.let(
+                "pt", spline_call("sp_point", segments, use("s"), kit.div(kit.to_f64(use("j")), builder.number(16)))
+            ),
+            kit.if_else(
+                kit.and_(kit.eq(use("s"), builder.number(0)), kit.eq(use("j"), builder.number(0))),
+                canvas_call("cv_move", canvas, builder.field(use("pt"), "x"), builder.field(use("pt"), "y")),
+                canvas_call("cv_line_to", canvas, builder.field(use("pt"), "x"), builder.field(use("pt"), "y")),
             ),
         ),
     )
 
 
 def module(builder):
-    k = Kit(builder)
-    x = []
-    k.bind(x)
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
     imports(
         builder,
-        x,
+        statements,
         ("record", component.RECORD_FILE),
         ("vec", "vec-llvm.atz"),
         ("enum", "enum-llvm.atz"),
@@ -177,18 +179,18 @@ def module(builder):
         ("math", math_llvm.FILE),
         ("libc", "libc-core.atz"),
     )
-    use(builder, x, "types", editor_types.EXPORTS)
-    x.append(
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    statements.append(
         builder.let(
             "pt_t",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(f, builder.use("t_f64")) for f in PT_FIELDS]),
+                builder.record(*[entry(field, builder.use("t_f64")) for field in POINT_FIELDS]),
             ),
         )
     )
     # the nearest segment: its index and the parameter along it, none of an empty spline
-    x.append(
+    statements.append(
         builder.let(
             "near_t",
             builder.call(
@@ -197,669 +199,686 @@ def module(builder):
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.let("near_opt_r", builder.call(builder.field(builder.use("option"), "type"), builder.use("near_t")))
     )
-    for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
-        x.append(builder.let("near_opt_" + f, builder.field(builder.use("near_opt_r"), g)))
-    enum(builder, x, "geom", GEOMS)
-    enum(builder, x, "interp", INTERPS)
-    vec(builder, x, "interps", "interp_t")
+    for f64, field in [("t", "type"), ("some", "some"), ("none", "none")]:
+        statements.append(builder.let("near_opt_" + f64, builder.field(builder.use("near_opt_r"), field)))
+    enum(builder, statements, "geom", GEOMETRIES)
+    enum(builder, statements, "interp", INTERPOLATIONS)
+    vec(builder, statements, "interps", "interp_t")
     record(
         builder,
-        x,
+        statements,
         "node",
-        [(c, "t_f64") for c in NODE_COLUMNS] + [("geom", "geom_t"), ("c", "f64s_t"), ("ci", "interps_t")],
+        [(column, "t_f64") for column in NODE_COLUMNS] + [("geom", "geom_t"), ("c", "f64s_t"), ("ci", "interps_t")],
     )
-    record(builder, x, "seg", [(c, "t_f64") for c in CTRL_COLUMNS] + [("l", "f64s_t")])
+    record(builder, statements, "seg", [(column, "t_f64") for column in CONTROL_COLUMNS] + [("l", "f64s_t")])
     record(
         builder,
-        x,
+        statements,
         "sample",
-        [(c, "t_f64") for c in SAMPLE_COLUMNS] + [("seg", "t_usize"), ("c", "f64s_t")],
+        [(column, "t_f64") for column in SAMPLE_COLUMNS] + [("seg", "t_usize"), ("c", "f64s_t")],
     )
     # the vecs of those (their constructors are the `*_new` dependencies below, so the vec's own is `_vnew`)
-    for name, elem in [("segs", "seg_t"), ("samples", "sample_t")]:
-        x.append(builder.let(name + "_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use(elem))))
-        for f_ in ["t", "ref", "mut"]:
-            x.append(
+    for name, element in [("segs", "seg_t"), ("samples", "sample_t")]:
+        statements.append(
+            builder.let(name + "_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use(element)))
+        )
+        for part in ["t", "ref", "mut"]:
+            statements.append(
                 builder.let(
-                    name + "_" + f_,
-                    builder.field(builder.use(name + "_r"), "type" if f_ == "t" else f_),
+                    name + "_" + part,
+                    builder.field(builder.use(name + "_r"), "type" if part == "t" else part),
                 )
             )
-        x.append(builder.let(name + "_vnew", builder.field(builder.use(name + "_r"), "new")))
-    vec(builder, x, "nodes", "node_t")
-    record(builder, x, "spline", [("nodes", "nodes_t"), ("nch", "t_usize")])
-    v = builder.use
-    f = k.f64
+        statements.append(builder.let(name + "_vnew", builder.field(builder.use(name + "_r"), "new")))
+    vec(builder, statements, "nodes", "node_t")
+    record(builder, statements, "spline", [("nodes", "nodes_t"), ("nch", "t_usize")])
+    use = builder.use
+    f64 = kit.f64
 
-    def M(fn, *args):
-        return k.lib("math", fn, *args)
+    def math_call(function, *arguments):
+        return kit.lib("math", function, *arguments)
 
-    def T(fn, *args):
-        return k.lib("types", fn, *args)
+    def types_call(function, *arguments):
+        return kit.lib("types", function, *arguments)
 
-    def setv(name, val):
-        return builder.module_builder.set(v(name), val)
+    def assign(name, value):
+        return builder.module_builder.set(use(name), value)
 
-    def col(rec, name):
-        return builder.field(rec, name)
+    def field_of(record_value, name):
+        return builder.field(record_value, name)
 
-    def at(vec_, name, i):
+    def element_field(elements, name, i):
         """The place of the field `name` of element `i` of the vec `vec_` (segments, samples, track samples)."""
-        return builder.field(k.m(vec_, "at", i), name)
+        return builder.field(kit.m(elements, "at", i), name)
 
-    def node(sp, i):
-        return node_at(k, builder, sp, i)
+    def node_place(spline, i):
+        return node_at(kit, builder, spline, i)
 
-    def nat(sp, name, i):
+    def node_field(spline, name, i):
         """The place of the field `name` of node `i` of the spline `sp`."""
-        return builder.field(node(sp, i), name)
+        return builder.field(node_place(spline, i), name)
 
-    def chan(sp, i, c):
-        return channel_at(k, builder, sp, i, c)
+    def channel_place(spline, i, channel):
+        return channel_at(kit, builder, spline, i, channel)
 
-    def chani(sp, i, c):
-        return interp_at(k, builder, sp, i, c)
+    def interpolation_place(spline, i, channel):
+        return interpolation_at(kit, builder, spline, i, channel)
 
-    def gc(name):
+    def geometry_constant(name):
         """The geometry constant `name`."""
-        return builder.call(k.lo("geom_" + name), builder.tuple())
+        return builder.call(kit.lo("geom_" + name), builder.tuple())
 
-    def ic(name):
+    def interpolation_constant(name):
         """The interpolation constant `name`."""
-        return builder.call(k.lo("interp_" + name), builder.tuple())
+        return builder.call(kit.lo("interp_" + name), builder.tuple())
 
-    def seg_l(segs, i, j):
+    def length_entry(segments, i, j):
         """The arc length table entry `j` of segment `i`."""
-        return k.m(at(segs, "l", i), "at", j)
+        return kit.m(element_field(segments, "l", i), "at", j)
 
-    def zeros(name, n):
+    def zeros(name, count):
         """Statements binding `name` to a new owned `f64s` of `n` zeros (a solve's scratch)."""
-        return [builder.let(name, k.call("f64s_new", builder.tuple())), k.m(v(name), "zeroed", n)]
+        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.m(use(name), "zeroed", count)]
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_new",
         ["nch"],
         ["t_usize"],
         "spline_t",
         builder.return_(
-            k.call(
+            kit.call(
                 "spline_make",
-                builder.record(entry("nodes", k.call("nodes_new", builder.tuple())), entry("nch", v("nch"))),
+                builder.record(entry("nodes", kit.call("nodes_new", builder.tuple())), entry("nch", use("nch"))),
             )
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_count",
         ["sp"],
         ["spline_ref"],
         "t_usize",
-        builder.return_(builder.module_builder.as_(builder.field(col(v("sp"), "nodes"), "len"), k.lo("t_usize"))),
+        builder.return_(
+            builder.module_builder.as_(builder.field(field_of(use("sp"), "nodes"), "len"), kit.lo("t_usize"))
+        ),
     )
     # The geometries and interpolations by name (a document's), and back; an unknown name traps.
-    for name, variants, c in [("geom", GEOMS, gc), ("interp", INTERPS, ic)]:
-        for vn in variants:
-            k.text(x, "n_%s_%s" % (name, vn), vn)
-        k.dep(
-            x,
+    for name, variants, constant in [
+        ("geom", GEOMETRIES, geometry_constant),
+        ("interp", INTERPOLATIONS, interpolation_constant),
+    ]:
+        for variant in variants:
+            kit.text(statements, "n_%s_%s" % (name, variant), variant)
+        kit.dep(
+            statements,
             "sp_%s_name" % name,
             ["v"],
             [name + "_t"],
             "str_t",
             builder.return_(
                 builder.match_of(
-                    v("v"),
+                    use("v"),
                     "_",
                     None,
-                    *[entry(vn, k.sconst("n_%s_%s" % (name, vn))) for vn in variants],
+                    *[entry(variant, kit.sconst("n_%s_%s" % (name, variant))) for variant in variants],
                 )
             ),
         )
-        k.dep(
-            x,
+        kit.dep(
+            statements,
             "sp_%s_of_name" % name,
             ["s"],
             ["str_t"],
             name + "_t",
             builder.sequence(
                 *[
-                    k.if_(
-                        k.lib("types", "str_eq", v("s"), k.sconst("n_%s_%s" % (name, vn))),
-                        k.ret(c(vn)),
+                    kit.if_(
+                        kit.lib("types", "str_eq", use("s"), kit.sconst("n_%s_%s" % (name, variant))),
+                        kit.ret(constant(variant)),
                     )
-                    for vn in variants
+                    for variant in variants
                 ],
                 trap(builder),
             ),
         )
-        k.dep(
-            x,
+        kit.dep(
+            statements,
             "sp_%s_index" % name,
             ["v"],
             [name + "_t"],
             "t_i32",
-            builder.return_(builder.module_builder.as_(v("v"), k.lo("t_i32"))),
+            builder.return_(builder.module_builder.as_(use("v"), kit.lo("t_i32"))),
         )
     # A zeroed node of the spline's channel count (owned).
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_node_new",
         ["sp"],
         ["spline_ref"],
         "node_t",
         builder.sequence(
-            builder.let("cz", k.call("f64s_new", builder.tuple())),
-            builder.let("iz", k.call("interps_new", builder.tuple())),
-            k.for_(
+            builder.let("cz", kit.call("f64s_new", builder.tuple())),
+            builder.let("iz", kit.call("interps_new", builder.tuple())),
+            kit.for_(
                 "__c",
-                k.num(0, "t_usize"),
-                col(v("sp"), "nch"),
+                kit.num(0, "t_usize"),
+                field_of(use("sp"), "nch"),
                 "chs",
-                k.m(v("cz"), "push", f(0)),
-                k.m(v("iz"), "push", ic("step")),
+                kit.m(use("cz"), "push", f64(0)),
+                kit.m(use("iz"), "push", interpolation_constant("step")),
             ),
             builder.return_(
-                k.call(
+                kit.call(
                     "node_make",
                     builder.record(
-                        *[entry(c, f(0)) for c in NODE_COLUMNS],
-                        entry("geom", gc("line")),
-                        entry("c", k.m(v("cz"), "move", builder.tuple())),
-                        entry("ci", k.m(v("iz"), "move", builder.tuple())),
+                        *[entry(column, f64(0)) for column in NODE_COLUMNS],
+                        entry("geom", geometry_constant("line")),
+                        entry("c", kit.m(use("cz"), "move", builder.tuple())),
+                        entry("ci", kit.m(use("iz"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_push",
         ["sp"],
         ["spline_mut"],
         "t_usize",
         builder.sequence(
-            builder.let("i", k.call("sp_count", v("sp"))),
-            k.m(col(v("sp"), "nodes"), "push", k.call("sp_node_new", v("sp"))),
-            builder.return_(v("i")),
+            builder.let("i", kit.call("sp_count", use("sp"))),
+            kit.m(field_of(use("sp"), "nodes"), "push", kit.call("sp_node_new", use("sp"))),
+            builder.return_(use("i")),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_insert",
         ["sp", "i"],
         ["spline_mut", "t_usize"],
         "t_void",
-        k.m(
-            col(v("sp"), "nodes"),
+        kit.m(
+            field_of(use("sp"), "nodes"),
             "insert",
-            builder.tuple(v("i"), k.call("sp_node_new", v("sp"))),
+            builder.tuple(use("i"), kit.call("sp_node_new", use("sp"))),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_remove",
         ["sp", "i"],
         ["spline_mut", "t_usize"],
         "t_void",
         # the removed node, bound so it drops (an owned temporary cannot be dropped in place)
-        builder.sequence(builder.let("gone", k.m(col(v("sp"), "nodes"), "remove", v("i")))),
+        builder.sequence(builder.let("gone", kit.m(field_of(use("sp"), "nodes"), "remove", use("i")))),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_clear",
         ["sp"],
         ["spline_mut"],
         "t_void",
-        k.m(col(v("sp"), "nodes"), "clear", builder.tuple()),
+        kit.m(field_of(use("sp"), "nodes"), "clear", builder.tuple()),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_copy",
         ["dst", "src"],
         ["spline_mut", "spline_ref"],
         "t_void",
         builder.sequence(
-            k.call("sp_clear", v("dst")),
-            k.set(col(v("dst"), "nch"), col(v("src"), "nch")),
-            k.for_(
+            kit.call("sp_clear", use("dst")),
+            kit.set(field_of(use("dst"), "nch"), field_of(use("src"), "nch")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("sp_count", v("src")),
+                kit.num(0, "t_usize"),
+                kit.call("sp_count", use("src")),
                 "nodes",
-                builder.let("j", k.call("sp_push", v("dst"))),
-                *[k.set(nat(v("dst"), c, v("j")), nat(v("src"), c, v("i"))) for c in NODE_COLUMNS + ["geom"]],
-                k.for_(
+                builder.let("j", kit.call("sp_push", use("dst"))),
+                *[
+                    kit.set(node_field(use("dst"), column, use("j")), node_field(use("src"), column, use("i")))
+                    for column in NODE_COLUMNS + ["geom"]
+                ],
+                kit.for_(
                     "c",
-                    k.num(0, "t_usize"),
-                    col(v("src"), "nch"),
+                    kit.num(0, "t_usize"),
+                    field_of(use("src"), "nch"),
                     "chs",
-                    k.set(chan(v("dst"), v("j"), v("c")), chan(v("src"), v("i"), v("c"))),
-                    k.set(chani(v("dst"), v("j"), v("c")), chani(v("src"), v("i"), v("c"))),
+                    kit.set(
+                        channel_place(use("dst"), use("j"), use("c")), channel_place(use("src"), use("i"), use("c"))
+                    ),
+                    kit.set(
+                        interpolation_place(use("dst"), use("j"), use("c")),
+                        interpolation_place(use("src"), use("i"), use("c")),
+                    ),
                 ),
             ),
         ),
     )
     for name in ["segs", "samples"]:
-        k.dep(
-            x,
+        kit.dep(
+            statements,
             name + "_new",
             [],
             [],
             name + "_t",
-            builder.return_(k.call(name + "_vnew", builder.tuple())),
+            builder.return_(kit.call(name + "_vnew", builder.tuple())),
         )
     # A zeroed segment (owned): its arc length table has its SUBDIV + 1 entries.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "seg_zero",
         [],
         [],
         "seg_t",
         builder.sequence(
-            *zeros("l", builder.number(SUBDIV + 1)),
+            *zeros("l", builder.number(SUBDIVISIONS + 1)),
             builder.return_(
-                k.call(
+                kit.call(
                     "seg_make",
                     builder.record(
-                        *[entry(c, f(0)) for c in CTRL_COLUMNS],
-                        entry("l", k.m(v("l"), "move", builder.tuple())),
+                        *[entry(column, f64(0)) for column in CONTROL_COLUMNS],
+                        entry("l", kit.m(use("l"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
     # The segments vec resized to `n` zeroed segments.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "segs_resize",
         ["segs", "n"],
         ["segs_mut", "t_usize"],
         "t_void",
         builder.sequence(
-            k.m(v("segs"), "clear", builder.tuple()),
-            k.for_("__z", k.num(0, "t_usize"), v("n"), "zeros", k.m(v("segs"), "push", k.call("seg_zero"))),
+            kit.m(use("segs"), "clear", builder.tuple()),
+            kit.for_("__z", kit.num(0, "t_usize"), use("n"), "zeros", kit.m(use("segs"), "push", kit.call("seg_zero"))),
         ),
     )
 
     # --- preparing: each segment as a cubic Bézier ---
 
-    def set_ctrl(segs, i, xs, ys):
+    def set_controls(segments, i, x_controls, y_controls):
         out = []
         for j in range(4):
-            out.append(k.set(at(segs, "x%d" % j, i), xs[j]))
-            out.append(k.set(at(segs, "y%d" % j, i), ys[j]))
+            out.append(kit.set(element_field(segments, "x%d" % j, i), x_controls[j]))
+            out.append(kit.set(element_field(segments, "y%d" % j, i), y_controls[j]))
         return out
 
-    def nx(sp, i):
-        return nat(sp, "x", i)
+    def node_x(spline, i):
+        return node_field(spline, "x", i)
 
-    def ny(sp, i):
-        return nat(sp, "y", i)
+    def node_y(spline, i):
+        return node_field(spline, "y", i)
 
     # The centripetal Catmull-Rom segment `i` from node b to node c, with a before and d after (at the ends, the
     # reflections `sp_prepare` makes).
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_catmull",
-        [n + q for n in "abcd" for q in "xy"] + ["segs", "i"],
+        [point + axis for point in "abcd" for axis in "xy"] + ["segs", "i"],
         ["t_f64"] * 8 + ["segs_mut", "t_usize"],
         "t_void",
         builder.sequence(
             # knot intervals: square roots of the chords (centripetal), never zero
             builder.let(
                 "d0",
-                k.fmax(
-                    k.sqrt(M("m_hypot", k.sub(v("bx"), v("ax")), k.sub(v("by"), v("ay")))),
+                kit.fmax(
+                    kit.sqrt(math_call("m_hypot", kit.sub(use("bx"), use("ax")), kit.sub(use("by"), use("ay")))),
                     builder.number(1e-6),
                 ),
             ),
             builder.let(
                 "d1",
-                k.fmax(
-                    k.sqrt(M("m_hypot", k.sub(v("cx"), v("bx")), k.sub(v("cy"), v("by")))),
+                kit.fmax(
+                    kit.sqrt(math_call("m_hypot", kit.sub(use("cx"), use("bx")), kit.sub(use("cy"), use("by")))),
                     builder.number(1e-6),
                 ),
             ),
             builder.let(
                 "d2",
-                k.fmax(
-                    k.sqrt(M("m_hypot", k.sub(v("dx"), v("cx")), k.sub(v("dy"), v("cy")))),
+                kit.fmax(
+                    kit.sqrt(math_call("m_hypot", kit.sub(use("dx"), use("cx")), kit.sub(use("dy"), use("cy")))),
                     builder.number(1e-6),
                 ),
             ),
             *[
                 builder.let(
-                    "m1" + q,
-                    k.mul(
-                        v("d1"),
-                        k.add(
-                            k.sub(
-                                k.div(k.sub(v("b" + q), v("a" + q)), v("d0")),
-                                k.div(
-                                    k.sub(v("c" + q), v("a" + q)),
-                                    k.add(v("d0"), v("d1")),
+                    "m1" + axis,
+                    kit.mul(
+                        use("d1"),
+                        kit.add(
+                            kit.sub(
+                                kit.div(kit.sub(use("b" + axis), use("a" + axis)), use("d0")),
+                                kit.div(
+                                    kit.sub(use("c" + axis), use("a" + axis)),
+                                    kit.add(use("d0"), use("d1")),
                                 ),
                             ),
-                            k.div(k.sub(v("c" + q), v("b" + q)), v("d1")),
+                            kit.div(kit.sub(use("c" + axis), use("b" + axis)), use("d1")),
                         ),
                     ),
                 )
-                for q in "xy"
+                for axis in "xy"
             ],
             *[
                 builder.let(
-                    "m2" + q,
-                    k.mul(
-                        v("d1"),
-                        k.add(
-                            k.sub(
-                                k.div(k.sub(v("c" + q), v("b" + q)), v("d1")),
-                                k.div(
-                                    k.sub(v("d" + q), v("b" + q)),
-                                    k.add(v("d1"), v("d2")),
+                    "m2" + axis,
+                    kit.mul(
+                        use("d1"),
+                        kit.add(
+                            kit.sub(
+                                kit.div(kit.sub(use("c" + axis), use("b" + axis)), use("d1")),
+                                kit.div(
+                                    kit.sub(use("d" + axis), use("b" + axis)),
+                                    kit.add(use("d1"), use("d2")),
                                 ),
                             ),
-                            k.div(k.sub(v("d" + q), v("c" + q)), v("d2")),
+                            kit.div(kit.sub(use("d" + axis), use("c" + axis)), use("d2")),
                         ),
                     ),
                 )
-                for q in "xy"
+                for axis in "xy"
             ],
-            *set_ctrl(
-                v("segs"),
-                v("i"),
+            *set_controls(
+                use("segs"),
+                use("i"),
                 [
-                    v("bx"),
-                    k.add(v("bx"), k.div(v("m1x"), builder.number(3))),
-                    k.sub(v("cx"), k.div(v("m2x"), builder.number(3))),
-                    v("cx"),
+                    use("bx"),
+                    kit.add(use("bx"), kit.div(use("m1x"), builder.number(3))),
+                    kit.sub(use("cx"), kit.div(use("m2x"), builder.number(3))),
+                    use("cx"),
                 ],
                 [
-                    v("by"),
-                    k.add(v("by"), k.div(v("m1y"), builder.number(3))),
-                    k.sub(v("cy"), k.div(v("m2y"), builder.number(3))),
-                    v("cy"),
+                    use("by"),
+                    kit.add(use("by"), kit.div(use("m1y"), builder.number(3))),
+                    kit.sub(use("cy"), kit.div(use("m2y"), builder.number(3))),
+                    use("cy"),
                 ],
             ),
         ),
     )
 
-    def bez(c0, c1, c2, c3, u):
-        mu = k.sub(builder.number(1), u)
-        return k.add(
-            k.add(
-                k.mul(k.mul(k.mul(mu, mu), mu), c0),
-                k.mul(k.mul(k.mul(builder.number(3), k.mul(mu, mu)), u), c1),
+    def bezier(control_0, control_1, control_2, control_3, parameter):
+        complement = kit.sub(builder.number(1), parameter)
+        return kit.add(
+            kit.add(
+                kit.mul(kit.mul(kit.mul(complement, complement), complement), control_0),
+                kit.mul(kit.mul(kit.mul(builder.number(3), kit.mul(complement, complement)), parameter), control_1),
             ),
-            k.add(
-                k.mul(k.mul(k.mul(builder.number(3), mu), k.mul(u, u)), c2),
-                k.mul(k.mul(k.mul(u, u), u), c3),
+            kit.add(
+                kit.mul(kit.mul(kit.mul(builder.number(3), complement), kit.mul(parameter, parameter)), control_2),
+                kit.mul(kit.mul(kit.mul(parameter, parameter), parameter), control_3),
             ),
         )
 
-    def ddbez(c0, c1, c2, c3, u):
+    def bezier_second_derivative(control_0, control_1, control_2, control_3, parameter):
         """The second derivative: 6 ((1 - u) (c2 - 2 c1 + c0) + u (c3 - 2 c2 + c1))."""
-        mu = k.sub(builder.number(1), u)
-        return k.mul(
+        complement = kit.sub(builder.number(1), parameter)
+        return kit.mul(
             builder.number(6),
-            k.add(
-                k.mul(mu, k.add(k.sub(c2, k.mul(builder.number(2), c1)), c0)),
-                k.mul(u, k.add(k.sub(c3, k.mul(builder.number(2), c2)), c1)),
+            kit.add(
+                kit.mul(complement, kit.add(kit.sub(control_2, kit.mul(builder.number(2), control_1)), control_0)),
+                kit.mul(parameter, kit.add(kit.sub(control_3, kit.mul(builder.number(2), control_2)), control_1)),
             ),
         )
 
-    def dbez(c0, c1, c2, c3, u):
-        mu = k.sub(builder.number(1), u)
-        return k.add(
-            k.add(
-                k.mul(k.mul(builder.number(3), k.mul(mu, mu)), k.sub(c1, c0)),
-                k.mul(k.mul(k.mul(builder.number(6), mu), u), k.sub(c2, c1)),
+    def bezier_derivative(control_0, control_1, control_2, control_3, parameter):
+        complement = kit.sub(builder.number(1), parameter)
+        return kit.add(
+            kit.add(
+                kit.mul(kit.mul(builder.number(3), kit.mul(complement, complement)), kit.sub(control_1, control_0)),
+                kit.mul(kit.mul(kit.mul(builder.number(6), complement), parameter), kit.sub(control_2, control_1)),
             ),
-            k.mul(k.mul(builder.number(3), k.mul(u, u)), k.sub(c3, c2)),
+            kit.mul(kit.mul(builder.number(3), kit.mul(parameter, parameter)), kit.sub(control_3, control_2)),
         )
 
     # The position and unit tangent at parameter u of the prepared segment `i`.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_point",
         ["segs", "i", "u"],
         ["segs_ref", "t_usize", "t_f64"],
         "pt_t",
         builder.sequence(
-            *[builder.let(c, at(v("segs"), c, v("i"))) for c in CTRL_COLUMNS],
-            builder.let("px", bez(v("x0"), v("x1"), v("x2"), v("x3"), v("u"))),
-            builder.let("py", bez(v("y0"), v("y1"), v("y2"), v("y3"), v("u"))),
-            builder.let("dx", dbez(v("x0"), v("x1"), v("x2"), v("x3"), v("u"))),
-            builder.let("dy", dbez(v("y0"), v("y1"), v("y2"), v("y3"), v("u"))),
+            *[builder.let(column, element_field(use("segs"), column, use("i"))) for column in CONTROL_COLUMNS],
+            builder.let("px", bezier(use("x0"), use("x1"), use("x2"), use("x3"), use("u"))),
+            builder.let("py", bezier(use("y0"), use("y1"), use("y2"), use("y3"), use("u"))),
+            builder.let("dx", bezier_derivative(use("x0"), use("x1"), use("x2"), use("x3"), use("u"))),
+            builder.let("dy", bezier_derivative(use("y0"), use("y1"), use("y2"), use("y3"), use("u"))),
             # the unit tangent (the zero vector where the derivative vanishes: coincident nodes)
-            builder.let("dl", M("m_hypot", v("dx"), v("dy"))),
-            builder.let("nl", k.if_else(k.gt(v("dl"), builder.number(0)), v("dl"), f(1))),
+            builder.let("dl", math_call("m_hypot", use("dx"), use("dy"))),
+            builder.let("nl", kit.if_else(kit.gt(use("dl"), builder.number(0)), use("dl"), f64(1))),
             builder.return_(
-                k.make(
+                kit.make(
                     "pt_t",
-                    x=v("px"),
-                    y=v("py"),
-                    tx=k.div(v("dx"), v("nl")),
-                    ty=k.div(v("dy"), v("nl")),
+                    x=use("px"),
+                    y=use("py"),
+                    tx=kit.div(use("dx"), use("nl")),
+                    ty=kit.div(use("dy"), use("nl")),
                 )
             ),
         ),
     )
     # The arc length table of the prepared segment `i`.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_measure",
         ["segs", "i"],
         ["segs_mut", "t_usize"],
         "t_void",
         builder.sequence(
-            builder.let("acc", f(0)),
-            builder.let("px", at(v("segs"), "x0", v("i"))),
-            builder.let("py", at(v("segs"), "y0", v("i"))),
-            k.set(seg_l(v("segs"), v("i"), builder.number(0)), f(0)),
-            k.for_(
+            builder.let("acc", f64(0)),
+            builder.let("px", element_field(use("segs"), "x0", use("i"))),
+            builder.let("py", element_field(use("segs"), "y0", use("i"))),
+            kit.set(length_entry(use("segs"), use("i"), builder.number(0)), f64(0)),
+            kit.for_(
                 "j",
-                k.num(1, "t_usize"),
-                builder.number(SUBDIV + 1),
+                kit.num(1, "t_usize"),
+                builder.number(SUBDIVISIONS + 1),
                 "steps",
                 builder.let(
                     "pt",
-                    k.call(
+                    kit.call(
                         "sp_point",
-                        v("segs"),
-                        v("i"),
-                        k.div(k.to_f64(v("j")), builder.number(SUBDIV)),
+                        use("segs"),
+                        use("i"),
+                        kit.div(kit.to_f64(use("j")), builder.number(SUBDIVISIONS)),
                     ),
                 ),
-                builder.let("qx", builder.field(v("pt"), "x")),
-                builder.let("qy", builder.field(v("pt"), "y")),
-                setv(
+                builder.let("qx", builder.field(use("pt"), "x")),
+                builder.let("qy", builder.field(use("pt"), "y")),
+                assign(
                     "acc",
-                    k.add(
-                        v("acc"),
-                        M("m_hypot", k.sub(v("qx"), v("px")), k.sub(v("qy"), v("py"))),
+                    kit.add(
+                        use("acc"),
+                        math_call("m_hypot", kit.sub(use("qx"), use("px")), kit.sub(use("qy"), use("py"))),
                     ),
                 ),
-                setv("px", v("qx")),
-                setv("py", v("qy")),
-                k.set(seg_l(v("segs"), v("i"), v("j")), v("acc")),
+                assign("px", use("qx")),
+                assign("py", use("qy")),
+                kit.set(length_entry(use("segs"), use("i"), use("j")), use("acc")),
             ),
         ),
     )
 
     def scratch(name, j):
         """The solve's scratch column `name` at `j`."""
-        return k.m(v(name), "at", j)
+        return kit.m(use(name), "at", j)
 
     # The natural spline through the nodes from..to (a run of natural segments): second derivatives by the Thomas
     # algorithm over chord-length knots, then each segment's Bézier.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_natural",
         ["sp", "segs", "from", "to"],
         ["spline_ref", "segs_mut", "t_usize", "t_usize"],
         "t_void",
         builder.sequence(
-            builder.let("n", k.sub(v("to"), v("from"))),
+            builder.let("n", kit.sub(use("to"), use("from"))),
             # per node j: h (chord to the next), mx, my (second derivatives), c' and dx', dy' of the elimination
             *[
-                s
+                statement
                 for name in ["h", "mx", "my", "cp", "dpx", "dpy"]
-                for s in zeros(name, k.add(v("n"), builder.number(1)))
+                for statement in zeros(name, kit.add(use("n"), builder.number(1)))
             ],
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.num(0, "t_usize"),
+                use("n"),
                 "chords",
-                builder.let("ia", k.add(v("from"), v("j"))),
-                builder.let("ib", k.add(v("ia"), builder.number(1))),
-                k.set(
-                    scratch("h", v("j")),
-                    k.fmax(
-                        M(
+                builder.let("ia", kit.add(use("from"), use("j"))),
+                builder.let("ib", kit.add(use("ia"), builder.number(1))),
+                kit.set(
+                    scratch("h", use("j")),
+                    kit.fmax(
+                        math_call(
                             "m_hypot",
-                            k.sub(nx(v("sp"), v("ib")), nx(v("sp"), v("ia"))),
-                            k.sub(ny(v("sp"), v("ib")), ny(v("sp"), v("ia"))),
+                            kit.sub(node_x(use("sp"), use("ib")), node_x(use("sp"), use("ia"))),
+                            kit.sub(node_y(use("sp"), use("ib")), node_y(use("sp"), use("ia"))),
                         ),
                         builder.number(1e-6),
                     ),
                 ),
             ),
             # forward elimination over the interior nodes 1..n-1 (the ends' second derivatives are 0)
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(1, "t_usize"),
-                v("n"),
+                kit.num(1, "t_usize"),
+                use("n"),
                 "fwd",
-                builder.let("hp", scratch("h", k.sub(v("j"), builder.number(1)))),
-                builder.let("hn", scratch("h", v("j"))),
-                builder.let("ip", k.sub(k.add(v("from"), v("j")), builder.number(1))),
-                builder.let("ic", k.add(v("from"), v("j"))),
-                builder.let("inx", k.add(k.add(v("from"), v("j")), builder.number(1))),
-                builder.let("diag", k.mul(builder.number(2), k.add(v("hp"), v("hn")))),
+                builder.let("hp", scratch("h", kit.sub(use("j"), builder.number(1)))),
+                builder.let("hn", scratch("h", use("j"))),
+                builder.let("ip", kit.sub(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("ic", kit.add(use("from"), use("j"))),
+                builder.let("inx", kit.add(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("diag", kit.mul(builder.number(2), kit.add(use("hp"), use("hn")))),
                 builder.let(
                     "cprev",
-                    k.if_else(
-                        k.gt(v("j"), builder.number(1)),
-                        builder.module_builder.as_(scratch("cp", k.sub(v("j"), builder.number(1))), k.lo("t_f64")),
-                        f(0),
+                    kit.if_else(
+                        kit.gt(use("j"), builder.number(1)),
+                        builder.module_builder.as_(
+                            scratch("cp", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                        ),
+                        f64(0),
                     ),
                 ),
-                builder.let("den", k.sub(v("diag"), k.mul(v("hp"), v("cprev")))),
-                k.set(scratch("cp", v("j")), k.div(v("hn"), v("den"))),
+                builder.let("den", kit.sub(use("diag"), kit.mul(use("hp"), use("cprev")))),
+                kit.set(scratch("cp", use("j")), kit.div(use("hn"), use("den"))),
                 *[
                     builder.sequence(
                         builder.let(
-                            "rhs" + q,
-                            k.mul(
+                            "rhs" + axis,
+                            kit.mul(
                                 builder.number(6),
-                                k.sub(
-                                    k.div(
-                                        k.sub(
-                                            nat(v("sp"), q, v("inx")),
-                                            nat(v("sp"), q, v("ic")),
+                                kit.sub(
+                                    kit.div(
+                                        kit.sub(
+                                            node_field(use("sp"), axis, use("inx")),
+                                            node_field(use("sp"), axis, use("ic")),
                                         ),
-                                        v("hn"),
+                                        use("hn"),
                                     ),
-                                    k.div(
-                                        k.sub(
-                                            nat(v("sp"), q, v("ic")),
-                                            nat(v("sp"), q, v("ip")),
+                                    kit.div(
+                                        kit.sub(
+                                            node_field(use("sp"), axis, use("ic")),
+                                            node_field(use("sp"), axis, use("ip")),
                                         ),
-                                        v("hp"),
+                                        use("hp"),
                                     ),
                                 ),
                             ),
                         ),
                         builder.let(
-                            "dprev" + q,
-                            k.if_else(
-                                k.gt(v("j"), builder.number(1)),
+                            "dprev" + axis,
+                            kit.if_else(
+                                kit.gt(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
-                                    scratch("dp" + q, k.sub(v("j"), builder.number(1))), k.lo("t_f64")
+                                    scratch("dp" + axis, kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
                                 ),
-                                f(0),
+                                f64(0),
                             ),
                         ),
-                        k.set(
-                            scratch("dp" + q, v("j")),
-                            k.div(
-                                k.sub(v("rhs" + q), k.mul(v("hp"), v("dprev" + q))),
-                                v("den"),
+                        kit.set(
+                            scratch("dp" + axis, use("j")),
+                            kit.div(
+                                kit.sub(use("rhs" + axis), kit.mul(use("hp"), use("dprev" + axis))),
+                                use("den"),
                             ),
                         ),
                     )
-                    for q in "xy"
+                    for axis in "xy"
                 ],
             ),
             # back substitution
-            builder.let("jb", k.sub(v("n"), builder.number(1))),
-            k.loop(
+            builder.let("jb", kit.sub(use("n"), builder.number(1))),
+            kit.loop(
                 "back",
-                k.if_(k.lt(v("jb"), builder.number(1)), k.brk("back")),
+                kit.if_(kit.lt(use("jb"), builder.number(1)), kit.brk("back")),
                 *[
-                    k.set(
-                        scratch("m" + q, v("jb")),
-                        k.sub(
-                            scratch("dp" + q, v("jb")),
-                            k.mul(
-                                scratch("cp", v("jb")),
-                                scratch("m" + q, k.add(v("jb"), builder.number(1))),
+                    kit.set(
+                        scratch("m" + axis, use("jb")),
+                        kit.sub(
+                            scratch("dp" + axis, use("jb")),
+                            kit.mul(
+                                scratch("cp", use("jb")),
+                                scratch("m" + axis, kit.add(use("jb"), builder.number(1))),
                             ),
                         ),
                     )
-                    for q in "xy"
+                    for axis in "xy"
                 ],
-                setv("jb", k.sub(v("jb"), builder.number(1))),
+                assign("jb", kit.sub(use("jb"), builder.number(1))),
             ),
             # each segment's Bézier: the end derivatives of its cubic
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.num(0, "t_usize"),
+                use("n"),
                 "segs",
-                builder.let("h", scratch("h", v("j"))),
-                builder.let("ia", k.add(v("from"), v("j"))),
-                builder.let("ib", k.add(v("ia"), builder.number(1))),
+                builder.let("h", scratch("h", use("j"))),
+                builder.let("ia", kit.add(use("from"), use("j"))),
+                builder.let("ib", kit.add(use("ia"), builder.number(1))),
                 *[
-                    stmt
-                    for q in "xy"
-                    for stmt in [
-                        builder.let("ma" + q, scratch("m" + q, v("j"))),
-                        builder.let("mb" + q, scratch("m" + q, k.add(v("j"), builder.number(1)))),
+                    statement
+                    for axis in "xy"
+                    for statement in [
+                        builder.let("ma" + axis, scratch("m" + axis, use("j"))),
+                        builder.let("mb" + axis, scratch("m" + axis, kit.add(use("j"), builder.number(1)))),
                         builder.let(
-                            "sl" + q,
-                            k.div(
-                                k.sub(nat(v("sp"), q, v("ib")), nat(v("sp"), q, v("ia"))),
-                                v("h"),
+                            "sl" + axis,
+                            kit.div(
+                                kit.sub(node_field(use("sp"), axis, use("ib")), node_field(use("sp"), axis, use("ia"))),
+                                use("h"),
                             ),
                         ),
                         builder.let(
-                            "da" + q,
-                            k.sub(
-                                v("sl" + q),
-                                k.div(
-                                    k.mul(
-                                        v("h"),
-                                        k.add(k.mul(builder.number(2), v("ma" + q)), v("mb" + q)),
+                            "da" + axis,
+                            kit.sub(
+                                use("sl" + axis),
+                                kit.div(
+                                    kit.mul(
+                                        use("h"),
+                                        kit.add(kit.mul(builder.number(2), use("ma" + axis)), use("mb" + axis)),
                                     ),
                                     builder.number(6),
                                 ),
                             ),
                         ),
                         builder.let(
-                            "db" + q,
-                            k.add(
-                                v("sl" + q),
-                                k.div(
-                                    k.mul(
-                                        v("h"),
-                                        k.add(v("ma" + q), k.mul(builder.number(2), v("mb" + q))),
+                            "db" + axis,
+                            kit.add(
+                                use("sl" + axis),
+                                kit.div(
+                                    kit.mul(
+                                        use("h"),
+                                        kit.add(use("ma" + axis), kit.mul(builder.number(2), use("mb" + axis))),
                                     ),
                                     builder.number(6),
                                 ),
@@ -867,20 +886,28 @@ def module(builder):
                         ),
                     ]
                 ],
-                *set_ctrl(
-                    v("segs"),
-                    v("ia"),
+                *set_controls(
+                    use("segs"),
+                    use("ia"),
                     [
-                        nx(v("sp"), v("ia")),
-                        k.add(nx(v("sp"), v("ia")), k.div(k.mul(v("dax"), v("h")), builder.number(3))),
-                        k.sub(nx(v("sp"), v("ib")), k.div(k.mul(v("dbx"), v("h")), builder.number(3))),
-                        nx(v("sp"), v("ib")),
+                        node_x(use("sp"), use("ia")),
+                        kit.add(
+                            node_x(use("sp"), use("ia")), kit.div(kit.mul(use("dax"), use("h")), builder.number(3))
+                        ),
+                        kit.sub(
+                            node_x(use("sp"), use("ib")), kit.div(kit.mul(use("dbx"), use("h")), builder.number(3))
+                        ),
+                        node_x(use("sp"), use("ib")),
                     ],
                     [
-                        ny(v("sp"), v("ia")),
-                        k.add(ny(v("sp"), v("ia")), k.div(k.mul(v("day"), v("h")), builder.number(3))),
-                        k.sub(ny(v("sp"), v("ib")), k.div(k.mul(v("dby"), v("h")), builder.number(3))),
-                        ny(v("sp"), v("ib")),
+                        node_y(use("sp"), use("ia")),
+                        kit.add(
+                            node_y(use("sp"), use("ia")), kit.div(kit.mul(use("day"), use("h")), builder.number(3))
+                        ),
+                        kit.sub(
+                            node_y(use("sp"), use("ib")), kit.div(kit.mul(use("dby"), use("h")), builder.number(3))
+                        ),
+                        node_y(use("sp"), use("ib")),
                     ],
                 ),
             ),
@@ -889,39 +916,42 @@ def module(builder):
 
     # Hobby's velocity function (tension 1): the handle length over a third of the chord, for departure angle th and
     # arrival angle ph.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_hobby_velocity",
         ["th", "ph"],
         ["t_f64", "t_f64"],
         "t_f64",
         builder.sequence(
-            builder.let("st", M("m_sin", v("th"))),
-            builder.let("sp", M("m_sin", v("ph"))),
-            builder.let("ct", M("m_cos", v("th"))),
-            builder.let("cpp", M("m_cos", v("ph"))),
+            builder.let("st", math_call("m_sin", use("th"))),
+            builder.let("sp", math_call("m_sin", use("ph"))),
+            builder.let("ct", math_call("m_cos", use("th"))),
+            builder.let("cpp", math_call("m_cos", use("ph"))),
             builder.return_(
-                k.div(
-                    k.add(
+                kit.div(
+                    kit.add(
                         builder.number(2),
-                        k.mul(
-                            k.mul(
-                                k.mul(builder.number(SQRT2), k.sub(v("st"), k.div(v("sp"), builder.number(16)))),
-                                k.sub(v("sp"), k.div(v("st"), builder.number(16))),
+                        kit.mul(
+                            kit.mul(
+                                kit.mul(
+                                    builder.number(SQUARE_ROOT_TWO),
+                                    kit.sub(use("st"), kit.div(use("sp"), builder.number(16))),
+                                ),
+                                kit.sub(use("sp"), kit.div(use("st"), builder.number(16))),
                             ),
-                            k.sub(v("ct"), v("cpp")),
+                            kit.sub(use("ct"), use("cpp")),
                         ),
                     ),
-                    k.add(
-                        k.add(builder.number(1), k.mul(builder.number(HOBBY_A), v("ct"))),
-                        k.mul(builder.number(HOBBY_B), v("cpp")),
+                    kit.add(
+                        kit.add(builder.number(1), kit.mul(builder.number(HOBBY_DEPARTURE_WEIGHT), use("ct"))),
+                        kit.mul(builder.number(HOBBY_ARRIVAL_WEIGHT), use("cpp")),
                     ),
                 )
             ),
         ),
     )
 
-    def hv(name, j):
+    def hobby_value(name, j):
         """Hobby's per-node scratch value `name` of node j of the run."""
         return scratch(name, j)
 
@@ -931,298 +961,324 @@ def module(builder):
     # into the first and last rows, leaving a diagonally dominant tridiagonal system (Thomas algorithm); the arrival
     # angles are ph_j+1 = -psi_j+1 - th_j+1, and the control points come from Hobby's velocity function. A run of one
     # segment is straight.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_hobby",
         ["sp", "segs", "from", "to"],
         ["spline_ref", "segs_mut", "t_usize", "t_usize"],
         "t_void",
         builder.sequence(
-            builder.let("n", k.sub(v("to"), v("from"))),
+            builder.let("n", kit.sub(use("to"), use("from"))),
             # per node j: d and w (the chord to the next node: length and angle), psi, the row (a, b, c, r) and the
             # elimination's c', then th
             *[
-                s
+                statement
                 for name in ["d", "w", "psi", "a", "b", "c", "r", "cp", "th"]
-                for s in zeros(name, k.add(v("n"), builder.number(1)))
+                for statement in zeros(name, kit.add(use("n"), builder.number(1)))
             ],
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.num(0, "t_usize"),
+                use("n"),
                 "chords",
-                builder.let("ia", k.add(v("from"), v("j"))),
-                builder.let("ib", k.add(v("ia"), builder.number(1))),
-                builder.let("dx", k.sub(nx(v("sp"), v("ib")), nx(v("sp"), v("ia")))),
-                builder.let("dy", k.sub(ny(v("sp"), v("ib")), ny(v("sp"), v("ia")))),
-                k.set(hv("d", v("j")), k.fmax(M("m_hypot", v("dx"), v("dy")), builder.number(1e-6))),
-                k.set(hv("w", v("j")), M("m_atan2", v("dy"), v("dx"))),
+                builder.let("ia", kit.add(use("from"), use("j"))),
+                builder.let("ib", kit.add(use("ia"), builder.number(1))),
+                builder.let("dx", kit.sub(node_x(use("sp"), use("ib")), node_x(use("sp"), use("ia")))),
+                builder.let("dy", kit.sub(node_y(use("sp"), use("ib")), node_y(use("sp"), use("ia")))),
+                kit.set(
+                    hobby_value("d", use("j")),
+                    kit.fmax(math_call("m_hypot", use("dx"), use("dy")), builder.number(1e-6)),
+                ),
+                kit.set(hobby_value("w", use("j")), math_call("m_atan2", use("dy"), use("dx"))),
             ),
             # the turning angles: the angle from the previous chord to the next (atan2 of their cross and dot)
-            k.set(hv("psi", builder.number(0)), f(0)),
-            k.set(hv("psi", v("n")), f(0)),
-            k.for_(
+            kit.set(hobby_value("psi", builder.number(0)), f64(0)),
+            kit.set(hobby_value("psi", use("n")), f64(0)),
+            kit.for_(
                 "j",
-                k.num(1, "t_usize"),
-                v("n"),
+                kit.num(1, "t_usize"),
+                use("n"),
                 "turns",
-                builder.let("ia", k.sub(k.add(v("from"), v("j")), builder.number(1))),
-                builder.let("ib", k.add(v("from"), v("j"))),
-                builder.let("ic", k.add(k.add(v("from"), v("j")), builder.number(1))),
-                builder.let("ux", k.sub(nx(v("sp"), v("ib")), nx(v("sp"), v("ia")))),
-                builder.let("uy", k.sub(ny(v("sp"), v("ib")), ny(v("sp"), v("ia")))),
-                builder.let("vx", k.sub(nx(v("sp"), v("ic")), nx(v("sp"), v("ib")))),
-                builder.let("vy", k.sub(ny(v("sp"), v("ic")), ny(v("sp"), v("ib")))),
-                k.set(
-                    hv("psi", v("j")),
-                    M(
+                builder.let("ia", kit.sub(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("ib", kit.add(use("from"), use("j"))),
+                builder.let("ic", kit.add(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("ux", kit.sub(node_x(use("sp"), use("ib")), node_x(use("sp"), use("ia")))),
+                builder.let("uy", kit.sub(node_y(use("sp"), use("ib")), node_y(use("sp"), use("ia")))),
+                builder.let("vx", kit.sub(node_x(use("sp"), use("ic")), node_x(use("sp"), use("ib")))),
+                builder.let("vy", kit.sub(node_y(use("sp"), use("ic")), node_y(use("sp"), use("ib")))),
+                kit.set(
+                    hobby_value("psi", use("j")),
+                    math_call(
                         "m_atan2",
-                        k.sub(k.mul(v("ux"), v("vy")), k.mul(v("uy"), v("vx"))),
-                        k.add(k.mul(v("ux"), v("vx")), k.mul(v("uy"), v("vy"))),
+                        kit.sub(kit.mul(use("ux"), use("vy")), kit.mul(use("uy"), use("vx"))),
+                        kit.add(kit.mul(use("ux"), use("vx")), kit.mul(use("uy"), use("vy"))),
                     ),
                 ),
             ),
-            k.if_else(
-                k.eq(v("n"), builder.number(1)),
-                builder.sequence(k.set(hv("th", builder.number(0)), f(0)), k.set(hv("th", builder.number(1)), f(0))),
+            kit.if_else(
+                kit.eq(use("n"), builder.number(1)),
+                builder.sequence(
+                    kit.set(hobby_value("th", builder.number(0)), f64(0)),
+                    kit.set(hobby_value("th", builder.number(1)), f64(0)),
+                ),
                 builder.sequence(
                     # the rows of th_1..th_n-1
-                    k.for_(
+                    kit.for_(
                         "j",
-                        k.num(1, "t_usize"),
-                        v("n"),
+                        kit.num(1, "t_usize"),
+                        use("n"),
                         "rows",
-                        builder.let("dp", hv("d", k.sub(v("j"), builder.number(1)))),
-                        builder.let("dn", hv("d", v("j"))),
-                        k.set(hv("a", v("j")), k.div(builder.number(1), v("dp"))),
-                        k.set(
-                            hv("b", v("j")),
-                            k.add(k.div(builder.number(2), v("dp")), k.div(builder.number(2), v("dn"))),
+                        builder.let("dp", hobby_value("d", kit.sub(use("j"), builder.number(1)))),
+                        builder.let("dn", hobby_value("d", use("j"))),
+                        kit.set(hobby_value("a", use("j")), kit.div(builder.number(1), use("dp"))),
+                        kit.set(
+                            hobby_value("b", use("j")),
+                            kit.add(kit.div(builder.number(2), use("dp")), kit.div(builder.number(2), use("dn"))),
                         ),
-                        k.set(hv("c", v("j")), k.div(builder.number(1), v("dn"))),
-                        k.set(
-                            hv("r", v("j")),
-                            k.sub(
-                                k.div(k.mul(builder.number(-2), hv("psi", v("j"))), v("dp")),
-                                k.div(hv("psi", k.add(v("j"), builder.number(1))), v("dn")),
+                        kit.set(hobby_value("c", use("j")), kit.div(builder.number(1), use("dn"))),
+                        kit.set(
+                            hobby_value("r", use("j")),
+                            kit.sub(
+                                kit.div(kit.mul(builder.number(-2), hobby_value("psi", use("j"))), use("dp")),
+                                kit.div(hobby_value("psi", kit.add(use("j"), builder.number(1))), use("dn")),
                             ),
                         ),
                     ),
                     # the curl ends: th_0 = -psi_1 - th_1 into row 1, th_n = -th_n-1 into row n-1
-                    k.set(hv("b", builder.number(1)), k.sub(hv("b", builder.number(1)), hv("a", builder.number(1)))),
-                    k.set(
-                        hv("r", builder.number(1)),
-                        k.add(
-                            hv("r", builder.number(1)), k.mul(hv("a", builder.number(1)), hv("psi", builder.number(1)))
+                    kit.set(
+                        hobby_value("b", builder.number(1)),
+                        kit.sub(hobby_value("b", builder.number(1)), hobby_value("a", builder.number(1))),
+                    ),
+                    kit.set(
+                        hobby_value("r", builder.number(1)),
+                        kit.add(
+                            hobby_value("r", builder.number(1)),
+                            kit.mul(hobby_value("a", builder.number(1)), hobby_value("psi", builder.number(1))),
                         ),
                     ),
-                    k.set(hv("a", builder.number(1)), f(0)),
-                    builder.let("last", k.sub(v("n"), builder.number(1))),
-                    k.set(
-                        hv("b", v("last")),
-                        k.sub(hv("b", v("last")), hv("c", v("last"))),
+                    kit.set(hobby_value("a", builder.number(1)), f64(0)),
+                    builder.let("last", kit.sub(use("n"), builder.number(1))),
+                    kit.set(
+                        hobby_value("b", use("last")),
+                        kit.sub(hobby_value("b", use("last")), hobby_value("c", use("last"))),
                     ),
-                    k.set(hv("c", v("last")), f(0)),
+                    kit.set(hobby_value("c", use("last")), f64(0)),
                     # forward elimination
-                    k.for_(
+                    kit.for_(
                         "j",
-                        k.num(1, "t_usize"),
-                        v("n"),
+                        kit.num(1, "t_usize"),
+                        use("n"),
                         "fwd",
                         builder.let(
                             "cprev",
-                            k.if_else(
-                                k.gt(v("j"), builder.number(1)),
-                                builder.module_builder.as_(hv("cp", k.sub(v("j"), builder.number(1))), k.lo("t_f64")),
-                                f(0),
+                            kit.if_else(
+                                kit.gt(use("j"), builder.number(1)),
+                                builder.module_builder.as_(
+                                    hobby_value("cp", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                                ),
+                                f64(0),
                             ),
                         ),
                         builder.let(
                             "rprev",
-                            k.if_else(
-                                k.gt(v("j"), builder.number(1)),
-                                builder.module_builder.as_(hv("th", k.sub(v("j"), builder.number(1))), k.lo("t_f64")),
-                                f(0),
+                            kit.if_else(
+                                kit.gt(use("j"), builder.number(1)),
+                                builder.module_builder.as_(
+                                    hobby_value("th", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                                ),
+                                f64(0),
                             ),
                         ),
                         builder.let(
                             "den",
-                            k.sub(hv("b", v("j")), k.mul(hv("a", v("j")), v("cprev"))),
+                            kit.sub(hobby_value("b", use("j")), kit.mul(hobby_value("a", use("j")), use("cprev"))),
                         ),
-                        k.set(hv("cp", v("j")), k.div(hv("c", v("j")), v("den"))),
-                        k.set(
-                            hv("th", v("j")),
-                            k.div(
-                                k.sub(hv("r", v("j")), k.mul(hv("a", v("j")), v("rprev"))),
-                                v("den"),
+                        kit.set(hobby_value("cp", use("j")), kit.div(hobby_value("c", use("j")), use("den"))),
+                        kit.set(
+                            hobby_value("th", use("j")),
+                            kit.div(
+                                kit.sub(hobby_value("r", use("j")), kit.mul(hobby_value("a", use("j")), use("rprev"))),
+                                use("den"),
                             ),
                         ),
                     ),
                     # back substitution (th holds r' until replaced)
-                    builder.let("jb", k.sub(v("n"), builder.number(2))),
-                    k.loop(
+                    builder.let("jb", kit.sub(use("n"), builder.number(2))),
+                    kit.loop(
                         "back",
-                        k.if_(k.lt(v("jb"), builder.number(1)), k.brk("back")),
-                        k.set(
-                            hv("th", v("jb")),
-                            k.sub(
-                                hv("th", v("jb")),
-                                k.mul(hv("cp", v("jb")), hv("th", k.add(v("jb"), builder.number(1)))),
+                        kit.if_(kit.lt(use("jb"), builder.number(1)), kit.brk("back")),
+                        kit.set(
+                            hobby_value("th", use("jb")),
+                            kit.sub(
+                                hobby_value("th", use("jb")),
+                                kit.mul(
+                                    hobby_value("cp", use("jb")),
+                                    hobby_value("th", kit.add(use("jb"), builder.number(1))),
+                                ),
                             ),
                         ),
-                        setv("jb", k.sub(v("jb"), builder.number(1))),
+                        assign("jb", kit.sub(use("jb"), builder.number(1))),
                     ),
-                    k.set(
-                        hv("th", builder.number(0)),
-                        k.sub(k.sub(f(0), hv("psi", builder.number(1))), hv("th", builder.number(1))),
+                    kit.set(
+                        hobby_value("th", builder.number(0)),
+                        kit.sub(
+                            kit.sub(f64(0), hobby_value("psi", builder.number(1))), hobby_value("th", builder.number(1))
+                        ),
                     ),
-                    k.set(hv("th", v("n")), k.sub(f(0), hv("th", v("last")))),
+                    kit.set(hobby_value("th", use("n")), kit.sub(f64(0), hobby_value("th", use("last")))),
                 ),
             ),
             # each segment's Bézier
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.num(0, "t_usize"),
+                use("n"),
                 "segs",
-                builder.let("ia", k.add(v("from"), v("j"))),
-                builder.let("ib", k.add(v("ia"), builder.number(1))),
+                builder.let("ia", kit.add(use("from"), use("j"))),
+                builder.let("ib", kit.add(use("ia"), builder.number(1))),
                 # (the angles as locals, named apart from the scratch columns)
-                builder.let("tha", hv("th", v("j"))),
+                builder.let("tha", hobby_value("th", use("j"))),
                 builder.let(
                     "phb",
-                    k.sub(
-                        k.sub(f(0), hv("psi", k.add(v("j"), builder.number(1)))),
-                        hv("th", k.add(v("j"), builder.number(1))),
+                    kit.sub(
+                        kit.sub(f64(0), hobby_value("psi", kit.add(use("j"), builder.number(1)))),
+                        hobby_value("th", kit.add(use("j"), builder.number(1))),
                     ),
                 ),
-                builder.let("dd", k.div(hv("d", v("j")), builder.number(3))),
-                builder.let("wj", hv("w", v("j"))),
+                builder.let("dd", kit.div(hobby_value("d", use("j")), builder.number(3))),
+                builder.let("wj", hobby_value("w", use("j"))),
                 builder.let(
                     "rho",
-                    k.mul(v("dd"), k.call("sp_hobby_velocity", v("tha"), v("phb"))),
+                    kit.mul(use("dd"), kit.call("sp_hobby_velocity", use("tha"), use("phb"))),
                 ),
                 builder.let(
                     "sig",
-                    k.mul(v("dd"), k.call("sp_hobby_velocity", v("phb"), v("tha"))),
+                    kit.mul(use("dd"), kit.call("sp_hobby_velocity", use("phb"), use("tha"))),
                 ),
-                builder.let("wa", k.add(v("wj"), v("tha"))),
-                builder.let("wb", k.sub(v("wj"), v("phb"))),
-                *set_ctrl(
-                    v("segs"),
-                    v("ia"),
+                builder.let("wa", kit.add(use("wj"), use("tha"))),
+                builder.let("wb", kit.sub(use("wj"), use("phb"))),
+                *set_controls(
+                    use("segs"),
+                    use("ia"),
                     [
-                        nx(v("sp"), v("ia")),
-                        k.add(nx(v("sp"), v("ia")), k.mul(v("rho"), M("m_cos", v("wa")))),
-                        k.sub(nx(v("sp"), v("ib")), k.mul(v("sig"), M("m_cos", v("wb")))),
-                        nx(v("sp"), v("ib")),
+                        node_x(use("sp"), use("ia")),
+                        kit.add(node_x(use("sp"), use("ia")), kit.mul(use("rho"), math_call("m_cos", use("wa")))),
+                        kit.sub(node_x(use("sp"), use("ib")), kit.mul(use("sig"), math_call("m_cos", use("wb")))),
+                        node_x(use("sp"), use("ib")),
                     ],
                     [
-                        ny(v("sp"), v("ia")),
-                        k.add(ny(v("sp"), v("ia")), k.mul(v("rho"), M("m_sin", v("wa")))),
-                        k.sub(ny(v("sp"), v("ib")), k.mul(v("sig"), M("m_sin", v("wb")))),
-                        ny(v("sp"), v("ib")),
+                        node_y(use("sp"), use("ia")),
+                        kit.add(node_y(use("sp"), use("ia")), kit.mul(use("rho"), math_call("m_sin", use("wa")))),
+                        kit.sub(node_y(use("sp"), use("ib")), kit.mul(use("sig"), math_call("m_sin", use("wb")))),
+                        node_y(use("sp"), use("ib")),
                     ],
                 ),
             ),
         ),
     )
 
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_prepare",
         ["sp", "segs"],
         ["spline_ref", "segs_mut"],
         "t_void",
         builder.sequence(
-            builder.let("n", k.call("sp_count", v("sp"))),
+            builder.let("n", kit.call("sp_count", use("sp"))),
             builder.let(
-                "ns", k.if_else(k.gt(v("n"), builder.number(0)), k.sub(v("n"), builder.number(1)), k.num(0, "t_usize"))
+                "ns",
+                kit.if_else(
+                    kit.gt(use("n"), builder.number(0)), kit.sub(use("n"), builder.number(1)), kit.num(0, "t_usize")
+                ),
             ),
-            k.call("segs_resize", v("segs"), v("ns")),
-            k.for_(
+            kit.call("segs_resize", use("segs"), use("ns")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                v("ns"),
+                kit.num(0, "t_usize"),
+                use("ns"),
                 "segs",
-                builder.let("b", v("i")),
-                builder.let("c", k.add(v("i"), builder.number(1))),
-                builder.let("g", nat(v("sp"), "geom", v("b"))),
-                *[builder.let(n + q, nat(v("sp"), q, v(n))) for n in "bc" for q in "xy"],
+                builder.let("b", use("i")),
+                builder.let("c", kit.add(use("i"), builder.number(1))),
+                builder.let("g", node_field(use("sp"), "geom", use("b"))),
+                *[
+                    builder.let(point + axis, node_field(use("sp"), axis, use(point)))
+                    for point in "bc"
+                    for axis in "xy"
+                ],
                 # the neighbours beyond the ends are phantom nodes, the ends' reflections of their neighbours
                 *[
                     builder.let(
-                        "a" + q,
-                        k.if_else(
-                            k.eq(v("i"), builder.number(0)),
-                            k.sub(k.mul(builder.number(2), v("b" + q)), v("c" + q)),
-                            nat(v("sp"), q, k.sub(v("i"), builder.number(1))),
+                        "a" + axis,
+                        kit.if_else(
+                            kit.eq(use("i"), builder.number(0)),
+                            kit.sub(kit.mul(builder.number(2), use("b" + axis)), use("c" + axis)),
+                            node_field(use("sp"), axis, kit.sub(use("i"), builder.number(1))),
                         ),
                     )
-                    for q in "xy"
+                    for axis in "xy"
                 ],
                 *[
                     builder.let(
-                        "d" + q,
-                        k.if_else(
-                            k.ge(k.add(v("i"), builder.number(2)), v("n")),
-                            k.sub(k.mul(builder.number(2), v("c" + q)), v("b" + q)),
-                            nat(v("sp"), q, k.add(v("i"), builder.number(2))),
+                        "d" + axis,
+                        kit.if_else(
+                            kit.ge(kit.add(use("i"), builder.number(2)), use("n")),
+                            kit.sub(kit.mul(builder.number(2), use("c" + axis)), use("b" + axis)),
+                            node_field(use("sp"), axis, kit.add(use("i"), builder.number(2))),
                         ),
                     )
-                    for q in "xy"
+                    for axis in "xy"
                 ],
                 builder.match_of(
-                    v("g"),
+                    use("g"),
                     "_",
                     None,
                     entry(
                         "line",
                         builder.sequence(
-                            *set_ctrl(
-                                v("segs"),
-                                v("i"),
+                            *set_controls(
+                                use("segs"),
+                                use("i"),
                                 [
-                                    v("bx"),
-                                    k.add(v("bx"), k.div(k.sub(v("cx"), v("bx")), builder.number(3))),
-                                    k.sub(v("cx"), k.div(k.sub(v("cx"), v("bx")), builder.number(3))),
-                                    v("cx"),
+                                    use("bx"),
+                                    kit.add(use("bx"), kit.div(kit.sub(use("cx"), use("bx")), builder.number(3))),
+                                    kit.sub(use("cx"), kit.div(kit.sub(use("cx"), use("bx")), builder.number(3))),
+                                    use("cx"),
                                 ],
                                 [
-                                    v("by"),
-                                    k.add(v("by"), k.div(k.sub(v("cy"), v("by")), builder.number(3))),
-                                    k.sub(v("cy"), k.div(k.sub(v("cy"), v("by")), builder.number(3))),
-                                    v("cy"),
+                                    use("by"),
+                                    kit.add(use("by"), kit.div(kit.sub(use("cy"), use("by")), builder.number(3))),
+                                    kit.sub(use("cy"), kit.div(kit.sub(use("cy"), use("by")), builder.number(3))),
+                                    use("cy"),
                                 ],
                             ),
                         ),
                     ),
                     entry(
                         "catmull",
-                        k.call(
+                        kit.call(
                             "sp_catmull",
-                            *[v(n + q) for n in "abcd" for q in "xy"],
-                            v("segs"),
-                            v("i"),
+                            *[use(point + axis) for point in "abcd" for axis in "xy"],
+                            use("segs"),
+                            use("i"),
                         ),
                     ),
                     entry(
                         "bezier",
                         builder.sequence(
-                            *set_ctrl(
-                                v("segs"),
-                                v("i"),
+                            *set_controls(
+                                use("segs"),
+                                use("i"),
                                 [
-                                    v("bx"),
-                                    k.add(v("bx"), nat(v("sp"), "hox", v("b"))),
-                                    k.add(v("cx"), nat(v("sp"), "hix", v("c"))),
-                                    v("cx"),
+                                    use("bx"),
+                                    kit.add(use("bx"), node_field(use("sp"), "hox", use("b"))),
+                                    kit.add(use("cx"), node_field(use("sp"), "hix", use("c"))),
+                                    use("cx"),
                                 ],
                                 [
-                                    v("by"),
-                                    k.add(v("by"), nat(v("sp"), "hoy", v("b"))),
-                                    k.add(v("cy"), nat(v("sp"), "hiy", v("c"))),
-                                    v("cy"),
+                                    use("by"),
+                                    kit.add(use("by"), node_field(use("sp"), "hoy", use("b"))),
+                                    kit.add(use("cy"), node_field(use("sp"), "hiy", use("c"))),
+                                    use("cy"),
                                 ],
                             ),
                         ),
@@ -1230,41 +1286,41 @@ def module(builder):
                     entry(
                         "bspline",
                         builder.sequence(
-                            *set_ctrl(
-                                v("segs"),
-                                v("i"),
+                            *set_controls(
+                                use("segs"),
+                                use("i"),
                                 *[
                                     [
-                                        k.div(
-                                            k.add(
-                                                k.add(
-                                                    v("a" + q),
-                                                    k.mul(builder.number(4), v("b" + q)),
+                                        kit.div(
+                                            kit.add(
+                                                kit.add(
+                                                    use("a" + axis),
+                                                    kit.mul(builder.number(4), use("b" + axis)),
                                                 ),
-                                                v("c" + q),
+                                                use("c" + axis),
                                             ),
                                             builder.number(6),
                                         ),
-                                        k.div(
-                                            k.add(k.mul(builder.number(2), v("b" + q)), v("c" + q)),
+                                        kit.div(
+                                            kit.add(kit.mul(builder.number(2), use("b" + axis)), use("c" + axis)),
                                             builder.number(3),
                                         ),
-                                        k.div(
-                                            k.add(v("b" + q), k.mul(builder.number(2), v("c" + q))),
+                                        kit.div(
+                                            kit.add(use("b" + axis), kit.mul(builder.number(2), use("c" + axis))),
                                             builder.number(3),
                                         ),
-                                        k.div(
-                                            k.add(
-                                                k.add(
-                                                    v("b" + q),
-                                                    k.mul(builder.number(4), v("c" + q)),
+                                        kit.div(
+                                            kit.add(
+                                                kit.add(
+                                                    use("b" + axis),
+                                                    kit.mul(builder.number(4), use("c" + axis)),
                                                 ),
-                                                v("d" + q),
+                                                use("d" + axis),
                                             ),
                                             builder.number(6),
                                         ),
                                     ]
-                                    for q in "xy"
+                                    for axis in "xy"
                                 ],
                             ),
                         ),
@@ -1277,40 +1333,40 @@ def module(builder):
             # runs of natural segments, then of Hobby segments: each solved as a whole
             *[
                 builder.sequence(
-                    builder.let("run", k.call("opt_usize_none")),
-                    k.for_(
+                    builder.let("run", kit.call("opt_usize_none")),
+                    kit.for_(
                         "i",
-                        k.num(0, "t_usize"),
-                        k.add(v("ns"), builder.number(1)),
+                        kit.num(0, "t_usize"),
+                        kit.add(use("ns"), builder.number(1)),
                         "runs",
                         builder.let(
                             "in_run",
-                            k.and_(
-                                k.lt(v("i"), v("ns")),
-                                k.eq(nat(v("sp"), "geom", v("i")), gc(kind)),
+                            kit.and_(
+                                kit.lt(use("i"), use("ns")),
+                                kit.eq(node_field(use("sp"), "geom", use("i")), geometry_constant(kind)),
                             ),
                         ),
-                        k.if_(
-                            v("in_run"),
+                        kit.if_(
+                            use("in_run"),
                             builder.match_of(
-                                v("run"),
+                                use("run"),
                                 "__r",
                                 None,
-                                entry("none", setv("run", k.call("opt_usize_some", v("i")))),
+                                entry("none", assign("run", kit.call("opt_usize_some", use("i")))),
                                 entry("some", builder.sequence()),
                             ),
                         ),
-                        k.if_(
-                            k.not_(v("in_run")),
+                        kit.if_(
+                            kit.not_(use("in_run")),
                             builder.match_of(
-                                v("run"),
+                                use("run"),
                                 "__r",
                                 None,
                                 entry(
                                     "some",
                                     builder.sequence(
-                                        k.call(solve, v("sp"), v("segs"), v("__r"), v("i")),
-                                        setv("run", k.call("opt_usize_none")),
+                                        kit.call(solve, use("sp"), use("segs"), use("__r"), use("i")),
+                                        assign("run", kit.call("opt_usize_none")),
                                     ),
                                 ),
                                 entry("none", builder.sequence()),
@@ -1320,56 +1376,56 @@ def module(builder):
                 )
                 for kind, solve in [("natural", "sp_natural"), ("hobby", "sp_hobby")]
             ],
-            k.for_("i", k.num(0, "t_usize"), v("ns"), "measure", k.call("sp_measure", v("segs"), v("i"))),
+            kit.for_("i", kit.num(0, "t_usize"), use("ns"), "measure", kit.call("sp_measure", use("segs"), use("i"))),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_length",
         ["segs"],
         ["segs_ref"],
         "t_f64",
         builder.sequence(
-            builder.let("acc", f(0)),
-            k.for_(
+            builder.let("acc", f64(0)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                builder.field(v("segs"), "len"),
+                kit.num(0, "t_usize"),
+                builder.field(use("segs"), "len"),
                 "sum",
-                setv("acc", k.add(v("acc"), seg_l(v("segs"), v("i"), builder.number(SUBDIV)))),
+                assign("acc", kit.add(use("acc"), length_entry(use("segs"), use("i"), builder.number(SUBDIVISIONS)))),
             ),
-            builder.return_(v("acc")),
+            builder.return_(use("acc")),
         ),
     )
 
     # --- channels ---
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_channel",
         ["sp", "i", "u", "c"],
         ["spline_ref", "t_usize", "t_f64", "t_usize"],
         "t_f64",
         builder.sequence(
-            builder.let("n", k.call("sp_count", v("sp"))),
-            builder.let("v1", chan(v("sp"), v("i"), v("c"))),
-            k.if_(k.ge(k.add(v("i"), builder.number(1)), v("n")), k.ret(v("v1"))),
-            builder.let("v2", chan(v("sp"), k.add(v("i"), builder.number(1)), v("c"))),
+            builder.let("n", kit.call("sp_count", use("sp"))),
+            builder.let("v1", channel_place(use("sp"), use("i"), use("c"))),
+            kit.if_(kit.ge(kit.add(use("i"), builder.number(1)), use("n")), kit.ret(use("v1"))),
+            builder.let("v2", channel_place(use("sp"), kit.add(use("i"), builder.number(1)), use("c"))),
             builder.match_of(
-                chani(v("sp"), v("i"), v("c")),
+                interpolation_place(use("sp"), use("i"), use("c")),
                 "_",
                 None,
-                entry("step", k.ret(v("v1"))),
-                entry("linear", k.ret(M("m_lerp", v("v1"), v("v2"), v("u")))),
+                entry("step", kit.ret(use("v1"))),
+                entry("linear", kit.ret(math_call("m_lerp", use("v1"), use("v2"), use("u")))),
                 entry(
                     "smooth",
-                    k.ret(
-                        M(
+                    kit.ret(
+                        math_call(
                             "m_lerp",
-                            v("v1"),
-                            v("v2"),
-                            k.mul(
-                                k.mul(v("u"), v("u")),
-                                k.sub(builder.number(3), k.mul(builder.number(2), v("u"))),
+                            use("v1"),
+                            use("v2"),
+                            kit.mul(
+                                kit.mul(use("u"), use("u")),
+                                kit.sub(builder.number(3), kit.mul(builder.number(2), use("u"))),
                             ),
                         )
                     ),
@@ -1379,44 +1435,46 @@ def module(builder):
             # Catmull-Rom on the values (phantom values beyond the ends: the ends' reflections of their neighbours)
             builder.let(
                 "v0",
-                k.if_else(
-                    k.eq(v("i"), builder.number(0)),
-                    k.sub(k.mul(builder.number(2), v("v1")), v("v2")),
-                    chan(v("sp"), k.sub(v("i"), builder.number(1)), v("c")),
+                kit.if_else(
+                    kit.eq(use("i"), builder.number(0)),
+                    kit.sub(kit.mul(builder.number(2), use("v1")), use("v2")),
+                    channel_place(use("sp"), kit.sub(use("i"), builder.number(1)), use("c")),
                 ),
             ),
             builder.let(
                 "v3",
-                k.if_else(
-                    k.ge(k.add(v("i"), builder.number(2)), v("n")),
-                    k.sub(k.mul(builder.number(2), v("v2")), v("v1")),
-                    chan(v("sp"), k.add(v("i"), builder.number(2)), v("c")),
+                kit.if_else(
+                    kit.ge(kit.add(use("i"), builder.number(2)), use("n")),
+                    kit.sub(kit.mul(builder.number(2), use("v2")), use("v1")),
+                    channel_place(use("sp"), kit.add(use("i"), builder.number(2)), use("c")),
                 ),
             ),
-            builder.let("u2", k.mul(v("u"), v("u"))),
-            builder.let("u3", k.mul(v("u2"), v("u"))),
+            builder.let("u2", kit.mul(use("u"), use("u"))),
+            builder.let("u3", kit.mul(use("u2"), use("u"))),
             builder.return_(
-                k.mul(
+                kit.mul(
                     builder.number(0.5),
-                    k.add(
-                        k.add(
-                            k.mul(builder.number(2), v("v1")),
-                            k.mul(k.sub(v("v2"), v("v0")), v("u")),
+                    kit.add(
+                        kit.add(
+                            kit.mul(builder.number(2), use("v1")),
+                            kit.mul(kit.sub(use("v2"), use("v0")), use("u")),
                         ),
-                        k.add(
-                            k.mul(
-                                k.add(
-                                    k.sub(k.mul(builder.number(2), v("v0")), k.mul(builder.number(5), v("v1"))),
-                                    k.sub(k.mul(builder.number(4), v("v2")), v("v3")),
+                        kit.add(
+                            kit.mul(
+                                kit.add(
+                                    kit.sub(
+                                        kit.mul(builder.number(2), use("v0")), kit.mul(builder.number(5), use("v1"))
+                                    ),
+                                    kit.sub(kit.mul(builder.number(4), use("v2")), use("v3")),
                                 ),
-                                v("u2"),
+                                use("u2"),
                             ),
-                            k.mul(
-                                k.add(
-                                    k.sub(k.mul(builder.number(3), v("v1")), v("v0")),
-                                    k.sub(v("v3"), k.mul(builder.number(3), v("v2"))),
+                            kit.mul(
+                                kit.add(
+                                    kit.sub(kit.mul(builder.number(3), use("v1")), use("v0")),
+                                    kit.sub(use("v3"), kit.mul(builder.number(3), use("v2"))),
                                 ),
-                                v("u3"),
+                                use("u3"),
                             ),
                         ),
                     ),
@@ -1427,364 +1485,401 @@ def module(builder):
 
     # --- sampling by arc length ---
     # The parameter of segment `i` at arc length `l` into it (from its table, linear between entries).
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_param",
         ["segs", "i", "l"],
         ["segs_ref", "t_usize", "t_f64"],
         "t_f64",
         builder.sequence(
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(1, "t_usize"),
-                builder.number(SUBDIV + 1),
+                kit.num(1, "t_usize"),
+                builder.number(SUBDIVISIONS + 1),
                 "find",
-                builder.let("lj", seg_l(v("segs"), v("i"), v("j"))),
-                k.if_(
-                    k.ge(v("lj"), v("l")),
-                    builder.let("lp", seg_l(v("segs"), v("i"), k.sub(v("j"), builder.number(1)))),
+                builder.let("lj", length_entry(use("segs"), use("i"), use("j"))),
+                kit.if_(
+                    kit.ge(use("lj"), use("l")),
+                    builder.let("lp", length_entry(use("segs"), use("i"), kit.sub(use("j"), builder.number(1)))),
                     builder.let(
                         "frac",
-                        k.if_else(
-                            k.gt(k.sub(v("lj"), v("lp")), builder.number(1e-12)),
-                            k.div(k.sub(v("l"), v("lp")), k.sub(v("lj"), v("lp"))),
-                            f(0),
+                        kit.if_else(
+                            kit.gt(kit.sub(use("lj"), use("lp")), builder.number(1e-12)),
+                            kit.div(kit.sub(use("l"), use("lp")), kit.sub(use("lj"), use("lp"))),
+                            f64(0),
                         ),
                     ),
-                    k.ret(
-                        k.div(
-                            k.add(k.to_f64(k.sub(v("j"), builder.number(1))), v("frac")),
-                            builder.number(SUBDIV),
+                    kit.ret(
+                        kit.div(
+                            kit.add(kit.to_f64(kit.sub(use("j"), builder.number(1))), use("frac")),
+                            builder.number(SUBDIVISIONS),
                         )
                     ),
                 ),
             ),
-            builder.return_(f(1)),
+            builder.return_(f64(1)),
         ),
     )
     # A sample appended to `out`: segment `i` at `u`, at arc length `s`.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_fill",
         ["sp", "segs", "i", "u", "s", "out"],
         ["spline_ref", "segs_ref", "t_usize", "t_f64", "t_f64", "samples_mut"],
         "t_void",
         builder.sequence(
-            builder.let("pt", k.call("sp_point", v("segs"), v("i"), v("u"))),
-            builder.let("cs", k.call("f64s_new", builder.tuple())),
-            k.for_(
+            builder.let("pt", kit.call("sp_point", use("segs"), use("i"), use("u"))),
+            builder.let("cs", kit.call("f64s_new", builder.tuple())),
+            kit.for_(
                 "c",
-                k.num(0, "t_usize"),
-                col(v("sp"), "nch"),
+                kit.num(0, "t_usize"),
+                field_of(use("sp"), "nch"),
                 "chs",
-                k.m(
-                    v("cs"),
+                kit.m(
+                    use("cs"),
                     "push",
-                    k.call("sp_channel", v("sp"), v("i"), v("u"), v("c")),
+                    kit.call("sp_channel", use("sp"), use("i"), use("u"), use("c")),
                 ),
             ),
-            k.m(
-                v("out"),
+            kit.m(
+                use("out"),
                 "push",
-                k.call(
+                kit.call(
                     "sample_make",
                     builder.record(
-                        *[entry(c, builder.field(v("pt"), c)) for c in PT_FIELDS],
-                        entry("s", v("s")),
-                        entry("seg", v("i")),
-                        entry("u", v("u")),
+                        *[entry(column, builder.field(use("pt"), column)) for column in POINT_FIELDS],
+                        entry("s", use("s")),
+                        entry("seg", use("i")),
+                        entry("u", use("u")),
                         entry(
                             "t",
-                            M(
+                            math_call(
                                 "m_lerp",
-                                nat(v("sp"), "t", v("i")),
-                                nat(v("sp"), "t", k.add(v("i"), builder.number(1))),
-                                v("u"),
+                                node_field(use("sp"), "t", use("i")),
+                                node_field(use("sp"), "t", kit.add(use("i"), builder.number(1))),
+                                use("u"),
                             ),
                         ),
-                        entry("c", k.m(v("cs"), "move", builder.tuple())),
+                        entry("c", kit.m(use("cs"), "move", builder.tuple())),
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_sample",
         ["sp", "segs", "spacing", "out"],
         ["spline_ref", "segs_ref", "t_f64", "samples_mut"],
         "t_void",
         builder.sequence(
-            k.m(v("out"), "clear", builder.tuple()),
-            builder.let("ns", builder.module_builder.as_(builder.field(v("segs"), "len"), k.lo("t_usize"))),
-            k.if_(k.eq(v("ns"), builder.number(0)), k.ret()),
-            builder.let("base", f(0)),
-            builder.let("next", f(0)),
-            k.for_(
+            kit.m(use("out"), "clear", builder.tuple()),
+            builder.let("ns", builder.module_builder.as_(builder.field(use("segs"), "len"), kit.lo("t_usize"))),
+            kit.if_(kit.eq(use("ns"), builder.number(0)), kit.ret()),
+            builder.let("base", f64(0)),
+            builder.let("next", f64(0)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                v("ns"),
+                kit.num(0, "t_usize"),
+                use("ns"),
                 "segs",
-                builder.let("len", seg_l(v("segs"), v("i"), builder.number(SUBDIV))),
-                k.loop(
+                builder.let("len", length_entry(use("segs"), use("i"), builder.number(SUBDIVISIONS))),
+                kit.loop(
                     "inside",
-                    k.if_(k.ge(k.sub(v("next"), v("base")), v("len")), k.brk("inside")),
+                    kit.if_(kit.ge(kit.sub(use("next"), use("base")), use("len")), kit.brk("inside")),
                     builder.let(
                         "u",
-                        k.call("sp_param", v("segs"), v("i"), k.sub(v("next"), v("base"))),
+                        kit.call("sp_param", use("segs"), use("i"), kit.sub(use("next"), use("base"))),
                     ),
-                    k.call(
+                    kit.call(
                         "sp_fill",
-                        v("sp"),
-                        v("segs"),
-                        v("i"),
-                        v("u"),
-                        v("next"),
-                        v("out"),
+                        use("sp"),
+                        use("segs"),
+                        use("i"),
+                        use("u"),
+                        use("next"),
+                        use("out"),
                     ),
-                    setv("next", k.add(v("next"), v("spacing"))),
+                    assign("next", kit.add(use("next"), use("spacing"))),
                 ),
-                setv("base", k.add(v("base"), v("len"))),
+                assign("base", kit.add(use("base"), use("len"))),
             ),
             # the end
-            k.call(
+            kit.call(
                 "sp_fill",
-                v("sp"),
-                v("segs"),
-                k.sub(v("ns"), builder.number(1)),
-                f(1),
-                v("base"),
-                v("out"),
+                use("sp"),
+                use("segs"),
+                kit.sub(use("ns"), builder.number(1)),
+                f64(1),
+                use("base"),
+                use("out"),
             ),
         ),
     )
 
     # --- editing ---
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_nearest_node",
         ["sp", "x", "y"],
         ["spline_ref", "t_f64", "t_f64"],
         "opt_usize_t",
         builder.sequence(
-            builder.let("best", f(1e300)),
-            builder.let("found", k.b(False)),
-            builder.let("bi", k.num(0, "t_usize")),
-            k.for_(
+            builder.let("best", f64(1e300)),
+            builder.let("found", kit.b(False)),
+            builder.let("bi", kit.num(0, "t_usize")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("sp_count", v("sp")),
+                kit.num(0, "t_usize"),
+                kit.call("sp_count", use("sp")),
                 "nodes",
                 builder.let(
                     "d",
-                    M(
+                    math_call(
                         "m_hypot",
-                        k.sub(nx(v("sp"), v("i")), v("x")),
-                        k.sub(ny(v("sp"), v("i")), v("y")),
+                        kit.sub(node_x(use("sp"), use("i")), use("x")),
+                        kit.sub(node_y(use("sp"), use("i")), use("y")),
                     ),
                 ),
-                k.if_(
-                    k.lt(v("d"), v("best")),
-                    setv("best", v("d")),
-                    setv("bi", v("i")),
-                    setv("found", k.b(True)),
+                kit.if_(
+                    kit.lt(use("d"), use("best")),
+                    assign("best", use("d")),
+                    assign("bi", use("i")),
+                    assign("found", kit.b(True)),
                 ),
             ),
-            builder.return_(k.if_else(v("found"), k.call("opt_usize_some", v("bi")), k.call("opt_usize_none"))),
+            builder.return_(
+                kit.if_else(use("found"), kit.call("opt_usize_some", use("bi")), kit.call("opt_usize_none"))
+            ),
         ),
     )
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_nearest_seg",
         ["segs", "x", "y"],
         ["segs_ref", "t_f64", "t_f64"],
         "near_opt_t",
         builder.sequence(
-            builder.let("best", f(1e300)),
-            builder.let("found", k.b(False)),
-            builder.let("bi", k.num(0, "t_usize")),
-            builder.let("bu", f(0)),
-            k.for_(
+            builder.let("best", f64(1e300)),
+            builder.let("found", kit.b(False)),
+            builder.let("bi", kit.num(0, "t_usize")),
+            builder.let("bu", f64(0)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                builder.field(v("segs"), "len"),
+                kit.num(0, "t_usize"),
+                builder.field(use("segs"), "len"),
                 "segs",
-                k.for_(
+                kit.for_(
                     "j",
-                    k.num(0, "t_usize"),
-                    builder.number(SUBDIV + 1),
+                    kit.num(0, "t_usize"),
+                    builder.number(SUBDIVISIONS + 1),
                     "steps",
-                    builder.let("u", k.div(k.to_f64(v("j")), builder.number(SUBDIV))),
-                    builder.let("pt", k.call("sp_point", v("segs"), v("i"), v("u"))),
+                    builder.let("u", kit.div(kit.to_f64(use("j")), builder.number(SUBDIVISIONS))),
+                    builder.let("pt", kit.call("sp_point", use("segs"), use("i"), use("u"))),
                     builder.let(
                         "d",
-                        M(
+                        math_call(
                             "m_hypot",
-                            k.sub(builder.field(v("pt"), "x"), v("x")),
-                            k.sub(builder.field(v("pt"), "y"), v("y")),
+                            kit.sub(builder.field(use("pt"), "x"), use("x")),
+                            kit.sub(builder.field(use("pt"), "y"), use("y")),
                         ),
                     ),
-                    k.if_(
-                        k.lt(v("d"), v("best")),
-                        setv("best", v("d")),
-                        setv("bi", v("i")),
-                        setv("bu", v("u")),
-                        setv("found", k.b(True)),
+                    kit.if_(
+                        kit.lt(use("d"), use("best")),
+                        assign("best", use("d")),
+                        assign("bi", use("i")),
+                        assign("bu", use("u")),
+                        assign("found", kit.b(True)),
                     ),
                 ),
             ),
-            k.if_(k.not_(v("found")), k.ret(k.call("near_opt_none"))),
+            kit.if_(kit.not_(use("found")), kit.ret(kit.call("near_opt_none"))),
             # the scan's best sample is within a step of the nearest point: Newton's method on the derivative of the
             # squared distance, g(u) = (P - X) . P', from there (kept within that step; the distance itself is flat
             # to second order at the minimum, so minimising it cannot resolve past the square root of the precision)
-            *[builder.let(c, at(v("segs"), c, v("bi"))) for c in CTRL_COLUMNS],
+            *[builder.let(column, element_field(use("segs"), column, use("bi"))) for column in CONTROL_COLUMNS],
             builder.let(
                 "lo",
-                k.if_else(k.gt(v("bu"), f(1 / SUBDIV)), k.sub(v("bu"), f(1 / SUBDIV)), f(0)),
+                kit.if_else(
+                    kit.gt(use("bu"), f64(1 / SUBDIVISIONS)), kit.sub(use("bu"), f64(1 / SUBDIVISIONS)), f64(0)
+                ),
             ),
             builder.let(
                 "hi",
-                k.if_else(
-                    k.lt(v("bu"), f(1 - 1 / SUBDIV)),
-                    k.add(v("bu"), f(1 / SUBDIV)),
-                    f(1),
+                kit.if_else(
+                    kit.lt(use("bu"), f64(1 - 1 / SUBDIVISIONS)),
+                    kit.add(use("bu"), f64(1 / SUBDIVISIONS)),
+                    f64(1),
                 ),
             ),
-            k.for_(
+            kit.for_(
                 "it",
                 0,
                 builder.number(NEWTON_STEPS),
                 "newton",
                 builder.let(
                     "ex",
-                    k.sub(bez(v("x0"), v("x1"), v("x2"), v("x3"), v("bu")), v("x")),
+                    kit.sub(bezier(use("x0"), use("x1"), use("x2"), use("x3"), use("bu")), use("x")),
                 ),
                 builder.let(
                     "ey",
-                    k.sub(bez(v("y0"), v("y1"), v("y2"), v("y3"), v("bu")), v("y")),
+                    kit.sub(bezier(use("y0"), use("y1"), use("y2"), use("y3"), use("bu")), use("y")),
                 ),
-                builder.let("dx", dbez(v("x0"), v("x1"), v("x2"), v("x3"), v("bu"))),
-                builder.let("dy", dbez(v("y0"), v("y1"), v("y2"), v("y3"), v("bu"))),
-                builder.let("ddx", ddbez(v("x0"), v("x1"), v("x2"), v("x3"), v("bu"))),
-                builder.let("ddy", ddbez(v("y0"), v("y1"), v("y2"), v("y3"), v("bu"))),
-                builder.let("g", k.add(k.mul(v("ex"), v("dx")), k.mul(v("ey"), v("dy")))),
+                builder.let("dx", bezier_derivative(use("x0"), use("x1"), use("x2"), use("x3"), use("bu"))),
+                builder.let("dy", bezier_derivative(use("y0"), use("y1"), use("y2"), use("y3"), use("bu"))),
+                builder.let("ddx", bezier_second_derivative(use("x0"), use("x1"), use("x2"), use("x3"), use("bu"))),
+                builder.let("ddy", bezier_second_derivative(use("y0"), use("y1"), use("y2"), use("y3"), use("bu"))),
+                builder.let("g", kit.add(kit.mul(use("ex"), use("dx")), kit.mul(use("ey"), use("dy")))),
                 builder.let(
                     "dg",
-                    k.add(
-                        k.add(k.mul(v("dx"), v("dx")), k.mul(v("dy"), v("dy"))),
-                        k.add(k.mul(v("ex"), v("ddx")), k.mul(v("ey"), v("ddy"))),
+                    kit.add(
+                        kit.add(kit.mul(use("dx"), use("dx")), kit.mul(use("dy"), use("dy"))),
+                        kit.add(kit.mul(use("ex"), use("ddx")), kit.mul(use("ey"), use("ddy"))),
                     ),
                 ),
-                k.if_(k.not_(k.gt(v("dg"), f(0))), k.brk("newton")),
-                setv(
+                kit.if_(kit.not_(kit.gt(use("dg"), f64(0))), kit.brk("newton")),
+                assign(
                     "bu",
-                    M(
+                    math_call(
                         "m_clamp",
-                        k.sub(v("bu"), k.div(v("g"), v("dg"))),
-                        v("lo"),
-                        v("hi"),
+                        kit.sub(use("bu"), kit.div(use("g"), use("dg"))),
+                        use("lo"),
+                        use("hi"),
                     ),
                 ),
             ),
-            builder.return_(k.call("near_opt_some", k.make("near_t", seg=v("bi"), u=v("bu")))),
+            builder.return_(kit.call("near_opt_some", kit.make("near_t", seg=use("bi"), u=use("bu")))),
         ),
     )
     # Splits the prepared segment `si` at `u`: a new node there, after node `si`, with the curve's channel values,
     # the time interpolated, the geometry and interpolations of node `si`; a Bézier segment keeps its curve (the two
     # pieces are de Casteljau's halves, so the handles of both ends change), any other gets tangent handles a sixth
     # of the segment long (used when it is made a Bézier). The caller prepares again.
-    k.dep(
-        x,
+    kit.dep(
+        statements,
         "sp_split",
         ["sp", "segs", "si", "u"],
         ["spline_mut", "segs_ref", "t_usize", "t_f64"],
         "t_void",
         builder.sequence(
-            builder.let("pt", k.call("sp_point", v("segs"), v("si"), v("u"))),
-            builder.let("px", builder.field(v("pt"), "x")),
-            builder.let("py", builder.field(v("pt"), "y")),
-            builder.let("tx", builder.field(v("pt"), "tx")),
-            builder.let("ty", builder.field(v("pt"), "ty")),
-            builder.let("seglen", seg_l(v("segs"), v("si"), builder.number(SUBDIV))),
-            builder.let("sj", k.add(v("si"), builder.number(1))),
+            builder.let("pt", kit.call("sp_point", use("segs"), use("si"), use("u"))),
+            builder.let("px", builder.field(use("pt"), "x")),
+            builder.let("py", builder.field(use("pt"), "y")),
+            builder.let("tx", builder.field(use("pt"), "tx")),
+            builder.let("ty", builder.field(use("pt"), "ty")),
+            builder.let("seglen", length_entry(use("segs"), use("si"), builder.number(SUBDIVISIONS))),
+            builder.let("sj", kit.add(use("si"), builder.number(1))),
             builder.let(
                 "nt",
-                M(
+                math_call(
                     "m_lerp",
-                    nat(v("sp"), "t", v("si")),
-                    nat(v("sp"), "t", v("sj")),
-                    v("u"),
+                    node_field(use("sp"), "t", use("si")),
+                    node_field(use("sp"), "t", use("sj")),
+                    use("u"),
                 ),
             ),
-            builder.let("ng", nat(v("sp"), "geom", v("si"))),
-            builder.let("bez", k.eq(v("ng"), component.constant(builder, k, "geom", "bezier"))),
+            builder.let("ng", node_field(use("sp"), "geom", use("si"))),
+            builder.let("bez", kit.eq(use("ng"), component.constant(builder, kit, "geom", "bezier"))),
             # the Bézier control points and de Casteljau's points at u (read before the insertion shifts the nodes)
-            *[builder.let("p0" + q, nat(v("sp"), q, v("si"))) for q in "xy"],
-            *[builder.let("p3" + q, nat(v("sp"), q, v("sj"))) for q in "xy"],
-            *[builder.let("p1" + q, k.add(v("p0" + q), nat(v("sp"), "ho" + q, v("si")))) for q in "xy"],
-            *[builder.let("p2" + q, k.add(v("p3" + q), nat(v("sp"), "hi" + q, v("sj")))) for q in "xy"],
-            *[builder.let("q1" + q, M("m_lerp", v("p0" + q), v("p1" + q), v("u"))) for q in "xy"],
-            *[builder.let("mm" + q, M("m_lerp", v("p1" + q), v("p2" + q), v("u"))) for q in "xy"],
-            *[builder.let("r2" + q, M("m_lerp", v("p2" + q), v("p3" + q), v("u"))) for q in "xy"],
-            *[builder.let("q2" + q, M("m_lerp", v("q1" + q), v("mm" + q), v("u"))) for q in "xy"],
-            *[builder.let("r1" + q, M("m_lerp", v("mm" + q), v("r2" + q), v("u"))) for q in "xy"],
-            builder.let("cvs", k.call("f64s_new", builder.tuple())),
-            k.for_(
+            *[builder.let("p0" + axis, node_field(use("sp"), axis, use("si"))) for axis in "xy"],
+            *[builder.let("p3" + axis, node_field(use("sp"), axis, use("sj"))) for axis in "xy"],
+            *[
+                builder.let("p1" + axis, kit.add(use("p0" + axis), node_field(use("sp"), "ho" + axis, use("si"))))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("p2" + axis, kit.add(use("p3" + axis), node_field(use("sp"), "hi" + axis, use("sj"))))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("q1" + axis, math_call("m_lerp", use("p0" + axis), use("p1" + axis), use("u")))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("mm" + axis, math_call("m_lerp", use("p1" + axis), use("p2" + axis), use("u")))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("r2" + axis, math_call("m_lerp", use("p2" + axis), use("p3" + axis), use("u")))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("q2" + axis, math_call("m_lerp", use("q1" + axis), use("mm" + axis), use("u")))
+                for axis in "xy"
+            ],
+            *[
+                builder.let("r1" + axis, math_call("m_lerp", use("mm" + axis), use("r2" + axis), use("u")))
+                for axis in "xy"
+            ],
+            builder.let("cvs", kit.call("f64s_new", builder.tuple())),
+            kit.for_(
                 "c",
-                k.num(0, "t_usize"),
-                col(v("sp"), "nch"),
+                kit.num(0, "t_usize"),
+                field_of(use("sp"), "nch"),
                 "chvals",
-                k.m(
-                    v("cvs"),
+                kit.m(
+                    use("cvs"),
                     "push",
-                    k.call("sp_channel", v("sp"), v("si"), v("u"), v("c")),
+                    kit.call("sp_channel", use("sp"), use("si"), use("u"), use("c")),
                 ),
             ),
-            k.call("sp_insert", v("sp"), v("sj")),
-            k.set(nat(v("sp"), "x", v("sj")), v("px")),
-            k.set(nat(v("sp"), "y", v("sj")), v("py")),
-            k.set(nat(v("sp"), "t", v("sj")), v("nt")),
-            k.set(nat(v("sp"), "geom", v("sj")), v("ng")),
-            k.for_(
+            kit.call("sp_insert", use("sp"), use("sj")),
+            kit.set(node_field(use("sp"), "x", use("sj")), use("px")),
+            kit.set(node_field(use("sp"), "y", use("sj")), use("py")),
+            kit.set(node_field(use("sp"), "t", use("sj")), use("nt")),
+            kit.set(node_field(use("sp"), "geom", use("sj")), use("ng")),
+            kit.for_(
                 "c",
-                k.num(0, "t_usize"),
-                col(v("sp"), "nch"),
+                kit.num(0, "t_usize"),
+                field_of(use("sp"), "nch"),
                 "chset",
-                k.set(chan(v("sp"), v("sj"), v("c")), k.m(v("cvs"), "at", v("c"))),
-                k.set(chani(v("sp"), v("sj"), v("c")), chani(v("sp"), v("si"), v("c"))),
+                kit.set(channel_place(use("sp"), use("sj"), use("c")), kit.m(use("cvs"), "at", use("c"))),
+                kit.set(
+                    interpolation_place(use("sp"), use("sj"), use("c")),
+                    interpolation_place(use("sp"), use("si"), use("c")),
+                ),
             ),
-            k.if_(
-                v("bez"),
-                *[k.set(nat(v("sp"), "ho" + q, v("si")), k.sub(v("q1" + q), v("p0" + q))) for q in "xy"],
-                *[k.set(nat(v("sp"), "hi" + q, v("sj")), k.sub(v("q2" + q), v("p" + q))) for q in "xy"],
-                *[k.set(nat(v("sp"), "ho" + q, v("sj")), k.sub(v("r1" + q), v("p" + q))) for q in "xy"],
+            kit.if_(
+                use("bez"),
                 *[
-                    k.set(
-                        nat(v("sp"), "hi" + q, k.add(v("sj"), builder.number(1))),
-                        k.sub(v("r2" + q), v("p3" + q)),
+                    kit.set(node_field(use("sp"), "ho" + axis, use("si")), kit.sub(use("q1" + axis), use("p0" + axis)))
+                    for axis in "xy"
+                ],
+                *[
+                    kit.set(node_field(use("sp"), "hi" + axis, use("sj")), kit.sub(use("q2" + axis), use("p" + axis)))
+                    for axis in "xy"
+                ],
+                *[
+                    kit.set(node_field(use("sp"), "ho" + axis, use("sj")), kit.sub(use("r1" + axis), use("p" + axis)))
+                    for axis in "xy"
+                ],
+                *[
+                    kit.set(
+                        node_field(use("sp"), "hi" + axis, kit.add(use("sj"), builder.number(1))),
+                        kit.sub(use("r2" + axis), use("p3" + axis)),
                     )
-                    for q in "xy"
+                    for axis in "xy"
                 ],
             ),
-            k.if_(
-                k.not_(v("bez")),
-                k.set(
-                    nat(v("sp"), "hix", v("sj")),
-                    k.mul(v("tx"), k.div(v("seglen"), builder.number(-6))),
+            kit.if_(
+                kit.not_(use("bez")),
+                kit.set(
+                    node_field(use("sp"), "hix", use("sj")),
+                    kit.mul(use("tx"), kit.div(use("seglen"), builder.number(-6))),
                 ),
-                k.set(
-                    nat(v("sp"), "hiy", v("sj")),
-                    k.mul(v("ty"), k.div(v("seglen"), builder.number(-6))),
+                kit.set(
+                    node_field(use("sp"), "hiy", use("sj")),
+                    kit.mul(use("ty"), kit.div(use("seglen"), builder.number(-6))),
                 ),
-                k.set(
-                    nat(v("sp"), "hox", v("sj")),
-                    k.mul(v("tx"), k.div(v("seglen"), builder.number(6))),
+                kit.set(
+                    node_field(use("sp"), "hox", use("sj")),
+                    kit.mul(use("tx"), kit.div(use("seglen"), builder.number(6))),
                 ),
-                k.set(
-                    nat(v("sp"), "hoy", v("sj")),
-                    k.mul(v("ty"), k.div(v("seglen"), builder.number(6))),
+                kit.set(
+                    node_field(use("sp"), "hoy", use("sj")),
+                    kit.mul(use("ty"), kit.div(use("seglen"), builder.number(6))),
                 ),
             ),
         ),
     )
-    return library(builder, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)
