@@ -204,8 +204,8 @@ def _call(e, name, *args):
 
 
 def _slice(e, v):
-    """The vec `v` (an expression) as a socket byte slice."""
-    return e.mb.as_(e.tup(e.fld(v, "data"), e.fld(v, "len")), _sk(e, "bytes_of"))
+    """The vec `v` (an expression) as a socket byte slice (the vec's slice: the same slice type)."""
+    return e.call(e.fld(v, "slice"), e.tup())
 
 
 def _new_buf(e, name):

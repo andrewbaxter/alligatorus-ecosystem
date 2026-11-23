@@ -177,9 +177,9 @@ class Kit:
         return e.mb.field(e.call(self.lo(name), e.tup()), e.n(1))
 
     def bytes_str(self, b):
-        """A `bytes` buffer's contents as a `str`."""
+        """A `bytes` buffer's contents as a `str` (the vec's slice: the same slice type)."""
         e = self.e
-        return self.str_of(e.fld(b, "data"), e.fld(b, "len"))
+        return e.call(e.fld(b, "slice"), e.tup())
 
     def sargs(self, s):
         """A `str` value as a web hook's text argument, (ptr(u8), usize): its data pointer and byte length."""

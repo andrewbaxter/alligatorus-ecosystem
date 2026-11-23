@@ -3724,6 +3724,7 @@ def handle_type(
     field=None,
     extra_dispatch=(),
     kinds=None,
+    place_keys=None,
 ):
     """A handle type over a representation (the field `under`: a pointer, or a tuple): its field aspect gives the
     places (`places` maps a name to the staged place over `self_as`, the handle as its representation or, through
@@ -3740,8 +3741,10 @@ def handle_type(
     Each method gets its own bound method type (`method_obj(obj, name)`, over the handle type `ht` and the receiver;
     `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver, `(self, result)`
     with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*` kinds,
-    answered through `mkind_i`), else the methods are plain (their receiver is not tracked).
+    answered through `mkind_i`), else the methods are plain (their receiver is not tracked). `place_keys` maps a
+    place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
     """
+    place_keys = place_keys or {}
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, desc, e.rec(*fields))
     x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(k, in_(e, k)) for k, _ in fields]))
@@ -3914,7 +3917,11 @@ def handle_type(
                 *([] if ptr_cast is None else [e.let("ptr_cast", ptr_cast)]),
                 *[
                     e.if_only(
-                        key_eq(e, a(e, "key"), name),
+                        (
+                            e.eq(a(e, "key"), e.mb.as_(place_keys[name], e.mb.types_constkey()))
+                            if name in place_keys
+                            else key_eq(e, a(e, "key"), name)
+                        ),
                         ret_m(e, ok_cve(e, staged_in(e, place(self_as)))),
                     )
                     for name, place in places.items()
@@ -6085,6 +6092,10 @@ class TargetLlvm:
     def mem_copy(self, e, dst, src, n, depth):
         """Copies `n` bytes from `src` to `dst`; a statement."""
         return self._mem_op(e, "memcpy", dst, src, n, depth)
+
+    def mem_move(self, e, dst, src, n, depth):
+        """Copies `n` bytes from `src` to `dst`, the ranges free to overlap; a statement."""
+        return self._mem_op(e, "memmove", dst, src, n, depth)
 
     def _mem_op(self, e, heap_fn, dst, mid, n, depth):
         """The memory operation `(dst, mid, n)`: the allocator's function `heap_fn` with `n` as a size."""

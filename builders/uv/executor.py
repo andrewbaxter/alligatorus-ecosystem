@@ -172,7 +172,7 @@ _WATCH = [("handle", "t_pv"), ("op", "t_pv"), ("count", "t_i32"), ("signum", "t_
 
 def _buf_data(k, b):
     """The bytes of the buffer handle `b` (a vec's: a borrow's under value), a `ptr(u8)`."""
-    return k.cast(k.e.fld(b, "data"), "t_pu8")
+    return k.cast(k.e.mb.field(b, k.lo("vec_data_key")), "t_pu8")
 
 
 def _buf_n(k, b):
@@ -309,7 +309,8 @@ def module(e):
     top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    top.append(e.let("vec", e.import_local("vec", vec.FILE)))
+    top.append(e.let("vec", e.import_local("vec", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec"), "data_key")))
     top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
     top.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
     top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))

@@ -392,6 +392,8 @@ def sys_gate_check():
         "../memory/lifetimes-sys.atz",
         "destructor-sys.atz",
         "../memory/destructor-sys.atz",
+        "vec-llvm-sys.atz",
+        "../collections/vec-llvm-sys.atz",
     ]:
         try:
             outsider.source_local(path)

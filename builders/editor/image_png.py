@@ -142,10 +142,7 @@ def module(e):
                 "crc",
                 k.call(
                     "png_crc",
-                    k.str_of(
-                        k.add(e.fld(a, "data"), v("type_at")),
-                        k.sub(e.fld(a, "len"), v("type_at")),
-                    ),
+                    k.m(k.m(a, "slice"), "sub", e.tup(v("type_at"), e.fld(a, "len"))),
                 ),
             ),
             be32(a, v("crc")),

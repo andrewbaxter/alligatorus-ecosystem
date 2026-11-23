@@ -59,8 +59,9 @@ PLATFORMS_TEST = {
 APPS_PRODUCTION = {"synth-midi-sine.atz", "http-static-uv.atz"}
 
 # The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
-# destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals.
-SYS_FILES = {"lifetimes-sys.atz", "destructor-sys.atz"}
+# destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals;
+# and vec's implementation (vec-llvm-sys.atz), which adds the key of a vec's raw storage (`data_key`).
+SYS_FILES = {"lifetimes-sys.atz", "destructor-sys.atz", "vec-llvm-sys.atz"}
 # The builders (project, module) that may import them: the public surfaces themselves, the memory and container
 # libraries (their own allocation behind owning constructors), the FFI layers (the targets, libc, libuv, sqlite,
 # sockets, PipeWire, WebIDL) and the tests of those.
@@ -125,6 +126,12 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
+        # the codec's serialization layer: it writes wire bytes into byte vec storage through its runtime's C-contract
+        # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), so it reads vec's `data_key`
+        ("model", "inarybay_llvm"),
+        # the library's test app: its sink check overwrites a buffer under a suspended write, which no borrow allows,
+        # through vec's `data_key`
+        ("http", "test_app"),
         ("platform", "heap_leak_test"),
         # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
         # here as the one place the editors hand raw memory to a host; it imports no sys-only module
@@ -314,6 +321,7 @@ LIBS = {
         ("slice-llvm.atz", "slice", (), (ARCH_X86_64, ARCH_WASM32)),
         ("option-llvm.atz", "option", (), (ARCH_X86_64, ARCH_WASM32)),
         ("vec-llvm.atz", "vec", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("vec-llvm-sys.atz", "vec", ("sys",), (ARCH_X86_64, ARCH_WASM32)),
         ("union-llvm.atz", "union", (), (ARCH_X86_64, ARCH_WASM32)),
         ("iface-tagged-llvm.atz", "iface_tagged", (), (ARCH_X86_64, ARCH_WASM32)),
         ("enum-llvm.atz", "enumeration", (), (ARCH_X86_64, ARCH_WASM32)),
