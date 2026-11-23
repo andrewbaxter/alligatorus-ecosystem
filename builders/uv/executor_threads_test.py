@@ -4,8 +4,10 @@ index through a channel of i32 whose receiver a `main_task` on loop 0 holds (it 
 6`); four `square` coroutines spawned one per loop with `spawn_join`, their results received through their join
 receivers (`squares 14`); a
 counter behind a mutex (mutex-uv.atz) shared through an atomic shared pointer (shared-atomic-llvm.atz) that four
-`bumper` tasks, one per loop, each lock and add one to a thousand times, each sending a done signal through a second
-channel; `main_task` then locks and prints the count (`count 4000`). The exit status is what `run` returns.
+`bumper` tasks, one per loop, each lock and add one to a thousand times, and a second counter in a static slot
+(static-llvm.atz: a mutex nobody passes around, reached through the slot's handle) they raise the same way, each
+sending a done signal through a second channel; `main_task` then locks and prints both counts (`count 4000`, `static
+4000`); `main` takes the static's mutex out at the end so it drops. The exit status is what `run` returns.
 
 The ERR variants must each fail to compile: `task` handed a record holding a raw pointer (`raw`: it may alias
 anything), a shared (non-atomic) record (`shared`), a mutable borrow of a local (`borrow`), a byte slice (`slice`: a
@@ -13,7 +15,7 @@ view of memory, refused like a pointer); a channel of a record holding a raw poi
 pointer over a mutex of a record holding a raw pointer (`arc_raw`: the mutex is no more sendable than its element) and
 over a channel sender (`arc_sender`: sendable, not shareable); `spawn_join` over a coroutine that throws
 (`join_throws`) and over one returning nothing (`join_void`); a mutex guard held across an awaited sleep (`guard`:
-refused at the suspension)."""
+refused at the suspension); a static of a record holding a raw pointer (`static`: not shareable)."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -22,13 +24,26 @@ from . import tasks
 
 LOOPS = 4
 BUMPS = 1000
-ERRS = ["raw", "shared", "borrow", "slice", "chan_raw", "arc_raw", "arc_sender", "join_throws", "join_void", "guard"]
+ERRS = [
+    "raw",
+    "shared",
+    "borrow",
+    "slice",
+    "chan_raw",
+    "arc_raw",
+    "arc_sender",
+    "join_throws",
+    "join_void",
+    "guard",
+    "static",
+]
 
 
 def expected():
-    return "sum %d\nsquares %d\ncount %d\n" % (
+    return "sum %d\nsquares %d\ncount %d\nstatic %d\n" % (
         sum(range(LOOPS)),
         sum(i * i for i in range(LOOPS)),
+        LOOPS * BUMPS,
         LOOPS * BUMPS,
     )
 
@@ -42,6 +57,7 @@ def module(e, mode=APP):
     tasks.bind_libs(e, k, top)
     top.append(e.let("mutexm", e.import_local("mutex", "mutex-uv.atz")))
     top.append(e.let("arcm", e.import_local("shared_atomic", "shared-atomic-llvm.atz")))
+    top.append(e.let("staticm", e.import_local("static", "static-llvm.atz")))
     v = e.v
     let = e.let
 
@@ -88,13 +104,20 @@ def module(e, mode=APP):
     top.append(e.let("mx_t", e.fld(e.v("mx"), "type")))
     top.append(e.let("ar", e.call(e.fld(e.v("arcm"), "type"), e.v("mx_t"))))
     top.append(e.let("ar_t", e.fld(e.v("ar"), "type")))
+    # a second counter in a static slot: a mutex nobody passes around
+    top.append(e.let("st", e.call(e.fld(e.v("staticm"), "type"), e.v("mx_t"))))
     top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
     main_params = ["l", "rx", "d_rx", "a"] + ["j%d" % i for i in range(LOOPS)]
     top.append(e.let("worker_fn_t", k.fn_t(["t_loop", "ch_sender", "t_i32"], "t_void")))
     top.append(e.let("square_fn_t", k.fn_t(["t_loop", "t_i32"], "t_i32")))
     top.append(e.let("bumper_fn_t", k.fn_t(["t_loop", "ar_t", "done_sender"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    for name, text in [("s_sum", "sum %d\n"), ("s_squares", "squares %d\n"), ("s_count", "count %d\n")]:
+    for name, text in [
+        ("s_sum", "sum %d\n"),
+        ("s_squares", "squares %d\n"),
+        ("s_count", "count %d\n"),
+        ("s_static", "static %d\n"),
+    ]:
         k.text(top, name, text)
 
     # worker(l, tx, i): sends its index; the sender drops with the frame
@@ -107,14 +130,18 @@ def module(e, mode=APP):
     top.append(e.let("sq_spawn", e.fld(e.v("sq"), "spawn")))
     top.append(e.let("sq_ch", e.fld(e.v("sq"), "channel")))
     top.append(e.let("sq_receiver", e.fld(e.v("sq_ch"), "receiver")))
-    # bumper(l, a, tx): BUMPS times, the counter locked and raised; then the done signal
+    # bumper(l, a, tx): BUMPS times, the shared counter and the static one each locked and raised; then the done signal
     bumper = e.seq(
+        let("sh", e.call(k.lof("st", "at"), e.tup())),
         k.for_(
             "n",
             0,
             i32(BUMPS),
             "bumps",
             e.seq(let("g", e.call(k.lof("mx", "lock"), get(v("a")))), k.set(get(v("g")), k.add(get(v("g")), e.n(1)))),
+            e.seq(
+                let("g2", e.call(k.lof("mx", "lock"), get(v("sh")))), k.set(get(v("g2")), k.add(get(v("g2")), e.n(1)))
+            ),
         ),
         let("__st", k.call("done_send", v("tx"), i32(1))),
     )
@@ -134,8 +161,9 @@ def module(e, mode=APP):
         *[k.set(v("squares"), k.add(v("squares"), received(recv("sq_ch", "j%d" % i), i32(0)))) for i in range(LOOPS)],
         printf(k.cstr("s_squares"), v("squares")),
         k.for_("i", 0, i32(LOOPS), "dones", let("__d", received(recv("done", "d_rx"), i32(0)))),
-        let("g", e.call(k.lof("mx", "lock"), get(v("a")))),
-        printf(k.cstr("s_count"), get(v("g"))),
+        e.seq(let("g", e.call(k.lof("mx", "lock"), get(v("a")))), printf(k.cstr("s_count"), get(v("g")))),
+        let("sh", e.call(k.lof("st", "at"), e.tup())),
+        e.seq(let("g2", e.call(k.lof("mx", "lock"), get(v("sh")))), printf(k.cstr("s_static"), get(v("g2")))),
     )
     tasks.coro(e, k, top, "main_task", main_params, "main_task_fn_t", main_task)
 
@@ -145,6 +173,8 @@ def module(e, mode=APP):
         let("rx", e.call(k.lof("ch", "new"), e.tup())),
         let("d_rx", e.call(k.lof("done", "new"), e.tup())),
         let("a", e.call(k.lof("ar", "new"), e.call(k.lof("mx", "new"), i32(0)))),
+        # the static counter, filled before the threads start and taken out (dropped) once they are done
+        e.call(k.lof("st", "init"), e.call(k.lof("mx", "new"), i32(0))),
     ]
     for i in range(LOOPS):
         l = v("l%d" % i)
@@ -229,6 +259,10 @@ def module(e, mode=APP):
             ),
         )
         spawns.append(tasks.spawn(e, k, "bad", v("l1"), li(1), e.call(k.lof("ar", "clone"), v("a"))))
+    if err == "static":
+        # a static of a record holding a raw pointer: not shareable between threads
+        top.append(e.let("bad_t", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
+        top.append(e.let("bad_st", e.call(e.fld(e.v("staticm"), "type"), e.v("bad_t"))))
     if err == "join_void":
         top.append(e.let("void_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
         tasks.coro(e, k, top, "bad", ["l", "n"], "void_fn_t", e.seq(), spawned=False)
@@ -238,6 +272,7 @@ def module(e, mode=APP):
         k,
         *spawns,
         let("left", k.lib("ex", "run", v("g"))),
+        let("__taken", e.call(k.lof("st", "take"), e.tup())),
         e.mb.return_to("main", v("left")),
     )
     top.append(platform_let(e))

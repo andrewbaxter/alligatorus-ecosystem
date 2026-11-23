@@ -102,6 +102,7 @@ SYS_IMPORTERS = (
             "leveled_loop_llvm",
             "tracker_body_llvm",
             "thread_aspects_test",
+            "static",
         ]
     }
     | {
@@ -334,6 +335,7 @@ LIBS = {
         ("shared-llvm.atz", "box", ("shared",), (ARCH_X86_64, ARCH_WASM32)),
         ("cell-llvm.atz", "box", ("cell",), (ARCH_X86_64, ARCH_WASM32)),
         ("shared-atomic-llvm.atz", "box", ("shared_atomic",), (ARCH_X86_64, ARCH_WASM32)),
+        ("static-llvm.atz", "static", (), (ARCH_X86_64, ARCH_WASM32)),
         ("view-test-lib-llvm.atz", "view_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
         ("recv-test-lib-llvm.atz", "recv_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
@@ -511,6 +513,7 @@ LINUX = {
         ("executor-uv-threads-test-err-join-throws.atz", "executor_threads_test", ("err_join_throws",)),
         ("executor-uv-threads-test-err-join-void.atz", "executor_threads_test", ("err_join_void",)),
         ("executor-uv-threads-test-err-guard.atz", "executor_threads_test", ("err_guard",)),
+        ("executor-uv-threads-test-err-static.atz", "executor_threads_test", ("err_static",)),
         ("http-static-uv.atz", "http_static", (), PRODUCTION),
         ("http-echo-threads-uv.atz", "http_echo_threads", ()),
     ],

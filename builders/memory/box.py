@@ -304,10 +304,12 @@ def _release_body(e, kind):
     return e.seq(e.mb.set(state, e.mb.operator_sub(state, e.n(1)) if kind == "read" else e.n(0)))
 
 
-def _handle(e, x, obj, desc, kinds, suspend_refused=None):
-    """The unowned handle type `obj` (a box, shared or cell block's, or a cell guard's): a pointer to the block
-    carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a text): the
-    handle refuses to stay live across a coroutine suspension (values.atz's `suspend_i`), with that reason."""
+def _handle(e, x, obj, desc, kinds, suspend_refused=None, threads=False):
+    """The unowned handle type `obj` (a box, shared or cell block's, a cell guard's, a static's): a pointer to the
+    block carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a
+    text): the handle refuses to stay live across a coroutine suspension (values.atz's `suspend_i`), with that reason.
+    `threads`: the handle answers values.atz's thread aspects yes (a static's: its element was checked `sync`, the
+    handle itself is an address)."""
     fields = [
         p(
             f,
@@ -335,9 +337,12 @@ def _handle(e, x, obj, desc, kinds, suspend_refused=None):
         ptr_cast=e.lower(e.v("ptr_cast")),
         kinds=kinds,
         extra_dispatch=[levels_dispatch(e)]
-        + ([(e.lower(e.fld(e.v("values"), "suspend_id")), outer(e))] if suspend_refused else []),
+        + ([(e.lower(e.fld(e.v("values"), "suspend_id")), outer(e))] if suspend_refused else [])
+        + ([(tid, outer(e)) for tid in tm.thread_ids(e)] if threads else []),
     )
     levels_impl(e, x, obj)
+    if threads:
+        tm.thread_aspects(e, x, obj)
     if suspend_refused:
         x.append(
             e.impl_interface(
