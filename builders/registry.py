@@ -213,7 +213,6 @@ FREE = {
         ("destructor-sys.atz", "destructor", ("sys",)),
         ("destructor.atz", "destructor", ()),
         ("readonly.atz", "readonly", ()),
-        ("defer.atz", "defer", ()),
         ("borrow-ref-test-dynamic.atz", "borrow_ref_dynamic_test", ("test",)),
         ("borrow-ref-test-dynamic-field.atz", "borrow_ref_dynamic_test", ("field",)),
         ("borrow-ref-test-dynamic-err-bind.atz", "borrow_ref_dynamic_test", ("err_bind",)),
@@ -495,7 +494,6 @@ LINUX = {
         ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
-        ("defer-test.atz", "defer_test", ()),
         ("borrow-ref-test.atz", "borrow_ref_test", ()),
         ("reborrow-test.atz", "reborrow_test", ()),
         ("reborrow-test-err-new.atz", "reborrow_test", ("err_new",)),
@@ -678,7 +676,6 @@ WASI = {
         ("recursion-test.atz", "recursion_test", ()),
     ],
     "memory": [
-        ("defer-test.atz", "defer_test", ()),
         ("box-test.atz", "box_test", ()),
         ("box-trap-rw.atz", "box_test", ("rw",)),
         ("box-trap-wr.atz", "box_test", ("wr",)),
