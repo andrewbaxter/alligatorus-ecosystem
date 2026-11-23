@@ -111,7 +111,7 @@ def _methods(with_values):
 
 
 class _Target(TargetLlvm):
-    """hashmap's target: the null reference as a module let, byte offsets, a free through `pv`."""
+    """hashmap's target: the null reference as a module let, byte offsets."""
 
     def imports(self, e, out):
         super().imports(e, out, heap=True, libs=("option",))
@@ -119,13 +119,6 @@ class _Target(TargetLlvm):
     def null(self, e, depth):
         """The null pointer, in a dependency body."""
         return super().null(e, depth, "null_pv")
-
-    def free(self, e, ptr, depth):
-        """Frees the block at `ptr` (a pointer of any type)."""
-        return e.call(
-            up(e, e.fld(e.v("heap"), "free"), depth),
-            conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pv"), depth)),
-        )
 
     def byte_ptr(self, e, base, offset, ptr_type):
         """`base` plus `offset` bytes, as `ptr_type` (the byte-pointer type is a host local)."""
@@ -155,6 +148,11 @@ class _Layout:
 
 # Types are always bound one stage above a body: as host locals of the const function for the dependency bodies,
 # and as host locals of the method for the inline methods.
+
+
+def _as_pv(e, ptr, depth):
+    """A typed array pointer (`pkey`, `pu8`, `pvalue`) as `pv`, what the heap frees."""
+    return conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pv"), depth))
 
 
 def _ptr_cell(e, h, index):
@@ -425,9 +423,9 @@ def _rehash_variant(e, tg, lay, with_values, key_drops):
         e.if_only(
             e.not_(e.eq(e.v("ocap"), e.n(0))),
             e.seq(
-                tg.free(e, e.v("okeys"), d),
-                tg.free(e, e.v("ostates"), d),
-                *([tg.free(e, e.v("ovals"), d)] if with_values else []),
+                tg.free(e, _as_pv(e, e.v("okeys"), d), d),
+                tg.free(e, _as_pv(e, e.v("ostates"), d), d),
+                *([tg.free(e, _as_pv(e, e.v("ovals"), d), d)] if with_values else []),
             ),
         ),
     )

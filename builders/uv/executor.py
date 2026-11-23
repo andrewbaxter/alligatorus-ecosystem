@@ -412,15 +412,8 @@ def module(e):
         return k.if_(k.lt(status, e.n(0)), trap())
 
     def malloc(size):
-        """`size` bytes from libc; an allocation that fails traps (nothing can recover from it)."""
-        return e.mb.labeled(
-            "__alloc",
-            e.seq(
-                let("__p", c("malloc", size)),
-                k.if_(k.is_null(v("__p")), trap()),
-                e.mb.return_to("__alloc", v("__p")),
-            ),
-        )
+        """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
+        return tm.alloc_or_trap(e, c("malloc", size), k.lof("llvm", "ptr_to_int"), k.lo("t_isize"), trap())
 
     def free(ptr):
         return c("free", ptr)
@@ -2168,9 +2161,16 @@ def module(e):
     k2 = Kit(e, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
     spawn_body = e.seq(
-        let("p", k2.lib("c", "malloc", k2.sizeof(fr_ptr_t))),
-        # an allocation that fails traps
-        k2.if_(k2.is_null(v("p")), e.call(k2.lof("llvm", "trap"), e.tup())),
+        let(
+            "p",
+            tm.alloc_or_trap(
+                e,
+                k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
+                k2.lof("llvm", "ptr_to_int"),
+                k2.lo("t_isize"),
+                e.call(k2.lof("llvm", "trap"), e.tup()),
+            ),
+        ),
         k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
         k2.call(
             "ex_spawn",
