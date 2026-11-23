@@ -28,7 +28,7 @@ PRIMITIVES = [
     "utctime_s",
 ]
 # The crate's Debug names (without the time library suffix), for messages.
-PRIM_DEBUG = {
+PRIMITIVE_DEBUG = {
     "any_float": "AnyFloat",
     "any_int": "AnyInt",
     "any_time": "AnyTime",
@@ -66,52 +66,64 @@ SQL_TYPE = {
     "utctime_ms": "timestamp with time zone",
     "fixed_offset_time": "timestamp with time zone",
 }
-INTS = ["any_int", "auto", "i16", "i32", "i64", "u32"]
+INTEGERS = ["any_int", "auto", "i16", "i32", "i64", "u32"]
 FLOATS = ["any_float", "f32", "f64"]
 TIMES = ["any_time", "utctime_s", "utctime_ms", "fixed_offset_time"]
 # The constructible types (`type_<x>`, `field_<x>`).
 USER_PRIMITIVES = ["auto", "bool", "bytes", "f32", "f64", "i16", "i32", "i64", "str", "u32", "utctime_ms", "utctime_s"]
-USER_PRIM_TAG = {"str": "string"}
+USER_PRIMITIVE_TAG = {"str": "string"}
 
 
-def declare_prim_rules(library):
+def declare_primitive_rules(library):
     builder = library.builder
     for tag in PRIMITIVES:
         library.func("prim_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))])
 
-    def some_prim(x):
-        return library.ret(library.some("type_prim", x))
+    def some_primitive(primitive):
+        return library.ret(library.some("type_prim", primitive))
 
     def unify_types():
-        left, r = builder.use("l"), builder.use("r")
+        left, right = builder.use("l"), builder.use("r")
         return [
             builder.let("l", library.a(0)),
             builder.let("r", library.a(1)),
-            library.if_(library.call("prim_eq", builder.tuple(left, r)), some_prim(left)),
+            library.if_(library.call("prim_eq", builder.tuple(left, right)), some_primitive(left)),
             library.if_(
                 library.or_(
-                    library.and_(library.is_tag(left, ["auto"]), library.is_tag(r, ["i64"])),
-                    library.and_(library.is_tag(left, ["i64"]), library.is_tag(r, ["auto"])),
+                    library.and_(library.is_tag(left, ["auto"]), library.is_tag(right, ["i64"])),
+                    library.and_(library.is_tag(left, ["i64"]), library.is_tag(right, ["auto"])),
                 ),
-                some_prim(left),
+                some_primitive(left),
             ),
-            library.if_(library.is_tag(left, ["any_null"]), some_prim(r)),
-            library.if_(library.is_tag(r, ["any_null"]), some_prim(left)),
-            library.if_(library.and_(library.is_tag(left, ["any_time"]), library.is_tag(r, TIMES)), some_prim(r)),
-            library.if_(library.and_(library.is_tag(r, ["any_time"]), library.is_tag(left, TIMES)), some_prim(left)),
-            library.if_(library.and_(library.is_tag(left, ["any_float"]), library.is_tag(r, FLOATS)), some_prim(r)),
-            library.if_(library.and_(library.is_tag(r, ["any_float"]), library.is_tag(left, FLOATS)), some_prim(left)),
-            library.if_(library.and_(library.is_tag(left, ["any_int"]), library.is_tag(r, FLOATS)), some_prim(r)),
-            library.if_(library.and_(library.is_tag(r, ["any_int"]), library.is_tag(left, FLOATS)), some_prim(left)),
+            library.if_(library.is_tag(left, ["any_null"]), some_primitive(right)),
+            library.if_(library.is_tag(right, ["any_null"]), some_primitive(left)),
             library.if_(
-                library.and_(library.is_tag(left, ["any_int"]), library.is_tag(r, INTS)),
-                library.if_(library.is_tag(r, ["i16"]), some_prim(library.variant("type_prim", "i32"))),
-                some_prim(r),
+                library.and_(library.is_tag(left, ["any_time"]), library.is_tag(right, TIMES)), some_primitive(right)
             ),
             library.if_(
-                library.and_(library.is_tag(r, ["any_int"]), library.is_tag(left, INTS)),
-                library.if_(library.is_tag(left, ["i16"]), some_prim(library.variant("type_prim", "i32"))),
-                some_prim(left),
+                library.and_(library.is_tag(right, ["any_time"]), library.is_tag(left, TIMES)), some_primitive(left)
+            ),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_float"]), library.is_tag(right, FLOATS)), some_primitive(right)
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_float"]), library.is_tag(left, FLOATS)), some_primitive(left)
+            ),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_int"]), library.is_tag(right, FLOATS)), some_primitive(right)
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_int"]), library.is_tag(left, FLOATS)), some_primitive(left)
+            ),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_int"]), library.is_tag(right, INTEGERS)),
+                library.if_(library.is_tag(right, ["i16"]), some_primitive(library.variant("type_prim", "i32"))),
+                some_primitive(right),
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_int"]), library.is_tag(left, INTEGERS)),
+                library.if_(library.is_tag(left, ["i16"]), some_primitive(library.variant("type_prim", "i32"))),
+                some_primitive(left),
             ),
             library.ret(library.none("type_prim")),
         ]
@@ -120,7 +132,7 @@ def declare_prim_rules(library):
     library.func("unify_types", ("tup", "type_prim", "type_prim"), ("opt", "type_prim"), unify_types)
 
 
-def fk_remote_keys(library):
+def foreign_key_remote_keys(library):
     """Postgres requires a unique constraint or index on the referenced fields: their keys, in `rkeys`."""
     builder = library.builder
     return [
@@ -178,7 +190,7 @@ def fk_remote_keys(library):
 def declare(library):
     builder = library.builder
     schema_common.declare_types(
-        library, PRIMITIVES, PRIM_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIM_TAG, declare_prim_rules
+        library, PRIMITIVES, PRIMITIVE_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIMITIVE_TAG, declare_primitive_rules
     )
     schema_common.declare_versions(library)
     schema_common.declare_nodes(library, [("remote_keys", ("list", "str"))])
@@ -192,7 +204,7 @@ def declare(library):
                 library.a(0),
                 "x",
                 library.if_(
-                    library.not_(contains(library, library.a(1), lambda y: y, builder.use("x"))),
+                    library.not_(contains(library, library.a(1), lambda value: value, builder.use("x"))),
                     library.ret(library.false()),
                 ),
             ),
@@ -200,11 +212,11 @@ def declare(library):
                 library.a(1),
                 "x",
                 library.if_(
-                    library.not_(contains(library, library.a(0), lambda y: y, builder.use("x"))),
+                    library.not_(contains(library, library.a(0), lambda value: value, builder.use("x"))),
                     library.ret(library.false()),
                 ),
             ),
             library.ret(library.true()),
         ],
     )
-    schema_common.declare_to_migrate_nodes(library, fk_remote_keys)
+    schema_common.declare_to_migrate_nodes(library, foreign_key_remote_keys)

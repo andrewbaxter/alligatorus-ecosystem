@@ -8,11 +8,11 @@ from ..eco_mb import entry
 def declare(library):
     builder, module_builder = library.builder, library.module_builder
 
-    def b2i(x):
-        return module_builder.as_(x, module_builder.types_int())
+    def byte_to_int(value):
+        return module_builder.as_(value, module_builder.types_int())
 
-    def ch(c):
-        return library.int_(ord(c))
+    def character_code(character):
+        return library.int_(ord(character))
 
     # Shortest digits of a host float text (`1.5E-7`, `123.25`, `NaN`, `Infinity`): {special, neg, digits, point} with
     # the value 0.DIGITS * 10^point, digits without leading or trailing zeros ("" for zero).
@@ -70,19 +70,19 @@ def declare(library):
             library.each(
                 builder.use("bs"),
                 "b",
-                builder.let("c", b2i(builder.use("b"))),
+                builder.let("c", byte_to_int(builder.use("b"))),
                 library.ifel(
                     library.cv("in_exp"),
                     [
                         library.ifel(
-                            library.eq(builder.use("c"), ch("-")),
+                            library.eq(builder.use("c"), character_code("-")),
                             [library.cset("exp_neg", library.true())],
                             [
                                 library.cset(
                                     "exp",
                                     library.add(
                                         module_builder.operator_mul(library.cv("exp"), library.int_(10)),
-                                        library.sub(builder.use("c"), ch("0")),
+                                        library.sub(builder.use("c"), character_code("0")),
                                     ),
                                 )
                             ],
@@ -90,15 +90,15 @@ def declare(library):
                     ],
                     [
                         library.ifel(
-                            library.eq(builder.use("c"), ch("-")),
+                            library.eq(builder.use("c"), character_code("-")),
                             [library.cset("neg", library.true())],
                             [
                                 library.ifel(
-                                    library.eq(builder.use("c"), ch(".")),
+                                    library.eq(builder.use("c"), character_code(".")),
                                     [library.cset("seen_point", library.true())],
                                     [
                                         library.ifel(
-                                            library.eq(builder.use("c"), ch("E")),
+                                            library.eq(builder.use("c"), character_code("E")),
                                             [library.cset("in_exp", library.true())],
                                             [
                                                 library.push(builder.use("ds"), builder.use("b")),
@@ -132,7 +132,12 @@ def declare(library):
                             builder.module_builder.return_label("lz"),
                         ),
                         library.if_(
-                            library.not_(library.eq(b2i(library.get(builder.use("ds"), library.cv("start"))), ch("0"))),
+                            library.not_(
+                                library.eq(
+                                    byte_to_int(library.get(builder.use("ds"), library.cv("start"))),
+                                    character_code("0"),
+                                )
+                            ),
                             builder.module_builder.return_label("lz"),
                         ),
                         library.cset("start", library.add(library.cv("start"), library.int_(1))),
@@ -151,10 +156,10 @@ def declare(library):
                         library.if_(
                             library.not_(
                                 library.eq(
-                                    b2i(
+                                    byte_to_int(
                                         library.get(builder.use("ds"), library.sub(library.cv("end"), library.int_(1)))
                                     ),
-                                    ch("0"),
+                                    character_code("0"),
                                 )
                             ),
                             builder.module_builder.return_label("tz"),
@@ -187,56 +192,57 @@ def declare(library):
         ],
     )
 
-    def zeros_into(out, n):
+    def zeros_into(out, count):
         return library.range_(
-            n,
+            count,
             "zi",
             library.push(
                 out, library.get(builder.call(module_builder.eval_str_utf8(), builder.string("0")), library.int_(0))
             ),
         )
 
-    def push_str(out, text):
+    def push_string(out, text):
         return library.each(
             builder.call(module_builder.eval_str_utf8(), builder.string(text)),
             "pc",
             library.push(out, builder.use("pc")),
         )
 
-    def push_digits(out, digits, lo, hi):
+    def push_digits(out, digits, start, end):
         return library.range_(
-            library.sub(hi, lo), "pd", library.push(out, library.get(digits, library.add(lo, builder.use("pd"))))
+            library.sub(end, start), "pd", library.push(out, library.get(digits, library.add(start, builder.use("pd"))))
         )
 
-    def decimal(out, fd, min_frac):
-        """`fd` in plain decimal notation into `out`; `min_frac` 1 for Debug (`1.0`), 0 for Display (`1`)."""
-        digits = builder.field(fd, "digits")
-        point = builder.field(fd, "point")
-        n = library.len_(digits)
+    def decimal(out, float_digits, minimum_fraction):
+        """`float_digits` in plain decimal notation into `out`; `minimum_fraction` 1 for Debug (`1.0`), 0 for Display
+        (`1`)."""
+        digits = builder.field(float_digits, "digits")
+        point = builder.field(float_digits, "point")
+        digit_count = library.len_(digits)
         return builder.sequence(
             library.ifel(
-                library.eq(n, library.int_(0)),
-                [push_str(out, "0"), *([push_str(out, ".0")] if min_frac else [])],
+                library.eq(digit_count, library.int_(0)),
+                [push_string(out, "0"), *([push_string(out, ".0")] if minimum_fraction else [])],
                 [
                     library.ifel(
                         library.not_(library.lt(library.int_(0), point)),
                         [
-                            push_str(out, "0."),
+                            push_string(out, "0."),
                             zeros_into(out, library.sub(library.int_(0), point)),
-                            push_digits(out, digits, library.int_(0), n),
+                            push_digits(out, digits, library.int_(0), digit_count),
                         ],
                         [
                             library.ifel(
-                                library.not_(library.lt(point, n)),
+                                library.not_(library.lt(point, digit_count)),
                                 [
-                                    push_digits(out, digits, library.int_(0), n),
-                                    zeros_into(out, library.sub(point, n)),
-                                    *([push_str(out, ".0")] if min_frac else []),
+                                    push_digits(out, digits, library.int_(0), digit_count),
+                                    zeros_into(out, library.sub(point, digit_count)),
+                                    *([push_string(out, ".0")] if minimum_fraction else []),
                                 ],
                                 [
                                     push_digits(out, digits, library.int_(0), point),
-                                    push_str(out, "."),
-                                    push_digits(out, digits, point, n),
+                                    push_string(out, "."),
+                                    push_digits(out, digits, point, digit_count),
                                 ],
                             )
                         ],
@@ -245,26 +251,28 @@ def declare(library):
             ),
         )
 
-    def exponential(out, fd):
-        digits = builder.field(fd, "digits")
-        n = library.len_(digits)
+    def exponential(out, float_digits):
+        digits = builder.field(float_digits, "digits")
+        digit_count = library.len_(digits)
         return builder.sequence(
             push_digits(out, digits, library.int_(0), library.int_(1)),
             library.if_(
-                library.lt(library.int_(1), n), push_str(out, "."), push_digits(out, digits, library.int_(1), n)
+                library.lt(library.int_(1), digit_count),
+                push_string(out, "."),
+                push_digits(out, digits, library.int_(1), digit_count),
             ),
-            push_str(out, "e"),
+            push_string(out, "e"),
             library.each(
                 builder.call(
                     module_builder.eval_str_utf8(),
-                    library.to_s(library.sub(builder.field(fd, "point"), library.int_(1))),
+                    library.to_s(library.sub(builder.field(float_digits, "point"), library.int_(1))),
                 ),
                 "ec",
                 library.push(out, builder.use("ec")),
             ),
         )
 
-    def fmt(debug):
+    def float_format(debug):
         def body():
             out = builder.use("out")
             return [
@@ -280,7 +288,7 @@ def declare(library):
                     ),
                 ),
                 builder.let("out", builder.list_new(module_builder.types_byte())),
-                library.if_(builder.field(builder.use("fd"), "neg"), push_str(out, "-")),
+                library.if_(builder.field(builder.use("fd"), "neg"), push_string(out, "-")),
                 *(
                     [
                         library.ifel(
@@ -305,21 +313,21 @@ def declare(library):
         return body
 
     # `float_display(text)`/`float_debug(text)`: Rust's `to_string()` / `{:?}` of the float whose host text is `text`
-    library.func("float_display", "str", "str", fmt(False))
-    library.func("float_debug", "str", "str", fmt(True))
+    library.func("float_display", "str", "str", float_format(False))
+    library.func("float_debug", "str", "str", float_format(True))
 
     # ---- dates: civil from days since the epoch (Howard Hinnant's algorithm)
 
-    def fdiv(a, b):
+    def floor_divide(dividend, divisor):
         """Floor division of longs."""
-        q = module_builder.operator_div(a, b)
+        quotient = module_builder.operator_div(dividend, divisor)
         return library.cond(
             library.and_(
-                library.not_(library.eq(module_builder.operator_mod(a, b), library.long(0))),
-                library.lt(a, library.long(0)),
+                library.not_(library.eq(module_builder.operator_mod(dividend, divisor), library.long(0))),
+                library.lt(dividend, library.long(0)),
             ),
-            library.sub(q, library.long(1)),
-            q,
+            library.sub(quotient, library.long(1)),
+            quotient,
         )
 
     library.record(
@@ -339,7 +347,7 @@ def declare(library):
         "long",
         "civil",
         lambda: [
-            builder.let("days", fdiv(builder.use("arg"), library.long(86400000))),
+            builder.let("days", floor_divide(builder.use("arg"), library.long(86400000))),
             builder.let(
                 "rem",
                 library.sub(
@@ -347,7 +355,7 @@ def declare(library):
                 ),
             ),
             builder.let("z", library.add(builder.use("days"), library.long(719468))),
-            builder.let("era", fdiv(builder.use("z"), library.long(146097))),
+            builder.let("era", floor_divide(builder.use("z"), library.long(146097))),
             builder.let(
                 "doe",
                 library.sub(builder.use("z"), module_builder.operator_mul(builder.use("era"), library.long(146097))),
@@ -445,9 +453,9 @@ def declare(library):
         ],
     )
 
-    def pad(x, width):
-        """`x` (a non-negative long) zero-padded to `width` digits."""
-        return library.call("pad_long", builder.tuple(x, library.int_(width)))
+    def pad(value, width):
+        """`value` (a non-negative long) zero-padded to `width` digits."""
+        return library.call("pad_long", builder.tuple(value, library.int_(width)))
 
     library.func(
         "pad_long",
@@ -466,19 +474,19 @@ def declare(library):
         ],
     )
 
-    def ymd_hms(c, date_sep):
+    def date_time_parts(civil, date_separator):
         return [
-            pad(builder.field(c, "year"), 4),
+            pad(builder.field(civil, "year"), 4),
             "-",
-            pad(builder.field(c, "month"), 2),
+            pad(builder.field(civil, "month"), 2),
             "-",
-            pad(builder.field(c, "day"), 2),
-            date_sep,
-            pad(builder.field(c, "hour"), 2),
+            pad(builder.field(civil, "day"), 2),
+            date_separator,
+            pad(builder.field(civil, "hour"), 2),
             ":",
-            pad(builder.field(c, "minute"), 2),
+            pad(builder.field(civil, "minute"), 2),
             ":",
-            pad(builder.field(c, "second"), 2),
+            pad(builder.field(civil, "second"), 2),
         ]
 
     # `utc_ms_text(ms)`: `%Y-%m-%d %H:%M:%S%.3f` of a UTC time in milliseconds since the epoch
@@ -489,7 +497,7 @@ def declare(library):
         lambda: [
             builder.let("c", library.call("civil_of_ms", builder.use("arg"))),
             library.ret(
-                library.cat(*ymd_hms(builder.use("c"), " "), ".", pad(builder.field(builder.use("c"), "ms"), 3))
+                library.cat(*date_time_parts(builder.use("c"), " "), ".", pad(builder.field(builder.use("c"), "ms"), 3))
             ),
         ],
     )
@@ -518,7 +526,7 @@ def declare(library):
             ),
             library.ret(
                 library.cat(
-                    *ymd_hms(builder.use("c"), "T"),
+                    *date_time_parts(builder.use("c"), "T"),
                     library.cond(
                         library.eq(builder.field(builder.use("c"), "ms"), library.long(0)),
                         library.s(""),

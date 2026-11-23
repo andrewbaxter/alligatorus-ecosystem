@@ -10,84 +10,89 @@ from .schema_common import GRAPH_ID_CONSTRAINT, GRAPH_ID_FIELD, GRAPH_ID_INDEX, 
 def declare(library):
     builder = library.builder
 
-    def tok():
+    def new_tokens():
         return library.call("tokens_new")
 
     def field_of(table, key):
         return library.unwrap(
-            find(library, library.g(table, "fields"), lambda f: library.g(f, "key"), key, "field"), "field missing"
+            find(library, library.g(table, "fields"), lambda field: library.g(field, "key"), key, "field"),
+            "field missing",
         )
 
     def table_of(version, key):
         return library.unwrap(
-            find(library, library.g(version, "tables"), lambda t: library.g(t, "id"), key, "table"), "table missing"
+            find(library, library.g(version, "tables"), lambda table: library.g(table, "id"), key, "table"),
+            "table missing",
         )
 
-    def ctx(field):
+    def context_field(field):
         return library.g(library.a(0), field)
 
-    def push_stmt(t):
-        return library.push(ctx("statements"), library.m(t, "text"))
+    def push_statement(tokens):
+        return library.push(context_field("statements"), library.m(tokens, "text"))
 
-    def ts(t, x):
-        return library.m(t, "s", library.s(x) if isinstance(x, str) else x)
+    def tokens_push(tokens, piece):
+        return library.m(tokens, "s", library.s(piece) if isinstance(piece, str) else piece)
 
-    def tid(t, x):
-        return library.m(t, "id", x)
+    def tokens_push_identifier(tokens, identifier):
+        return library.m(tokens, "id", identifier)
 
-    def constraint_body(t, ctype, local_of, remote_of):
-        """`primary key ( .. )` / `foreign key ( .. ) references "remote" ( .. )` into the tokens `t`; `local_of(key)`
-        the SQL name of a field of the constraint's table, `remote_of(remote_table, key)` of the remote one."""
+    def constraint_body(tokens, constraint_type, local_of, remote_of):
+        """`primary key ( .. )` / `foreign key ( .. ) references "remote" ( .. )` into the tokens `tokens`;
+        `local_of(key)` the SQL name of a field of the constraint's table, `remote_of(remote_table, key)` of the remote
+        one."""
         return builder.match_of(
-            ctype,
+            constraint_type,
             "ct",
             None,
             (
                 "primary_key",
                 builder.sequence(
-                    ts(t, "primary key ("),
+                    tokens_push(tokens, "primary key ("),
                     migrate_common.comma_identifiers(
-                        library, t, builder.field(builder.use("ct"), "fields"), "pf", local_of
+                        library, tokens, builder.field(builder.use("ct"), "fields"), "pf", local_of
                     ),
-                    ts(t, ")"),
+                    tokens_push(tokens, ")"),
                 ),
             ),
             (
                 "foreign_key",
                 builder.sequence(
-                    ts(t, "foreign key ("),
+                    tokens_push(tokens, "foreign key ("),
                     migrate_common.comma_identifiers(
                         library,
-                        t,
+                        tokens,
                         builder.field(builder.use("ct"), "fields"),
                         "lf",
-                        lambda pr: local_of(library.tuple_element(pr, 0)),
+                        lambda pair: local_of(library.tuple_element(pair, 0)),
                     ),
-                    ts(t, ") references"),
-                    tid(
-                        t,
+                    tokens_push(tokens, ") references"),
+                    tokens_push_identifier(
+                        tokens,
                         builder.call_method(
-                            ctx("table_sql_names"), "get", builder.field(builder.use("ct"), "remote_table")
+                            context_field("table_sql_names"), "get", builder.field(builder.use("ct"), "remote_table")
                         ),
                     ),
-                    ts(t, "("),
-                    builder.let("remote", table_of(ctx("version"), builder.field(builder.use("ct"), "remote_table"))),
+                    tokens_push(tokens, "("),
+                    builder.let(
+                        "remote", table_of(context_field("version"), builder.field(builder.use("ct"), "remote_table"))
+                    ),
                     migrate_common.comma_identifiers(
                         library,
-                        t,
+                        tokens,
                         builder.field(builder.use("ct"), "fields"),
                         "rf",
-                        lambda pr: remote_of(builder.use("remote"), library.tuple_element(pr, 1)),
+                        lambda pair: remote_of(builder.use("remote"), library.tuple_element(pair, 1)),
                     ),
-                    ts(t, ")"),
+                    tokens_push(tokens, ")"),
                 ),
             ),
         )
 
-    def remote_elsewhere(ctype, table_id):
+    def remote_elsewhere(constraint_type, table_id):
         """Whether the constraint type is a foreign key to a table other than `table_id`."""
         return library.match(
-            ctype,
+            constraint_type,
             "rx",
             [("foreign_key", library.not_(library.eq(builder.field(builder.use("rx"), "remote_table"), table_id)))],
             library.false(),
@@ -96,21 +101,21 @@ def declare(library):
     # ---- table
 
     def table_create():
-        n = library.a(1)
-        d = library.g(n, "def")
+        node = library.a(1)
+        definition = library.g(node, "def")
         return [
-            builder.let("t", tok()),
-            ts(builder.use("t"), "create table"),
-            tid(builder.use("t"), library.g(d, "id")),
-            ts(builder.use("t"), "("),
+            builder.let("t", new_tokens()),
+            tokens_push(builder.use("t"), "create table"),
+            tokens_push_identifier(builder.use("t"), library.g(definition, "id")),
+            tokens_push(builder.use("t"), "("),
             library.cell("first", library.true()),
             library.each(
-                library.g(d, "fields"),
+                library.g(definition, "fields"),
                 "f",
-                library.if_(library.not_(library.cv("first")), ts(builder.use("t"), ",")),
+                library.if_(library.not_(library.cv("first")), tokens_push(builder.use("t"), ",")),
                 library.cset("first", library.false()),
-                tid(builder.use("t"), library.g(builder.use("f"), "id")),
-                ts(
+                tokens_push_identifier(builder.use("t"), library.g(builder.use("f"), "id")),
+                tokens_push(
                     builder.use("t"),
                     library.call(
                         "to_sql_type", builder.field(library.g(builder.use("f"), "type"), "type", "type", "type")
@@ -118,49 +123,49 @@ def declare(library):
                 ),
                 library.if_(
                     library.not_(builder.field(library.g(builder.use("f"), "type"), "type", "opt")),
-                    ts(builder.use("t"), "not null"),
+                    tokens_push(builder.use("t"), "not null"),
                 ),
             ),
             library.each(
-                library.g(n, "constraints"),
+                library.g(node, "constraints"),
                 "c",
                 # Foreign keys to other tables are added separately, after the remote table is created
                 library.if_(
-                    library.not_(remote_elsewhere(library.g(builder.use("c"), "type"), library.g(n, "table_id"))),
-                    library.if_(library.not_(library.cv("first")), ts(builder.use("t"), ",")),
+                    library.not_(remote_elsewhere(library.g(builder.use("c"), "type"), library.g(node, "table_id"))),
+                    library.if_(library.not_(library.cv("first")), tokens_push(builder.use("t"), ",")),
                     library.cset("first", library.false()),
-                    ts(builder.use("t"), "constraint"),
-                    tid(builder.use("t"), library.g(builder.use("c"), "id")),
+                    tokens_push(builder.use("t"), "constraint"),
+                    tokens_push_identifier(builder.use("t"), library.g(builder.use("c"), "id")),
                     constraint_body(
                         builder.use("t"),
                         library.g(builder.use("c"), "type"),
-                        lambda k: library.g(field_of(d, k), "id"),
-                        lambda rt, k: library.g(field_of(rt, k), "id"),
+                        lambda key: library.g(field_of(definition, key), "id"),
+                        lambda remote_table, key: library.g(field_of(remote_table, key), "id"),
                     ),
                 ),
             ),
-            ts(builder.use("t"), ")"),
-            push_stmt(builder.use("t")),
+            tokens_push(builder.use("t"), ")"),
+            push_statement(builder.use("t")),
             library.each(
-                library.g(n, "indices"),
+                library.g(node, "indices"),
                 "ix",
-                builder.let("it", tok()),
-                ts(builder.use("it"), "create"),
-                library.if_(library.g(builder.use("ix"), "unique"), ts(builder.use("it"), "unique")),
-                ts(builder.use("it"), "index"),
-                tid(builder.use("it"), library.g(builder.use("ix"), "id")),
-                ts(builder.use("it"), "on"),
-                tid(builder.use("it"), library.g(d, "id")),
-                ts(builder.use("it"), "("),
+                builder.let("it", new_tokens()),
+                tokens_push(builder.use("it"), "create"),
+                library.if_(library.g(builder.use("ix"), "unique"), tokens_push(builder.use("it"), "unique")),
+                tokens_push(builder.use("it"), "index"),
+                tokens_push_identifier(builder.use("it"), library.g(builder.use("ix"), "id")),
+                tokens_push(builder.use("it"), "on"),
+                tokens_push_identifier(builder.use("it"), library.g(definition, "id")),
+                tokens_push(builder.use("it"), "("),
                 migrate_common.comma_identifiers(
                     library,
                     builder.use("it"),
                     library.g(builder.use("ix"), "fields"),
                     "xf",
-                    lambda k: library.g(field_of(d, k), "id"),
+                    lambda key: library.g(field_of(definition, key), "id"),
                 ),
-                ts(builder.use("it"), ")"),
-                push_stmt(builder.use("it")),
+                tokens_push(builder.use("it"), ")"),
+                push_statement(builder.use("it")),
             ),
         ]
 
@@ -169,48 +174,51 @@ def declare(library):
     # ---- field
 
     def field_create():
-        n = library.a(1)
-        d = builder.field(n, "def")
-        ft = library.g(d, "type")
+        node = library.a(1)
+        definition = builder.field(node, "def")
+        field_type = library.g(definition, "type")
         return [
             builder.let(
-                "path", library.new_list("str", library.cat(builder.field(n, "table_id"), ".", library.g(d, "id")))
+                "path",
+                library.new_list("str", library.cat(builder.field(node, "table_id"), ".", library.g(definition, "id"))),
             ),
             library.if_(
-                library.is_tag(builder.field(ft, "type", "type", "type"), ["auto"]),
+                library.is_tag(builder.field(field_type, "type", "type", "type"), ["auto"]),
                 library.m(
-                    ctx("errs"),
+                    context_field("errs"),
                     "err",
                     builder.tuple(
                         builder.use("path"), library.s("Auto (serial) fields can't be added after table creation")
                     ),
                 ),
             ),
-            builder.let("t", tok()),
-            ts(builder.use("t"), "alter table"),
-            tid(builder.use("t"), builder.field(n, "table_id")),
-            ts(builder.use("t"), "add column"),
-            tid(builder.use("t"), library.g(d, "id")),
-            ts(builder.use("t"), library.call("to_sql_type", builder.field(ft, "type", "type", "type"))),
+            builder.let("t", new_tokens()),
+            tokens_push(builder.use("t"), "alter table"),
+            tokens_push_identifier(builder.use("t"), builder.field(node, "table_id")),
+            tokens_push(builder.use("t"), "add column"),
+            tokens_push_identifier(builder.use("t"), library.g(definition, "id")),
+            tokens_push(
+                builder.use("t"), library.call("to_sql_type", builder.field(field_type, "type", "type", "type"))
+            ),
             library.if_(
-                library.not_(builder.field(ft, "type", "opt")),
+                library.not_(builder.field(field_type, "type", "opt")),
                 builder.match_of(
-                    builder.field(ft, "migration_default"),
+                    builder.field(field_type, "migration_default"),
                     "dflt",
                     None,
                     (
                         "some",
                         builder.sequence(
-                            ts(builder.use("t"), "not null default"),
-                            ts(
+                            tokens_push(builder.use("t"), "not null default"),
+                            tokens_push(
                                 builder.use("t"),
                                 library.call(
                                     "migration_default_sql",
                                     builder.tuple(
                                         library.a(0),
                                         builder.use("path"),
-                                        builder.field(n, "table_id"),
-                                        d,
+                                        builder.field(node, "table_id"),
+                                        definition,
                                         builder.use("dflt"),
                                     ),
                                 ),
@@ -220,26 +228,26 @@ def declare(library):
                     (
                         "none",
                         library.m(
-                            ctx("errs"),
+                            context_field("errs"),
                             "err",
                             builder.tuple(builder.use("path"), library.s("New column missing default")),
                         ),
                     ),
                 ),
             ),
-            push_stmt(builder.use("t")),
+            push_statement(builder.use("t")),
             library.if_(
                 library.and_(
-                    library.not_(builder.field(ft, "type", "opt")),
-                    library.is_some(builder.field(ft, "migration_default")),
+                    library.not_(builder.field(field_type, "type", "opt")),
+                    library.is_some(builder.field(field_type, "migration_default")),
                 ),
                 migrate_common.statement(
                     library,
-                    push_stmt,
+                    push_statement,
                     "alter table",
-                    ("id", builder.field(n, "table_id")),
+                    ("id", builder.field(node, "table_id")),
                     "alter column",
-                    ("id", library.g(d, "id")),
+                    ("id", library.g(definition, "id")),
                     "drop default",
                 ),
             ),
@@ -248,37 +256,49 @@ def declare(library):
     library.func("field_create", ("tup", "migrate_ctx", "node_field"), None, field_create)
 
     def field_update():
-        n, o = library.a(1), library.a(2)
-        tbl = builder.field(n, "table_id")
-        fid = library.g(builder.field(n, "def"), "id")
-        t = builder.field(library.g(builder.field(n, "def"), "type"), "type")
-        ot = builder.field(library.g(builder.field(o, "def"), "type"), "type")
+        node, old_node = library.a(1), library.a(2)
+        table_id = builder.field(node, "table_id")
+        field_id = library.g(builder.field(node, "def"), "id")
+        type_ = builder.field(library.g(builder.field(node, "def"), "type"), "type")
+        old_type = builder.field(library.g(builder.field(old_node, "def"), "type"), "type")
         return [
             library.if_(
-                library.not_(library.eq(fid, library.g(builder.field(o, "def"), "id"))),
+                library.not_(library.eq(field_id, library.g(builder.field(old_node, "def"), "id"))),
                 migrate_common.statement(
                     library,
-                    push_stmt,
+                    push_statement,
                     "alter table",
-                    ("id", tbl),
+                    ("id", table_id),
                     "rename column",
-                    ("id", library.g(builder.field(o, "def"), "id")),
+                    ("id", library.g(builder.field(old_node, "def"), "id")),
                     "to",
-                    ("id", fid),
+                    ("id", field_id),
                 ),
             ),
             library.ifel(
-                library.and_(builder.field(t, "opt"), library.not_(builder.field(ot, "opt"))),
+                library.and_(builder.field(type_, "opt"), library.not_(builder.field(old_type, "opt"))),
                 [
                     migrate_common.statement(
-                        library, push_stmt, "alter table", ("id", tbl), "alter column", ("id", fid), "drop not null"
+                        library,
+                        push_statement,
+                        "alter table",
+                        ("id", table_id),
+                        "alter column",
+                        ("id", field_id),
+                        "drop not null",
                     )
                 ],
                 [
                     library.if_(
-                        library.and_(library.not_(builder.field(t, "opt")), builder.field(ot, "opt")),
+                        library.and_(library.not_(builder.field(type_, "opt")), builder.field(old_type, "opt")),
                         migrate_common.statement(
-                            library, push_stmt, "alter table", ("id", tbl), "alter column", ("id", fid), "set not null"
+                            library,
+                            push_statement,
+                            "alter table",
+                            ("id", table_id),
+                            "alter column",
+                            ("id", field_id),
+                            "set not null",
                         ),
                     )
                 ],
@@ -286,18 +306,19 @@ def declare(library):
             library.if_(
                 library.not_(
                     library.call(
-                        "prim_eq", builder.tuple(builder.field(t, "type", "type"), builder.field(ot, "type", "type"))
+                        "prim_eq",
+                        builder.tuple(builder.field(type_, "type", "type"), builder.field(old_type, "type", "type")),
                     )
                 ),
                 migrate_common.statement(
                     library,
-                    push_stmt,
+                    push_statement,
                     "alter table",
-                    ("id", tbl),
+                    ("id", table_id),
                     "alter column",
-                    ("id", fid),
+                    ("id", field_id),
                     "set type",
-                    ("s", library.call("to_sql_type", builder.field(t, "type", "type"))),
+                    ("s", library.call("to_sql_type", builder.field(type_, "type", "type"))),
                 ),
             ),
         ]
@@ -312,24 +333,24 @@ def declare(library):
         None,
         lambda: [
             builder.let("d", builder.field(library.a(1), "def")),
-            builder.let("t", tok()),
-            ts(builder.use("t"), "create"),
-            library.if_(library.g(builder.use("d"), "unique"), ts(builder.use("t"), "unique")),
-            ts(builder.use("t"), "index"),
-            tid(builder.use("t"), library.g(builder.use("d"), "id")),
-            ts(builder.use("t"), "on"),
-            tid(builder.use("t"), builder.field(library.a(1), "table_id")),
-            ts(builder.use("t"), "("),
-            builder.let("tbl", table_of(ctx("version"), builder.field(library.a(1), "table_id"))),
+            builder.let("t", new_tokens()),
+            tokens_push(builder.use("t"), "create"),
+            library.if_(library.g(builder.use("d"), "unique"), tokens_push(builder.use("t"), "unique")),
+            tokens_push(builder.use("t"), "index"),
+            tokens_push_identifier(builder.use("t"), library.g(builder.use("d"), "id")),
+            tokens_push(builder.use("t"), "on"),
+            tokens_push_identifier(builder.use("t"), builder.field(library.a(1), "table_id")),
+            tokens_push(builder.use("t"), "("),
+            builder.let("tbl", table_of(context_field("version"), builder.field(library.a(1), "table_id"))),
             migrate_common.comma_identifiers(
                 library,
                 builder.use("t"),
                 library.g(builder.use("d"), "fields"),
                 "xf",
-                lambda k: library.g(field_of(builder.use("tbl"), k), "id"),
+                lambda key: library.g(field_of(builder.use("tbl"), key), "id"),
             ),
-            ts(builder.use("t"), ")"),
-            push_stmt(builder.use("t")),
+            tokens_push(builder.use("t"), ")"),
+            push_statement(builder.use("t")),
         ],
     )
 
@@ -340,19 +361,19 @@ def declare(library):
         ("tup", "migrate_ctx", "node_constraint"),
         None,
         lambda: [
-            builder.let("tbl", table_of(ctx("version"), builder.field(library.a(1), "table_id"))),
-            builder.let("t", tok()),
-            ts(builder.use("t"), "alter table"),
-            tid(builder.use("t"), builder.field(library.a(1), "table_id")),
-            ts(builder.use("t"), "add constraint"),
-            tid(builder.use("t"), library.g(builder.field(library.a(1), "def"), "id")),
+            builder.let("tbl", table_of(context_field("version"), builder.field(library.a(1), "table_id"))),
+            builder.let("t", new_tokens()),
+            tokens_push(builder.use("t"), "alter table"),
+            tokens_push_identifier(builder.use("t"), builder.field(library.a(1), "table_id")),
+            tokens_push(builder.use("t"), "add constraint"),
+            tokens_push_identifier(builder.use("t"), library.g(builder.field(library.a(1), "def"), "id")),
             constraint_body(
                 builder.use("t"),
                 library.g(builder.field(library.a(1), "def"), "type"),
-                lambda k: library.g(field_of(builder.use("tbl"), k), "id"),
-                lambda rt, k: library.g(field_of(rt, k), "id"),
+                lambda key: library.g(field_of(builder.use("tbl"), key), "id"),
+                lambda remote_table, key: library.g(field_of(remote_table, key), "id"),
             ),
-            push_stmt(builder.use("t")),
+            push_statement(builder.use("t")),
         ],
     )
 
@@ -376,8 +397,8 @@ def declare(library):
         ],
     )
 
-    def nid(x):
-        return library.g(builder.field(x, "def"), "id")
+    def node_id(node):
+        return library.g(builder.field(node, "def"), "id")
 
     library.func(
         "node_delete",
@@ -392,7 +413,7 @@ def declare(library):
                         "table",
                         migrate_common.statement(
                             library,
-                            push_stmt,
+                            push_statement,
                             "drop table",
                             ("id", library.g(library.g(builder.use("n"), "def"), "id")),
                         ),
@@ -401,26 +422,28 @@ def declare(library):
                         "field",
                         migrate_common.statement(
                             library,
-                            push_stmt,
+                            push_statement,
                             "alter table",
                             ("id", builder.field(builder.use("n"), "table_id")),
                             "drop column",
-                            ("id", nid(builder.use("n"))),
+                            ("id", node_id(builder.use("n"))),
                         ),
                     ),
                     (
                         "index",
-                        migrate_common.statement(library, push_stmt, "drop index", ("id", nid(builder.use("n")))),
+                        migrate_common.statement(
+                            library, push_statement, "drop index", ("id", node_id(builder.use("n")))
+                        ),
                     ),
                     (
                         "constraint",
                         migrate_common.statement(
                             library,
-                            push_stmt,
+                            push_statement,
                             "alter table",
                             ("id", builder.field(builder.use("n"), "table_id")),
                             "drop constraint",
-                            ("id", nid(builder.use("n"))),
+                            ("id", node_id(builder.use("n"))),
                         ),
                     ),
                 ],
@@ -451,7 +474,7 @@ def declare(library):
                             ),
                             migrate_common.statement(
                                 library,
-                                push_stmt,
+                                push_statement,
                                 "alter table",
                                 ("id", library.g(library.g(builder.use("o"), "def"), "id")),
                                 "rename to",
@@ -466,30 +489,30 @@ def declare(library):
                     update_case(
                         "index",
                         library.if_(
-                            library.not_(library.eq(nid(builder.use("n")), nid(builder.use("o")))),
+                            library.not_(library.eq(node_id(builder.use("n")), node_id(builder.use("o")))),
                             migrate_common.statement(
                                 library,
-                                push_stmt,
+                                push_statement,
                                 "alter index",
-                                ("id", nid(builder.use("o"))),
+                                ("id", node_id(builder.use("o"))),
                                 "rename to",
-                                ("id", nid(builder.use("n"))),
+                                ("id", node_id(builder.use("n"))),
                             ),
                         ),
                     ),
                     update_case(
                         "constraint",
                         library.if_(
-                            library.not_(library.eq(nid(builder.use("n")), nid(builder.use("o")))),
+                            library.not_(library.eq(node_id(builder.use("n")), node_id(builder.use("o")))),
                             migrate_common.statement(
                                 library,
-                                push_stmt,
+                                push_statement,
                                 "alter table",
                                 ("id", builder.field(builder.use("n"), "table_id")),
                                 "rename constraint",
-                                ("id", nid(builder.use("o"))),
+                                ("id", node_id(builder.use("o"))),
                                 "to",
-                                ("id", nid(builder.use("n"))),
+                                ("id", node_id(builder.use("n"))),
                             ),
                         ),
                     ),
@@ -557,7 +580,7 @@ def declare(library):
                         ),
                     ),
                     library.m(
-                        ctx("errs"),
+                        context_field("errs"),
                         "err",
                         builder.tuple(
                             library.new_list("str"),
@@ -575,8 +598,8 @@ def declare(library):
 
     # ---- comparisons
 
-    def strs_eq(a, b):
-        return library.call("strs_eq", builder.tuple(a, b))
+    def strings_equal(left, right):
+        return library.call("strs_eq", builder.tuple(left, right))
 
     library.func(
         "strs_eq",
@@ -651,7 +674,7 @@ def declare(library):
                                 [
                                     (
                                         "primary_key",
-                                        strs_eq(
+                                        strings_equal(
                                             builder.field(builder.use("x"), "fields"),
                                             builder.field(builder.use("y"), "fields"),
                                         ),
@@ -695,14 +718,14 @@ def declare(library):
     def created_table(table_id):
         return builder.call_method(library.a(2), "has", graph_id(library, GRAPH_ID_TABLE, table_id))
 
-    def cmp(tag):
+    def comparison(tag):
         return library.variant("cmp", tag)
 
     def same_kind(kind, body):
         return library.match(library.a(1), "o", [(kind, body)], library.panic("compare across node kinds"))
 
-    def changed(a, b):
-        return library.not_(library.eq(a, b))
+    def changed(left, right):
+        return library.not_(library.eq(left, right))
 
     library.func(
         "node_compare",
@@ -723,8 +746,8 @@ def declare(library):
                                         library.g(library.g(builder.use("o"), "def"), "id"),
                                         library.g(library.g(builder.use("n"), "def"), "id"),
                                     ),
-                                    cmp("update"),
-                                    cmp("do_nothing"),
+                                    comparison("update"),
+                                    comparison("do_nothing"),
                                 ),
                             ),
                         ),
@@ -747,7 +770,7 @@ def declare(library):
                                     ),
                                     library.cond(
                                         created_table(builder.field(builder.use("n"), "table_id")),
-                                        cmp("recreate"),
+                                        comparison("recreate"),
                                         library.cond(
                                             library.or_(
                                                 changed(
@@ -772,8 +795,8 @@ def declare(library):
                                                     )
                                                 ),
                                             ),
-                                            cmp("update"),
-                                            cmp("do_nothing"),
+                                            comparison("update"),
+                                            comparison("do_nothing"),
                                         ),
                                     ),
                                 ),
@@ -791,20 +814,20 @@ def declare(library):
                                             library.g(builder.field(builder.use("o"), "def"), "unique"),
                                         ),
                                         library.not_(
-                                            strs_eq(
+                                            strings_equal(
                                                 builder.field(builder.use("n"), "fields_old_ids"),
                                                 library.g(builder.field(builder.use("o"), "def"), "fields"),
                                             )
                                         ),
                                     ),
-                                    cmp("recreate"),
+                                    comparison("recreate"),
                                     library.cond(
                                         changed(
                                             library.g(builder.field(builder.use("n"), "def"), "id"),
                                             library.g(builder.field(builder.use("o"), "def"), "id"),
                                         ),
-                                        cmp("update"),
-                                        cmp("do_nothing"),
+                                        comparison("update"),
+                                        comparison("do_nothing"),
                                     ),
                                 ),
                             ),
@@ -831,20 +854,20 @@ def declare(library):
                                                 "rk",
                                                 library.if_(
                                                     builder.call_method(library.a(2), "has", builder.use("rk")),
-                                                    library.ret(cmp("recreate")),
+                                                    library.ret(comparison("recreate")),
                                                 ),
                                             ),
                                             library.false(),
                                         ),
                                     ),
-                                    cmp("recreate"),
+                                    comparison("recreate"),
                                     library.cond(
                                         changed(
                                             library.g(builder.field(builder.use("n"), "def"), "id"),
                                             library.g(builder.field(builder.use("o"), "def"), "id"),
                                         ),
-                                        cmp("update"),
-                                        cmp("do_nothing"),
+                                        comparison("update"),
+                                        comparison("do_nothing"),
                                     ),
                                 ),
                             ),
@@ -855,18 +878,18 @@ def declare(library):
         ],
     )
 
-    def same_table(x):
-        return library.eq(builder.field(x, "table_id"), library.g(builder.use("root"), "table_id"))
+    def same_table(payload):
+        return library.eq(builder.field(payload, "table_id"), library.g(builder.use("root"), "table_id"))
 
     def coalesce(create):
         def absorb(kind, extra, guard=None):
-            cond = same_table(builder.use("x"))
+            condition = same_table(builder.use("x"))
             if guard is not None:
-                cond = library.and_(cond, guard)
+                condition = library.and_(condition, guard)
             return (
                 kind,
                 library.cond(
-                    cond, library.block_value(*extra, library.none("node")), library.some("node", library.a(1))
+                    condition, library.block_value(*extra, library.none("node")), library.some("node", library.a(1))
                 ),
             )
 
@@ -908,11 +931,11 @@ def declare(library):
     library.func("node_create_coalesce", ("tup", "node", "node"), ("opt", "node"), lambda: coalesce(True))
     library.func("node_delete_coalesce", ("tup", "node", "node"), ("opt", "node"), lambda: coalesce(False))
 
-    def scope(n):
+    def scope(node):
         return library.cond(
             library.a(1),
-            builder.field(n, "table_id"),
-            library.option_or(builder.field(n, "table_renamed_from"), "trf", builder.field(n, "table_id")),
+            builder.field(node, "table_id"),
+            library.option_or(builder.field(node, "table_renamed_from"), "trf", builder.field(node, "table_id")),
         )
 
     # SqlName: Column(scope, id) "c", Constraint(scope, id) "k", Relation(id) "r", Table(id) "t"
@@ -1024,8 +1047,8 @@ def declare(library):
     )
     library.union("migration_res", [("ok", "migration"), ("err", ("list", "str"))])
 
-    def err_one(msg):
-        return library.variant("migration_res", "err", library.new_list("str", msg))
+    def error_one(message):
+        return library.variant("migration_res", "err", library.new_list("str", message))
 
     library.func(
         "migrate",
@@ -1034,7 +1057,7 @@ def declare(library):
         lambda: [
             library.if_(
                 library.eq(library.len_(builder.use("arg")), library.int_(0)),
-                library.ret(err_one(library.s("No versions provided"))),
+                library.ret(error_one(library.s("No versions provided"))),
             ),
             builder.let("seen", library.new_list("long")),
             library.each(
@@ -1046,7 +1069,7 @@ def declare(library):
                     library.if_(
                         library.eq(builder.use("sv"), library.tuple_element(builder.use("pv"), 0)),
                         library.ret(
-                            err_one(
+                            error_one(
                                 library.cat(
                                     "Version ",
                                     library.to_s(library.tuple_element(builder.use("pv"), 0)),

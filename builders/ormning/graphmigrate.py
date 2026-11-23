@@ -121,10 +121,10 @@ def declare(library, ordering=False):
         ],
     )
 
-    def zeros(n_expr, name):
+    def zeros(count, name):
         return [
             builder.let(name, library.new_list("int")),
-            library.range_(n_expr, name + "_i", library.push(builder.use(name), library.int_(0))),
+            library.range_(count, name + "_i", library.push(builder.use(name), library.int_(0))),
         ]
 
     library.func(
@@ -206,34 +206,34 @@ def declare(library, ordering=False):
         ],
     )
 
-    def walk(w, body_stmts):
-        """`while let Some(k) = w.get()` with `k` bound to the walker's current node."""
-        return _walk_named(library, w, "k", body_stmts)
+    def walk(walker, body_statements):
+        """`while let Some(k) = walker.get()` with `k` bound to the walker's current node."""
+        return _walk_named(library, walker, "k", body_statements)
 
-    def opt_node():
+    def option_node():
         return ("opt", "node")
 
-    def opt_diff():
+    def option_diff():
         return ("opt", "diff")
 
     def lookup(map_, key):
         return builder.call_method(map_, "get", key)
 
-    def ilookup(map_, key):
+    def lookup_int(map_, key):
         return builder.module_builder.as_(builder.call_method(map_, "get", key), builder.module_builder.types_int())
 
     def body():
-        prev = library.a(1)
+        previous = library.a(1)
         version = library.a(2)
         out = []
         # delete graph from the previous version
         out += [
-            builder.let("dg_data", library.new_list(opt_node())),
+            builder.let("dg_data", library.new_list(option_node())),
             builder.let("dg_edges", library.new_list(("list", "int"))),
             builder.let("dg_lookup", library.new_map("str", "int_box")),
             builder.let("prev_nodes", library.new_list("gentry")),
             builder.match_of(
-                prev,
+                previous,
                 "pv",
                 None,
                 (
@@ -268,12 +268,12 @@ def declare(library, ordering=False):
             library.each(
                 builder.use("prev_nodes"),
                 "ent",
-                builder.let("gk", ilookup(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
+                builder.let("gk", lookup_int(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
                 library.each(
                     builder.field(builder.use("ent"), "deps"),
                     "dep",
                     library.push(
-                        library.get(builder.use("dg_edges"), ilookup(builder.use("dg_lookup"), builder.use("dep"))),
+                        library.get(builder.use("dg_edges"), lookup_int(builder.use("dg_lookup"), builder.use("dep"))),
                         builder.use("gk"),
                     ),
                 ),
@@ -283,7 +283,7 @@ def declare(library, ordering=False):
         # create/update graph of the new version
         out += [
             builder.let("cg_keys", library.new_list("str")),
-            builder.let("cg_data", library.new_list(opt_diff())),
+            builder.let("cg_data", library.new_list(option_diff())),
             builder.let("cg_edges", library.new_list(("list", "int"))),
             builder.let("cg_lookup", library.new_map("str", "int_box")),
             library.each(
@@ -306,12 +306,12 @@ def declare(library, ordering=False):
             library.each(
                 version,
                 "ent",
-                builder.let("gk", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
+                builder.let("gk", lookup_int(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
                 library.each(
                     builder.field(builder.use("ent"), "deps"),
                     "dep",
                     library.push(
-                        library.get(builder.use("cg_edges"), ilookup(builder.use("cg_lookup"), builder.use("dep"))),
+                        library.get(builder.use("cg_edges"), lookup_int(builder.use("cg_lookup"), builder.use("dep"))),
                         builder.use("gk"),
                     ),
                 ),
@@ -375,7 +375,7 @@ def declare(library, ordering=False):
                                 "old_node",
                                 builder.field(lookup(builder.use("prev_by_key"), builder.use("old_k")), "body"),
                             ),
-                            builder.let("dk", ilookup(builder.use("dg_lookup"), builder.use("old_k"))),
+                            builder.let("dk", lookup_int(builder.use("dg_lookup"), builder.use("old_k"))),
                             builder.match_of(
                                 library.call(
                                     "node_compare",
@@ -707,13 +707,13 @@ def declare(library, ordering=False):
             library.each(
                 builder.use("prev_nodes"),
                 "ent",
-                builder.let("gk", ilookup(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
+                builder.let("gk", lookup_int(builder.use("dg_lookup"), builder.field(builder.use("ent"), "key"))),
                 library.each(
                     builder.field(builder.use("ent"), "deps"),
                     "dep",
                     library.push(
                         library.get(builder.use("dw_edges"), builder.use("gk")),
-                        ilookup(builder.use("dg_lookup"), builder.use("dep")),
+                        lookup_int(builder.use("dg_lookup"), builder.use("dep")),
                     ),
                 ),
             ),
@@ -890,7 +890,9 @@ def declare(library, ordering=False):
                         "dep",
                         builder.let(
                             "dep_op",
-                            library.get(builder.use("old_op"), ilookup(builder.use("dg_lookup"), builder.use("dep"))),
+                            library.get(
+                                builder.use("old_op"), lookup_int(builder.use("dg_lookup"), builder.use("dep"))
+                            ),
                         ),
                         library.if_(
                             library.not_(library.eq(builder.use("dep_op"), library.int_(-1))),
@@ -903,7 +905,7 @@ def declare(library, ordering=False):
             library.each(
                 version,
                 "ent",
-                builder.let("gk3", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
+                builder.let("gk3", lookup_int(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
                 builder.let("op3", library.get(builder.use("new_op"), builder.use("gk3"))),
                 library.if_(
                     library.not_(library.eq(builder.use("op3"), library.int_(-1))),
@@ -912,7 +914,9 @@ def declare(library, ordering=False):
                         "dep",
                         builder.let(
                             "dep_op",
-                            library.get(builder.use("new_op"), ilookup(builder.use("cg_lookup"), builder.use("dep"))),
+                            library.get(
+                                builder.use("new_op"), lookup_int(builder.use("cg_lookup"), builder.use("dep"))
+                            ),
                         ),
                         library.if_(
                             library.not_(library.eq(builder.use("dep_op"), library.int_(-1))),
@@ -942,24 +946,24 @@ def declare(library, ordering=False):
             builder.let("acquired", library.new_map("str", ("list", "int"))),
         ]
 
-        def note(map_, name_list, name, op):
+        def note(map_, name_list, name, operation):
             return builder.sequence(
                 library.if_(
                     library.not_(builder.call_method(map_, "has", name)),
                     builder.call_method(map_, "put", builder.tuple(name, library.new_list("int"))),
                     *([library.push(name_list, name)] if name_list is not None else []),
                 ),
-                library.push(lookup(map_, name), op),
+                library.push(lookup(map_, name), operation),
             )
 
-        def names_of(list_, idx, old):
+        def names_of(list_, index, old):
             return builder.match_of(
                 library.cond(
-                    library.eq(idx, library.int_(-1)),
+                    library.eq(index, library.int_(-1)),
                     library.none("gentry"),
                     library.some(
                         "gentry",
-                        library.get(list_, library.cond(library.eq(idx, library.int_(-1)), library.int_(0), idx)),
+                        library.get(list_, library.cond(library.eq(index, library.int_(-1)), library.int_(0), index)),
                     ),
                 ),
                 "nn",
@@ -977,7 +981,7 @@ def declare(library, ordering=False):
             )
 
         def has_name(list_, name):
-            return _contains_str(library, list_, name)
+            return _contains_string(library, list_, name)
 
         out += [
             library.range_(
@@ -1070,7 +1074,7 @@ def declare(library, ordering=False):
                 library.each(
                     version,
                     "ent",
-                    builder.let("gk4", ilookup(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
+                    builder.let("gk4", lookup_int(builder.use("cg_lookup"), builder.field(builder.use("ent"), "key"))),
                     library.push(
                         builder.use("new_for_ordering"),
                         builder.tuple(
@@ -1206,7 +1210,7 @@ def declare(library, ordering=False):
                         ),
                         library.not_(library.eq(builder.use("ga"), builder.use("gb"))),
                         library.not_(
-                            _contains_str(
+                            _contains_string(
                                 library, library.get(builder.use("group_edges"), builder.use("ga")), builder.use("gb")
                             )
                         ),
@@ -1299,20 +1303,20 @@ def declare(library, ordering=False):
     library.func("migrate_graph", ("tup", "migrate_ctx", ("opt", ("list", "gentry")), ("list", "gentry")), None, body)
 
 
-def _walk_named(library, w, name, body_stmts):
+def _walk_named(library, walker, name, body_statements):
     builder = library.builder
-    lbl = library.label("walk")
+    label = library.label("walk")
     return builder.module_builder.labeled(
-        lbl,
+        label,
         builder.module_builder.loop(
             builder.sequence(
-                library.if_(library.not_(library.m(w, "has")), builder.module_builder.return_label(lbl)),
-                builder.let(name, library.m(w, "get")),
-                *body_stmts,
+                library.if_(library.not_(library.m(walker, "has")), builder.module_builder.return_label(label)),
+                builder.let(name, library.m(walker, "get")),
+                *body_statements,
             )
         ),
     )
 
 
-def _contains_str(library, list_, value):
-    return contains(library, list_, lambda x: x, value)
+def _contains_string(library, list_, value):
+    return contains(library, list_, lambda element: element, value)

@@ -7,11 +7,11 @@ from . import test_common
 
 
 class Case:
-    lib = test_common.lib
+    library = test_common.library
     log = test_common.log
-    fv = test_common.fv
+    field_use = test_common.field_use
     exprs = test_common.exprs
-    opt_expr = test_common.opt_expr
+    option_expr = test_common.option_expr
     fields = test_common.fields
     fresh = test_common.fresh
     type_ = test_common.type_
@@ -22,23 +22,23 @@ class Case:
     body = test_common.body
     with_value = test_common.with_value
     version = test_common.version
-    op_table = test_common.op_table
-    op_field = test_common.op_field
-    op_index = test_common.op_index
+    operation_table = test_common.operation_table
+    operation_field = test_common.operation_field
+    operation_index = test_common.operation_index
     migration = test_common.migration
 
     def __init__(self, builder):
         self.builder = builder
         self.module_builder = builder.module_builder
 
-    def expr(self, x):
+    def expr(self, spec):
         builder, module_builder = self.builder, self.module_builder
-        kind = x[0]
+        kind = spec[0]
 
-        def ex(name, arg):
-            return builder.call(self.lib("expr", name), arg)
+        def expr_call(name, argument):
+            return builder.call(self.library("expr", name), argument)
 
-        nums = {
+        numeric_types = {
             "i16": module_builder.builtin("types", "short"),
             "i32": module_builder.types_int(),
             "i64": module_builder.types_long(),
@@ -47,428 +47,515 @@ class Case:
             "f32": builder.types_float(),
             "f64": builder.types_double(),
         }
-        if kind in nums:
-            return ex(
-                {"anyint": "lit_any_int"}.get(kind, "lit_" + kind), module_builder.as_(builder.number(x[1]), nums[kind])
+        if kind in numeric_types:
+            return expr_call(
+                {"anyint": "lit_any_int"}.get(kind, "lit_" + kind),
+                module_builder.as_(builder.number(spec[1]), numeric_types[kind]),
             )
         if kind == "str":
-            return ex("lit_string", builder.string_constant(x[1]))
+            return expr_call("lit_string", builder.string_constant(spec[1]))
         if kind in ("date", "time", "timestamp"):
-            return ex("lit_" + kind, builder.string_constant(x[1]))
+            return expr_call("lit_" + kind, builder.string_constant(spec[1]))
         if kind == "decimal":
-            return ex("lit_any_decimal", builder.string_constant(x[1]))
+            return expr_call("lit_any_decimal", builder.string_constant(spec[1]))
         if kind == "bool":
-            return ex("lit_bool", module_builder.as_(builder.boolean(x[1]), module_builder.types_bool()))
+            return expr_call("lit_bool", module_builder.as_(builder.boolean(spec[1]), module_builder.types_bool()))
         if kind == "bytes":
-            ub = module_builder.builtin("types", "ubyte")
-            return ex("lit_bytes", builder.list_new(ub, *[module_builder.as_(builder.number(b), ub) for b in x[1]]))
-        if kind == "null":
-            return ex(
-                "lit_null",
-                builder.call(self.lib("types", "simple"), builder.call(self.lib("prims", x[1]), builder.tuple())),
+            ubyte_type = module_builder.builtin("types", "ubyte")
+            return expr_call(
+                "lit_bytes",
+                builder.list_new(
+                    ubyte_type, *[module_builder.as_(builder.number(byte), ubyte_type) for byte in spec[1]]
+                ),
             )
-        return self.query_expr(x)
+        if kind == "null":
+            return expr_call(
+                "lit_null",
+                builder.call(
+                    self.library("types", "simple"), builder.call(self.library("prims", spec[1]), builder.tuple())
+                ),
+            )
+        return self.query_expr(spec)
 
-    def op_custom(self, op, bind):
+    def operation_custom(self, operation, bind):
         """`("custom", id, rust name, (base type, type mods...))`."""
         builder = self.builder
-        _, cid, rust, base = op
-        t = builder.call(self.lib("types", base[0]), builder.tuple())
+        _, custom_id, rust, base = operation
+        base_type = builder.call(self.library("types", base[0]), builder.tuple())
         for mod in base[1:]:
-            t = builder.call(self.lib("types", mod), t)
+            base_type = builder.call(self.library("types", mod), base_type)
         return [
             builder.let(
-                "c_" + cid,
+                "c_" + custom_id,
                 builder.call(
-                    self.lib("version", "custom_type"),
-                    builder.tuple(builder.use(bind), builder.string_constant(cid), builder.string_constant(rust), t),
+                    self.library("version", "custom_type"),
+                    builder.tuple(
+                        builder.use(bind), builder.string_constant(custom_id), builder.string_constant(rust), base_type
+                    ),
                 ),
             )
         ]
 
-    def field_mod(self, ft, mod):
+    def field_modifier(self, field_type, mod):
         builder, module_builder = self.builder, self.module_builder
         if mod == "opt":
-            return builder.call(self.lib("fields", "opt"), ft)
+            return builder.call(self.library("fields", "opt"), field_type)
         if mod == "auto":
-            return builder.call(self.lib("fields", "auto_increment"), ft)
+            return builder.call(self.library("fields", "auto_increment"), field_type)
         if mod[0] == "default":
-            return builder.call(self.lib("fields", "default"), builder.tuple(ft, self.expr(mod[1])))
+            return builder.call(self.library("fields", "default"), builder.tuple(field_type, self.expr(mod[1])))
         if mod[0] == "max_len":
             return builder.call(
-                self.lib("fields", "max_len"),
-                builder.tuple(ft, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "uint"))),
+                self.library("fields", "max_len"),
+                builder.tuple(
+                    field_type, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "uint"))
+                ),
             )
         if mod[0] in ("precision", "scale"):
             return builder.call(
-                self.lib("fields", mod[0]),
-                builder.tuple(ft, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "ubyte"))),
+                self.library("fields", mod[0]),
+                builder.tuple(
+                    field_type, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "ubyte"))
+                ),
             )
         raise ValueError(mod)
 
-    def op_pk(self, op, bind):
+    def operation_pk(self, operation, bind):
         """`("pk", table, fields, renamed from)`: MariaDB's primary key is always `PRIMARY`."""
         builder = self.builder
-        _, t, fields, rf = op
-        fl = test_common.field_vars(self, t, fields)
+        _, table, fields, renamed_from = operation
+        field_list = test_common.field_vars(self, table, fields)
         out = [
             builder.let(
-                "c", builder.call(self.lib("table", "primary_key"), builder.tuple(builder.use(test_common.tvar(t)), fl))
+                "c",
+                builder.call(
+                    self.library("table", "primary_key"),
+                    builder.tuple(builder.use(test_common.table_variable(table)), field_list),
+                ),
             )
         ]
-        return out + test_common.renamed(self, "constraint", "c", rf)
+        return out + test_common.renamed(self, "constraint", "c", renamed_from)
 
-    def op_fk(self, op, bind):
+    def operation_fk(self, operation, bind):
         """`("fk", table, name, remote table, field pairs, renamed from, on delete, on update)`."""
         builder = self.builder
-        _, t, name, remote, pairs, rf, on_delete, on_update = op
-        out = [test_common.fk_let(self, t, name, remote, pairs)]
+        _, table, name, remote, pairs, renamed_from, on_delete, on_update = operation
+        out = [test_common.foreign_key_let(self, table, name, remote, pairs)]
         for which, action in [("on_delete", on_delete), ("on_update", on_update)]:
             if action:
                 out.append(
                     builder.call(
-                        self.lib("constraint", which),
-                        builder.tuple(builder.use("c"), builder.call(self.lib("fk_action", action), builder.tuple())),
+                        self.library("constraint", which),
+                        builder.tuple(
+                            builder.use("c"), builder.call(self.library("fk_action", action), builder.tuple())
+                        ),
                     )
                 )
-        return out + test_common.renamed(self, "constraint", "c", rf)
+        return out + test_common.renamed(self, "constraint", "c", renamed_from)
 
-    def migration_version_log(self, mv):
-        """The statements and the migration hash of the migrated version `mv`."""
+    def migration_version_log(self, migrated_version):
+        """The statements and the migration hash of the migrated version `migrated_version`."""
         builder = self.builder
         return builder.sequence(
-            test_common.migration_statement_logs(self, mv),
+            test_common.migration_statement_logs(self, migrated_version),
             self.log(
                 builder.concatenate(
                     builder.string_constant("v"),
-                    builder.to_string(builder.field(mv(), "version")),
+                    builder.to_string(builder.field(migrated_version(), "version")),
                     builder.string_constant(" hash: "),
-                    builder.field(mv(), "hash"),
+                    builder.field(migrated_version(), "hash"),
                 )
             ),
         )
 
     def frame_bound(self, kind):
-        return self.lib("expr", "frame_bound_" + kind)
+        return self.library("expr", "frame_bound_" + kind)
 
     # ---- query expressions
 
-    def long_(self, n):
+    def long_(self, number):
         builder, module_builder = self.builder, self.module_builder
 
-        def lg(v):
-            return module_builder.as_(builder.number(v), module_builder.types_long())
+        def long_constant(part):
+            return module_builder.as_(builder.number(part), module_builder.types_long())
 
-        if -(1 << 53) <= n <= (1 << 53):
-            return lg(n)
-        return module_builder.operator_add(module_builder.operator_mul(lg(n >> 32), lg(1 << 32)), lg(n & 0xFFFFFFFF))
+        if -(1 << 53) <= number <= (1 << 53):
+            return long_constant(number)
+        return module_builder.operator_add(
+            module_builder.operator_mul(long_constant(number >> 32), long_constant(1 << 32)),
+            long_constant(number & 0xFFFFFFFF),
+        )
 
-    def bool_(self, b):
-        return self.module_builder.as_(self.builder.boolean(b), self.module_builder.types_bool())
+    def boolean(self, flag):
+        return self.module_builder.as_(self.builder.boolean(flag), self.module_builder.types_bool())
 
-    def strs(self, xs):
-        return self.builder.list_new(self.module_builder.types_string(), *[self.builder.string_constant(x) for x in xs])
+    def strings(self, texts):
+        return self.builder.list_new(
+            self.module_builder.types_string(), *[self.builder.string_constant(text) for text in texts]
+        )
 
-    def opt_str(self, x):
-        st = self.module_builder.types_string()
+    def option_string(self, text):
+        string_type = self.module_builder.types_string()
         return (
-            self.builder.option_none(st) if x is None else self.builder.option_some(st, self.builder.string_constant(x))
+            self.builder.option_none(string_type)
+            if text is None
+            else self.builder.option_some(string_type, self.builder.string_constant(text))
         )
 
     def types(self, specs):
-        return self.builder.list_new(self.lib("types", "type"), *[self.type_(t) for t in specs])
+        return self.builder.list_new(self.library("types", "type"), *[self.type_(type_spec) for type_spec in specs])
 
     def enum(self, group, tag):
-        return self.builder.call(self.lib("expr", group + "_" + tag), self.builder.tuple())
+        return self.builder.call(self.library("expr", group + "_" + tag), self.builder.tuple())
 
-    def order_pairs(self, os):
+    def order_pairs(self, orders):
         builder = self.builder
         return builder.list_new(
-            builder.tuple(self.lib("expr", "type"), self.lib("order_type")),
-            *[builder.tuple(self.expr(o), self.enum("order", od)) for o, od in os],
+            builder.tuple(self.library("expr", "type"), self.library("order_type")),
+            *[builder.tuple(self.expr(ordered), self.enum("order", direction)) for ordered, direction in orders],
         )
 
-    def fn(self, name, args):
+    def function(self, name, arguments):
         builder = self.builder
 
-        def f():
-            return self.lib("expr", "fn_" + name)
+        def helper():
+            return self.library("expr", "fn_" + name)
 
         if name in ("avg", "sum", "max", "min", "count", "count_distinct", "length", "abs", "values"):
-            return builder.call(f(), self.expr(args[0]))
+            return builder.call(helper(), self.expr(arguments[0]))
         if name in ("row_number", "rank", "dense_rank"):
-            return builder.call(f(), builder.tuple())
+            return builder.call(helper(), builder.tuple())
         if name in ("and", "or"):
-            return builder.call(self.lib("expr", "expr_" + name), self.exprs(args[0]))
+            return builder.call(self.library("expr", "expr_" + name), self.exprs(arguments[0]))
         if name in ("coalesce", "mod"):
-            return builder.call(f(), self.exprs(args[0]))
+            return builder.call(helper(), self.exprs(arguments[0]))
         if name == "nullif":
-            return builder.call(f(), builder.tuple(self.expr(args[0]), self.expr(args[1])))
+            return builder.call(helper(), builder.tuple(self.expr(arguments[0]), self.expr(arguments[1])))
         if name == "if":
-            return builder.call(f(), builder.tuple(self.expr(args[0]), self.expr(args[1]), self.expr(args[2])))
+            return builder.call(
+                helper(), builder.tuple(self.expr(arguments[0]), self.expr(arguments[1]), self.expr(arguments[2]))
+            )
         if name == "str_to_str":
-            return builder.call(f(), builder.tuple(builder.string_constant(args[0]), self.expr(args[1])))
+            return builder.call(helper(), builder.tuple(builder.string_constant(arguments[0]), self.expr(arguments[1])))
         if name == "fixed":
             return builder.call(
-                f(),
+                helper(),
                 builder.tuple(
-                    builder.string_constant(args[0]),
-                    self.exprs(args[1]),
-                    builder.call(self.lib("prims", args[2]), builder.tuple()),
-                    self.enum("fn_opt", args[3]),
+                    builder.string_constant(arguments[0]),
+                    self.exprs(arguments[1]),
+                    builder.call(self.library("prims", arguments[2]), builder.tuple()),
+                    self.enum("fn_opt", arguments[3]),
                 ),
             )
         if name == "string":
             return builder.call(
-                f(), builder.tuple(builder.string_constant(args[0]), self.exprs(args[1]), self.enum("fn_opt", args[2]))
+                helper(),
+                builder.tuple(
+                    builder.string_constant(arguments[0]), self.exprs(arguments[1]), self.enum("fn_opt", arguments[2])
+                ),
             )
         if name in ("same_as_first", "greatest_least", "window_value", "date_add"):
-            return builder.call(f(), builder.tuple(builder.string_constant(args[0]), self.exprs(args[1])))
+            return builder.call(
+                helper(), builder.tuple(builder.string_constant(arguments[0]), self.exprs(arguments[1]))
+            )
         if name in ("eq_field", "gt_field", "gte_field", "lt_field", "lte_field", "in_field", "field_param"):
             return builder.call(
-                self.lib("expr", name), builder.tuple(builder.string_constant(args[0]), self.fv(args[1], args[2]))
+                self.library("expr", name),
+                builder.tuple(builder.string_constant(arguments[0]), self.field_use(arguments[1], arguments[2])),
             )
         raise ValueError(name)
 
-    def frame(self, fr):
+    def frame(self, frame_spec):
         builder = self.builder
-        if fr is None:
-            return builder.option_none(self.lib("expr", "window_frame_type"))
-        ftype, start, end = fr
-        bt = self.lib("expr", "frame_bound_type")
+        if frame_spec is None:
+            return builder.option_none(self.library("expr", "window_frame_type"))
+        frame_type, start, end = frame_spec
+        bound_type = self.library("expr", "frame_bound_type")
         return builder.option_some(
-            self.lib("expr", "window_frame_type"),
+            self.library("expr", "window_frame_type"),
             builder.call(
-                self.lib("expr", "window_frame"),
+                self.library("expr", "window_frame"),
                 builder.tuple(
-                    self.enum("frame_type", ftype),
+                    self.enum("frame_type", frame_type),
                     self.bound(start),
-                    builder.option_none(bt) if end is None else builder.option_some(bt, self.bound(end)),
+                    (
+                        builder.option_none(bound_type)
+                        if end is None
+                        else builder.option_some(bound_type, self.bound(end))
+                    ),
                 ),
             ),
         )
 
-    def window_spec_args(self, base, part, order, fr):
-        return self.builder.tuple(self.opt_str(base), self.exprs(part), self.order_pairs(order), self.frame(fr))
+    def window_spec_arguments(self, base, partition, order, frame_spec):
+        return self.builder.tuple(
+            self.option_string(base), self.exprs(partition), self.order_pairs(order), self.frame(frame_spec)
+        )
 
-    def query_expr(self, x):
+    def query_expr(self, spec):
         builder, module_builder = self.builder, self.module_builder
-        kind = x[0]
+        kind = spec[0]
 
-        def ex(name, arg):
-            return builder.call(self.lib("expr", name), arg)
+        def expr_call(name, argument):
+            return builder.call(self.library("expr", name), argument)
 
         if kind == "anyfloat":
-            return ex("lit_any_float", module_builder.as_(builder.number(x[1]), builder.types_double()))
+            return expr_call("lit_any_float", module_builder.as_(builder.number(spec[1]), builder.types_double()))
         if kind == "u64":
-            return ex("lit_u64", self.long_(x[1] - (1 << 64) if x[1] >= 1 << 63 else x[1]))
+            return expr_call("lit_u64", self.long_(spec[1] - (1 << 64) if spec[1] >= 1 << 63 else spec[1]))
         if kind == "datetime":
-            return ex("lit_datetime", self.long_(x[1]))
+            return expr_call("lit_datetime", self.long_(spec[1]))
         if kind == "field":
-            return ex("e_field", self.fv(x[1], x[2]))
+            return expr_call("e_field", self.field_use(spec[1], spec[2]))
         if kind == "fref":
-            return ex("e_field_ref", builder.tuple(builder.string_constant(x[1]), builder.string_constant(x[2])))
-        if kind == "param":
-            return ex("e_param", builder.tuple(builder.string_constant(x[1]), self.type_(x[2])))
-        if kind == "plist":
-            return ex("e_param_list", builder.tuple(builder.string_constant(x[1]), self.types(x[2])))
-        if kind == "bin":
-            return ex("e_bin_op", builder.tuple(self.expr(x[2]), self.enum("binop", x[1]), self.expr(x[3])))
-        if kind == "chain":
-            return ex("e_bin_op_chain", builder.tuple(self.enum("binop", x[1]), self.exprs(x[2])))
-        if kind == "prefix":
-            return ex("e_prefix_op", builder.tuple(self.enum("prefix_op", x[1]), self.expr(x[2])))
-        if kind == "array":
-            return ex("lit_array", self.exprs(x[1]))
-        if kind == "paren":
-            return ex("e_paren", self.expr(x[1]))
-        if kind == "star":
-            return ex("e_star", builder.tuple())
-        if kind == "between":
-            return ex("e_between", builder.tuple(self.expr(x[1]), self.bool_(x[2]), self.expr(x[3]), self.expr(x[4])))
-        if kind == "like":
-            return ex("e_like", builder.tuple(self.expr(x[1]), self.bool_(x[2]), self.expr(x[3]), self.opt_expr(x[4])))
-        if kind == "case":
-            et = self.lib("expr", "type")
-            conds = builder.list_new(
-                builder.tuple(et, et), *[builder.tuple(self.expr(c), self.expr(r)) for c, r in x[2]]
+            return expr_call(
+                "e_field_ref", builder.tuple(builder.string_constant(spec[1]), builder.string_constant(spec[2]))
             )
-            return ex("e_case", builder.tuple(self.opt_expr(x[1]), conds, self.opt_expr(x[3])))
+        if kind == "param":
+            return expr_call("e_param", builder.tuple(builder.string_constant(spec[1]), self.type_(spec[2])))
+        if kind == "plist":
+            return expr_call("e_param_list", builder.tuple(builder.string_constant(spec[1]), self.types(spec[2])))
+        if kind == "bin":
+            return expr_call(
+                "e_bin_op", builder.tuple(self.expr(spec[2]), self.enum("binop", spec[1]), self.expr(spec[3]))
+            )
+        if kind == "chain":
+            return expr_call("e_bin_op_chain", builder.tuple(self.enum("binop", spec[1]), self.exprs(spec[2])))
+        if kind == "prefix":
+            return expr_call("e_prefix_op", builder.tuple(self.enum("prefix_op", spec[1]), self.expr(spec[2])))
+        if kind == "array":
+            return expr_call("lit_array", self.exprs(spec[1]))
+        if kind == "paren":
+            return expr_call("e_paren", self.expr(spec[1]))
+        if kind == "star":
+            return expr_call("e_star", builder.tuple())
+        if kind == "between":
+            return expr_call(
+                "e_between",
+                builder.tuple(self.expr(spec[1]), self.boolean(spec[2]), self.expr(spec[3]), self.expr(spec[4])),
+            )
+        if kind == "like":
+            return expr_call(
+                "e_like",
+                builder.tuple(self.expr(spec[1]), self.boolean(spec[2]), self.expr(spec[3]), self.option_expr(spec[4])),
+            )
+        if kind == "case":
+            expr_type = self.library("expr", "type")
+            conditions = builder.list_new(
+                builder.tuple(expr_type, expr_type),
+                *[builder.tuple(self.expr(condition), self.expr(result)) for condition, result in spec[2]],
+            )
+            return expr_call("e_case", builder.tuple(self.option_expr(spec[1]), conditions, self.option_expr(spec[3])))
         if kind == "cast":
-            ut = module_builder.builtin("types", "uint")
-            return ex(
+            uint_type = module_builder.builtin("types", "uint")
+            return expr_call(
                 "e_cast",
                 builder.tuple(
-                    self.expr(x[1]),
-                    self.type_(x[2]),
-                    builder.list_new(ut, *[module_builder.as_(builder.number(a), ut) for a in x[3]]),
+                    self.expr(spec[1]),
+                    self.type_(spec[2]),
+                    builder.list_new(
+                        uint_type,
+                        *[
+                            module_builder.as_(builder.number(argument_number), uint_type)
+                            for argument_number in spec[3]
+                        ],
+                    ),
                 ),
             )
         if kind == "collate":
-            return ex("e_collate", builder.tuple(self.expr(x[1]), builder.string_constant(x[2])))
+            return expr_call("e_collate", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
         if kind in ("exists", "subsel"):
-            return ex("e_exists" if kind == "exists" else "e_select", self.select_value(x[1]))
+            return expr_call("e_exists" if kind == "exists" else "e_select", self.select_value(spec[1]))
         if kind == "extract":
-            return ex("e_extract", builder.tuple(builder.string_constant(x[1]), self.expr(x[2])))
+            return expr_call("e_extract", builder.tuple(builder.string_constant(spec[1]), self.expr(spec[2])))
         if kind == "interval":
-            return ex("e_interval", builder.tuple(self.expr(x[1]), builder.string_constant(x[2])))
+            return expr_call("e_interval", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
         if kind == "group_concat":
-            _, distinct, args, orders, sep, limit = x
-            return ex(
+            _, distinct, arguments, orders, separator, limit = spec
+            return expr_call(
                 "e_group_concat",
                 builder.tuple(
-                    self.bool_(distinct),
-                    self.exprs(args),
+                    self.boolean(distinct),
+                    self.exprs(arguments),
                     self.order_pairs(orders),
-                    self.opt_str(sep),
-                    self.opt_expr(limit),
+                    self.option_string(separator),
+                    self.option_expr(limit),
                 ),
             )
         if kind == "trim":
-            tt = self.lib("expr", "trim_where_type")
-            w = builder.option_none(tt) if x[1] is None else builder.option_some(tt, self.enum("trim_where", x[1]))
-            return ex("e_trim", builder.tuple(w, self.opt_expr(x[2]), self.expr(x[3])))
+            trim_where_type = self.library("expr", "trim_where_type")
+            trim_where = (
+                builder.option_none(trim_where_type)
+                if spec[1] is None
+                else builder.option_some(trim_where_type, self.enum("trim_where", spec[1]))
+            )
+            return expr_call("e_trim", builder.tuple(trim_where, self.option_expr(spec[2]), self.expr(spec[3])))
         if kind == "window":
-            over = x[2]
+            over = spec[2]
             if over[0] == "named":
-                ov = ex("window_over_named", builder.string_constant(over[1]))
+                over_value = expr_call("window_over_named", builder.string_constant(over[1]))
             else:
-                ov = ex("window_over_spec", self.window_spec_args(*over[1:]))
-            return ex("e_window", builder.tuple(self.expr(x[1]), ov))
+                over_value = expr_call("window_over_spec", self.window_spec_arguments(*over[1:]))
+            return expr_call("e_window", builder.tuple(self.expr(spec[1]), over_value))
         if kind == "call":
-            _, func, args, rt, distinct = x
-            return ex(
+            _, function_name, arguments, result_type, distinct = spec
+            return expr_call(
                 "e_call",
                 builder.tuple(
-                    builder.string_constant(func),
-                    self.exprs(args),
-                    ex("compute_type_const", self.type_(rt)),
-                    self.bool_(distinct),
+                    builder.string_constant(function_name),
+                    self.exprs(arguments),
+                    expr_call("compute_type_const", self.type_(result_type)),
+                    self.boolean(distinct),
                 ),
             )
         if kind == "fn":
-            return self.fn(x[1], x[2:])
-        raise ValueError(x)
+            return self.function(spec[1], spec[2:])
+        raise ValueError(spec)
 
     # ---- statements
 
-    def source(self, src, alias):
+    def source(self, source_spec, alias):
         builder = self.builder
-        kind = src[0]
+        kind = source_spec[0]
         if kind == "table":
-            js = builder.call(self.lib("source", "table"), builder.use("t_" + src[1]))
+            join_source = builder.call(self.library("source", "table"), builder.use("t_" + source_spec[1]))
         elif kind == "table_id":
-            js = builder.call(self.lib("source", "table_id"), builder.string_constant(src[1]))
+            join_source = builder.call(self.library("source", "table_id"), builder.string_constant(source_spec[1]))
         elif kind == "empty":
-            js = builder.call(self.lib("source", "empty"), builder.tuple())
+            join_source = builder.call(self.library("source", "empty"), builder.tuple())
         elif kind == "subsel":
-            js = builder.call(self.lib("source", "subsel"), self.select_value(src[1]))
+            join_source = builder.call(self.library("source", "subsel"), self.select_value(source_spec[1]))
         elif kind == "unnest":
-            _, name, types, ordinality, cols = src
-            js = builder.call(
-                self.lib("source", "unnest"),
+            _, name, types, with_ordinality, columns = source_spec
+            join_source = builder.call(
+                self.library("source", "unnest"),
                 builder.tuple(
-                    builder.string_constant(name), self.types(types), self.bool_(ordinality), self.strs(cols)
+                    builder.string_constant(name),
+                    self.types(types),
+                    self.boolean(with_ordinality),
+                    self.strings(columns),
                 ),
             )
         else:
-            raise ValueError(src)
-        return builder.call(self.lib("source", "named"), builder.tuple(js, self.opt_str(alias)))
+            raise ValueError(source_spec)
+        return builder.call(self.library("source", "named"), builder.tuple(join_source, self.option_string(alias)))
 
-    def join_value(self, j):
+    def join_value(self, join):
         builder = self.builder
-        jt, jsrc, jalias, cond = j
-        ct = self.lib("join_condition", "type")
-        if cond is None:
-            c = builder.option_none(ct)
-        elif cond[0] == "on":
-            c = builder.option_some(ct, builder.call(self.lib("join_condition", "on"), self.expr(cond[1])))
-        elif cond[0] == "using":
-            c = builder.option_some(ct, builder.call(self.lib("join_condition", "using"), self.strs(cond[1])))
+        join_type, join_source_spec, join_alias, condition_spec = join
+        condition_type = self.library("join_condition", "type")
+        if condition_spec is None:
+            condition = builder.option_none(condition_type)
+        elif condition_spec[0] == "on":
+            condition = builder.option_some(
+                condition_type, builder.call(self.library("join_condition", "on"), self.expr(condition_spec[1]))
+            )
+        elif condition_spec[0] == "using":
+            condition = builder.option_some(
+                condition_type, builder.call(self.library("join_condition", "using"), self.strings(condition_spec[1]))
+            )
         else:
-            c = builder.option_some(ct, builder.call(self.lib("join_condition", "natural"), builder.tuple()))
+            condition = builder.option_some(
+                condition_type, builder.call(self.library("join_condition", "natural"), builder.tuple())
+            )
         return builder.call(
-            self.lib("source", "join"),
-            builder.tuple(builder.call(self.lib("join_type", jt), builder.tuple()), self.source(jsrc, jalias), c),
+            self.library("source", "join"),
+            builder.tuple(
+                builder.call(self.library("join_type", join_type), builder.tuple()),
+                self.source(join_source_spec, join_alias),
+                condition,
+            ),
         )
 
-    def common_clauses(self, qv, cl):
+    def common_clauses(self, query, clauses):
         """returns, where, joins, group, having, order, limit, offset, distinct, junctions (select and select body)"""
         builder = self.builder
-        stmts = self.returns(qv, cl.get("returns", []))
-        if "where" in cl:
-            stmts.append(builder.call_method(qv, "where_", self.expr(cl["where"])))
-        for j in cl.get("joins", []):
-            stmts.append(builder.call_method(qv, "join", self.join_value(j)))
-        if "group" in cl:
-            stmts.append(builder.call_method(qv, "group", self.exprs(cl["group"])))
-        if "having" in cl:
-            stmts.append(builder.call_method(qv, "having", self.expr(cl["having"])))
-        for o, od in cl.get("order", []):
-            stmts.append(builder.call_method(qv, "order", builder.tuple(self.expr(o), self.enum("order", od))))
-        if "limit" in cl:
-            stmts.append(builder.call_method(qv, "limit", self.expr(cl["limit"])))
-        if "offset" in cl:
-            stmts.append(builder.call_method(qv, "offset", self.expr(cl["offset"])))
-        if cl.get("distinct"):
-            stmts.append(builder.call_method(qv, "distinct", self.bool_(True)))
-        for op, js in cl.get("junctions", []):
-            stmts.append(
+        statements = self.returns(query, clauses.get("returns", []))
+        if "where" in clauses:
+            statements.append(builder.call_method(query, "where_", self.expr(clauses["where"])))
+        for join_spec in clauses.get("joins", []):
+            statements.append(builder.call_method(query, "join", self.join_value(join_spec)))
+        if "group" in clauses:
+            statements.append(builder.call_method(query, "group", self.exprs(clauses["group"])))
+        if "having" in clauses:
+            statements.append(builder.call_method(query, "having", self.expr(clauses["having"])))
+        for ordered, direction in clauses.get("order", []):
+            statements.append(
+                builder.call_method(query, "order", builder.tuple(self.expr(ordered), self.enum("order", direction)))
+            )
+        if "limit" in clauses:
+            statements.append(builder.call_method(query, "limit", self.expr(clauses["limit"])))
+        if "offset" in clauses:
+            statements.append(builder.call_method(query, "offset", self.expr(clauses["offset"])))
+        if clauses.get("distinct"):
+            statements.append(builder.call_method(query, "distinct", self.boolean(True)))
+        for junction_operator, junction_body in clauses.get("junctions", []):
+            statements.append(
                 builder.call_method(
-                    qv,
+                    query,
                     "junction",
                     builder.call(
-                        self.lib("junction", "new"),
-                        builder.tuple(builder.call(self.lib("junction", op), builder.tuple()), self.body(js)),
+                        self.library("junction", "new"),
+                        builder.tuple(
+                            builder.call(self.library("junction", junction_operator), builder.tuple()),
+                            self.body(junction_body),
+                        ),
                     ),
                 )
             )
-        return stmts
+        return statements
 
     def select_value(self, spec):
         """A select object (a labeled block making it)."""
         builder, module_builder = self.builder, self.module_builder
-        _, src, cl = spec
-        q = self.fresh("q")
-        if cl.get("new"):
-            made = builder.call(self.lib("select", "new"), builder.use("t_" + src[1]))
+        _, source_spec, clauses = spec
+        query_name = self.fresh("q")
+        if clauses.get("new"):
+            made = builder.call(self.library("select", "new"), builder.use("t_" + source_spec[1]))
         else:
-            made = builder.call(self.lib("select", "new_from"), self.source(src, cl.get("alias")))
-        stmts = [builder.let(q, made)]
-        qv = builder.use(q)
-        stmts += self.common_clauses(qv, cl)
-        if "fetch" in cl:
-            qty, ties = cl["fetch"]
-            stmts.append(
+            made = builder.call(self.library("select", "new_from"), self.source(source_spec, clauses.get("alias")))
+        statements = [builder.let(query_name, made)]
+        query = builder.use(query_name)
+        statements += self.common_clauses(query, clauses)
+        if "fetch" in clauses:
+            qty, ties = clauses["fetch"]
+            statements.append(
                 builder.call_method(
-                    qv,
+                    query,
                     "fetch",
-                    builder.call(self.lib("select", "fetch"), builder.tuple(self.opt_expr(qty), self.bool_(ties))),
-                )
-            )
-        if "lock" in cl:
-            stmts.append(
-                builder.call_method(qv, "lock", builder.call(self.lib("select", "lock", cl["lock"]), builder.tuple()))
-            )
-        if "first" in cl:
-            stmts.append(builder.call_method(qv, "first", self.select_value(cl["first"])))
-        for name, base, part, order, fr in cl.get("windows", []):
-            stmts.append(
-                builder.call_method(
-                    qv,
-                    "window",
-                    builder.tuple(
-                        builder.string_constant(name),
-                        builder.call(self.lib("expr", "window_spec"), self.window_spec_args(base, part, order, fr)),
+                    builder.call(
+                        self.library("select", "fetch"), builder.tuple(self.option_expr(qty), self.boolean(ties))
                     ),
                 )
             )
-        if "with_" in cl:
-            ws, w = self.with_value(cl["with_"])
-            stmts += ws
-            stmts.append(builder.call_method(qv, "with", w))
-        lbl = self.fresh("sel")
-        return module_builder.labeled(lbl, builder.sequence(*stmts, module_builder.return_to(lbl, qv)))
+        if "lock" in clauses:
+            statements.append(
+                builder.call_method(
+                    query, "lock", builder.call(self.library("select", "lock", clauses["lock"]), builder.tuple())
+                )
+            )
+        if "first" in clauses:
+            statements.append(builder.call_method(query, "first", self.select_value(clauses["first"])))
+        for name, base, part, order, frame_spec in clauses.get("windows", []):
+            statements.append(
+                builder.call_method(
+                    query,
+                    "window",
+                    builder.tuple(
+                        builder.string_constant(name),
+                        builder.call(
+                            self.library("expr", "window_spec"),
+                            self.window_spec_arguments(base, part, order, frame_spec),
+                        ),
+                    ),
+                )
+            )
+        if "with_" in clauses:
+            with_statements, with_clause = self.with_value(clauses["with_"])
+            statements += with_statements
+            statements.append(builder.call_method(query, "with", with_clause))
+        label = self.fresh("sel")
+        return module_builder.labeled(label, builder.sequence(*statements, module_builder.return_to(label, query)))
 
     def query(self, spec):
         """A query record."""
@@ -476,75 +563,86 @@ class Case:
         kind = spec[0]
         name = builder.string_constant("q")
         if kind == "update":
-            return builder.call(self.lib("update", "build_query"), builder.tuple(self.write_value(spec), name))
-        rc = builder.call(self.lib("res_count", spec[-1]), builder.tuple())
-        cl = spec[2] if kind == "select" else spec[-2]
-        v = self.select_value(spec[:3]) if kind == "select" else self.write_value(spec)
-        if "res_name" in cl:
+            return builder.call(self.library("update", "build_query"), builder.tuple(self.write_value(spec), name))
+        result_count = builder.call(self.library("res_count", spec[-1]), builder.tuple())
+        clauses = spec[2] if kind == "select" else spec[-2]
+        built = self.select_value(spec[:3]) if kind == "select" else self.write_value(spec)
+        if "res_name" in clauses:
             return builder.call(
-                self.lib(kind, "build_query_named_res"),
-                builder.tuple(v, name, rc, builder.string_constant(cl["res_name"])),
+                self.library(kind, "build_query_named_res"),
+                builder.tuple(built, name, result_count, builder.string_constant(clauses["res_name"])),
             )
-        return builder.call(self.lib(kind, "build_query"), builder.tuple(v, name, rc))
+        return builder.call(self.library(kind, "build_query"), builder.tuple(built, name, result_count))
 
     def write_value(self, spec):
         """An insert/update/delete object (a labeled block making it)."""
         builder = self.builder
         kind = spec[0]
-        q = self.fresh("w")
-        qv = builder.use(q)
-        stmts = []
+        query_name = self.fresh("w")
+        query = builder.use(query_name)
+        statements = []
         if kind in ("insert", "update"):
-            _, t, values, cl = spec[:4]
-            stmts.append(
+            _, table, values, clauses = spec[:4]
+            statements.append(
                 builder.let(
-                    q,
+                    query_name,
                     builder.call(
-                        self.lib(kind, "new"), builder.tuple(builder.use("t_" + t), self.set_values(t, values))
+                        self.library(kind, "new"),
+                        builder.tuple(builder.use("t_" + table), self.set_values(table, values)),
                     ),
                 )
             )
         elif kind == "delete":
-            _, t, cl = spec[:3]
-            stmts.append(builder.let(q, builder.call(self.lib("delete", "new"), builder.use("t_" + t))))
+            _, table, clauses = spec[:3]
+            statements.append(
+                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("t_" + table)))
+            )
         else:
             raise ValueError(spec)
-        stmts += test_common.insert_sources(self, qv, t, cl)
-        if cl.get("ignore"):
-            stmts.append(builder.call_method(qv, "ignore", builder.tuple()))
-        if cl.get("replace"):
-            stmts.append(builder.call_method(qv, "replace", builder.tuple()))
-        if "dku" in cl:
-            stmts.append(builder.call_method(qv, "on_duplicate_key_update", self.set_values(t, cl["dku"])))
-        if "alias" in cl:
-            stmts.append(builder.call_method(qv, "alias", builder.string_constant(cl["alias"])))
-        for j in cl.get("joins", []):
-            stmts.append(builder.call_method(qv, "join", self.join_value(j)))
-        for tg in cl.get("targets", []):
-            stmts.append(builder.call_method(qv, "target", builder.string_constant(tg)))
-        if "where" in cl:
-            stmts.append(builder.call_method(qv, "where_", self.expr(cl["where"])))
-        for o, od in cl.get("order", []):
-            stmts.append(builder.call_method(qv, "order", builder.tuple(self.expr(o), self.enum("order", od))))
-        if "limit" in cl:
-            stmts.append(builder.call_method(qv, "limit", self.expr(cl["limit"])))
-        stmts += self.returns(qv, cl.get("returns", []))
-        lbl = self.fresh("qry")
-        return self.module_builder.labeled(lbl, builder.sequence(*stmts, self.module_builder.return_to(lbl, qv)))
+        statements += test_common.insert_sources(self, query, table, clauses)
+        if clauses.get("ignore"):
+            statements.append(builder.call_method(query, "ignore", builder.tuple()))
+        if clauses.get("replace"):
+            statements.append(builder.call_method(query, "replace", builder.tuple()))
+        if "dku" in clauses:
+            statements.append(
+                builder.call_method(query, "on_duplicate_key_update", self.set_values(table, clauses["dku"]))
+            )
+        if "alias" in clauses:
+            statements.append(builder.call_method(query, "alias", builder.string_constant(clauses["alias"])))
+        for join_spec in clauses.get("joins", []):
+            statements.append(builder.call_method(query, "join", self.join_value(join_spec)))
+        for target in clauses.get("targets", []):
+            statements.append(builder.call_method(query, "target", builder.string_constant(target)))
+        if "where" in clauses:
+            statements.append(builder.call_method(query, "where_", self.expr(clauses["where"])))
+        for ordered, direction in clauses.get("order", []):
+            statements.append(
+                builder.call_method(query, "order", builder.tuple(self.expr(ordered), self.enum("order", direction)))
+            )
+        if "limit" in clauses:
+            statements.append(builder.call_method(query, "limit", self.expr(clauses["limit"])))
+        statements += self.returns(query, clauses.get("returns", []))
+        label = self.fresh("qry")
+        return self.module_builder.labeled(
+            label, builder.sequence(*statements, self.module_builder.return_to(label, query))
+        )
 
     def query_case(self, name, ops, spec):
         builder = self.builder
         out = [self.log(builder.string_constant("== " + name))]
         out += self.version(ops, "v")
         out.append(
-            builder.let("qr", builder.call(self.lib("build_query"), builder.tuple(builder.use("v"), self.query(spec))))
+            builder.let(
+                "qr", builder.call(self.library("build_query"), builder.tuple(builder.use("v"), self.query(spec)))
+            )
         )
 
-        def line(*xs):
-            return self.log(builder.concatenate(*xs))
+        def line(*parts):
+            return self.log(builder.concatenate(*parts))
 
-        def td(t):
-            return builder.call(self.lib("type_debug"), t)
+        def type_debug(type_expression):
+            return builder.call(self.library("type_debug"), type_expression)
 
         part = builder.match_of(
             builder.use("pt"),
@@ -597,14 +695,14 @@ class Case:
                 ),
             ),
         )
-        arg = builder.if_else(
+        argument = builder.if_else(
             builder.field(builder.use("a"), "list"),
             builder.sequence(
                 line(builder.string_constant("arg list: "), builder.field(builder.use("a"), "name")),
                 builder.foreach(
                     builder.field(builder.use("a"), "types"),
                     "at",
-                    line(builder.string_constant("arg list type: "), td(builder.use("at"))),
+                    line(builder.string_constant("arg list type: "), type_debug(builder.use("at"))),
                 ),
             ),
             builder.foreach(
@@ -614,7 +712,7 @@ class Case:
                     builder.string_constant("arg: "),
                     builder.field(builder.use("a"), "name"),
                     builder.string_constant(": "),
-                    td(builder.use("at")),
+                    type_debug(builder.use("at")),
                 ),
             ),
         )
@@ -627,7 +725,7 @@ class Case:
                     "ok",
                     builder.sequence(
                         builder.foreach(builder.field(builder.use("r"), "parts"), "pt", part),
-                        builder.foreach(builder.field(builder.use("r"), "args"), "a", arg),
+                        builder.foreach(builder.field(builder.use("r"), "args"), "a", argument),
                         builder.foreach(
                             builder.field(builder.use("r"), "returns"),
                             "c",
@@ -635,7 +733,7 @@ class Case:
                                 builder.string_constant("ret: "),
                                 builder.field(builder.use("c"), "name"),
                                 builder.string_constant(": "),
-                                td(builder.field(builder.use("c"), "type")),
+                                type_debug(builder.field(builder.use("c"), "type")),
                             ),
                         ),
                     ),

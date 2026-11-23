@@ -4,7 +4,7 @@ cases: the `.expected` files of tests/ormning/.
     python3 -m builders.ormning.oracle DIALECT DIR CRATE_SRC     (from the ecosystem root)
 
 writes a cargo project into DIR depending on the crate source at CRATE_SRC (an unpacked good-ormning-core-0.8.1), its
-program made by `<dialect>_oracle.main_rs()`; `cargo run` in DIR prints the expected log of the dialect's test module
+program made by `<dialect>_oracle.main_rust()`; `cargo run` in DIR prints the expected log of the dialect's test module
 (`== <case>` headers separate the cases)."""
 
 import importlib
@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 
-def rs_str(s):
-    return json.dumps(s)
+def rust_string(text):
+    return json.dumps(text)
 
 
 CARGO = """[package]
@@ -39,8 +39,8 @@ def main():
     crate = sys.argv[3]
     (out / "src").mkdir(parents=True, exist_ok=True)
     (out / "Cargo.toml").write_text(CARGO % crate)
-    mod = importlib.import_module(__package__ + "." + dialect + "_oracle")
-    (out / "src" / "main.rs").write_text(mod.main_rs())
+    module = importlib.import_module(__package__ + "." + dialect + "_oracle")
+    (out / "src" / "main.rs").write_text(module.main_rust())
 
 
 if __name__ == "__main__":

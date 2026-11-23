@@ -28,7 +28,7 @@ PRIMITIVES = [
     "utctime_s",
 ]
 # The crate's Debug names, for messages.
-PRIM_DEBUG = {
+PRIMITIVE_DEBUG = {
     "any_float": "AnyFloat",
     "any_int": "AnyInt",
     "any_null": "AnyNull",
@@ -66,12 +66,14 @@ SQL_TYPE = {
 }
 # The constructible types (`type_<x>`, `field_<x>`).
 USER_PRIMITIVES = ["auto", "bool", "bytes", "f32", "f64", "i16", "i32", "i64", "str", "u32", "utctime_ms", "utctime_s"]
-USER_PRIM_TAG = {"str": "string"}
+USER_PRIMITIVE_TAG = {"str": "string"}
 
 
 def declare(library):
     builder = library.builder
-    schema_common.declare_types(library, PRIMITIVES, PRIM_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIM_TAG, None)
+    schema_common.declare_types(
+        library, PRIMITIVES, PRIMITIVE_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIMITIVE_TAG, None
+    )
     schema_common.declare_versions(library)
     library.func(
         "table_rowid_field",
@@ -93,7 +95,9 @@ def declare(library):
                     ),
                 ),
             ),
-            sorted_put(library, library.g(library.a(0), "fields"), builder.use("f"), lambda f: library.g(f, "key")),
+            sorted_put(
+                library, library.g(library.a(0), "fields"), builder.use("f"), lambda field: library.g(field, "key")
+            ),
             library.ret(builder.use("f")),
         ],
     )
