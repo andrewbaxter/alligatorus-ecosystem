@@ -484,9 +484,10 @@ def _push_indented(e, insts, pre, extra):
     )
 
 
-def _arms_layout(e, *pre):
-    """A structured `if`/`match` over `arms` (a list of `{condition, body}`, each condition a `bool`) and `els` (the
-    optional else body), after the statements `pre` (which also append to `out`, e.g. a match's base code): each later
+def _arms_layout(e, *pre, cast_conditions):
+    """A structured `if`/`match` over `arms` (a list of `{condition, body}`) and `els` (the optional else body), after
+    the statements `pre` (which also append to `out`, e.g. a match's base code); `cast_conditions`: whether each
+    condition is converted to `bool` here (a match's tests) or arrived as one (an if's, by the `condition` hook): each later
     condition nests in the previous `else` (its statements run only there); a valued result is a variable assigned in
     every arm, typed by the first valued arm (`tm.arms_first_valued`; the compiler converted every arm to the landing's
     join). Every condition and every arm runs before any failure leaves: their errors leave together (an arm whose
@@ -509,13 +510,17 @@ def _arms_layout(e, *pre):
                 e.mb.labeled(
                     "__acl",
                     e.seq(
-                        e.let(
-                            "c",
-                            tm.unwrap_or(
-                                e,
-                                cast_value(e, xx(e), loc(e), _bool_t(e), e.fld(e.v("br"), "condition")),
-                                tm.fail_collect(e, "__arc", e.mb.return_label("__acl")),
-                            ),
+                        (
+                            e.let(
+                                "c",
+                                tm.unwrap_or(
+                                    e,
+                                    cast_value(e, xx(e), loc(e), _bool_t(e), e.fld(e.v("br"), "condition")),
+                                    tm.fail_collect(e, "__arc", e.mb.return_label("__acl")),
+                                ),
+                            )
+                            if cast_conditions
+                            else e.let("c", e.fld(e.v("br"), "condition"))
                         ),
                         e.let("cl", _insts_new(e)),
                         _append_code(e, e.v("cl"), cve_code(e, e.v("c"))),
@@ -661,6 +666,7 @@ def _if_hook(e):
             ),
         ),
         e.let("els", a(e, "else")),
+        cast_conditions=False,
     )
 
 
@@ -4740,6 +4746,7 @@ def _match_hook(e):
                 e.opt_some(cve_t(e), e.call_m(e.v("elsm"), "get", e.s("else"))),
             ),
         ),
+        cast_conditions=True,
     )
 
 

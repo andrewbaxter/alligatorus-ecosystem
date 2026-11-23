@@ -3253,36 +3253,19 @@ def _def_target(e, x):
                     count_let(e, "nc"),
                     count_loop(e, "nc", a(e, "conditions")),
                     e.let("ci", e.rec(e.p("v", e.int_of(0)))),
-                    e.let("boolt", e.mb.as_(_scalar_t(e, "bool"), ty(e))),
-                    # every arm's condition and value are converted before any failure leaves: the errors of all
-                    # of them are the if's
+                    # every arm's value is converted before any failure leaves: the errors of all of them are the
+                    # if's (a condition arrives converted to `bool` by the `condition` hook, as it was evaluated)
                     tm.gather_let(e, "__ic"),
                     e.foreach(
                         a(e, "conditions"),
                         "br",
                         e.seq(
-                            e.mb.labeled(
-                                "__icl",
-                                e.seq(
-                                    e.let(
-                                        "c",
-                                        tm.unwrap_or(
-                                            e,
-                                            _operand_er(e, e.v("boolt"), e.fld(e.v("br"), "condition")),
-                                            tm.fail_collect(e, "__ic", e.mb.return_label("__icl")),
-                                        ),
-                                    ),
-                                    _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                                    push(
-                                        e,
-                                        e.v("out"),
-                                        ctl_inst(
-                                            e,
-                                            "if",
-                                            e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")),
-                                        ),
-                                    ),
-                                ),
+                            e.let("c", e.fld(e.v("br"), "condition")),
+                            _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
+                            push(
+                                e,
+                                e.v("out"),
+                                ctl_inst(e, "if", e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {"))),
                             ),
                             e.let("bo", insts_new(e)),
                             e.let("b", e.fld(e.v("br"), "body")),
