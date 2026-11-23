@@ -109,7 +109,7 @@ def module(e):
                     ),
                 ),
                 e.let("buf", written(e, v("w"))),
-                k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
+                k.call("log", *k.sargs(k.bytes_str(v("buf")))),
             ),
         ),
     )

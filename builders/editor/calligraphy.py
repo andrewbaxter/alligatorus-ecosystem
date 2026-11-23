@@ -354,10 +354,8 @@ def module(e):
                 k.call(
                     "fs_write",
                     app.fs_req_tag("png"),
-                    e.fld(v("path"), "data"),
-                    e.fld(v("path"), "len"),
-                    e.fld(v("png"), "data"),
-                    e.fld(v("png"), "len"),
+                    *k.sargs(k.bytes_str(v("path"))),
+                    *k.sargs(k.bytes_str(v("png"))),
                 ),
             ),
         )

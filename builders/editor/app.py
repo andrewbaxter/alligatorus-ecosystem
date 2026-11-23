@@ -429,7 +429,7 @@ class App:
             "fn_ret_ptr_t",
             self.with_app(
                 k.set(self.g("doc_out"), k.lib("state", "st_doc", self.st())),
-                k.ret(k.val(e.fld(self.g("doc_out"), "data"), "t_pu8")),
+                k.ret(k.val(e.fld(k.bytes_str(self.g("doc_out")), "data"), "t_pu8")),
             ),
         )
         self._export(
@@ -565,5 +565,5 @@ class App:
         return k.if_(
             k.lib("state", "st_commit", self.st()),
             e.let("level", k.lib("state", "st_level_text", self.st())),
-            k.call("doc_edit", e.fld(v("level"), "data"), e.fld(v("level"), "len")),
+            k.call("doc_edit", *k.sargs(k.bytes_str(v("level")))),
         )
