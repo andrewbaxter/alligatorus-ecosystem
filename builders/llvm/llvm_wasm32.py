@@ -25,52 +25,54 @@ from ..target_mb import argument, string_type, eval_type
 
 FILE = "llvm-wasm32.atz"
 # the `other` metadata type of an import
-IMPORT_META = "wasm-import"
+IMPORT_METADATA_TYPE = "wasm-import"
 
 
-def _import_t(builder):
+def _import_type(builder):
     return builder.record(
         entry("module", string_type(builder)), entry("name", string_type(builder)), entry("ty", eval_type(builder))
     )
 
 
-def _host_t(builder):
+def _host_import_type(builder):
     return builder.record(entry("module", string_type(builder)), entry("name", string_type(builder)))
 
 
 def module(builder):
-    lo = lambda *path: builder.lower(builder.field(builder.use(path[0]), *path[1:]))  # noqa: E731
-    x = [
+    def lowered(*path):
+        return builder.lower(builder.field(builder.use(path[0]), *path[1:]))
+
+    statements = [
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
         builder.let("meta", builder.import_local("meta", meta.FILE)),
         builder.let("d", builder.define()),
         builder.option_type_let(),
     ]
-    import_meta = builder.record(
-        entry("type", builder.string_constant(IMPORT_META)),
+    import_metadata = builder.record(
+        entry("type", builder.string_constant(IMPORT_METADATA_TYPE)),
         entry(
             "value",
             builder.call(
-                lo("meta", "map"),
+                lowered("meta", "map"),
                 builder.map_new(
                     string_type(builder),
-                    lo("meta", "value_t"),
-                    entry("module", builder.call(lo("meta", "str"), argument(builder, "module"))),
-                    entry("name", builder.call(lo("meta", "str"), argument(builder, "name"))),
+                    lowered("meta", "value_t"),
+                    entry("module", builder.call(lowered("meta", "str"), argument(builder, "module"))),
+                    entry("name", builder.call(lowered("meta", "str"), argument(builder, "name"))),
                 ),
             ),
         ),
     )
-    tm.function_definition(builder, x, "llvm_wasm32", "c_import_t", _import_t(builder), eval_type(builder))
+    tm.function_definition(builder, statements, "llvm_wasm32", "c_import_t", _import_type(builder), eval_type(builder))
     tm.function_implementation(
         builder,
-        x,
+        statements,
         "c_import_t",
         tm.body(
             builder,
             builder.return_(
                 builder.call(
-                    lo("llvm", "h_extern_t"),
+                    lowered("llvm", "h_extern_t"),
                     builder.record(
                         # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
                         entry(
@@ -95,7 +97,7 @@ def module(builder):
                                 builder.string('"'),
                             ),
                         ),
-                        entry("meta", builder.list_new(lo("llvm", "meta_other_t"), import_meta)),
+                        entry("meta", builder.list_new(lowered("llvm", "meta_other_t"), import_metadata)),
                     ),
                 )
             ),
@@ -103,7 +105,7 @@ def module(builder):
     )
     tm.const_factory(
         builder,
-        x,
+        statements,
         "import_t_b",
         "llvm_wasm32.import_t",
         builder.use("c_import_t"),
@@ -111,11 +113,11 @@ def module(builder):
         result="type",
     )
     tm.function_definition(
-        builder, x, "llvm_wasm32", "import_fn", _import_t(builder), builder.module_builder.eval_value()
+        builder, statements, "llvm_wasm32", "import_fn", _import_type(builder), builder.module_builder.eval_value()
     )
     tm.function_implementation(
         builder,
-        x,
+        statements,
         "import_fn",
         tm.body(
             builder,
@@ -127,7 +129,7 @@ def module(builder):
             ),
         ),
     )
-    fn_fields = [
+    function_fields = [
         entry("mod", builder.field(builder.use("llvm"), "mod_t")),
         entry("name", string_type(builder)),
         entry("params", builder.list_type(string_type(builder))),
@@ -135,20 +137,25 @@ def module(builder):
         entry("body", builder.module_builder.types_expr()),
     ]
     tm.function_definition(
-        builder, x, "llvm_wasm32", "export_host_fn", builder.record(*fn_fields), builder.module_builder.eval_value()
+        builder,
+        statements,
+        "llvm_wasm32",
+        "export_host_fn",
+        builder.record(*function_fields),
+        builder.module_builder.eval_value(),
     )
     tm.function_module_throws(builder, "export_host_fn")
     tm.function_implementation(
         builder,
-        x,
+        statements,
         "export_host_fn",
         tm.body(
             builder,
             builder.return_(
                 builder.call(
-                    lo("llvm", "export_attrs_fn"),
+                    lowered("llvm", "export_attrs_fn"),
                     builder.record(
-                        *[entry(k, argument(builder, k)) for k, _ in fn_fields],
+                        *[entry(k, argument(builder, k)) for k, _ in function_fields],
                         entry(
                             "attrs",
                             builder.concatenate(
@@ -162,27 +169,30 @@ def module(builder):
     )
     # `host_imports(meta)`: the imports among a render's metadata (the module made each one's value a map of two
     # strings)
-    bad = builder.module_builder.panic(builder.string("llvm_wasm32: malformed import metadata"))
+    malformed = builder.module_builder.panic(builder.string("llvm_wasm32: malformed import metadata"))
 
     def text(key):
         return builder.match_of(
-            builder.call_method(builder.use("mp"), "get", builder.string(key)), "sv", bad, ("str", builder.use("sv"))
+            builder.call_method(builder.use("mp"), "get", builder.string(key)),
+            "sv",
+            malformed,
+            ("str", builder.use("sv")),
         )
 
     tm.function_definition(
         builder,
-        x,
+        statements,
         "llvm_wasm32",
         "host_imports",
         builder.list_type(builder.field(builder.use("llvm"), "meta_t")),
-        builder.list_type(_host_t(builder)),
+        builder.list_type(_host_import_type(builder)),
     )
     tm.function_implementation(
         builder,
-        x,
+        statements,
         "host_imports",
         builder.sequence(
-            builder.let("out", builder.list_new(builder.lower(_host_t(builder)))),
+            builder.let("out", builder.list_new(builder.lower(_host_import_type(builder)))),
             builder.foreach(
                 builder.use("arg"),
                 "m0",
@@ -193,11 +203,13 @@ def module(builder):
                     (
                         "other",
                         builder.if_only(
-                            builder.equal(builder.field(builder.use("mk"), "type"), builder.string(IMPORT_META)),
+                            builder.equal(
+                                builder.field(builder.use("mk"), "type"), builder.string(IMPORT_METADATA_TYPE)
+                            ),
                             builder.match_of(
                                 builder.field(builder.use("mk"), "value"),
                                 "mp",
-                                bad,
+                                malformed,
                                 (
                                     "map",
                                     tm.push(
@@ -216,29 +228,29 @@ def module(builder):
     )
     # the memory intrinsics (llvm.wasm.memory.*.i32: wasm32's memory is addressed by 32-bit offsets)
     isize = builder.field(builder.use("llvm"), "isize")
-    for name, params in [
+    for name, parameters in [
         ("memory_size", [builder.field(builder.use("llvm"), "i32")]),
         ("memory_grow", [builder.field(builder.use("llvm"), "i32"), isize]),
     ]:
-        fn_t = builder.call(
+        function_type = builder.call(
             builder.field(builder.use("llvm"), "fn"),
-            builder.record(entry("params", builder.tuple(*params)), entry("ret", isize)),
+            builder.record(entry("params", builder.tuple(*parameters)), entry("ret", isize)),
         )
-        x.append(
+        statements.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("llvm"), "extern_fn"),
                     builder.record(
                         entry("name", builder.string("llvm.wasm." + name.replace("_", ".") + ".i32")),
-                        entry("ty", fn_t),
+                        entry("ty", function_type),
                         entry("libs", builder.tuple()),
                     ),
                 ),
             )
         )
-    x.append(builder.finish(builder.use("d")))
-    x.append(
+    statements.append(builder.finish(builder.use("d")))
+    statements.append(
         builder.return_(
             builder.record(
                 entry("import_t", builder.field(builder.use("import_t_b"), "func")),
@@ -251,4 +263,4 @@ def module(builder):
             )
         )
     )
-    return x
+    return statements

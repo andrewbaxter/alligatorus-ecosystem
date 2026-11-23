@@ -27,105 +27,111 @@ from ..uv import tasks
 
 
 def module(builder, route):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    kit.bind(top)
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
-    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
-    v = builder.use
+    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    use = builder.use
 
     def forget(name):
-        return tm.sys_forget(builder, v(name), k.lof("destructor", "forget_key"))
+        return tm.sys_forget(builder, use(name), kit.lof("destructor", "forget_key"))
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(number):
+        return kit.num(number, "t_i32")
 
     def import_(name, project, file):
         top.append(builder.let(name, builder.import_local(project, file)))
 
-    def type_of(name, lib, elem):
-        top.append(builder.let(name, builder.call(builder.field(v(lib), "type"), elem)))
+    def type_of(name, library, element):
+        top.append(builder.let(name, builder.call(builder.field(use(library), "type"), element)))
 
     if route in ["vec", "json"]:
         import_("vec", "vec", "vec-llvm.atz")
     if route in ["box", "option"]:
         import_("box", "box", "box-llvm.atz")
-        type_of("bi", "box", v("t_i32"))
+        type_of("bi", "box", use("t_i32"))
     if route == "vec":
-        type_of("ints", "vec", v("t_i32"))
-        body = [builder.let("x", k.lib("ints", "new", builder.tuple())), k.m(v("x"), "push", i32(7)), forget("x")]
+        type_of("ints", "vec", use("t_i32"))
+        body = [builder.let("x", kit.lib("ints", "new", builder.tuple())), kit.m(use("x"), "push", i32(7)), forget("x")]
     elif route == "box":
-        body = [builder.let("x", k.lib("bi", "new", i32(5))), forget("x")]
+        body = [builder.let("x", kit.lib("bi", "new", i32(5))), forget("x")]
     elif route == "shared":
         import_("shared", "shared", "shared-llvm.atz")
-        type_of("si", "shared", v("t_i32"))
-        body = [builder.let("x", k.lib("si", "new", i32(5))), forget("x")]
+        type_of("si", "shared", use("t_i32"))
+        body = [builder.let("x", kit.lib("si", "new", i32(5))), forget("x")]
     elif route == "record":
         import_("record", "record", "record-llvm.atz")
-        type_of("ri", "record", builder.record(entry("fields", builder.record(entry("n", v("t_i32"))))))
-        body = [builder.let("x", k.lib("ri", "new", builder.record(entry("n", i32(5))))), forget("x")]
+        type_of("ri", "record", builder.record(entry("fields", builder.record(entry("n", use("t_i32"))))))
+        body = [builder.let("x", kit.lib("ri", "new", builder.record(entry("n", i32(5))))), forget("x")]
     elif route == "option":
         import_("option", "option", "option-llvm.atz")
         import_("values", "values", "values.atz")
-        type_of("ob", "option", builder.field(v("bi"), "type"))
-        top.append(builder.let("t_ob", builder.field(v("ob"), "type")))
-        k.global_(top, "cell", "t_ob")
+        type_of("ob", "option", builder.field(use("bi"), "type"))
+        top.append(builder.let("t_ob", builder.field(use("ob"), "type")))
+        kit.global_(top, "cell", "t_ob")
 
-        def put(n):
-            return k.lib("values", "elem_put", k.at(k.gptr("cell")), k.some("ob", k.lib("bi", "new", i32(n))))
+        def put(number):
+            return kit.lib(
+                "values", "elem_put", kit.at(kit.gptr("cell")), kit.some("ob", kit.lib("bi", "new", i32(number)))
+            )
 
-        body = [put(1), put(2), builder.let("x", k.lib("values", "elem_take", k.at(k.gptr("cell"))))]
+        body = [put(1), put(2), builder.let("x", kit.lib("values", "elem_take", kit.at(kit.gptr("cell"))))]
     elif route == "json":
         import_("json", "json", "json-llvm.atz")
-        type_of("bytes", "vec", v("t_u8"))
-        for f in ["new", "null"]:
-            top.append(builder.let("jw_" + f, builder.field(builder.field(v("json"), "vec_writer"), f)))
+        type_of("bytes", "vec", use("t_u8"))
+        for function_name in ["new", "null"]:
+            top.append(
+                builder.let(
+                    "jw_" + function_name, builder.field(builder.field(use("json"), "vec_writer"), function_name)
+                )
+            )
         body = [
-            builder.let("x", k.call("jw_new", k.lib("bytes", "new", builder.tuple()))),
-            k.call("jw_null", v("x")),
+            builder.let("x", kit.call("jw_new", kit.lib("bytes", "new", builder.tuple()))),
+            kit.call("jw_null", use("x")),
             forget("x"),
         ]
     elif route == "executor":
-        tasks.bind_libs(builder, k, top)
-        top.append(builder.let("lose_fn_t", k.fn_t(["t_i32"], "t_void")))
-        io = tasks.Io(builder, k)
+        tasks.bind_libs(builder, kit, top)
+        top.append(builder.let("lose_fn_t", kit.fn_t(["t_i32"], "t_void")))
+        io = tasks.Io(builder, kit)
         tasks.coro(
             builder,
-            k,
+            kit,
             top,
             "lose",
             ["n"],
             "lose_fn_t",
-            builder.sequence(builder.let("b", io.ex("buf_new", k.num(16, "t_usize"))), forget("b")),
+            builder.sequence(builder.let("b", io.ex("buf_new", kit.num(16, "t_usize"))), forget("b")),
         )
         body = [
-            tasks.spawn(builder, k, "lose", i32(0)),
+            tasks.spawn(builder, kit, "lose", i32(0)),
             builder.let("left", io.ex("run", builder.tuple())),
             io.ex("teardown", builder.tuple()),
         ]
     elif route == "libc":
         import_("c", "libc", "libc-hosted.atz")
-        k.text(top, "s_dot", ".")
-        body = [builder.let("x", k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")))]
+        kit.text(top, "s_dot", ".")
+        body = [builder.let("x", kit.lib("c", "realpath", kit.cstr("s_dot"), kit.null("t_pu8")))]
     elif route == "uv":
-        tasks.bind_libs(builder, k, top)
-        k.text(top, "s_host", "127.0.0.1")
-        top.append(builder.let("look_fn_t", k.fn_t(["t_i32"], "t_void")))
-        io = tasks.Io(builder, k)
+        tasks.bind_libs(builder, kit, top)
+        kit.text(top, "s_host", "127.0.0.1")
+        top.append(builder.let("look_fn_t", kit.fn_t(["t_i32"], "t_void")))
+        io = tasks.Io(builder, kit)
         tasks.coro(
             builder,
-            k,
+            kit,
             top,
             "look",
             ["n"],
             "look_fn_t",
             builder.sequence(
                 builder.let("h", io.text_buf("s_host")),
-                builder.let("r", io.resolve(v("h"), k.num(80, "t_u16"), k.num(5000, "t_u64"))),
+                builder.let("r", io.resolve(use("h"), kit.num(80, "t_u16"), kit.num(5000, "t_u64"))),
             ),
         )
-        body = [tasks.spawn(builder, k, "look", i32(0)), builder.let("left", io.ex("run", builder.tuple()))]
+        body = [tasks.spawn(builder, kit, "look", i32(0)), builder.let("left", io.ex("run", builder.tuple()))]
     else:
         raise AssertionError(route)
     body.append(builder.return_(i32(0)))
@@ -134,15 +140,15 @@ def module(builder, route):
         builder.let(
             "main",
             builder.call(
-                builder.field(v("platform"), "main_fn"),
+                builder.field(use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", v("ll")),
+                    entry("mod", use("ll")),
                     entry("params", builder.tuple()),
-                    entry("ty", v("main_fn_t")),
+                    entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("ll")))
     return top

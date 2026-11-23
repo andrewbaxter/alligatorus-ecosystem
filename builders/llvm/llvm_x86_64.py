@@ -8,14 +8,14 @@ x86_64 (llvm-ir-22-x86_64.atz). A module using it imports it beside the target; 
   u64). Its arithmetic and conversions compile only in a strict function (the target's `func_strict_fn`,
   `export_strict_fn`, `func_dep_strict`): their results depend on the x87 control word the program loads."""
 
-from .llvm_ir import float_fmt
+from .llvm_ir import float_format
 
 FILE = "llvm-x86_64.atz"
 
 
 def module(builder):
     llvm = builder.use("llvm")
-    f80 = float_fmt(builder, 80, "x86_fp80", 16, 2.0**64, True, ("K", 15, True, 63))
+    f80 = float_format(builder, 80, "x86_fp80", 16, 2.0**64, True, ("K", 15, True, 63))
     return [
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
         builder.return_(builder.record(builder.entry("f80", builder.call(builder.field(llvm, "h_float"), f80)))),

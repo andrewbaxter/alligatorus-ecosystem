@@ -26,7 +26,7 @@ from .extern import bind_types, llvm_top
 SLOT = 8
 
 
-def _lo(builder, name):
+def _lowered_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -103,59 +103,66 @@ def block(builder, name, size):
         builder.let(
             name,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "zero")), _lo(builder, f"t_scratch_{_words(size)}")
+                builder.lower(builder.field(builder.use("values"), "zero")),
+                _lowered_use(builder, f"t_scratch_{_words(size)}"),
             ),
         ),
         builder.let(
             name + "_p",
             builder.call(
                 builder.lower(builder.field(builder.use("llvm"), "addr_of")),
-                builder.record(entry("value", builder.use(name)), entry("to", _lo(builder, "t_pv"))),
+                builder.record(entry("value", builder.use(name)), entry("to", _lowered_use(builder, "t_pv"))),
             ),
         ),
     ]
 
 
-def cstr_copy(builder, name, b):
+def cstr_copy(builder, name, bytes_name):
     """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into the owned byte vec `<name>_v`, alive as
     long as that binding) of the bound bytes `b`, and `<name>_whole` to whether the copy reads as all of them (no NUL
     byte among them)."""
-    n = builder.field(builder.use(b), "len")
-    vec = name + "_v"
+    length = builder.field(builder.use(bytes_name), "len")
+    vector_name = name + "_v"
     return [
         builder.let(
-            vec, builder.call(builder.lower(builder.field(builder.use("scratch_vec"), "new")), builder.tuple())
+            vector_name, builder.call(builder.lower(builder.field(builder.use("scratch_vec"), "new")), builder.tuple())
         ),
         # the bytes and the NUL after them, all zero
         builder.call(
-            builder.field(builder.use(vec), "zeroed"), builder.module_builder.operator_add(n, builder.number(1))
+            builder.field(builder.use(vector_name), "zeroed"),
+            builder.module_builder.operator_add(length, builder.number(1)),
         ),
         builder.let(
             name,
             convert(
                 builder,
-                _lo(builder, "ptr_cast"),
-                builder.module_builder.field(builder.use(vec), _lo(builder, "vec_data_key")),
-                _lo(builder, "t_pu8"),
+                _lowered_use(builder, "ptr_cast"),
+                builder.module_builder.field(builder.use(vector_name), _lowered_use(builder, "vec_data_key")),
+                _lowered_use(builder, "t_pu8"),
             ),
         ),
         # an empty slice may have no data pointer, which memcpy must not be given
         builder.if_only(
-            builder.not_(builder.equal(n, builder.number(0))),
+            builder.not_(builder.equal(length, builder.number(0))),
             builder.sequence(
                 builder.let(
                     name + "_c",
                     builder.call(
-                        _lo(builder, "memcpy"),
+                        _lowered_use(builder, "memcpy"),
                         builder.tuple(
-                            convert(builder, _lo(builder, "ptr_cast"), builder.use(name), _lo(builder, "t_pv")),
                             convert(
                                 builder,
-                                _lo(builder, "ptr_cast"),
-                                builder.field(builder.use(b), "data"),
-                                _lo(builder, "t_pv"),
+                                _lowered_use(builder, "ptr_cast"),
+                                builder.use(name),
+                                _lowered_use(builder, "t_pv"),
                             ),
-                            n,
+                            convert(
+                                builder,
+                                _lowered_use(builder, "ptr_cast"),
+                                builder.field(builder.use(bytes_name), "data"),
+                                _lowered_use(builder, "t_pv"),
+                            ),
+                            length,
                         ),
                     ),
                 )
@@ -163,6 +170,6 @@ def cstr_copy(builder, name, b):
         ),
         builder.let(
             name + "_whole",
-            builder.equal(builder.call(_lo(builder, "strlen"), builder.use(name)), n),
+            builder.equal(builder.call(_lowered_use(builder, "strlen"), builder.use(name)), length),
         ),
     ]

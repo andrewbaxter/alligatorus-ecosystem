@@ -17,11 +17,11 @@ from ..target_mb import int_fields, int_spec
 
 FILE = "llvm-arch.atz"
 
-Arch = namedtuple("Arch", ["usize", "isize"])
+Architecture = namedtuple("Arch", ["usize", "isize"])
 
-ARCHS = {
-    ARCH_X86_64: Arch("u64", "i64"),
-    ARCH_WASM32: Arch("u32", "i32"),
+ARCHITECTURES = {
+    ARCH_X86_64: Architecture("u64", "i64"),
+    ARCH_WASM32: Architecture("u32", "i32"),
 }
 
 
@@ -32,12 +32,12 @@ def _int_spec(builder, name):
 
 
 def module(builder):
-    params = ARCHS[builder.arch]
+    architecture = ARCHITECTURES[builder.arch]
     return [
         builder.return_(
             builder.record(
-                builder.entry("usize", _int_spec(builder, params.usize)),
-                builder.entry("isize", _int_spec(builder, params.isize)),
+                builder.entry("usize", _int_spec(builder, architecture.usize)),
+                builder.entry("isize", _int_spec(builder, architecture.isize)),
             )
         )
     ]

@@ -28,45 +28,62 @@ def ir_of(builder, triple, data_layout, ir):
     )
 
 
-def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runtime_libs, executor, defs, main_defs):
+def module(
+    builder,
+    triple,
+    data_layout,
+    entry_symbol,
+    passes,
+    compiler,
+    compiler_arguments,
+    c_runtime_libraries,
+    executor,
+    definitions,
+    main_definitions,
+):
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
-    x = [
+    inner_statements = [
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
         builder.let("d", builder.define()),
         builder.option_type_let(),
-        *defs,
+        *definitions,
     ]
-    fn_fields = [
+    function_fields = [
         entry("mod", builder.field(builder.use("llvm"), "mod_t")),
         entry("params", builder.list_type(string_type(builder))),
         entry("ty", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
     tm.function_definition(
-        builder, x, "platform", "main_fn", builder.record(*fn_fields), builder.module_builder.eval_value()
+        builder,
+        inner_statements,
+        "platform",
+        "main_fn",
+        builder.record(*function_fields),
+        builder.module_builder.eval_value(),
     )
     tm.function_module_throws(builder, "main_fn")
     tm.function_implementation(
         builder,
-        x,
+        inner_statements,
         "main_fn",
         tm.body(
             builder,
-            *main_defs,
+            *main_definitions,
             builder.return_(
                 builder.call(
                     builder.lower(builder.field(builder.use("llvm"), "export_fn")),
                     builder.record(
                         entry("mod", argument(builder, "mod")),
                         entry("name", builder.string(entry_symbol)),
-                        *[entry(k, argument(builder, k)) for k, _ in fn_fields[1:]],
+                        *[entry(field_name, argument(builder, field_name)) for field_name, _ in function_fields[1:]],
                     ),
                 )
             ),
         ),
     )
-    x.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
-    stmts = [
+    inner_statements.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
+    statements = [
         builder.let(
             "in_0",
             builder.call(
@@ -74,35 +91,41 @@ def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runt
             ),
         )
     ]
-    steps = [*passes, (cc, cc_args, "app")]
+    steps = [*passes, (compiler, compiler_arguments, "app")]
     inputs = ["app.ll"]
-    for i, (command, args, output) in enumerate(steps):
+    for i, (command, arguments, output) in enumerate(steps):
         input_name = inputs[-1]
-        arg_list = "args_" + str(i)
-        stmts.append(
+        argument_list = "args_" + str(i)
+        statements.append(
             builder.let(
-                arg_list, builder.string_list(*[builder.string(arg) for arg in [*args, input_name, "-o", output]])
+                argument_list,
+                builder.string_list(
+                    *[builder.string(argument_text) for argument_text in [*arguments, input_name, "-o", output]]
+                ),
             )
         )
         if i == len(steps) - 1:
-            stmts.append(
+            statements.append(
                 builder.foreach(
                     argument(builder, "libs"),
                     "l",
                     tm.push(
-                        builder, builder.use(arg_list), builder.concatenate(builder.string("-l"), builder.use("l"))
+                        builder, builder.use(argument_list), builder.concatenate(builder.string("-l"), builder.use("l"))
                     ),
                 )
             )
-            stmts += [tm.push(builder, builder.use(arg_list), builder.string("-l" + lib)) for lib in runtime_libs]
-        stmts.append(
+            statements += [
+                tm.push(builder, builder.use(argument_list), builder.string("-l" + library))
+                for library in c_runtime_libraries
+            ]
+        statements.append(
             builder.let(
                 "r_" + str(i),
                 builder.call(
                     builder.module_builder.builtin("exec"),
                     builder.record(
                         entry("command", builder.string(command)),
-                        entry("args", builder.use(arg_list)),
+                        entry("args", builder.use(argument_list)),
                         entry("env", builder.map_new(string_type(builder), string_type(builder))),
                         entry(
                             "files",
@@ -117,7 +140,7 @@ def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runt
                 ),
             )
         )
-        stmts.append(
+        statements.append(
             builder.let(
                 "f_" + str(i),
                 builder.call_method(
@@ -125,7 +148,7 @@ def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runt
                 ),
             )
         )
-        stmts.append(
+        statements.append(
             builder.let(
                 "in_" + str(i + 1),
                 builder.call_method(
@@ -139,7 +162,7 @@ def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runt
             )
         )
         inputs.append(output)
-    stmts.append(
+    statements.append(
         builder.return_(
             builder.call(
                 builder.module_builder.builtin("app"),
@@ -147,21 +170,21 @@ def module(builder, triple, data_layout, entry_symbol, passes, cc, cc_args, runt
             )
         )
     )
-    x.append(
+    inner_statements.append(
         builder.function_implementation(
             builder.use("build_b"),
             render_t(builder, builder.field(builder.use("llvm"), "meta_t")),
             builder.option_type_some(builder.module_builder.builtin("types", "app")),
             builder.module_builder.option_none_type(),
-            builder.stage(builder.sequence(*stmts)),
+            builder.stage(builder.sequence(*statements)),
         )
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(
+    inner_statements.append(builder.finish(builder.use("d")))
+    inner_statements.append(
         builder.return_(
             builder.record(
                 entry("main_fn", builder.use("main_fn")), entry("build", builder.field(builder.use("build_b"), "func"))
             )
         )
     )
-    return x
+    return inner_statements

@@ -25,7 +25,7 @@ from . import heapcheck, wasi
 
 
 def module(builder, triple):
-    hc = heapcheck.HeapCheck(
+    heap_check = heapcheck.HeapCheck(
         builder,
         lambda name: "__real_" + name,
         [
@@ -35,29 +35,29 @@ def module(builder, triple):
             Extern("fflush", ["pv"], "i32", False),
         ],
     )
-    hc.global_("heap_base", "t_i64")
-    k1 = hc.k1
-    hc.exit_handler(
-        [k1.call("__wasilibc_reset_preopens", builder.tuple())],
-        k1.at(k1.gptr("heap_base")),
-        [k1.call("fflush", k1.null())],
+    heap_check.global_("heap_base", "t_i64")
+    dependency_kit = heap_check.dependency_kit
+    heap_check.exit_handler(
+        [dependency_kit.call("__wasilibc_reset_preopens", builder.tuple())],
+        dependency_kit.at(dependency_kit.gptr("heap_base")),
+        [dependency_kit.call("fflush", dependency_kit.null())],
     )
-    k = hc.k
-    live = k.at(k.gptr("heap_live"))
-    hc.counting("__wrap_", lambda delta: k.set(live, k.add(live, builder.number(delta))))
-    hc.export(
+    export_kit = heap_check.export_kit
+    live = export_kit.at(export_kit.gptr("heap_live"))
+    heap_check.counting("__wrap_", lambda delta: export_kit.set(live, export_kit.add(live, builder.number(delta))))
+    heap_check.export(
         "__wrap___main_void",
         [],
         "__real___main_void_fn_t",
         builder.sequence(
-            k.call("__wasilibc_ensure_environ", builder.tuple()),
-            k.set(k.at(k.gptr("heap_base")), live),
-            k.call("atexit", k.fn_ptr("heap_at_exit")),
-            builder.return_(k.call("__real___main_void", builder.tuple())),
+            export_kit.call("__wasilibc_ensure_environ", builder.tuple()),
+            export_kit.set(export_kit.at(export_kit.gptr("heap_base")), live),
+            export_kit.call("atexit", export_kit.fn_ptr("heap_at_exit")),
+            builder.return_(export_kit.call("__real___main_void", builder.tuple())),
         ),
     )
     links = [f"--wrap={name}" for name in [*heapcheck.HEAP_FNS, "__main_void"]]
-    return hc.module(
+    return heap_check.module(
         triple,
         wasi.DATA_LAYOUT,
         "__main_void",

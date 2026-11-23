@@ -17,12 +17,12 @@ from ..root_mode import APP, root_mode_finish
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+    error_mode = mode[4:] if mode.startswith("err_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
-    for name, params, ret, throws in [
+    for name, parameter_types, result_type, throws in [
         ("check_fn_t", ["t_i32"], "t_i32", "t_i32"),
         ("wide_fn_t", ["t_i32"], "t_i64", "t_i64"),
         ("vcheck_fn_t", ["t_i32"], "t_void", "t_i32"),
@@ -33,8 +33,8 @@ def module(builder, mode=APP):
                 builder.call(
                     builder.field(builder.use("llvm"), "fn_throws"),
                     builder.record(
-                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in params])),
-                        builder.entry("ret", builder.use(ret)),
+                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
+                        builder.entry("ret", builder.use(result_type)),
                         builder.entry("throws", builder.use(throws)),
                     ),
                 ),
@@ -50,20 +50,20 @@ def module(builder, mode=APP):
         )
     )
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def lof(base, name):
+    def lower_field(base, name):
         return builder.lower(builder.field(builder.use(base), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
-    def throw(v):
-        return builder.call(lof("llvm", "throw"), v)
+    def throw(value):
+        return builder.call(lower_field("llvm", "throw"), value)
 
-    def try_(body_, name, exc_t, catch_body, finally_=None):
-        return builder.module_builder.try_catch_finally(body_, (name, exc_t, catch_body), finally_)
+    def try_(body_, name, exception_type, catch_body, finally_=None):
+        return builder.module_builder.try_catch_finally(body_, (name, exception_type, catch_body), finally_)
 
     n = builder.use("n")
     # check(n): n, or throws n when n is over 2.
@@ -94,10 +94,10 @@ def module(builder, mode=APP):
     )
 
     def drops():
-        return tm.pointer_at(builder, builder.call(lo("drops"), builder.tuple()), builder.number(0))
+        return tm.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
 
     def fins():
-        return tm.pointer_at(builder, builder.call(lo("fins"), builder.tuple()), builder.number(0))
+        return tm.pointer_at(builder, builder.call(lower_use("fins"), builder.tuple()), builder.number(0))
 
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
@@ -155,7 +155,7 @@ def module(builder, mode=APP):
                                 builder.module_builder.set(
                                     drops(), builder.module_builder.operator_add(drops(), builder.number(1))
                                 ),
-                                builder.call(lof("c", "free"), builder.use("self")),
+                                builder.call(lower_field("c", "free"), builder.use("self")),
                             )
                         ),
                     ),
@@ -242,11 +242,12 @@ def module(builder, mode=APP):
 
     def labels_at():
         return builder.module_builder.as_(
-            builder.call(builder.field(builder.field(builder.use("v"), "labels"), "at"), builder.use("i")), lo("u_ref")
+            builder.call(builder.field(builder.field(builder.use("v"), "labels"), "at"), builder.use("i")),
+            lower_use("u_ref"),
         )
 
-    def i1(b):
-        return builder.module_builder.as_(builder.boolean(b), lo("t_i1"))
+    def i1(value):
+        return builder.module_builder.as_(builder.boolean(value), lower_use("t_i1"))
 
     # tvec(v, n): takes the record; for each label, matched through a shared borrow of its place: whether it is the
     # end (a match with a fallback), then by variant: holding the `Part` payload reference (its fields read), throws
@@ -260,12 +261,12 @@ def module(builder, mode=APP):
             ["v", "n"],
             "tvec_fn_t",
             builder.sequence(
-                builder.let("i", builder.module_builder.as_(builder.number(0), lo("t_usize"))),
+                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("t_usize"))),
                 builder.let("an", builder.field(builder.field(builder.use("v"), "labels"), "len")),
                 builder.module_builder.labeled(
                     "al",
                     builder.foreach(
-                        lof("llvm", "loop"),
+                        lower_field("llvm", "loop"),
                         "_",
                         builder.sequence(
                             builder.if_only(
@@ -353,7 +354,7 @@ def module(builder, mode=APP):
 
     def vec_at():
         return builder.module_builder.as_(
-            builder.call(builder.field(builder.use("v"), "at"), builder.use("i")), lo("u_ref")
+            builder.call(builder.field(builder.use("v"), "at"), builder.use("i")), lower_use("u_ref")
         )
 
     # tvec2(v, n): the same over the vec itself taken (its elements matched through a borrow of their place).
@@ -366,12 +367,12 @@ def module(builder, mode=APP):
             ["v", "n"],
             "tvec2_fn_t",
             builder.sequence(
-                builder.let("i", builder.module_builder.as_(builder.number(0), lo("t_usize"))),
+                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("t_usize"))),
                 builder.let("an", builder.field(builder.use("v"), "len")),
                 builder.module_builder.labeled(
                     "al",
                     builder.foreach(
-                        lof("llvm", "loop"),
+                        lower_field("llvm", "loop"),
                         "_",
                         builder.sequence(
                             builder.if_only(
@@ -430,12 +431,12 @@ def module(builder, mode=APP):
             ["n"],
             "check_fn_t",
             builder.sequence(
-                builder.let("t", builder.module_builder.as_(n, lo("own_tok"))),
+                builder.let("t", builder.module_builder.as_(n, lower_use("own_tok"))),
                 builder.return_(
                     try_(
-                        builder.call(lo("ttok"), builder.tuple(builder.use("t"), n)),
+                        builder.call(lower_use("ttok"), builder.tuple(builder.use("t"), n)),
                         "err",
-                        lo("t_i32"),
+                        lower_use("t_i32"),
                         throw(builder.use("err")),
                     )
                 ),
@@ -452,8 +453,10 @@ def module(builder, mode=APP):
             ["n"],
             "check_fn_t",
             builder.sequence(
-                builder.let("tok", builder.module_builder.as_(n, lo("own_tok"))),
-                builder.return_(builder.module_builder.operator_add(builder.call(lo("check"), n), builder.number(1))),
+                builder.let("tok", builder.module_builder.as_(n, lower_use("own_tok"))),
+                builder.return_(
+                    builder.module_builder.operator_add(builder.call(lower_use("check"), n), builder.number(1))
+                ),
             ),
         )
     )
@@ -466,7 +469,9 @@ def module(builder, mode=APP):
             "wide",
             ["n"],
             "wide_fn_t",
-            builder.sequence(builder.return_(builder.module_builder.as_(builder.call(lo("check"), n), lo("t_i64")))),
+            builder.sequence(
+                builder.return_(builder.module_builder.as_(builder.call(lower_use("check"), n), lower_use("t_i64")))
+            ),
         )
     )
     # vcheck(n): throws n when n is over 2, else nothing.
@@ -494,9 +499,9 @@ def module(builder, mode=APP):
                 builder.let(
                     "r",
                     try_(
-                        builder.sequence(builder.call(lo("vcheck"), n), builder.return_(i32(0))),
+                        builder.sequence(builder.call(lower_use("vcheck"), n), builder.return_(i32(0))),
                         "err",
-                        lo("t_i32"),
+                        lower_use("t_i32"),
                         throw(builder.module_builder.operator_add(builder.use("err"), builder.number(1))),
                     ),
                 ),
@@ -517,7 +522,9 @@ def module(builder, mode=APP):
                 builder.if_only(
                     builder.module_builder.operator_gt(n, builder.number(2)),
                     throw(
-                        builder.module_builder.as_(builder.call(lof("c", "malloc"), builder.number(16)), lo("blk_own"))
+                        builder.module_builder.as_(
+                            builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("blk_own")
+                        )
                     ),
                 ),
                 builder.return_(n),
@@ -534,7 +541,9 @@ def module(builder, mode=APP):
             ["n"],
             "ofn_t",
             builder.sequence(
-                builder.return_(builder.module_builder.operator_add(builder.call(lo("othrow"), n), builder.number(1)))
+                builder.return_(
+                    builder.module_builder.operator_add(builder.call(lower_use("othrow"), n), builder.number(1))
+                )
             ),
         )
     )
@@ -548,7 +557,10 @@ def module(builder, mode=APP):
             ["n"],
             "ofn_t",
             builder.sequence(
-                builder.let("r", try_(builder.call(lo("othrow"), n), "err", lo("blk_type"), throw(builder.use("err")))),
+                builder.let(
+                    "r",
+                    try_(builder.call(lower_use("othrow"), n), "err", lower_use("blk_type"), throw(builder.use("err"))),
+                ),
                 builder.return_(builder.use("r")),
             ),
         )
@@ -564,13 +576,13 @@ def module(builder, mode=APP):
             ["n"],
             "ufn_t",
             builder.sequence(
-                builder.let("sb", builder.call(lo("bv_new"), builder.tuple())),
+                builder.let("sb", builder.call(lower_use("bv_new"), builder.tuple())),
                 builder.call(
-                    builder.field(builder.use("sb"), "push"), builder.call(builder.field(n, "wrap"), lo("t_i8"))
+                    builder.field(builder.use("sb"), "push"), builder.call(builder.field(n, "wrap"), lower_use("t_i8"))
                 ),
                 builder.if_only(
                     builder.module_builder.operator_gt(n, builder.number(2)),
-                    throw(builder.call(lo("u_part"), builder.use("sb"))),
+                    throw(builder.call(lower_use("u_part"), builder.use("sb"))),
                 ),
                 builder.return_(n),
             ),
@@ -586,7 +598,9 @@ def module(builder, mode=APP):
             ["n"],
             "ufn_t",
             builder.sequence(
-                builder.return_(builder.module_builder.operator_add(builder.call(lo("uthrow"), n), builder.number(1)))
+                builder.return_(
+                    builder.module_builder.operator_add(builder.call(lower_use("uthrow"), n), builder.number(1))
+                )
             ),
         )
     )
@@ -601,11 +615,11 @@ def module(builder, mode=APP):
             ["n"],
             "ufn_t",
             builder.sequence(
-                builder.let("tok", builder.module_builder.as_(n, lo("own_tok"))),
+                builder.let("tok", builder.module_builder.as_(n, lower_use("own_tok"))),
                 builder.let(
                     "r",
                     builder.module_builder.try_catch_finally(
-                        builder.call(lo("uthrow"), n),
+                        builder.call(lower_use("uthrow"), n),
                         None,
                         builder.module_builder.set(
                             fins(), builder.module_builder.operator_add(fins(), builder.number(1))
@@ -626,7 +640,9 @@ def module(builder, mode=APP):
             ["n"],
             "ufn_t",
             builder.sequence(
-                builder.let("r", try_(builder.call(lo("uthrow"), n), "err", lo("u_t"), throw(builder.use("err")))),
+                builder.let(
+                    "r", try_(builder.call(lower_use("uthrow"), n), "err", lower_use("u_t"), throw(builder.use("err")))
+                ),
                 builder.return_(builder.use("r")),
             ),
         )
@@ -644,9 +660,12 @@ def module(builder, mode=APP):
                 "Part",
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_mul(
-                        builder.call(builder.field(builder.field(pv, "len"), "wrap"), lo("t_i32")), builder.number(100)
+                        builder.call(builder.field(builder.field(pv, "len"), "wrap"), lower_use("t_i32")),
+                        builder.number(100),
                     ),
-                    builder.module_builder.as_(builder.call(builder.field(pv, "at"), builder.number(0)), lo("t_i32")),
+                    builder.module_builder.as_(
+                        builder.call(builder.field(pv, "at"), builder.number(0)), lower_use("t_i32")
+                    ),
                 ),
             ),
             builder.entry("End", i32(0)),
@@ -660,13 +679,18 @@ def module(builder, mode=APP):
         return builder.module_builder.labeled(
             "tv",
             builder.sequence(
-                builder.let("sb", builder.call(lo("bv_new"), builder.tuple())),
+                builder.let("sb", builder.call(lower_use("bv_new"), builder.tuple())),
                 builder.call(
-                    builder.field(builder.use("sb"), "push"), builder.module_builder.as_(builder.number(7), lo("t_i8"))
+                    builder.field(builder.use("sb"), "push"),
+                    builder.module_builder.as_(builder.number(7), lower_use("t_i8")),
                 ),
-                builder.let("va", builder.call(lo("uv_new"), builder.tuple())),
-                builder.call(builder.field(builder.use("va"), "push"), builder.call(lo("u_part"), builder.use("sb"))),
-                builder.call(builder.field(builder.use("va"), "push"), builder.call(lo("u_end"), builder.tuple())),
+                builder.let("va", builder.call(lower_use("uv_new"), builder.tuple())),
+                builder.call(
+                    builder.field(builder.use("va"), "push"), builder.call(lower_use("u_part"), builder.use("sb"))
+                ),
+                builder.call(
+                    builder.field(builder.use("va"), "push"), builder.call(lower_use("u_end"), builder.tuple())
+                ),
                 builder.let(
                     "nm",
                     builder.module_builder.as_(
@@ -675,15 +699,15 @@ def module(builder, mode=APP):
                             builder.entry(
                                 "tok",
                                 builder.module_builder.as_(
-                                    builder.call(lof("c", "malloc"), builder.number(16)), lo("blk_own")
+                                    builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("blk_own")
                                 ),
                             ),
                         ),
-                        lo("name_t"),
+                        lower_use("name_t"),
                     ),
                 ),
                 builder.module_builder.return_to(
-                    "tv", builder.call(lo("tvec"), builder.tuple(builder.use("nm"), i32(k)))
+                    "tv", builder.call(lower_use("tvec"), builder.tuple(builder.use("nm"), i32(k)))
                 ),
             ),
         )
@@ -692,15 +716,20 @@ def module(builder, mode=APP):
         return builder.module_builder.labeled(
             "tv2",
             builder.sequence(
-                builder.let("sb", builder.call(lo("bv_new"), builder.tuple())),
+                builder.let("sb", builder.call(lower_use("bv_new"), builder.tuple())),
                 builder.call(
-                    builder.field(builder.use("sb"), "push"), builder.module_builder.as_(builder.number(7), lo("t_i8"))
+                    builder.field(builder.use("sb"), "push"),
+                    builder.module_builder.as_(builder.number(7), lower_use("t_i8")),
                 ),
-                builder.let("va", builder.call(lo("uv_new"), builder.tuple())),
-                builder.call(builder.field(builder.use("va"), "push"), builder.call(lo("u_part"), builder.use("sb"))),
-                builder.call(builder.field(builder.use("va"), "push"), builder.call(lo("u_end"), builder.tuple())),
+                builder.let("va", builder.call(lower_use("uv_new"), builder.tuple())),
+                builder.call(
+                    builder.field(builder.use("va"), "push"), builder.call(lower_use("u_part"), builder.use("sb"))
+                ),
+                builder.call(
+                    builder.field(builder.use("va"), "push"), builder.call(lower_use("u_end"), builder.tuple())
+                ),
                 builder.module_builder.return_to(
-                    "tv2", builder.call(lo("tvec2"), builder.tuple(builder.use("va"), i32(k)))
+                    "tv2", builder.call(lower_use("tvec2"), builder.tuple(builder.use("va"), i32(k)))
                 ),
             ),
         )
@@ -708,14 +737,17 @@ def module(builder, mode=APP):
     def err_steps():
         """`err_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build
         failure."""
-        if err is None:
+        if error_mode is None:
             return []
-        assert err == "thrown_use", err
+        assert error_mode == "thrown_use", error_mode
         return [
             builder.let(
-                "ob", builder.module_builder.as_(builder.call(lof("c", "malloc"), builder.number(16)), lo("blk_own"))
+                "ob",
+                builder.module_builder.as_(
+                    builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("blk_own")
+                ),
             ),
-            try_(throw(builder.use("ob")), "err", lo("blk_type"), builder.sequence()),
+            try_(throw(builder.use("ob")), "err", lower_use("blk_type"), builder.sequence()),
             builder.let("ob2", builder.use("ob")),
         ]
 
@@ -725,9 +757,9 @@ def module(builder, mode=APP):
         builder.let(
             "v1",
             try_(
-                builder.call(lo("check"), i32(1)),
+                builder.call(lower_use("check"), i32(1)),
                 "err",
-                lo("t_i32"),
+                lower_use("t_i32"),
                 builder.module_builder.operator_add(builder.use("err"), builder.number(100)),
             ),
         ),
@@ -735,9 +767,9 @@ def module(builder, mode=APP):
         builder.let(
             "v2",
             try_(
-                builder.call(lo("check"), i32(5)),
+                builder.call(lower_use("check"), i32(5)),
                 "err",
-                lo("t_i32"),
+                lower_use("t_i32"),
                 builder.module_builder.operator_add(builder.use("err"), builder.number(100)),
             ),
         ),
@@ -746,9 +778,9 @@ def module(builder, mode=APP):
         builder.let("fin", i32(0)),
         builder.let("caught", i32(0)),
         try_(
-            builder.sequence(builder.let("c1", builder.call(lo("check"), i32(1)))),
+            builder.sequence(builder.let("c1", builder.call(lower_use("check"), i32(1)))),
             "err",
-            lo("t_i32"),
+            lower_use("t_i32"),
             builder.module_builder.set(
                 builder.use("caught"), builder.module_builder.operator_add(builder.use("caught"), builder.number(1))
             ),
@@ -759,9 +791,9 @@ def module(builder, mode=APP):
         check(builder.equal(builder.use("fin"), builder.number(1))),
         check(builder.equal(builder.use("caught"), builder.number(0))),
         try_(
-            builder.sequence(builder.let("c2", builder.call(lo("check"), i32(5)))),
+            builder.sequence(builder.let("c2", builder.call(lower_use("check"), i32(5)))),
             "err",
-            lo("t_i32"),
+            lower_use("t_i32"),
             builder.module_builder.set(
                 builder.use("caught"), builder.module_builder.operator_add(builder.use("caught"), builder.number(1))
             ),
@@ -773,19 +805,19 @@ def module(builder, mode=APP):
         check(builder.equal(builder.use("caught"), builder.number(1))),
         # The token mid holds drops once whether check throws (the unwind) or returns (the fallthrough).
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("v3", try_(builder.call(lo("mid"), i32(9)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v3", try_(builder.call(lower_use("mid"), i32(9)), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v3"), builder.number(9))),
         check(builder.equal(drops(), builder.number(1))),
-        builder.let("v4", try_(builder.call(lo("mid"), i32(1)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v4", try_(builder.call(lower_use("mid"), i32(1)), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v4"), builder.number(2))),
         check(builder.equal(drops(), builder.number(2))),
         # check's i32 exception, widened to wide's i64, reaches the catch as an i64.
         builder.let(
             "v5",
             try_(
-                builder.call(lo("wide"), i32(4)),
+                builder.call(lower_use("wide"), i32(4)),
                 "err",
-                lo("t_i64"),
+                lower_use("t_i64"),
                 builder.module_builder.operator_add(builder.use("err"), builder.number(1000)),
             ),
         ),
@@ -793,77 +825,89 @@ def module(builder, mode=APP):
         builder.let(
             "v6",
             try_(
-                builder.call(lo("wide"), i32(2)),
+                builder.call(lower_use("wide"), i32(2)),
                 "err",
-                lo("t_i64"),
+                lower_use("t_i64"),
                 builder.module_builder.operator_add(builder.use("err"), builder.number(1000)),
             ),
         ),
         check(builder.equal(builder.use("v6"), builder.number(2))),
         # A void throwing function; a throw from a catch leaves the function with the new exception.
-        builder.let("v7", try_(builder.call(lo("rethrow"), i32(3)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let(
+            "v7", try_(builder.call(lower_use("rethrow"), i32(3)), "err", lower_use("t_i32"), builder.use("err"))
+        ),
         check(builder.equal(builder.use("v7"), builder.number(4))),
-        builder.let("v8", try_(builder.call(lo("rethrow"), i32(1)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let(
+            "v8", try_(builder.call(lower_use("rethrow"), i32(1)), "err", lower_use("t_i32"), builder.use("err"))
+        ),
         check(builder.equal(builder.use("v8"), builder.number(0))),
         # The taken vec of unions drops once (its token with it) whether tvec throws from inside the match arm or not.
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("v9", try_(tvec_call(9), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v9", try_(tvec_call(9), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v9"), builder.number(9))),
         check(builder.equal(drops(), builder.number(1))),
-        builder.let("v10", try_(tvec_call(1), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v10", try_(tvec_call(1), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v10"), builder.number(1))),
         check(builder.equal(drops(), builder.number(2))),
         # A token bound before the try and moved into a throwing call in its body is the callee's on both edges:
         # dropped once (by ttok) whether ttok throws or returns, the catch swallowing or rethrowing.
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("t13", builder.module_builder.as_(i32(13), lo("own_tok"))),
+        builder.let("t13", builder.module_builder.as_(i32(13), lower_use("own_tok"))),
         builder.let(
             "v13",
             try_(
-                builder.call(lo("ttok"), builder.tuple(builder.use("t13"), i32(13))),
+                builder.call(lower_use("ttok"), builder.tuple(builder.use("t13"), i32(13))),
                 "err",
-                lo("t_i32"),
+                lower_use("t_i32"),
                 builder.use("err"),
             ),
         ),
         check(builder.equal(builder.use("v13"), builder.number(13))),
         check(builder.equal(drops(), builder.number(1))),
-        builder.let("v14", try_(builder.call(lo("held"), i32(14)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let(
+            "v14", try_(builder.call(lower_use("held"), i32(14)), "err", lower_use("t_i32"), builder.use("err"))
+        ),
         check(builder.equal(builder.use("v14"), builder.number(14))),
         check(builder.equal(drops(), builder.number(2))),
-        builder.let("v15", try_(builder.call(lo("held"), i32(1)), "err", lo("t_i32"), builder.use("err"))),
+        builder.let(
+            "v15", try_(builder.call(lower_use("held"), i32(1)), "err", lower_use("t_i32"), builder.use("err"))
+        ),
         check(builder.equal(builder.use("v15"), builder.number(1))),
         check(builder.equal(drops(), builder.number(3))),
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("v11", try_(tvec2_call(9), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v11", try_(tvec2_call(9), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v11"), builder.number(9))),
-        builder.let("v12", try_(tvec2_call(1), "err", lo("t_i32"), builder.use("err"))),
+        builder.let("v12", try_(tvec2_call(1), "err", lower_use("t_i32"), builder.use("err"))),
         check(builder.equal(builder.use("v12"), builder.number(1))),
         # An owned block thrown: swallowed by the catch (dropped once at its end), or not thrown.
         builder.module_builder.set(drops(), i32(0)),
-        builder.let("o1", try_(builder.call(lo("othrow"), i32(5)), "err", lo("blk_type"), i32(7))),
+        builder.let("o1", try_(builder.call(lower_use("othrow"), i32(5)), "err", lower_use("blk_type"), i32(7))),
         check(builder.equal(builder.use("o1"), builder.number(7))),
         check(builder.equal(drops(), builder.number(1))),
-        builder.let("o2", try_(builder.call(lo("othrow"), i32(1)), "err", lo("blk_type"), i32(7))),
+        builder.let("o2", try_(builder.call(lower_use("othrow"), i32(1)), "err", lower_use("blk_type"), i32(7))),
         check(builder.equal(builder.use("o2"), builder.number(1))),
         check(builder.equal(drops(), builder.number(1))),
         # through a caller of the same exception type, and rethrown from a catch: still dropped once
-        builder.let("o3", try_(builder.call(lo("opass"), i32(5)), "err", lo("blk_type"), i32(7))),
+        builder.let("o3", try_(builder.call(lower_use("opass"), i32(5)), "err", lower_use("blk_type"), i32(7))),
         check(builder.equal(builder.use("o3"), builder.number(7))),
         check(builder.equal(drops(), builder.number(2))),
-        builder.let("o4", try_(builder.call(lo("orethrow"), i32(5)), "err", lo("blk_type"), i32(7))),
+        builder.let("o4", try_(builder.call(lower_use("orethrow"), i32(5)), "err", lower_use("blk_type"), i32(7))),
         check(builder.equal(builder.use("o4"), builder.number(7))),
         check(builder.equal(drops(), builder.number(3))),
-        builder.let("o5", try_(builder.call(lo("orethrow"), i32(2)), "err", lo("blk_type"), i32(7))),
+        builder.let("o5", try_(builder.call(lower_use("orethrow"), i32(2)), "err", lower_use("blk_type"), i32(7))),
         check(builder.equal(builder.use("o5"), builder.number(2))),
         check(builder.equal(drops(), builder.number(3))),
         # thrown in the try body itself, straight to its catch
         builder.let(
             "o6",
             try_(
-                throw(builder.module_builder.as_(builder.call(lof("c", "malloc"), builder.number(16)), lo("blk_own"))),
+                throw(
+                    builder.module_builder.as_(
+                        builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("blk_own")
+                    )
+                ),
                 "err",
-                lo("blk_type"),
+                lower_use("blk_type"),
                 i32(8),
             ),
         ),
@@ -871,27 +915,27 @@ def module(builder, mode=APP):
         check(builder.equal(drops(), builder.number(4))),
         # An owned union thrown (its payload's vec owned by the exception): caught and read, swallowed, through a
         # caller, rethrown, through a finally; the heap balance check catches a leak, a double drop crashes.
-        builder.let("u1", try_(builder.call(lo("uthrow"), i32(5)), "err", lo("u_t"), part_value())),
+        builder.let("u1", try_(builder.call(lower_use("uthrow"), i32(5)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u1"), builder.number(105))),
-        builder.let("u2", try_(builder.call(lo("uthrow"), i32(5)), "err", lo("u_t"), i32(9))),
+        builder.let("u2", try_(builder.call(lower_use("uthrow"), i32(5)), "err", lower_use("u_t"), i32(9))),
         check(builder.equal(builder.use("u2"), builder.number(9))),
-        builder.let("u3", try_(builder.call(lo("uthrow"), i32(2)), "err", lo("u_t"), i32(9))),
+        builder.let("u3", try_(builder.call(lower_use("uthrow"), i32(2)), "err", lower_use("u_t"), i32(9))),
         check(builder.equal(builder.use("u3"), builder.number(2))),
-        builder.let("u4", try_(builder.call(lo("upass"), i32(6)), "err", lo("u_t"), part_value())),
+        builder.let("u4", try_(builder.call(lower_use("upass"), i32(6)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u4"), builder.number(106))),
-        builder.let("u5", try_(builder.call(lo("upass"), i32(1)), "err", lo("u_t"), part_value())),
+        builder.let("u5", try_(builder.call(lower_use("upass"), i32(1)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u5"), builder.number(2))),
-        builder.let("u6", try_(builder.call(lo("urethrow"), i32(7)), "err", lo("u_t"), part_value())),
+        builder.let("u6", try_(builder.call(lower_use("urethrow"), i32(7)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u6"), builder.number(107))),
-        builder.let("u7", try_(builder.call(lo("urethrow"), i32(7)), "err", lo("u_t"), i32(9))),
+        builder.let("u7", try_(builder.call(lower_use("urethrow"), i32(7)), "err", lower_use("u_t"), i32(9))),
         check(builder.equal(builder.use("u7"), builder.number(9))),
         builder.module_builder.set(drops(), i32(0)),
         builder.module_builder.set(fins(), i32(0)),
-        builder.let("u8", try_(builder.call(lo("ufin"), i32(8)), "err", lo("u_t"), part_value())),
+        builder.let("u8", try_(builder.call(lower_use("ufin"), i32(8)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u8"), builder.number(108))),
         check(builder.equal(fins(), builder.number(1))),
         check(builder.equal(drops(), builder.number(1))),
-        builder.let("u9", try_(builder.call(lo("ufin"), i32(1)), "err", lo("u_t"), part_value())),
+        builder.let("u9", try_(builder.call(lower_use("ufin"), i32(1)), "err", lower_use("u_t"), part_value())),
         check(builder.equal(builder.use("u9"), builder.number(1))),
         check(builder.equal(fins(), builder.number(2))),
         check(builder.equal(drops(), builder.number(2))),
@@ -912,5 +956,5 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP if err else mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP if error_mode else mode, builder, builder.use("platform"), builder.use("ll")))
     return top

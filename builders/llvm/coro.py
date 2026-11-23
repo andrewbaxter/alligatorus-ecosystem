@@ -102,17 +102,17 @@ from ..target_mb import (
     xx,
 )
 from . import exc
-from . import llvm_ir as li
+from . import llvm_ir
 
 # The const functions `type_defs` defines (`<name>_b`), exported by the module.
-CONST_FNS = ["await_fn"]
+CONST_FUNCTIONS = ["await_fn"]
 
 FRAME = "%fr"
 # `new`'s own frame (its one alloca).
 NEW_FRAME = "%fnew"
 
 
-def int_t_(builder):
+def integer_type(builder):
     return builder.module_builder.types_int()
 
 
@@ -120,19 +120,19 @@ STATE_DONE = "-1"
 STATE_GONE = "-2"
 
 
-def _lval_t(builder):
+def _llvm_value_type(builder):
     return lowered_object_type(builder, "lval")
 
 
-def _opt_lval_t(builder):
+def _option_llvm_value_type(builder):
     """The type `option(lval)` at the definition level (the type object, not lowered)."""
     return builder.call(builder.module_builder.types_option(), object_type(builder, "lval"))
 
 
-def _refs_of(builder, lv, out):
+def _references_of(builder, value, out):
     """Statement: the register `lv` names (its ssa name, or the pointer it lives at) pushed onto `out`."""
     return builder.match_of(
-        builder.call_method(lv, "source", builder.tuple()),
+        builder.call_method(value, "source", builder.tuple()),
         "s",
         None,
         entry("ssa", push(builder, out, builder.use("s"))),
@@ -147,40 +147,44 @@ def _refs_of(builder, lv, out):
     )
 
 
-def _opt_refs_of(builder, lv_opt, out, var):
+def _option_references_of(builder, value_option, out, variable):
     return builder.match_of(
-        lv_opt, var, None, entry("some", _refs_of(builder, builder.use(var), out)), entry("none", builder.sequence())
+        value_option,
+        variable,
+        None,
+        entry("some", _references_of(builder, builder.use(variable), out)),
+        entry("none", builder.sequence()),
     )
 
 
-def h_defs(builder, x):
+def host_definitions(builder, statements):
     """The split's readers of one instruction: `h_coro_mems` (the names it loads from or stores to), `h_coro_escapes`
     (the names it reads any other way: a slot among them has its address taken), `h_coro_uses` (both), `h_coro_def`
     (the typed register it defines, as the instruction carries it) and `h_coro_subst` (the instruction with its
     operand registers renamed through a map)."""
-    inst_t = object_type(builder, "linst")
-    names_t = builder.list_type(string_type(builder))
-    li._fn_def(builder, x, "h_coro_mems", inst_t, names_t)
-    li._fn_def(builder, x, "h_coro_escapes", inst_t, names_t)
-    li._fn_def(builder, x, "h_coro_uses", inst_t, names_t)
-    li._fn_def(builder, x, "h_coro_def", inst_t, _opt_lval_t(builder))
-    li._fn_def(
+    instruction_type = object_type(builder, "linst")
+    names_type = builder.list_type(string_type(builder))
+    llvm_ir._function_definition(builder, statements, "h_coro_mems", instruction_type, names_type)
+    llvm_ir._function_definition(builder, statements, "h_coro_escapes", instruction_type, names_type)
+    llvm_ir._function_definition(builder, statements, "h_coro_uses", instruction_type, names_type)
+    llvm_ir._function_definition(builder, statements, "h_coro_def", instruction_type, _option_llvm_value_type(builder))
+    llvm_ir._function_definition(
         builder,
-        x,
+        statements,
         "h_coro_subst",
         builder.record(
-            entry("inst", inst_t), entry("map", builder.map_type(string_type(builder), string_type(builder)))
+            entry("inst", instruction_type), entry("map", builder.map_type(string_type(builder), string_type(builder)))
         ),
-        inst_t,
+        instruction_type,
     )
     out = builder.use("out")
 
-    def refs(lv):
-        return _refs_of(builder, lv, out)
+    def references(value):
+        return _references_of(builder, value, out)
 
     function_implementation(
         builder,
-        x,
+        statements,
         "h_coro_mems",
         body(
             builder,
@@ -197,7 +201,7 @@ def h_defs(builder, x):
     )
     function_implementation(
         builder,
-        x,
+        statements,
         "h_coro_escapes",
         body(
             builder,
@@ -208,50 +212,58 @@ def h_defs(builder, x):
                 None,
                 entry("label", builder.sequence()),
                 entry("br", builder.sequence()),
-                entry("condbr", refs(parameter_field(builder, "cond"))),
-                entry("switch", refs(parameter_field(builder, "val"))),
+                entry("condbr", references(parameter_field(builder, "cond"))),
+                entry("switch", references(parameter_field(builder, "val"))),
                 entry(
-                    "binop", builder.sequence(refs(parameter_field(builder, "a")), refs(parameter_field(builder, "b")))
+                    "binop",
+                    builder.sequence(
+                        references(parameter_field(builder, "a")), references(parameter_field(builder, "b"))
+                    ),
                 ),
                 entry(
-                    "cmp", builder.sequence(refs(parameter_field(builder, "a")), refs(parameter_field(builder, "b")))
+                    "cmp",
+                    builder.sequence(
+                        references(parameter_field(builder, "a")), references(parameter_field(builder, "b"))
+                    ),
                 ),
-                entry("unop", refs(parameter_field(builder, "a"))),
-                entry("conv", refs(parameter_field(builder, "a"))),
+                entry("unop", references(parameter_field(builder, "a"))),
+                entry("conv", references(parameter_field(builder, "a"))),
                 entry("load", builder.sequence()),
-                entry("store", refs(parameter_field(builder, "val"))),
+                entry("store", references(parameter_field(builder, "val"))),
                 entry(
                     "gep",
                     builder.sequence(
                         push(builder, out, parameter_field(builder, "ptr")),
-                        builder.foreach(parameter_field(builder, "idx"), "ix", refs(builder.use("ix"))),
+                        builder.foreach(parameter_field(builder, "idx"), "ix", references(builder.use("ix"))),
                     ),
                 ),
                 entry(
                     "insv",
                     builder.sequence(
-                        _opt_refs_of(builder, parameter_field(builder, "agg"), out, "ag"),
-                        refs(parameter_field(builder, "val")),
+                        _option_references_of(builder, parameter_field(builder, "agg"), out, "ag"),
+                        references(parameter_field(builder, "val")),
                     ),
                 ),
-                entry("extv", refs(parameter_field(builder, "agg"))),
+                entry("extv", references(parameter_field(builder, "agg"))),
                 entry(
                     "call",
                     builder.sequence(
-                        refs(parameter_field(builder, "fn")),
-                        builder.foreach(parameter_field(builder, "args"), "ca", refs(builder.use("ca"))),
+                        references(parameter_field(builder, "fn")),
+                        builder.foreach(parameter_field(builder, "args"), "ca", references(builder.use("ca"))),
                     ),
                 ),
-                entry("fpc", builder.foreach(parameter_field(builder, "args"), "fa", refs(builder.use("fa")))),
-                entry("asm", builder.foreach(parameter_field(builder, "args"), "aa", refs(builder.use("aa")))),
-                entry("ret", _opt_refs_of(builder, parameter_field(builder, "val"), out, "rv")),
+                entry("fpc", builder.foreach(parameter_field(builder, "args"), "fa", references(builder.use("fa")))),
+                entry("asm", builder.foreach(parameter_field(builder, "args"), "aa", references(builder.use("aa")))),
+                entry("ret", _option_references_of(builder, parameter_field(builder, "val"), out, "rv")),
                 entry("trap", builder.sequence()),
                 entry("meta", builder.sequence()),
                 entry("suspend", builder.sequence()),
-                entry("throw", refs(parameter_field(builder, "exc"))),
+                entry("throw", references(parameter_field(builder, "exc"))),
                 entry(
                     "excheck",
-                    builder.sequence(refs(parameter_field(builder, "flag")), refs(parameter_field(builder, "exc"))),
+                    builder.sequence(
+                        references(parameter_field(builder, "flag")), references(parameter_field(builder, "exc"))
+                    ),
                 ),
             ),
             builder.return_(out),
@@ -259,7 +271,7 @@ def h_defs(builder, x):
     )
     function_implementation(
         builder,
-        x,
+        statements,
         "h_coro_uses",
         body(
             builder,
@@ -270,11 +282,11 @@ def h_defs(builder, x):
             builder.return_(out),
         ),
     )
-    none = builder.option_none(_lval_t(builder))
-    some = builder.option_some(_lval_t(builder), parameter_field(builder, "res"))
+    none = builder.option_none(_llvm_value_type(builder))
+    some = builder.option_some(_llvm_value_type(builder), parameter_field(builder, "res"))
     function_implementation(
         builder,
-        x,
+        statements,
         "h_coro_def",
         body(
             builder,
@@ -309,24 +321,26 @@ def h_defs(builder, x):
             ),
         ),
     )
-    m = argument(builder, "map")
+    mapping = argument(builder, "map")
 
-    def sub_ref(r):
-        return builder.if_else(builder.call_method(m, "has", r), builder.call_method(m, "get", r), r)
+    def substitute_reference(register):
+        return builder.if_else(
+            builder.call_method(mapping, "has", register), builder.call_method(mapping, "get", register), register
+        )
 
-    def sub_lv(lv):
+    def substitute_value(value):
         return construct(
             builder,
             "lval",
-            entry("ty", li._lv_ty(builder, lv)),
+            entry("ty", llvm_ir._value_type_of(builder, value)),
             entry(
                 "source",
                 builder.match_of(
-                    builder.call_method(lv, "source", builder.tuple()),
+                    builder.call_method(value, "source", builder.tuple()),
                     "s",
                     None,
-                    entry("ssa", builder.call(builder.lower_use("ls_ssa"), sub_ref(builder.use("s")))),
-                    entry("mem", builder.call(builder.lower_use("ls_mem"), sub_ref(builder.use("s")))),
+                    entry("ssa", builder.call(builder.lower_use("ls_ssa"), substitute_reference(builder.use("s")))),
+                    entry("mem", builder.call(builder.lower_use("ls_mem"), substitute_reference(builder.use("s")))),
                     entry("comps", builder.module_builder.panic(builder.string("llvm: composite not materialized"))),
                     entry(
                         "slot",
@@ -338,23 +352,23 @@ def h_defs(builder, x):
             ),
         )
 
-    def sub_opt(lv_opt, var):
+    def substitute_option(value_option, variable):
         return builder.match_of(
-            lv_opt,
-            var,
+            value_option,
+            variable,
             None,
-            entry("some", builder.option_some(_lval_t(builder), sub_lv(builder.use(var)))),
-            entry("none", builder.option_none(_lval_t(builder))),
+            entry("some", builder.option_some(_llvm_value_type(builder), substitute_value(builder.use(variable)))),
+            entry("none", builder.option_none(_llvm_value_type(builder))),
         )
 
     def rebuilt(tag, *fields):
-        return li._inst_at(
+        return llvm_ir._instruction_at(
             builder, builder.call_method(argument(builder, "inst"), "loc", builder.tuple()), tag, *fields
         )
 
     function_implementation(
         builder,
-        x,
+        statements,
         "h_coro_subst",
         body(
             builder,
@@ -369,7 +383,7 @@ def h_defs(builder, x):
                         "condbr",
                         rebuilt(
                             "condbr",
-                            entry("cond", sub_lv(parameter_field(builder, "cond"))),
+                            entry("cond", substitute_value(parameter_field(builder, "cond"))),
                             entry("t", parameter_field(builder, "t")),
                             entry("f", parameter_field(builder, "f")),
                         ),
@@ -378,7 +392,7 @@ def h_defs(builder, x):
                         "switch",
                         rebuilt(
                             "switch",
-                            entry("val", sub_lv(parameter_field(builder, "val"))),
+                            entry("val", substitute_value(parameter_field(builder, "val"))),
                             entry("default", parameter_field(builder, "default")),
                             entry("cases", parameter_field(builder, "cases")),
                         ),
@@ -389,8 +403,8 @@ def h_defs(builder, x):
                             "binop",
                             entry("res", parameter_field(builder, "res")),
                             entry("op", parameter_field(builder, "op")),
-                            entry("a", sub_lv(parameter_field(builder, "a"))),
-                            entry("b", sub_lv(parameter_field(builder, "b"))),
+                            entry("a", substitute_value(parameter_field(builder, "a"))),
+                            entry("b", substitute_value(parameter_field(builder, "b"))),
                         ),
                     ),
                     entry(
@@ -399,8 +413,8 @@ def h_defs(builder, x):
                             "cmp",
                             entry("res", parameter_field(builder, "res")),
                             entry("op", parameter_field(builder, "op")),
-                            entry("a", sub_lv(parameter_field(builder, "a"))),
-                            entry("b", sub_lv(parameter_field(builder, "b"))),
+                            entry("a", substitute_value(parameter_field(builder, "a"))),
+                            entry("b", substitute_value(parameter_field(builder, "b"))),
                         ),
                     ),
                     entry(
@@ -409,7 +423,7 @@ def h_defs(builder, x):
                             "unop",
                             entry("res", parameter_field(builder, "res")),
                             entry("op", parameter_field(builder, "op")),
-                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                            entry("a", substitute_value(parameter_field(builder, "a"))),
                         ),
                     ),
                     entry(
@@ -418,7 +432,7 @@ def h_defs(builder, x):
                             "conv",
                             entry("res", parameter_field(builder, "res")),
                             entry("op", parameter_field(builder, "op")),
-                            entry("a", sub_lv(parameter_field(builder, "a"))),
+                            entry("a", substitute_value(parameter_field(builder, "a"))),
                             entry("to", parameter_field(builder, "to")),
                         ),
                     ),
@@ -427,15 +441,15 @@ def h_defs(builder, x):
                         rebuilt(
                             "load",
                             entry("res", parameter_field(builder, "res")),
-                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                         ),
                     ),
                     entry(
                         "store",
                         rebuilt(
                             "store",
-                            entry("val", sub_lv(parameter_field(builder, "val"))),
-                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                            entry("val", substitute_value(parameter_field(builder, "val"))),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                         ),
                     ),
                     entry(
@@ -444,10 +458,17 @@ def h_defs(builder, x):
                             "gep",
                             entry("res", parameter_field(builder, "res")),
                             entry("base", parameter_field(builder, "base")),
-                            entry("ptr", sub_ref(parameter_field(builder, "ptr"))),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                             entry(
                                 "idx",
-                                mapped(builder, "gi", _lval_t(builder), parameter_field(builder, "idx"), "ix", sub_lv),
+                                mapped(
+                                    builder,
+                                    "gi",
+                                    _llvm_value_type(builder),
+                                    parameter_field(builder, "idx"),
+                                    "ix",
+                                    substitute_value,
+                                ),
                             ),
                         ),
                     ),
@@ -457,8 +478,8 @@ def h_defs(builder, x):
                             "insv",
                             entry("res", parameter_field(builder, "res")),
                             entry("ty", parameter_field(builder, "ty")),
-                            entry("agg", sub_opt(parameter_field(builder, "agg"), "ag")),
-                            entry("val", sub_lv(parameter_field(builder, "val"))),
+                            entry("agg", substitute_option(parameter_field(builder, "agg"), "ag")),
+                            entry("val", substitute_value(parameter_field(builder, "val"))),
                             entry("idx", parameter_field(builder, "idx")),
                         ),
                     ),
@@ -467,7 +488,7 @@ def h_defs(builder, x):
                         rebuilt(
                             "extv",
                             entry("res", parameter_field(builder, "res")),
-                            entry("agg", sub_lv(parameter_field(builder, "agg"))),
+                            entry("agg", substitute_value(parameter_field(builder, "agg"))),
                             entry("idx", parameter_field(builder, "idx")),
                         ),
                     ),
@@ -476,10 +497,17 @@ def h_defs(builder, x):
                         rebuilt(
                             "call",
                             entry("res", parameter_field(builder, "res")),
-                            entry("fn", sub_lv(parameter_field(builder, "fn"))),
+                            entry("fn", substitute_value(parameter_field(builder, "fn"))),
                             entry(
                                 "args",
-                                mapped(builder, "ca", _lval_t(builder), parameter_field(builder, "args"), "cx", sub_lv),
+                                mapped(
+                                    builder,
+                                    "ca",
+                                    _llvm_value_type(builder),
+                                    parameter_field(builder, "args"),
+                                    "cx",
+                                    substitute_value,
+                                ),
                             ),
                         ),
                     ),
@@ -492,7 +520,14 @@ def h_defs(builder, x):
                             entry("ret", parameter_field(builder, "ret")),
                             entry(
                                 "args",
-                                mapped(builder, "fa", _lval_t(builder), parameter_field(builder, "args"), "fx", sub_lv),
+                                mapped(
+                                    builder,
+                                    "fa",
+                                    _llvm_value_type(builder),
+                                    parameter_field(builder, "args"),
+                                    "fx",
+                                    substitute_value,
+                                ),
                             ),
                             entry("meta", parameter_field(builder, "meta")),
                         ),
@@ -506,22 +541,31 @@ def h_defs(builder, x):
                             entry("callee", parameter_field(builder, "callee")),
                             entry(
                                 "args",
-                                mapped(builder, "aa", _lval_t(builder), parameter_field(builder, "args"), "ax", sub_lv),
+                                mapped(
+                                    builder,
+                                    "aa",
+                                    _llvm_value_type(builder),
+                                    parameter_field(builder, "args"),
+                                    "ax",
+                                    substitute_value,
+                                ),
                             ),
                             entry("indirect", parameter_field(builder, "indirect")),
                         ),
                     ),
-                    entry("ret", rebuilt("ret", entry("val", sub_opt(parameter_field(builder, "val"), "rv")))),
+                    entry(
+                        "ret", rebuilt("ret", entry("val", substitute_option(parameter_field(builder, "val"), "rv")))
+                    ),
                     entry("trap", argument(builder, "inst")),
                     entry("meta", argument(builder, "inst")),
                     entry("suspend", argument(builder, "inst")),
-                    entry("throw", rebuilt("throw", entry("exc", sub_lv(parameter_field(builder, "exc"))))),
+                    entry("throw", rebuilt("throw", entry("exc", substitute_value(parameter_field(builder, "exc"))))),
                     entry(
                         "excheck",
                         rebuilt(
                             "excheck",
-                            entry("flag", sub_lv(parameter_field(builder, "flag"))),
-                            entry("exc", sub_lv(parameter_field(builder, "exc"))),
+                            entry("flag", substitute_value(parameter_field(builder, "flag"))),
+                            entry("exc", substitute_value(parameter_field(builder, "exc"))),
                         ),
                     ),
                 )
@@ -530,11 +574,11 @@ def h_defs(builder, x):
     )
 
 
-def suspend_inst(builder, loc_, n):
+def suspend_instruction(builder, loc_, state_number):
     return construct(
         builder,
         "linst",
-        entry("k", builder.call(builder.lower_use("li_suspend"), builder.record(entry("n", n)))),
+        entry("k", builder.call(builder.lower_use("li_suspend"), builder.record(entry("n", state_number)))),
         entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
     )
 
@@ -560,7 +604,7 @@ def pre_body(builder, unwrap):
     return [builder.let("glue0", unwrap(glue_of(builder, builder.use("ctx"), builder.use("loc"))))]
 
 
-def callee_fn_t(builder, callee):
+def callee_function_type(builder, callee):
     """Host expression: the function type of the callable type `callee`, a declared function (a global naming its
     symbol) or a function dependency."""
     return builder.if_else(
@@ -570,7 +614,7 @@ def callee_fn_t(builder, callee):
     )
 
 
-def type_defs(builder, x):
+def type_definitions(builder, statements):
     """`lsuspend_t` (its call takes the drop glue of the scope there, numbers the suspension and is the `suspend`
     instruction, no value), `lsuspend_in_t{destroy}` (the suspension of an await in place: its call on the awaited
     frame's pointer is a suspension whose glue destroys that frame first) and `lawait_t{resume, result}` (over the two
@@ -578,34 +622,36 @@ def type_defs(builder, x):
     its call on a frame pointer resumes that frame until it completes, suspending after each step, then yields its
     result; it throws what `resume` throws)."""
 
-    def gv(name):
+    def grafted_value(name):
         return graft(builder, code_value_of(builder, code_none(builder, loc(builder)), builder.use(name)))
 
-    def suspension(pre, glue):
+    def suspension(instructions, glue):
         """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
         instruction, numbered, with `glue` (a code) its drop glue."""
         return [
-            builder.let("mod", li._xmod(builder)),
+            builder.let("mod", llvm_ir._current_module(builder)),
             builder.let("n", builder.call_method(builder.use("mod"), "fresh_n", builder.tuple())),
             builder.call_method(
                 builder.call_method(builder.use("mod"), "suspends", builder.tuple()),
                 "put",
                 builder.tuple(to_string(builder, builder.use("n")), glue),
             ),
-            push(builder, pre, suspend_inst(builder, loc(builder), builder.use("n"))),
-            builder.return_(ok_code_value(builder, code_value_no_value(builder, li._code_of(builder, pre)))),
+            push(builder, instructions, suspend_instruction(builder, loc(builder), builder.use("n"))),
+            builder.return_(
+                ok_code_value(builder, code_value_no_value(builder, llvm_ir._code_of(builder, instructions)))
+            ),
         ]
 
     callable_type(
         builder,
-        x,
+        statements,
         "lsuspend_t",
         builder.string("suspend"),
         [],
         None,
         "lebinding",
         [
-            builder.let("out", li._insts_new(builder)),
+            builder.let("out", llvm_ir._instructions_new(builder)),
             *suspension(
                 builder.use("out"), unwrap_code_value_method(builder, glue_of(builder, xx(builder), loc(builder)))
             ),
@@ -615,7 +661,7 @@ def type_defs(builder, x):
     # arguments for the await).
     callable_type(
         builder,
-        x,
+        statements,
         "lsuspend_in_t",
         builder.string("suspend in an await in place"),
         [("destroy", eval_type(builder))],
@@ -642,20 +688,20 @@ def type_defs(builder, x):
                         builder,
                         xx(builder),
                         loc(builder),
-                        builder.stage(builder.call(gv("destroy_v"), graft(builder, builder.use("fr_v")))),
+                        builder.stage(builder.call(grafted_value("destroy_v"), graft(builder, builder.use("fr_v")))),
                     ),
                 ),
             ),
-            builder.let("gout", li._insts_new(builder)),
+            builder.let("gout", llvm_ir._instructions_new(builder)),
             append_code(builder, builder.use("gout"), code_value_code(builder, builder.use("dcall"))),
             append_code(
                 builder,
                 builder.use("gout"),
                 unwrap_code_value_method(builder, glue_of(builder, xx(builder), loc(builder))),
             ),
-            builder.let("out", li._insts_new(builder)),
+            builder.let("out", llvm_ir._instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
-            *suspension(builder.use("out"), li._code_of(builder, builder.use("gout"))),
+            *suspension(builder.use("out"), llvm_ir._code_of(builder, builder.use("gout"))),
         ],
     )
 
@@ -679,15 +725,15 @@ def type_defs(builder, x):
             ),
         )
 
-    def values_i(name):
+    def values_aspect(name):
         return builder.lower(builder.field(builder.use("values"), name))
 
     def throws_of(resume):
         return lowered_interface_call_no_argument(
-            builder, "lfn", "throws", aspect_of(builder, xx(builder), callee_fn_t(builder, resume), "lfn")
+            builder, "lfn", "throws", aspect_of(builder, xx(builder), callee_function_type(builder, resume), "lfn")
         )
 
-    def await_loop(frame, suspend_arg):
+    def await_loop(frame, suspend_argument):
         """Host statement: the staged loop resuming the frame at the pointer `frame` (a host variable holding a code
         value; grafted, so never an expression of host code) until it completes,
         suspending after each step (`suspend_v` called on `suspend_arg`, a staged expression over the pointer `fr`),
@@ -705,20 +751,20 @@ def type_defs(builder, x):
                             builder.module_builder.loop(
                                 builder.sequence(
                                     builder.if_only(
-                                        builder.call(gv("resume_v"), builder.use("fr")),
+                                        builder.call(grafted_value("resume_v"), builder.use("fr")),
                                         builder.module_builder.return_label("aw"),
                                     ),
-                                    builder.call(gv("suspend_v"), suspend_arg),
+                                    builder.call(grafted_value("suspend_v"), suspend_argument),
                                 )
                             ),
                         ),
-                        builder.return_(builder.call(gv("result_v"), builder.use("fr"))),
+                        builder.return_(builder.call(grafted_value("result_v"), builder.use("fr"))),
                     )
                 ),
             )
         )
 
-    def await_vals(suspend):
+    def await_values(suspend):
         """Host statements binding `resume_v`, `result_v` and `suspend_v` (the empty value of the suspension type
         `suspend`, a host expression)."""
         return [
@@ -729,14 +775,14 @@ def type_defs(builder, x):
 
     callable_type(
         builder,
-        x,
+        statements,
         "lawait_t",
         builder.string("await"),
         [("resume", eval_type(builder)), ("result", eval_type(builder))],
         same_await,
         "lebinding",
         [
-            *await_vals(construct_with(builder, "lsuspend_t", builder.tuple())),
+            *await_values(construct_with(builder, "lsuspend_t", builder.tuple())),
             await_loop(argument(builder, "argument"), builder.tuple()),
         ],
         exception_type=throws_of(inner_field(builder, "resume")),
@@ -746,7 +792,7 @@ def type_defs(builder, x):
     # suspensions (`lsuspend_in_t`) destroy it with the awaiter, which a destroy of the awaiter reaches there.
     callable_type(
         builder,
-        x,
+        statements,
         "lawait_in_t",
         builder.string("await in place"),
         [("resume", eval_type(builder)), ("result", eval_type(builder)), ("destroy", eval_type(builder))],
@@ -776,9 +822,9 @@ def type_defs(builder, x):
         ),
         "lebinding",
         [
-            builder.let("lv", li._lval_of(builder, argument(builder, "argument"))),
+            builder.let("lv", llvm_ir._llvm_value_of(builder, argument(builder, "argument"))),
             builder.if_only(
-                builder.not_(li._lv_is_mem(builder, builder.use("lv"))),
+                builder.not_(llvm_ir._value_is_memory(builder, builder.use("lv"))),
                 return_method(
                     builder, error_code_value(builder, loc(builder), "await in place: the frame is not in memory")
                 ),
@@ -790,7 +836,9 @@ def type_defs(builder, x):
                         builder,
                         "lfn",
                         "params",
-                        aspect_of(builder, xx(builder), callee_fn_t(builder, inner_field(builder, "resume")), "lfn"),
+                        aspect_of(
+                            builder, xx(builder), callee_function_type(builder, inner_field(builder, "resume")), "lfn"
+                        ),
                     ),
                     "get",
                     builder.int_of(0),
@@ -801,10 +849,12 @@ def type_defs(builder, x):
                 code_value_of(
                     builder,
                     code_value_code(builder, argument(builder, "argument")),
-                    li._lval_new(builder, builder.use("fp_t"), li._lv_mem(builder, builder.use("lv"))),
+                    llvm_ir._llvm_value_new(
+                        builder, builder.use("fp_t"), llvm_ir._value_memory(builder, builder.use("lv"))
+                    ),
                 ),
             ),
-            *await_vals(construct(builder, "lsuspend_in_t", entry("destroy", inner_field(builder, "destroy")))),
+            *await_values(construct(builder, "lsuspend_in_t", entry("destroy", inner_field(builder, "destroy")))),
             await_loop(builder.use("fp"), builder.use("fr")),
         ],
         exception_type=throws_of(inner_field(builder, "resume")),
@@ -817,7 +867,7 @@ def type_defs(builder, x):
     # while the await is suspended destroys the frame first (`lsuspend_in_t`).
     callable_type(
         builder,
-        x,
+        statements,
         "lcall_t",
         builder.string("awaited call"),
         [
@@ -887,10 +937,11 @@ def type_defs(builder, x):
                             "__cw",
                             builder.sequence(
                                 builder.let(
-                                    "__cf", builder.call(gv("new_v"), graft(builder, argument(builder, "argument")))
+                                    "__cf",
+                                    builder.call(grafted_value("new_v"), graft(builder, argument(builder, "argument"))),
                                 ),
                                 builder.module_builder.return_to(
-                                    "__cw", builder.call(gv("here_v"), builder.use("__cf"))
+                                    "__cw", builder.call(grafted_value("here_v"), builder.use("__cf"))
                                 ),
                             ),
                         )
@@ -907,7 +958,7 @@ def type_defs(builder, x):
     # handle as a borrow) is kept as it is.
     callable_type(
         builder,
-        x,
+        statements,
         "lco_in_t",
         builder.string("coroutine frame constructor"),
         [("fn", eval_type(builder))],
@@ -925,7 +976,7 @@ def type_defs(builder, x):
                     builder,
                     "lfn",
                     "params",
-                    aspect_of(builder, xx(builder), callee_fn_t(builder, inner_field(builder, "fn")), "lfn"),
+                    aspect_of(builder, xx(builder), callee_function_type(builder, inner_field(builder, "fn")), "lfn"),
                 ),
             ),
             builder.let("elems", builder.list_new(target_mb.code_value_type(builder))),
@@ -972,7 +1023,7 @@ def type_defs(builder, x):
                                     builder.call_method(
                                         builder.use("ps"), "get", builder.field(builder.use("ei"), "v")
                                     ),
-                                    values_i("under_i"),
+                                    values_aspect("under_i"),
                                 ),
                             ),
                         ),
@@ -981,18 +1032,18 @@ def type_defs(builder, x):
                                 builder,
                                 xx(builder),
                                 code_value_value_type(builder, builder.use("ec")),
-                                values_i("escape_i"),
+                                values_aspect("escape_i"),
                             ),
                             builder.match_eresult(
                                 interface_call(
                                     builder,
-                                    values_i("escape_i"),
+                                    values_aspect("escape_i"),
                                     "escape",
                                     target_mb.aspect_of_type(
                                         builder,
                                         xx(builder),
                                         code_value_value_type(builder, builder.use("ec")),
-                                        values_i("escape_i"),
+                                        values_aspect("escape_i"),
                                     ),
                                     builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                                 ),
@@ -1009,7 +1060,7 @@ def type_defs(builder, x):
                                         builder,
                                         xx(builder),
                                         code_value_value_type(builder, builder.use("ec")),
-                                        values_i("under_i"),
+                                        values_aspect("under_i"),
                                     )
                                 ),
                                 builder.sequence(
@@ -1044,16 +1095,16 @@ def type_defs(builder, x):
                     builder,
                     xx(builder),
                     loc(builder),
-                    builder.stage(builder.call(gv("fn_v"), graft(builder, argument(builder, "argument")))),
+                    builder.stage(builder.call(grafted_value("fn_v"), graft(builder, argument(builder, "argument")))),
                 )
             ),
         ],
     )
 
-    await_fn_def(builder, x)
+    await_function_definition(builder, statements)
 
 
-def await_fn_def(builder, x):
+def await_function_definition(builder, statements):
     """`llvm.await_fn{resume, result}`: the `await` of any pair of functions (declared functions or function
     dependencies) over one pointer, `resume(ptr) -> i1`
     (true once complete) and `result(ptr) -> T` (read once complete), what a coroutine's `await` is over its own
@@ -1061,27 +1112,29 @@ def await_fn_def(builder, x):
     functions' code (a dependency's) comes along with the value."""
     name = "llvm.await_fn"
 
-    def field_cv(bind, key):
+    def field_code_value(binding, key):
         return [
             builder.let(
-                bind,
+                binding,
                 unwrap_code_value_method(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string(key))
                 ),
             ),
             builder.if_only(
-                builder.not_(code_value_has_value(builder, builder.use(bind))),
+                builder.not_(code_value_has_value(builder, builder.use(binding))),
                 return_method(builder, error_code_value(builder, loc(builder), name + ": " + key + " has no value")),
             ),
             builder.if_only(
                 builder.not_(
                     or_bool(
                         builder,
-                        has_aspect(builder, xx(builder), code_value_value_type(builder, builder.use(bind)), "lfdep_m"),
+                        has_aspect(
+                            builder, xx(builder), code_value_value_type(builder, builder.use(binding)), "lfdep_m"
+                        ),
                         and_bool(
                             builder,
                             has_aspect(
-                                builder, xx(builder), code_value_value_type(builder, builder.use(bind)), "lgtype_m"
+                                builder, xx(builder), code_value_value_type(builder, builder.use(binding)), "lgtype_m"
                             ),
                             has_aspect(
                                 builder,
@@ -1089,7 +1142,7 @@ def await_fn_def(builder, x):
                                 aspect_call(
                                     builder,
                                     xx(builder),
-                                    code_value_value_type(builder, builder.use(bind)),
+                                    code_value_value_type(builder, builder.use(binding)),
                                     "lgtype_m",
                                     "base",
                                 ),
@@ -1106,7 +1159,7 @@ def await_fn_def(builder, x):
 
     const_function(
         builder,
-        x,
+        statements,
         "await_fn_b",
         name,
         body(
@@ -1145,9 +1198,9 @@ def await_fn_def(builder, x):
                     ),
                 ),
             ),
-            *field_cv("resume_cv", "resume"),
-            *field_cv("result_cv", "result"),
-            builder.let("out", li._insts_new(builder)),
+            *field_code_value("resume_cv", "resume"),
+            *field_code_value("result_cv", "result"),
+            builder.let("out", llvm_ir._instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("resume_cv"))),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("result_cv"))),
             builder.return_(
@@ -1155,7 +1208,7 @@ def await_fn_def(builder, x):
                     builder,
                     code_value_of(
                         builder,
-                        li._code_of(builder, builder.use("out")),
+                        llvm_ir._code_of(builder, builder.use("out")),
                         _empty(
                             builder,
                             builder.module_builder.as_(
@@ -1175,7 +1228,7 @@ def await_fn_def(builder, x):
     )
 
 
-def result_t(builder):
+def result_type(builder):
     """`coro_at`'s result: the frame type, the four functions' symbols and their types."""
     return builder.record(
         entry("frame_t", eval_type(builder)),
@@ -1194,83 +1247,90 @@ def result_t(builder):
     )
 
 
-def fn_t(builder, params, ret, throws):
+def function_type(builder, parameters, result, throws):
     return construct(
         builder,
         "lt_fn",
-        entry("params", params),
-        entry("ret", ret),
+        entry("params", parameters),
+        entry("ret", result),
         entry("varargs", builder.boolean(False)),
         entry("throws", throws),
     )
 
 
-def split_tail(builder, rt):
+def split_tail(builder, ok_type):
     """`coro_at`'s end (after the body compile: `out` its instructions, `pre` the parameter stores, `sig` the
     parameter signature, `sstart` the first slot index, `glue0` the start's drop glue, `throws` the coroutine's
     exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
     loc_ = builder.use("loc")
     i32 = builder.use("i32")
     i1 = builder.use("i1")
-    m = outer(builder)
-    lval_t = _lval_t(builder)
-    int_box = builder.module_builder.types_int_box()
+    llvm_module = outer(builder)
+    llvm_value_type = _llvm_value_type(builder)
+    integer_box = builder.module_builder.types_int_box()
 
-    def lvi32(s):
-        return li._lval_new(builder, i32, s)
+    def value_i32(register):
+        return llvm_ir._llvm_value_new(builder, i32, register)
 
-    def lvi1(s):
-        return li._lval_new(builder, i1, s)
+    def value_i1(register):
+        return llvm_ir._llvm_value_new(builder, i1, register)
 
-    def gep(res, idx, pointee):
+    def frame_field_address(register, index, pointee):
         """The address of the frame field `idx` (of type `pointee`) as the register `res`."""
-        return li._inst(
+        return llvm_ir._instruction(
             builder,
             loc_,
             "gep",
-            entry("res", li._lval_new(builder, construct(builder, "lt_ptr", entry("pointee", pointee)), res)),
+            entry(
+                "res",
+                llvm_ir._llvm_value_new(builder, construct(builder, "lt_ptr", entry("pointee", pointee)), register),
+            ),
             entry("base", builder.use("frame_t")),
             entry("ptr", builder.string(FRAME)),
-            entry("idx", builder.list_new(lval_t, lvi32(builder.string("0")), lvi32(idx))),
+            entry("idx", builder.list_new(llvm_value_type, value_i32(builder.string("0")), value_i32(index))),
         )
 
-    def store(val, ptr):
-        return li._store_inst(builder, loc_, val, ptr)
+    def store(value, pointer):
+        return llvm_ir._store_instruction(builder, loc_, value, pointer)
 
-    def load(res, ty_, ptr):
-        return li._load_inst(builder, loc_, res, ty_, ptr)
+    def load(register, type_, pointer):
+        return llvm_ir._load_instruction(builder, loc_, register, type_, pointer)
 
-    def ret_i(val_opt):
-        return li._inst(builder, loc_, "ret", entry("val", val_opt))
+    def return_instruction(value_option):
+        return llvm_ir._instruction(builder, loc_, "ret", entry("val", value_option))
 
-    def ret_void():
-        return ret_i(builder.option_none(lval_t))
+    def return_void():
+        return return_instruction(builder.option_none(llvm_value_type))
 
-    def ret_bool(s):
-        return ret_i(builder.option_some(lval_t, lvi1(builder.string(s))))
+    def return_boolean(text):
+        return return_instruction(builder.option_some(llvm_value_type, value_i1(builder.string(text))))
 
-    def cmp_eq(res, a_, b_):
-        return li._inst(
+    def compare_equal(register, left, right):
+        return llvm_ir._instruction(
             builder,
             loc_,
             "cmp",
-            entry("res", lvi1(res)),
+            entry("res", value_i1(register)),
             entry("op", builder.string("icmp eq")),
-            entry("a", a_),
-            entry("b", b_),
+            entry("a", left),
+            entry("b", right),
         )
 
-    def condbr(c, t_, f_):
-        return li._inst_bare(builder, "condbr", entry("cond", c), entry("t", t_), entry("f", f_))
+    def branch_conditional(condition, true_label, false_label):
+        return llvm_ir._instruction_bare(
+            builder, "condbr", entry("cond", condition), entry("t", true_label), entry("f", false_label)
+        )
 
-    def case(n, label_):
-        return builder.record(entry("n", n), entry("label", label_))
+    def case(number, label_):
+        return builder.record(entry("n", number), entry("label", label_))
 
-    def switch(val, default, cases):
-        return li._inst_bare(builder, "switch", entry("val", val), entry("default", default), entry("cases", cases))
+    def switch(value, default, cases):
+        return llvm_ir._instruction_bare(
+            builder, "switch", entry("val", value), entry("default", default), entry("cases", cases)
+        )
 
     def label(name):
-        return li._label_inst(builder, name)
+        return llvm_ir._label_instruction(builder, name)
 
     def trap():
         return construct(
@@ -1280,113 +1340,115 @@ def split_tail(builder, rt):
             entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
         )
 
-    def uses(i):
-        return host_call(builder, "h_coro_uses", i)
+    def uses(instruction):
+        return host_call(builder, "h_coro_uses", instruction)
 
-    def mems(i):
-        return host_call(builder, "h_coro_mems", i)
+    def memory_names(instruction):
+        return host_call(builder, "h_coro_mems", instruction)
 
-    def escapes(i):
-        return host_call(builder, "h_coro_escapes", i)
+    def escapes(instruction):
+        return host_call(builder, "h_coro_escapes", instruction)
 
-    def def_of(i):
-        return host_call(builder, "h_coro_def", i)
+    def definition_of(instruction):
+        return host_call(builder, "h_coro_def", instruction)
 
-    def subst(i, mp):
-        return host_call_record(builder, "h_coro_subst", entry("inst", i), entry("map", mp))
+    def substitute(instruction, mapping):
+        return host_call_record(builder, "h_coro_subst", entry("inst", instruction), entry("map", mapping))
 
-    def field(k, ty_):
+    def field(key, type_):
         return construct(
             builder,
             "lfield",
-            entry("key", builder.module_builder.as_(k, builder.module_builder.types_constkey())),
-            entry("ty", ty_),
+            entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
+            entry("ty", type_),
         )
 
-    def kind(inst):
-        return builder.call_method(inst, "k", builder.tuple())
+    def kind(instruction):
+        return builder.call_method(instruction, "k", builder.tuple())
 
-    def mget_int(mp, k):
-        return builder.module_builder.as_(builder.call_method(mp, "get", k), builder.module_builder.types_int())
+    def map_get_integer(mapping, key):
+        return builder.module_builder.as_(builder.call_method(mapping, "get", key), builder.module_builder.types_int())
 
-    def mput(mp, k, v):
-        return builder.call_method(mp, "put", builder.tuple(k, v))
+    def map_put(mapping, key, value):
+        return builder.call_method(mapping, "put", builder.tuple(key, value))
 
-    def mhas(mp, k):
-        return builder.call_method(mp, "has", k)
+    def map_has(mapping, key):
+        return builder.call_method(mapping, "has", key)
 
-    def mget(mp, k):
-        return builder.call_method(mp, "get", k)
+    def map_get(mapping, key):
+        return builder.call_method(mapping, "get", key)
 
-    def mark(mp, k):
-        return mput(mp, k, builder.int_of(0))
+    def mark(mapping, key):
+        return map_put(mapping, key, builder.int_of(0))
 
-    def cnt(name):
+    def counter(name):
         return builder.field(builder.use(name), "v")
 
-    def lget(lst, i):
-        return builder.call_method(lst, "get", i)
+    def list_get(items, index):
+        return builder.call_method(items, "get", index)
 
-    def llen(lst):
-        return builder.field(lst, "len")
+    def list_length(items):
+        return builder.field(items, "len")
 
     def fresh():
-        return li._fresh(builder, m)
+        return llvm_ir._fresh(builder, llvm_module)
 
     def fresh_label():
-        return li._fresh_label(builder, m)
+        return llvm_ir._fresh_label(builder, llvm_module)
 
-    def sus_n(q):
+    def suspend_number(match_name):
         """The state number of the `suspend` instruction matched as `q`."""
-        return to_string(builder, builder.field(builder.use(q), "n"))
+        return to_string(builder, builder.field(builder.use(match_name), "n"))
 
-    def glue_insts(n_str):
-        return host_call(builder, "h_insts", mget(builder.use("suspends"), n_str))
+    def glue_instructions(state_text):
+        return host_call(builder, "h_insts", map_get(builder.use("suspends"), state_text))
 
-    def for_range(label_, i_name, n_expr, *stmts):
+    def for_range(label_, counter_name, bound, *statements):
         """Statements: `stmts` for `i_name` (a counter) from 0 below `n_expr`."""
         return [
-            count_let(builder, i_name),
+            count_let(builder, counter_name),
             builder.module_builder.labeled(
                 label_,
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.module_builder.operator_ge(cnt(i_name), n_expr),
+                            builder.module_builder.operator_ge(counter(counter_name), bound),
                             builder.module_builder.return_label(label_),
                         ),
-                        *stmts,
-                        builder.increment(cnt(i_name)),
+                        *statements,
+                        builder.increment(counter(counter_name)),
                     )
                 ),
             ),
         ]
 
-    def blk_key(b):
-        return to_string(builder, b)
+    def block_key(block):
+        return to_string(builder, block)
 
-    def push_blk(lst_name, name, b):
+    def push_block(map_name, name, block):
         """Statement: the block `b` appended to the list of `name` in the map `lst_name` (made on first use)."""
         return builder.sequence(
             builder.if_only(
-                builder.not_(mhas(builder.use(lst_name), name)),
-                mput(builder.use(lst_name), name, builder.list_new(int_t_(builder))),
+                builder.not_(map_has(builder.use(map_name), name)),
+                map_put(builder.use(map_name), name, builder.list_new(integer_type(builder))),
             ),
-            push(builder, mget(builder.use(lst_name), name), b),
+            push(builder, map_get(builder.use(map_name), name), block),
         )
 
-    def edge(from_b, to_lbl):
-        return builder.sequence(push(builder, builder.use("efrom"), from_b), push(builder, builder.use("eto"), to_lbl))
+    def edge(from_block, to_label):
+        return builder.sequence(
+            push(builder, builder.use("efrom"), from_block), push(builder, builder.use("eto"), to_label)
+        )
 
-    def define(name, ret, sig, insts, allocas):
+    def define(name, result, signature, instructions, allocas):
         return builder.call_method(
-            m,
+            llvm_module,
             "define_fn",
             builder.record(
                 entry("name", name),
-                entry("ret", ret),
-                entry("sig", sig),
-                entry("insts", insts),
+                entry("ret", result),
+                entry("sig", signature),
+                entry("insts", instructions),
                 entry("allocas", allocas),
                 entry("loc", loc_),
                 entry("public", builder.boolean(False)),
@@ -1394,13 +1456,18 @@ def split_tail(builder, rt):
             ),
         )
 
-    def prologue(rout, sfx):
+    def prologue(output, suffix):
         """Statements: onto `rout`, the frame field addresses (a slot's under its own name, so the body and the
         glue stand; `stp<sfx>` the state's, `rsp<sfx>` the result's, `stv<sfx>` the state loaded, `fp<sfx>` a
         field's address by name)."""
-        fp, stp, rsp, stv = "fp" + sfx, "stp" + sfx, "rsp" + sfx, "stv" + sfx
+        field_pointers, state_pointer, result_pointer, state_value = (
+            "fp" + suffix,
+            "stp" + suffix,
+            "rsp" + suffix,
+            "stv" + suffix,
+        )
         return [
-            builder.let(fp, builder.map_new(string_type(builder), string_type(builder))),
+            builder.let(field_pointers, builder.map_new(string_type(builder), string_type(builder))),
             builder.foreach(
                 builder.use("fidx"),
                 "fe",
@@ -1416,31 +1483,35 @@ def split_tail(builder, rt):
                         ),
                     ),
                     builder.if_else(
-                        mhas(builder.use("def_ty"), builder.use("fk")),
+                        map_has(builder.use("def_ty"), builder.use("fk")),
                         builder.sequence(
                             builder.let("g", fresh()),
                             push(
                                 builder,
-                                rout,
-                                gep(builder.use("g"), builder.use("fv"), mget(builder.use("fty"), builder.use("fk"))),
+                                output,
+                                frame_field_address(
+                                    builder.use("g"), builder.use("fv"), map_get(builder.use("fty"), builder.use("fk"))
+                                ),
                             ),
-                            mput(builder.use(fp), builder.use("fk"), builder.use("g")),
+                            map_put(builder.use(field_pointers), builder.use("fk"), builder.use("g")),
                         ),
                         builder.sequence(
                             push(
                                 builder,
-                                rout,
-                                gep(builder.use("fk"), builder.use("fv"), mget(builder.use("fty"), builder.use("fk"))),
+                                output,
+                                frame_field_address(
+                                    builder.use("fk"), builder.use("fv"), map_get(builder.use("fty"), builder.use("fk"))
+                                ),
                             ),
-                            mput(builder.use(fp), builder.use("fk"), builder.use("fk")),
+                            map_put(builder.use(field_pointers), builder.use("fk"), builder.use("fk")),
                         ),
                     ),
                 ),
             ),
-            builder.let(stp, fresh()),
-            push(builder, rout, gep(builder.use(stp), builder.string("0"), i32)),
+            builder.let(state_pointer, fresh()),
+            push(builder, output, frame_field_address(builder.use(state_pointer), builder.string("0"), i32)),
             builder.let(
-                rsp,
+                result_pointer,
                 builder.if_else(
                     builder.use("is_void"),
                     builder.option_none(string_type(builder)),
@@ -1448,36 +1519,40 @@ def split_tail(builder, rt):
                 ),
             ),
             builder.if_only(
-                builder.field(builder.use(rsp), "is_some"),
+                builder.field(builder.use(result_pointer), "is_some"),
                 push(
                     builder,
-                    rout,
-                    gep(builder.field(builder.use(rsp), "value"), to_string(builder, cnt("ridx")), builder.use("fret")),
+                    output,
+                    frame_field_address(
+                        builder.field(builder.use(result_pointer), "value"),
+                        to_string(builder, counter("ridx")),
+                        builder.use("fret"),
+                    ),
                 ),
             ),
-            builder.let(stv, fresh()),
-            push(builder, rout, load(builder.use(stv), i32, builder.use(stp))),
+            builder.let(state_value, fresh()),
+            push(builder, output, load(builder.use(state_value), i32, builder.use(state_pointer))),
         ]
 
-    def param_places(rout, sfx):
+    def parameter_places(output, suffix):
         """Statements: onto `rout`, the registers the parameter stores (`pre`) define: the places of an aggregate
         parameter's parts, addresses over its slot (which the prologue gives under its own name), that the body and
         the glue use; `init` alone holds the stores."""
         return [
             builder.foreach(
                 builder.use("pre"),
-                "pp" + sfx,
+                "pp" + suffix,
                 builder.if_only(
-                    builder.field(def_of(builder.use("pp" + sfx)), "is_some"),
-                    push(builder, rout, builder.use("pp" + sfx)),
+                    builder.field(definition_of(builder.use("pp" + suffix)), "is_some"),
+                    push(builder, output, builder.use("pp" + suffix)),
                 ),
             )
         ]
 
-    def dispatch(rout, stv, lfinished, lstart, labels, ltrap, sfx):
+    def dispatch(output, state_value, label_finished, label_start, labels, label_trap, suffix):
         """Statements: onto `rout`, the switch on the state `stv`: -1 and -2 to `lfinished`, 0 to `lstart`, each
         suspension's number to its label in `labels`, anything else to `ltrap`."""
-        cases = "cases" + sfx
+        cases = "cases" + suffix
         return [
             builder.let(
                 cases,
@@ -1485,23 +1560,27 @@ def split_tail(builder, rt):
                     builder.record(entry("n", string_type(builder)), entry("label", string_type(builder)))
                 ),
             ),
-            push(builder, builder.use(cases), case(builder.string(STATE_DONE), lfinished)),
-            push(builder, builder.use(cases), case(builder.string(STATE_GONE), lfinished)),
-            push(builder, builder.use(cases), case(builder.string("0"), lstart)),
+            push(builder, builder.use(cases), case(builder.string(STATE_DONE), label_finished)),
+            push(builder, builder.use(cases), case(builder.string(STATE_GONE), label_finished)),
+            push(builder, builder.use(cases), case(builder.string("0"), label_start)),
             builder.foreach(
                 builder.use("sus"),
-                "sn" + sfx,
-                push(builder, builder.use(cases), case(builder.use("sn" + sfx), mget(labels, builder.use("sn" + sfx)))),
+                "sn" + suffix,
+                push(
+                    builder,
+                    builder.use(cases),
+                    case(builder.use("sn" + suffix), map_get(labels, builder.use("sn" + suffix))),
+                ),
             ),
-            push(builder, rout, switch(lvi32(builder.use(stv)), ltrap, builder.use(cases))),
-            push(builder, rout, label(ltrap)),
-            push(builder, rout, trap()),
+            push(builder, output, switch(value_i32(builder.use(state_value)), label_trap, builder.use(cases))),
+            push(builder, output, label(label_trap)),
+            push(builder, output, trap()),
         ]
 
     out = builder.use("out")
     return [
-        builder.let("i32", li._int_ty(builder, "i32")),
-        builder.let("i1", li._int_ty(builder, "i1")),
+        builder.let("i32", llvm_ir._integer_type(builder, "i32")),
+        builder.let("i1", llvm_ir._integer_type(builder, "i1")),
         # The function's slots from `sstart` (the parameters' first).
         builder.let("slot_ty", builder.map_new(string_type(builder), eval_type(builder))),
         builder.let("slot_names", builder.list_new(string_type(builder))),
@@ -1512,25 +1591,25 @@ def split_tail(builder, rt):
             "s0",
             builder.sequence(
                 builder.if_only(
-                    builder.module_builder.operator_ge(cnt("si"), cnt("sstart")),
+                    builder.module_builder.operator_ge(counter("si"), counter("sstart")),
                     builder.sequence(
                         builder.let("sn", builder.call_method(builder.use("s0"), "name", builder.tuple())),
                         push(builder, builder.use("slot_names"), builder.use("sn")),
-                        mput(
+                        map_put(
                             builder.use("slot_ty"),
                             builder.use("sn"),
                             builder.call_method(builder.use("s0"), "ty", builder.tuple()),
                         ),
                         builder.if_only(
                             builder.module_builder.operator_lt(
-                                builder.module_builder.operator_sub(cnt("si"), cnt("sstart")),
+                                builder.module_builder.operator_sub(counter("si"), counter("sstart")),
                                 builder.field(argument(builder, "params"), "len"),
                             ),
                             push(builder, builder.use("pslots"), builder.use("sn")),
                         ),
                     ),
                 ),
-                builder.increment(cnt("si")),
+                builder.increment(counter("si")),
             ),
         ),
         # One pass over the body: the block of each instruction (a label or a suspension opens one; `iblk`), the
@@ -1539,18 +1618,18 @@ def split_tail(builder, rt):
         # use blocks (`use_blks`), the slots' access blocks (`mem_blks`) and those whose address escapes
         # (`escaped`), and per suspension the registers (`glue_regs`) and slots (`glue_slots`) its glue reads.
         builder.let("def_ty", builder.map_new(string_type(builder), eval_type(builder))),
-        builder.let("def_blk", builder.map_new(string_type(builder), int_box)),
-        builder.let("use_blks", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
-        builder.let("mem_blks", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
-        builder.let("escaped", builder.map_new(string_type(builder), int_box)),
+        builder.let("def_blk", builder.map_new(string_type(builder), integer_box)),
+        builder.let("use_blks", builder.map_new(string_type(builder), builder.list_type(integer_type(builder)))),
+        builder.let("mem_blks", builder.map_new(string_type(builder), builder.list_type(integer_type(builder)))),
+        builder.let("escaped", builder.map_new(string_type(builder), integer_box)),
         builder.let("glue_regs", builder.map_new(string_type(builder), builder.list_type(string_type(builder)))),
-        builder.let("glue_slots", builder.map_new(string_type(builder), int_box)),
-        builder.let("iblk", builder.list_new(int_t_(builder))),
-        builder.let("lbl_blk", builder.map_new(string_type(builder), int_box)),
-        builder.let("efrom", builder.list_new(int_t_(builder))),
+        builder.let("glue_slots", builder.map_new(string_type(builder), integer_box)),
+        builder.let("iblk", builder.list_new(integer_type(builder))),
+        builder.let("lbl_blk", builder.map_new(string_type(builder), integer_box)),
+        builder.let("efrom", builder.list_new(integer_type(builder))),
         builder.let("eto", builder.list_new(string_type(builder))),
-        builder.let("ffrom", builder.list_new(int_t_(builder))),
-        builder.let("sfrom", builder.list_new(int_t_(builder))),
+        builder.let("ffrom", builder.list_new(integer_type(builder))),
+        builder.let("sfrom", builder.list_new(integer_type(builder))),
         count_let(builder, "blk"),
         builder.let("open", builder.record(entry("v", builder.int_of(1)))),
         builder.let("sus", builder.list_new(string_type(builder))),
@@ -1566,37 +1645,37 @@ def split_tail(builder, rt):
                         "label",
                         builder.sequence(
                             builder.if_only(
-                                builder.equal(cnt("open"), builder.int_of(1)),
-                                push(builder, builder.use("ffrom"), cnt("blk")),
+                                builder.equal(counter("open"), builder.int_of(1)),
+                                push(builder, builder.use("ffrom"), counter("blk")),
                             ),
-                            builder.increment(cnt("blk")),
-                            mput(builder.use("lbl_blk"), builder.field(builder.use("q"), "name"), cnt("blk")),
-                            builder.module_builder.set(cnt("open"), builder.int_of(1)),
+                            builder.increment(counter("blk")),
+                            map_put(builder.use("lbl_blk"), builder.field(builder.use("q"), "name"), counter("blk")),
+                            builder.module_builder.set(counter("open"), builder.int_of(1)),
                         ),
                     ),
                 ),
-                push(builder, builder.use("iblk"), cnt("blk")),
+                push(builder, builder.use("iblk"), counter("blk")),
                 builder.foreach(
                     escapes(builder.use("i0")),
                     "u",
                     builder.if_else(
-                        mhas(builder.use("def_blk"), builder.use("u")),
-                        push_blk("use_blks", builder.use("u"), cnt("blk")),
+                        map_has(builder.use("def_blk"), builder.use("u")),
+                        push_block("use_blks", builder.use("u"), counter("blk")),
                         builder.if_only(
-                            mhas(builder.use("slot_ty"), builder.use("u")),
+                            map_has(builder.use("slot_ty"), builder.use("u")),
                             mark(builder.use("escaped"), builder.use("u")),
                         ),
                     ),
                 ),
                 builder.foreach(
-                    mems(builder.use("i0")),
+                    memory_names(builder.use("i0")),
                     "mu",
                     builder.if_else(
-                        mhas(builder.use("def_blk"), builder.use("mu")),
-                        push_blk("use_blks", builder.use("mu"), cnt("blk")),
+                        map_has(builder.use("def_blk"), builder.use("mu")),
+                        push_block("use_blks", builder.use("mu"), counter("blk")),
                         builder.if_only(
-                            mhas(builder.use("slot_ty"), builder.use("mu")),
-                            push_blk("mem_blks", builder.use("mu"), cnt("blk")),
+                            map_has(builder.use("slot_ty"), builder.use("mu")),
+                            push_block("mem_blks", builder.use("mu"), counter("blk")),
                         ),
                     ),
                 ),
@@ -1607,62 +1686,62 @@ def split_tail(builder, rt):
                     entry(
                         "br",
                         builder.sequence(
-                            edge(cnt("blk"), builder.field(builder.use("q"), "name")),
-                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
+                            edge(counter("blk"), builder.field(builder.use("q"), "name")),
+                            builder.module_builder.set(counter("open"), builder.int_of(0)),
                         ),
                     ),
                     entry(
                         "condbr",
                         builder.sequence(
-                            edge(cnt("blk"), builder.field(builder.use("q"), "t")),
-                            edge(cnt("blk"), builder.field(builder.use("q"), "f")),
-                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
+                            edge(counter("blk"), builder.field(builder.use("q"), "t")),
+                            edge(counter("blk"), builder.field(builder.use("q"), "f")),
+                            builder.module_builder.set(counter("open"), builder.int_of(0)),
                         ),
                     ),
                     entry(
                         "switch",
                         builder.sequence(
-                            edge(cnt("blk"), builder.field(builder.use("q"), "default")),
+                            edge(counter("blk"), builder.field(builder.use("q"), "default")),
                             builder.foreach(
                                 builder.field(builder.use("q"), "cases"),
                                 "sc",
-                                edge(cnt("blk"), builder.field(builder.use("sc"), "label")),
+                                edge(counter("blk"), builder.field(builder.use("sc"), "label")),
                             ),
-                            builder.module_builder.set(cnt("open"), builder.int_of(0)),
+                            builder.module_builder.set(counter("open"), builder.int_of(0)),
                         ),
                     ),
-                    entry("ret", builder.module_builder.set(cnt("open"), builder.int_of(0))),
-                    entry("throw", builder.module_builder.set(cnt("open"), builder.int_of(0))),
-                    entry("trap", builder.module_builder.set(cnt("open"), builder.int_of(0))),
+                    entry("ret", builder.module_builder.set(counter("open"), builder.int_of(0))),
+                    entry("throw", builder.module_builder.set(counter("open"), builder.int_of(0))),
+                    entry("trap", builder.module_builder.set(counter("open"), builder.int_of(0))),
                     entry(
                         "suspend",
                         builder.sequence(
-                            builder.let("n", sus_n("q")),
+                            builder.let("n", suspend_number("q")),
                             push(builder, builder.use("sus"), builder.use("n")),
-                            mput(builder.use("glue_regs"), builder.use("n"), builder.list_new(string_type(builder))),
-                            builder.let("glue_seen", builder.map_new(string_type(builder), int_box)),
+                            map_put(builder.use("glue_regs"), builder.use("n"), builder.list_new(string_type(builder))),
+                            builder.let("glue_seen", builder.map_new(string_type(builder), integer_box)),
                             builder.foreach(
-                                glue_insts(builder.use("n")),
+                                glue_instructions(builder.use("n")),
                                 "gi",
                                 builder.sequence(
                                     builder.foreach(
                                         uses(builder.use("gi")),
                                         "gu",
                                         builder.if_else(
-                                            mhas(builder.use("def_blk"), builder.use("gu")),
+                                            map_has(builder.use("def_blk"), builder.use("gu")),
                                             builder.if_only(
-                                                builder.not_(mhas(builder.use("glue_seen"), builder.use("gu"))),
+                                                builder.not_(map_has(builder.use("glue_seen"), builder.use("gu"))),
                                                 builder.sequence(
                                                     mark(builder.use("glue_seen"), builder.use("gu")),
                                                     push(
                                                         builder,
-                                                        mget(builder.use("glue_regs"), builder.use("n")),
+                                                        map_get(builder.use("glue_regs"), builder.use("n")),
                                                         builder.use("gu"),
                                                     ),
                                                 ),
                                             ),
                                             builder.if_only(
-                                                mhas(builder.use("slot_ty"), builder.use("gu")),
+                                                map_has(builder.use("slot_ty"), builder.use("gu")),
                                                 mark(builder.use("glue_slots"), builder.use("gu")),
                                             ),
                                         ),
@@ -1671,52 +1750,52 @@ def split_tail(builder, rt):
                                         escapes(builder.use("gi")),
                                         "ge",
                                         builder.if_only(
-                                            mhas(builder.use("slot_ty"), builder.use("ge")),
+                                            map_has(builder.use("slot_ty"), builder.use("ge")),
                                             mark(builder.use("escaped"), builder.use("ge")),
                                         ),
                                     ),
                                 ),
                             ),
-                            push(builder, builder.use("sfrom"), cnt("blk")),
-                            builder.increment(cnt("blk")),
-                            builder.module_builder.set(cnt("open"), builder.int_of(1)),
+                            push(builder, builder.use("sfrom"), counter("blk")),
+                            builder.increment(counter("blk")),
+                            builder.module_builder.set(counter("open"), builder.int_of(1)),
                         ),
                     ),
                 ),
-                builder.let("d0", def_of(builder.use("i0"))),
+                builder.let("d0", definition_of(builder.use("i0"))),
                 builder.if_only(
                     builder.field(builder.use("d0"), "is_some"),
                     builder.sequence(
-                        builder.let("dr", li._lv_ref(builder, builder.field(builder.use("d0"), "value"))),
-                        mput(
+                        builder.let("dr", llvm_ir._value_reference(builder, builder.field(builder.use("d0"), "value"))),
+                        map_put(
                             builder.use("def_ty"),
                             builder.use("dr"),
-                            li._lv_ty(builder, builder.field(builder.use("d0"), "value")),
+                            llvm_ir._value_type_of(builder, builder.field(builder.use("d0"), "value")),
                         ),
-                        mput(builder.use("def_blk"), builder.use("dr"), cnt("blk")),
+                        map_put(builder.use("def_blk"), builder.use("dr"), counter("blk")),
                     ),
                 ),
             ),
         ),
-        builder.let("nblk", builder.module_builder.operator_add(cnt("blk"), builder.int_of(1))),
+        builder.let("nblk", builder.module_builder.operator_add(counter("blk"), builder.int_of(1))),
         # The successors of each block (`succ`), and those through a suspension (`ssucc`).
-        builder.let("succ", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
-        builder.let("ssucc", builder.map_new(string_type(builder), builder.list_type(int_t_(builder)))),
+        builder.let("succ", builder.map_new(string_type(builder), builder.list_type(integer_type(builder)))),
+        builder.let("ssucc", builder.map_new(string_type(builder), builder.list_type(integer_type(builder)))),
         *for_range(
             "rb",
             "bi",
             builder.use("nblk"),
-            mput(builder.use("succ"), blk_key(cnt("bi")), builder.list_new(int_t_(builder))),
-            mput(builder.use("ssucc"), blk_key(cnt("bi")), builder.list_new(int_t_(builder))),
+            map_put(builder.use("succ"), block_key(counter("bi")), builder.list_new(integer_type(builder))),
+            map_put(builder.use("ssucc"), block_key(counter("bi")), builder.list_new(integer_type(builder))),
         ),
         *for_range(
             "re",
             "ei",
-            llen(builder.use("efrom")),
+            list_length(builder.use("efrom")),
             push(
                 builder,
-                mget(builder.use("succ"), blk_key(lget(builder.use("efrom"), cnt("ei")))),
-                mget_int(builder.use("lbl_blk"), lget(builder.use("eto"), cnt("ei"))),
+                map_get(builder.use("succ"), block_key(list_get(builder.use("efrom"), counter("ei")))),
+                map_get_integer(builder.use("lbl_blk"), list_get(builder.use("eto"), counter("ei"))),
             ),
         ),
         builder.foreach(
@@ -1724,7 +1803,7 @@ def split_tail(builder, rt):
             "fb",
             push(
                 builder,
-                mget(builder.use("succ"), blk_key(builder.use("fb"))),
+                map_get(builder.use("succ"), block_key(builder.use("fb"))),
                 builder.module_builder.operator_add(builder.use("fb"), builder.int_of(1)),
             ),
         ),
@@ -1733,23 +1812,25 @@ def split_tail(builder, rt):
             "sb",
             push(
                 builder,
-                mget(builder.use("ssucc"), blk_key(builder.use("sb"))),
+                map_get(builder.use("ssucc"), block_key(builder.use("sb"))),
                 builder.module_builder.operator_add(builder.use("sb"), builder.int_of(1)),
             ),
         ),
         # `sreach`: by block, the blocks reachable from it through at least one suspension (a search over
         # (block, suspended) states).
-        builder.let("sreach", builder.map_new(string_type(builder), builder.map_type(string_type(builder), int_box))),
+        builder.let(
+            "sreach", builder.map_new(string_type(builder), builder.map_type(string_type(builder), integer_box))
+        ),
         *for_range(
             "rd",
             "di",
             builder.use("nblk"),
-            builder.let("reach", builder.map_new(string_type(builder), int_box)),
-            builder.let("vis", builder.map_new(string_type(builder), int_box)),
-            builder.let("wb", builder.list_new(int_t_(builder))),
-            builder.let("wf", builder.list_new(int_t_(builder))),
+            builder.let("reach", builder.map_new(string_type(builder), integer_box)),
+            builder.let("vis", builder.map_new(string_type(builder), integer_box)),
+            builder.let("wb", builder.list_new(integer_type(builder))),
+            builder.let("wf", builder.list_new(integer_type(builder))),
             builder.foreach(
-                mget(builder.use("succ"), blk_key(cnt("di"))),
+                map_get(builder.use("succ"), block_key(counter("di"))),
                 "s1",
                 builder.sequence(
                     push(builder, builder.use("wb"), builder.use("s1")),
@@ -1757,7 +1838,7 @@ def split_tail(builder, rt):
                 ),
             ),
             builder.foreach(
-                mget(builder.use("ssucc"), blk_key(cnt("di"))),
+                map_get(builder.use("ssucc"), block_key(counter("di"))),
                 "s2",
                 builder.sequence(
                     push(builder, builder.use("wb"), builder.use("s2")),
@@ -1767,25 +1848,25 @@ def split_tail(builder, rt):
             *for_range(
                 "rw",
                 "wi",
-                llen(builder.use("wb")),
-                builder.let("b", lget(builder.use("wb"), cnt("wi"))),
-                builder.let("f", lget(builder.use("wf"), cnt("wi"))),
+                list_length(builder.use("wb")),
+                builder.let("b", list_get(builder.use("wb"), counter("wi"))),
+                builder.let("f", list_get(builder.use("wf"), counter("wi"))),
                 builder.let(
                     "vk",
                     builder.concatenate(
-                        blk_key(builder.use("b")), builder.string(":"), to_string(builder, builder.use("f"))
+                        block_key(builder.use("b")), builder.string(":"), to_string(builder, builder.use("f"))
                     ),
                 ),
                 builder.if_only(
-                    builder.not_(mhas(builder.use("vis"), builder.use("vk"))),
+                    builder.not_(map_has(builder.use("vis"), builder.use("vk"))),
                     builder.sequence(
                         mark(builder.use("vis"), builder.use("vk")),
                         builder.if_only(
                             builder.equal(builder.use("f"), builder.int_of(1)),
-                            mark(builder.use("reach"), blk_key(builder.use("b"))),
+                            mark(builder.use("reach"), block_key(builder.use("b"))),
                         ),
                         builder.foreach(
-                            mget(builder.use("succ"), blk_key(builder.use("b"))),
+                            map_get(builder.use("succ"), block_key(builder.use("b"))),
                             "s3",
                             builder.sequence(
                                 push(builder, builder.use("wb"), builder.use("s3")),
@@ -1793,7 +1874,7 @@ def split_tail(builder, rt):
                             ),
                         ),
                         builder.foreach(
-                            mget(builder.use("ssucc"), blk_key(builder.use("b"))),
+                            map_get(builder.use("ssucc"), block_key(builder.use("b"))),
                             "s4",
                             builder.sequence(
                                 push(builder, builder.use("wb"), builder.use("s4")),
@@ -1803,12 +1884,12 @@ def split_tail(builder, rt):
                     ),
                 ),
             ),
-            mput(builder.use("sreach"), blk_key(cnt("di")), builder.use("reach")),
+            map_put(builder.use("sreach"), block_key(counter("di")), builder.use("reach")),
         ),
         # The registers kept in the frame (`cross`): used in another block reachable from the definition's through
         # a suspension (a use in the definition's own block follows the definition on a straight line, whichever
         # way the block was entered), or read by drop glue.
-        builder.let("cross", builder.map_new(string_type(builder), int_box)),
+        builder.let("cross", builder.map_new(string_type(builder), integer_box)),
         builder.foreach(
             builder.use("def_blk"),
             "de",
@@ -1820,17 +1901,17 @@ def split_tail(builder, rt):
                         builder.field(builder.use("de"), "value"), builder.module_builder.types_int()
                     ),
                 ),
-                builder.let("dreach", mget(builder.use("sreach"), blk_key(builder.use("db")))),
+                builder.let("dreach", map_get(builder.use("sreach"), block_key(builder.use("db")))),
                 builder.if_only(
-                    mhas(builder.use("use_blks"), builder.use("dn")),
+                    map_has(builder.use("use_blks"), builder.use("dn")),
                     builder.foreach(
-                        mget(builder.use("use_blks"), builder.use("dn")),
+                        map_get(builder.use("use_blks"), builder.use("dn")),
                         "ub",
                         builder.if_only(
                             and_bool(
                                 builder,
                                 builder.not_(builder.equal(builder.use("ub"), builder.use("db"))),
-                                mhas(builder.use("dreach"), blk_key(builder.use("ub"))),
+                                map_has(builder.use("dreach"), block_key(builder.use("ub"))),
                             ),
                             mark(builder.use("cross"), builder.use("dn")),
                         ),
@@ -1854,7 +1935,7 @@ def split_tail(builder, rt):
                     uses(builder.use("g0")),
                     "g0u",
                     builder.if_only(
-                        mhas(builder.use("slot_ty"), builder.use("g0u")),
+                        map_has(builder.use("slot_ty"), builder.use("g0u")),
                         mark(builder.use("glue_slots"), builder.use("g0u")),
                     ),
                 ),
@@ -1862,7 +1943,7 @@ def split_tail(builder, rt):
                     escapes(builder.use("g0")),
                     "g0e",
                     builder.if_only(
-                        mhas(builder.use("slot_ty"), builder.use("g0e")),
+                        map_has(builder.use("slot_ty"), builder.use("g0e")),
                         mark(builder.use("escaped"), builder.use("g0e")),
                     ),
                 ),
@@ -1870,7 +1951,7 @@ def split_tail(builder, rt):
         ),
         # The slots kept in the frame (`fslots`): the parameters', those accessed in a block reachable from another
         # access's through a suspension, those whose address escapes, those the glue (any state's) reads.
-        builder.let("fslots", builder.map_new(string_type(builder), int_box)),
+        builder.let("fslots", builder.map_new(string_type(builder), integer_box)),
         builder.foreach(builder.use("pslots"), "ps0", mark(builder.use("fslots"), builder.use("ps0"))),
         builder.foreach(
             builder.use("escaped"), "es", mark(builder.use("fslots"), builder.field(builder.use("es"), "key"))
@@ -1890,7 +1971,10 @@ def split_tail(builder, rt):
                         builder.field(builder.use("me"), "value"),
                         "mb",
                         builder.if_only(
-                            mhas(mget(builder.use("sreach"), blk_key(builder.use("ma"))), blk_key(builder.use("mb"))),
+                            map_has(
+                                map_get(builder.use("sreach"), block_key(builder.use("ma"))),
+                                block_key(builder.use("mb")),
+                            ),
                             mark(builder.use("fslots"), builder.use("mn")),
                         ),
                     ),
@@ -1901,25 +1985,27 @@ def split_tail(builder, rt):
         # `fidx` the field index by slot or register name. The other slots are `resume`'s allocas.
         builder.let("fields", builder.list_new(lowered_object_type(builder, "lfield"))),
         push(builder, builder.use("fields"), field(builder.string("state"), i32)),
-        builder.let("fidx", builder.map_new(string_type(builder), int_box)),
+        builder.let("fidx", builder.map_new(string_type(builder), integer_box)),
         builder.let("fty", builder.map_new(string_type(builder), eval_type(builder))),
         count_let(builder, "fi"),
-        builder.increment(cnt("fi")),
+        builder.increment(counter("fi")),
         builder.let("rallocas", builder.list_new(lowered_object_type(builder, "lalloca"))),
         builder.foreach(
             builder.use("slot_names"),
             "sn1",
             builder.if_else(
-                mhas(builder.use("fslots"), builder.use("sn1")),
+                map_has(builder.use("fslots"), builder.use("sn1")),
                 builder.sequence(
                     push(
                         builder,
                         builder.use("fields"),
-                        field(builder.use("sn1"), mget(builder.use("slot_ty"), builder.use("sn1"))),
+                        field(builder.use("sn1"), map_get(builder.use("slot_ty"), builder.use("sn1"))),
                     ),
-                    mput(builder.use("fidx"), builder.use("sn1"), cnt("fi")),
-                    mput(builder.use("fty"), builder.use("sn1"), mget(builder.use("slot_ty"), builder.use("sn1"))),
-                    builder.increment(cnt("fi")),
+                    map_put(builder.use("fidx"), builder.use("sn1"), counter("fi")),
+                    map_put(
+                        builder.use("fty"), builder.use("sn1"), map_get(builder.use("slot_ty"), builder.use("sn1"))
+                    ),
+                    builder.increment(counter("fi")),
                 ),
                 push(
                     builder,
@@ -1928,7 +2014,7 @@ def split_tail(builder, rt):
                         builder,
                         "lalloca",
                         entry("name", builder.use("sn1")),
-                        entry("ty", mget(builder.use("slot_ty"), builder.use("sn1"))),
+                        entry("ty", map_get(builder.use("slot_ty"), builder.use("sn1"))),
                     ),
                 ),
             ),
@@ -1941,20 +2027,20 @@ def split_tail(builder, rt):
                 push(
                     builder,
                     builder.use("fields"),
-                    field(builder.use("cr"), mget(builder.use("def_ty"), builder.use("cr"))),
+                    field(builder.use("cr"), map_get(builder.use("def_ty"), builder.use("cr"))),
                 ),
-                mput(builder.use("fidx"), builder.use("cr"), cnt("fi")),
-                mput(builder.use("fty"), builder.use("cr"), mget(builder.use("def_ty"), builder.use("cr"))),
-                builder.increment(cnt("fi")),
+                map_put(builder.use("fidx"), builder.use("cr"), counter("fi")),
+                map_put(builder.use("fty"), builder.use("cr"), map_get(builder.use("def_ty"), builder.use("cr"))),
+                builder.increment(counter("fi")),
             ),
         ),
         count_let(builder, "ridx"),
         builder.if_only(
             builder.not_(builder.use("is_void")),
             builder.sequence(
-                builder.module_builder.set(cnt("ridx"), cnt("fi")),
+                builder.module_builder.set(counter("ridx"), counter("fi")),
                 push(builder, builder.use("fields"), field(builder.string("result"), builder.use("fret"))),
-                builder.increment(cnt("fi")),
+                builder.increment(counter("fi")),
             ),
         ),
         builder.let(
@@ -1970,11 +2056,11 @@ def split_tail(builder, rt):
         builder.let("fr_ptr_t", construct(builder, "lt_ptr", entry("pointee", builder.use("frame_t")))),
         # The label after each suspension, by its state number.
         builder.let("rl", builder.map_new(string_type(builder), string_type(builder))),
-        builder.foreach(builder.use("sus"), "sn0", mput(builder.use("rl"), builder.use("sn0"), fresh_label())),
+        builder.foreach(builder.use("sus"), "sn0", map_put(builder.use("rl"), builder.use("sn0"), fresh_label())),
         # resume: the field addresses, the dispatch, the body.
-        builder.let("rout", li._insts_new(builder)),
+        builder.let("rout", llvm_ir._instructions_new(builder)),
         *prologue(builder.use("rout"), ""),
-        *param_places(builder.use("rout"), "r"),
+        *parameter_places(builder.use("rout"), "r"),
         builder.let("ldone", fresh_label()),
         builder.let("l0", fresh_label()),
         builder.let("ltrap", fresh_label()),
@@ -1988,15 +2074,15 @@ def split_tail(builder, rt):
             "r",
         ),
         push(builder, builder.use("rout"), label(builder.use("ldone"))),
-        push(builder, builder.use("rout"), ret_bool("true")),
+        push(builder, builder.use("rout"), return_boolean("true")),
         push(builder, builder.use("rout"), label(builder.use("l0"))),
         count_let(builder, "ii"),
         builder.foreach(
             out,
             "i1x",
             builder.sequence(
-                builder.let("cb", lget(builder.use("iblk"), cnt("ii"))),
-                builder.increment(cnt("ii")),
+                builder.let("cb", list_get(builder.use("iblk"), counter("ii"))),
+                builder.increment(counter("ii")),
                 # A register kept in the frame is stored after its definition and reloaded before each use outside
                 # its definition's block.
                 builder.let("sm", builder.map_new(string_type(builder), string_type(builder))),
@@ -2006,13 +2092,15 @@ def split_tail(builder, rt):
                     builder.if_only(
                         and_bool(
                             builder,
-                            mhas(builder.use("cross"), builder.use("u2")),
+                            map_has(builder.use("cross"), builder.use("u2")),
                             builder.not_(
-                                builder.equal(mget_int(builder.use("def_blk"), builder.use("u2")), builder.use("cb"))
+                                builder.equal(
+                                    map_get_integer(builder.use("def_blk"), builder.use("u2")), builder.use("cb")
+                                )
                             ),
                         ),
                         builder.if_only(
-                            builder.not_(mhas(builder.use("sm"), builder.use("u2"))),
+                            builder.not_(map_has(builder.use("sm"), builder.use("u2"))),
                             builder.sequence(
                                 builder.let("ld", fresh()),
                                 push(
@@ -2020,34 +2108,36 @@ def split_tail(builder, rt):
                                     builder.use("rout"),
                                     load(
                                         builder.use("ld"),
-                                        mget(builder.use("def_ty"), builder.use("u2")),
-                                        mget(builder.use("fp"), builder.use("u2")),
+                                        map_get(builder.use("def_ty"), builder.use("u2")),
+                                        map_get(builder.use("fp"), builder.use("u2")),
                                     ),
                                 ),
-                                mput(builder.use("sm"), builder.use("u2"), builder.use("ld")),
+                                map_put(builder.use("sm"), builder.use("u2"), builder.use("ld")),
                             ),
                         ),
                     ),
                 ),
-                builder.let("i2", subst(builder.use("i1x"), builder.use("sm"))),
+                builder.let("i2", substitute(builder.use("i1x"), builder.use("sm"))),
                 builder.match_of(
                     kind(builder.use("i2")),
                     "q",
                     builder.sequence(
                         push(builder, builder.use("rout"), builder.use("i2")),
-                        builder.let("d2", def_of(builder.use("i2"))),
+                        builder.let("d2", definition_of(builder.use("i2"))),
                         builder.if_only(
                             builder.field(builder.use("d2"), "is_some"),
                             builder.sequence(
-                                builder.let("d2r", li._lv_ref(builder, builder.field(builder.use("d2"), "value"))),
+                                builder.let(
+                                    "d2r", llvm_ir._value_reference(builder, builder.field(builder.use("d2"), "value"))
+                                ),
                                 builder.if_only(
-                                    mhas(builder.use("cross"), builder.use("d2r")),
+                                    map_has(builder.use("cross"), builder.use("d2r")),
                                     push(
                                         builder,
                                         builder.use("rout"),
                                         store(
                                             builder.field(builder.use("d2"), "value"),
-                                            mget(builder.use("fp"), builder.use("d2r")),
+                                            map_get(builder.use("fp"), builder.use("d2r")),
                                         ),
                                     ),
                                 ),
@@ -2057,9 +2147,11 @@ def split_tail(builder, rt):
                     entry(
                         "suspend",
                         builder.sequence(
-                            push(builder, builder.use("rout"), store(lvi32(sus_n("q")), builder.use("stp"))),
-                            push(builder, builder.use("rout"), ret_bool("false")),
-                            push(builder, builder.use("rout"), label(mget(builder.use("rl"), sus_n("q")))),
+                            push(
+                                builder, builder.use("rout"), store(value_i32(suspend_number("q")), builder.use("stp"))
+                            ),
+                            push(builder, builder.use("rout"), return_boolean("false")),
+                            push(builder, builder.use("rout"), label(map_get(builder.use("rl"), suspend_number("q")))),
                         ),
                     ),
                     entry(
@@ -2079,9 +2171,9 @@ def split_tail(builder, rt):
                             push(
                                 builder,
                                 builder.use("rout"),
-                                store(lvi32(builder.string(STATE_DONE)), builder.use("stp")),
+                                store(value_i32(builder.string(STATE_DONE)), builder.use("stp")),
                             ),
-                            push(builder, builder.use("rout"), ret_bool("true")),
+                            push(builder, builder.use("rout"), return_boolean("true")),
                         ),
                     ),
                     # The body's exception leaves through `resume`: the frame is finished without a result.
@@ -2091,7 +2183,7 @@ def split_tail(builder, rt):
                             push(
                                 builder,
                                 builder.use("rout"),
-                                store(lvi32(builder.string(STATE_GONE)), builder.use("stp")),
+                                store(value_i32(builder.string(STATE_GONE)), builder.use("stp")),
                             ),
                             push(builder, builder.use("rout"), builder.use("i2")),
                         ),
@@ -2101,9 +2193,11 @@ def split_tail(builder, rt):
         ),
         builder.let(
             "resume_t",
-            fn_t(builder, builder.list_new(eval_type(builder), builder.use("fr_ptr_t")), i1, builder.use("throws")),
+            function_type(
+                builder, builder.list_new(eval_type(builder), builder.use("fr_ptr_t")), i1, builder.use("throws")
+            ),
         ),
-        builder.let("resume_abi", exc.abi_ret(builder, builder.use("ctx"), i1, builder.use("throws"))),
+        builder.let("resume_abi", exc.abi_result(builder, builder.use("ctx"), i1, builder.use("throws"))),
         define(
             builder.concatenate(builder.use("fname"), builder.string(".resume")),
             builder.use("resume_abi"),
@@ -2111,7 +2205,7 @@ def split_tail(builder, rt):
             host_call_record(
                 builder,
                 "h_fn_exits",
-                entry("mod", m),
+                entry("mod", llvm_module),
                 entry("loc", loc_),
                 entry("insts", builder.use("rout")),
                 entry("abi", builder.use("resume_abi")),
@@ -2122,14 +2216,14 @@ def split_tail(builder, rt):
         ),
         # destroy: the dispatch on the state to that suspension's drop glue (the start's: the parameters'), the
         # registers the glue reads loaded there, then the state -2; a finished frame needs nothing.
-        builder.let("dout", li._insts_new(builder)),
+        builder.let("dout", llvm_ir._instructions_new(builder)),
         *prologue(builder.use("dout"), "d"),
-        *param_places(builder.use("dout"), "d"),
+        *parameter_places(builder.use("dout"), "d"),
         builder.let("lnothing", fresh_label()),
         builder.let("l0d", fresh_label()),
         builder.let("ltrapd", fresh_label()),
         builder.let("dl", builder.map_new(string_type(builder), string_type(builder))),
-        builder.foreach(builder.use("sus"), "sn2", mput(builder.use("dl"), builder.use("sn2"), fresh_label())),
+        builder.foreach(builder.use("sus"), "sn2", map_put(builder.use("dl"), builder.use("sn2"), fresh_label())),
         *dispatch(
             builder.use("dout"),
             "stvd",
@@ -2140,19 +2234,19 @@ def split_tail(builder, rt):
             "d",
         ),
         push(builder, builder.use("dout"), label(builder.use("lnothing"))),
-        push(builder, builder.use("dout"), ret_void()),
+        push(builder, builder.use("dout"), return_void()),
         push(builder, builder.use("dout"), label(builder.use("l0d"))),
         append_code(builder, builder.use("dout"), builder.use("glue0")),
-        push(builder, builder.use("dout"), store(lvi32(builder.string(STATE_GONE)), builder.use("stpd"))),
-        push(builder, builder.use("dout"), ret_void()),
+        push(builder, builder.use("dout"), store(value_i32(builder.string(STATE_GONE)), builder.use("stpd"))),
+        push(builder, builder.use("dout"), return_void()),
         builder.foreach(
             builder.use("sus"),
             "sn4",
             builder.sequence(
-                push(builder, builder.use("dout"), label(mget(builder.use("dl"), builder.use("sn4")))),
+                push(builder, builder.use("dout"), label(map_get(builder.use("dl"), builder.use("sn4")))),
                 builder.let("gm", builder.map_new(string_type(builder), string_type(builder))),
                 builder.foreach(
-                    mget(builder.use("glue_regs"), builder.use("sn4")),
+                    map_get(builder.use("glue_regs"), builder.use("sn4")),
                     "gr2",
                     builder.sequence(
                         builder.let("gl", fresh()),
@@ -2161,20 +2255,20 @@ def split_tail(builder, rt):
                             builder.use("dout"),
                             load(
                                 builder.use("gl"),
-                                mget(builder.use("def_ty"), builder.use("gr2")),
-                                mget(builder.use("fpd"), builder.use("gr2")),
+                                map_get(builder.use("def_ty"), builder.use("gr2")),
+                                map_get(builder.use("fpd"), builder.use("gr2")),
                             ),
                         ),
-                        mput(builder.use("gm"), builder.use("gr2"), builder.use("gl")),
+                        map_put(builder.use("gm"), builder.use("gr2"), builder.use("gl")),
                     ),
                 ),
                 builder.foreach(
-                    glue_insts(builder.use("sn4")),
+                    glue_instructions(builder.use("sn4")),
                     "gi2",
-                    push(builder, builder.use("dout"), subst(builder.use("gi2"), builder.use("gm"))),
+                    push(builder, builder.use("dout"), substitute(builder.use("gi2"), builder.use("gm"))),
                 ),
-                push(builder, builder.use("dout"), store(lvi32(builder.string(STATE_GONE)), builder.use("stpd"))),
-                push(builder, builder.use("dout"), ret_void()),
+                push(builder, builder.use("dout"), store(value_i32(builder.string(STATE_GONE)), builder.use("stpd"))),
+                push(builder, builder.use("dout"), return_void()),
             ),
         ),
         define(
@@ -2185,25 +2279,25 @@ def split_tail(builder, rt):
             builder.list_new(lowered_object_type(builder, "lalloca")),
         ),
         # init: the parameters into their frame slots, the state 0.
-        builder.let("iout", li._insts_new(builder)),
+        builder.let("iout", llvm_ir._instructions_new(builder)),
         builder.foreach(
             builder.use("pslots"),
             "ps",
             push(
                 builder,
                 builder.use("iout"),
-                gep(
+                frame_field_address(
                     builder.use("ps"),
-                    to_string(builder, mget_int(builder.use("fidx"), builder.use("ps"))),
-                    mget(builder.use("fty"), builder.use("ps")),
+                    to_string(builder, map_get_integer(builder.use("fidx"), builder.use("ps"))),
+                    map_get(builder.use("fty"), builder.use("ps")),
                 ),
             ),
         ),
         builder.foreach(builder.use("pre"), "p0", push(builder, builder.use("iout"), builder.use("p0"))),
         builder.let("stp2", fresh()),
-        push(builder, builder.use("iout"), gep(builder.use("stp2"), builder.string("0"), i32)),
-        push(builder, builder.use("iout"), store(lvi32(builder.string("0")), builder.use("stp2"))),
-        push(builder, builder.use("iout"), ret_void()),
+        push(builder, builder.use("iout"), frame_field_address(builder.use("stp2"), builder.string("0"), i32)),
+        push(builder, builder.use("iout"), store(value_i32(builder.string("0")), builder.use("stp2"))),
+        push(builder, builder.use("iout"), return_void()),
         builder.let("isig", builder.list_new(string_type(builder), builder.string("ptr " + FRAME))),
         builder.foreach(builder.use("sig"), "sg", push(builder, builder.use("isig"), builder.use("sg"))),
         define(
@@ -2214,40 +2308,48 @@ def split_tail(builder, rt):
             builder.list_new(lowered_object_type(builder, "lalloca")),
         ),
         # result: the result of a frame at state -1 moved out (the state -2 after); any other state is a trap.
-        builder.let("qout", li._insts_new(builder)),
+        builder.let("qout", llvm_ir._instructions_new(builder)),
         builder.let("qsp", fresh()),
-        push(builder, builder.use("qout"), gep(builder.use("qsp"), builder.string("0"), i32)),
+        push(builder, builder.use("qout"), frame_field_address(builder.use("qsp"), builder.string("0"), i32)),
         builder.let("qst", fresh()),
         push(builder, builder.use("qout"), load(builder.use("qst"), i32, builder.use("qsp"))),
         builder.let("qc", fresh()),
         push(
             builder,
             builder.use("qout"),
-            cmp_eq(builder.use("qc"), lvi32(builder.use("qst")), lvi32(builder.string(STATE_DONE))),
+            compare_equal(builder.use("qc"), value_i32(builder.use("qst")), value_i32(builder.string(STATE_DONE))),
         ),
         builder.let("lq", fresh_label()),
         builder.let("lqt", fresh_label()),
-        push(builder, builder.use("qout"), condbr(lvi1(builder.use("qc")), builder.use("lq"), builder.use("lqt"))),
+        push(
+            builder,
+            builder.use("qout"),
+            branch_conditional(value_i1(builder.use("qc")), builder.use("lq"), builder.use("lqt")),
+        ),
         push(builder, builder.use("qout"), label(builder.use("lqt"))),
         push(builder, builder.use("qout"), trap()),
         push(builder, builder.use("qout"), label(builder.use("lq"))),
-        push(builder, builder.use("qout"), store(lvi32(builder.string(STATE_GONE)), builder.use("qsp"))),
+        push(builder, builder.use("qout"), store(value_i32(builder.string(STATE_GONE)), builder.use("qsp"))),
         builder.if_else(
             builder.use("is_void"),
-            push(builder, builder.use("qout"), ret_void()),
+            push(builder, builder.use("qout"), return_void()),
             builder.sequence(
                 builder.let("rp", fresh()),
                 push(
                     builder,
                     builder.use("qout"),
-                    gep(builder.use("rp"), to_string(builder, cnt("ridx")), builder.use("fret")),
+                    frame_field_address(builder.use("rp"), to_string(builder, counter("ridx")), builder.use("fret")),
                 ),
                 builder.let("rv", fresh()),
                 push(builder, builder.use("qout"), load(builder.use("rv"), builder.use("fret"), builder.use("rp"))),
                 push(
                     builder,
                     builder.use("qout"),
-                    ret_i(builder.option_some(lval_t, li._lval_new(builder, builder.use("fret"), builder.use("rv")))),
+                    return_instruction(
+                        builder.option_some(
+                            llvm_value_type, llvm_ir._llvm_value_new(builder, builder.use("fret"), builder.use("rv"))
+                        )
+                    ),
                 ),
             ),
         ),
@@ -2262,7 +2364,7 @@ def split_tail(builder, rt):
         builder.foreach(builder.use("ptypes"), "pt", push(builder, builder.use("iparams"), builder.use("pt"))),
         builder.let(
             "init_ft",
-            fn_t(
+            function_type(
                 builder,
                 builder.use("iparams"),
                 construct_with(builder, "lt_void", builder.tuple()),
@@ -2271,9 +2373,12 @@ def split_tail(builder, rt):
         ),
         # new: a frame by value, `init`ed from the parameters in a stack frame of its own (a frame never resumed
         # moves freely: it holds the parameters and the state 0, nothing addressing itself).
-        builder.let("nout", li._insts_new(builder)),
+        builder.let("nout", llvm_ir._instructions_new(builder)),
         builder.let(
-            "nargs", builder.list_new(lval_t, li._lval_new(builder, builder.use("fr_ptr_t"), builder.string(NEW_FRAME)))
+            "nargs",
+            builder.list_new(
+                llvm_value_type, llvm_ir._llvm_value_new(builder, builder.use("fr_ptr_t"), builder.string(NEW_FRAME))
+            ),
         ),
         count_let(builder, "ni"),
         builder.foreach(
@@ -2283,7 +2388,7 @@ def split_tail(builder, rt):
                 push(
                     builder,
                     builder.use("nargs"),
-                    li._lval_new(
+                    llvm_ir._llvm_value_new(
                         builder,
                         builder.use("pt2"),
                         builder.concatenate(
@@ -2297,14 +2402,14 @@ def split_tail(builder, rt):
         push(
             builder,
             builder.use("nout"),
-            li._inst(
+            llvm_ir._instruction(
                 builder,
                 loc_,
                 "call",
-                entry("res", builder.option_none(lval_t)),
+                entry("res", builder.option_none(llvm_value_type)),
                 entry(
                     "fn",
-                    li._lval_new(
+                    llvm_ir._llvm_value_new(
                         builder,
                         builder.use("init_ft"),
                         builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init")),
@@ -2318,7 +2423,11 @@ def split_tail(builder, rt):
         push(
             builder,
             builder.use("nout"),
-            ret_i(builder.option_some(lval_t, li._lval_new(builder, builder.use("frame_t"), builder.use("nv")))),
+            return_instruction(
+                builder.option_some(
+                    llvm_value_type, llvm_ir._llvm_value_new(builder, builder.use("frame_t"), builder.use("nv"))
+                )
+            ),
         ),
         define(
             builder.concatenate(builder.use("fname"), builder.string(".new")),
@@ -2334,7 +2443,7 @@ def split_tail(builder, rt):
         ),
         builder.return_(
             builder.eresult_ok(
-                rt,
+                ok_type,
                 builder.record(
                     entry("frame_t", builder.use("frame_t")),
                     entry(
@@ -2356,7 +2465,7 @@ def split_tail(builder, rt):
                     entry("resume_t", builder.use("resume_t")),
                     entry(
                         "destroy_t",
-                        fn_t(
+                        function_type(
                             builder,
                             builder.list_new(eval_type(builder), builder.use("fr_ptr_t")),
                             construct_with(builder, "lt_void", builder.tuple()),
@@ -2365,7 +2474,7 @@ def split_tail(builder, rt):
                     ),
                     entry(
                         "result_t",
-                        fn_t(
+                        function_type(
                             builder,
                             builder.list_new(eval_type(builder), builder.use("fr_ptr_t")),
                             builder.use("fret"),
@@ -2377,7 +2486,7 @@ def split_tail(builder, rt):
                     ),
                     entry(
                         "new_t",
-                        fn_t(
+                        function_type(
                             builder,
                             builder.use("ptypes"),
                             builder.use("frame_t"),
@@ -2393,17 +2502,17 @@ def split_tail(builder, rt):
 
 
 # The functions a coroutine splits into, each a dependency of its own under `<sym>.<part>`.
-DEP_PARTS = ["init", "resume", "destroy", "result", "new"]
+DEPENDENCY_PARTS = ["init", "resume", "destroy", "result", "new"]
 # The parts storing their arguments in a frame (`lco_in_t`: no tracked borrow is kept there).
 CHECKED_PARTS = ["init", "new"]
 
 
-def co_result_t(builder):
+def coroutine_result_type(builder):
     """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
     throws and returns, where its body is."""
     return builder.record(
         entry("frame_t", eval_type(builder)),
-        *[entry(part, builder.module_builder.eval_value()) for part in DEP_PARTS],
+        *[entry(part, builder.module_builder.eval_value()) for part in DEPENDENCY_PARTS],
         entry("await", builder.module_builder.eval_value()),
         entry("call", builder.module_builder.eval_value()),
         entry("throws", bool_type(builder)),
@@ -2412,7 +2521,7 @@ def co_result_t(builder):
     )
 
 
-def dep_defs(builder, x):
+def dependency_definitions(builder, statements):
     """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
     library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
     into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
@@ -2420,9 +2529,9 @@ def dep_defs(builder, x):
     named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an
     await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
     record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
-    li._fn_def(
+    llvm_ir._function_definition(
         builder,
-        x,
+        statements,
         "c_coro_dep",
         builder.record(
             entry("name", string_type(builder)),
@@ -2432,34 +2541,34 @@ def dep_defs(builder, x):
             entry("sip", object_type(builder, "lcell")),
             entry("fails", object_type(builder, "lfails")),
         ),
-        co_result_t(builder),
+        coroutine_result_type(builder),
     )
     target_mb.function_module_throws(builder, "c_coro_dep")
 
-    def part_sym(part):
+    def part_symbol(part):
         return builder.concatenate(builder.use("sym"), builder.string("." + part))
 
     def part_name(part):
         return builder.concatenate(argument(builder, "name"), builder.string("." + part))
 
-    def dep_of(part, params):
+    def dependency_of(part, parameters):
         """Statements binding `d_<part>` to the dependency type over the unit `<sym>.<part>` and `v_<part>` to its
         value."""
-        cid = "cid_" + part
-        cell = "cell_" + part
+        identity_name = "cid_" + part
+        cell_name = "cell_" + part
         return [
-            builder.let(cid, target_mb.fresh_unique(builder)),
-            builder.let(cell, target_mb.cell_new(builder, "lcell", builder.use(cid), part_name(part))),
+            builder.let(identity_name, target_mb.fresh_unique(builder)),
+            builder.let(cell_name, target_mb.cell_new(builder, "lcell", builder.use(identity_name), part_name(part))),
             builder.foreach(
                 builder.use("fs"),
                 "u_" + part,
                 builder.if_else(
                     builder.equal(
-                        builder.call_method(builder.use("u_" + part), "sym", builder.tuple()), part_sym(part)
+                        builder.call_method(builder.use("u_" + part), "sym", builder.tuple()), part_symbol(part)
                     ),
                     builder.sequence(
                         builder.call_method(
-                            builder.use(cell),
+                            builder.use(cell_name),
                             "set_unit",
                             target_mb.object_value(builder, "lfunc", builder.use("u_" + part)),
                         ),
@@ -2473,13 +2582,13 @@ def dep_defs(builder, x):
                 construct(
                     builder,
                     "lfdep",
-                    entry("id", builder.use(cid)),
+                    entry("id", builder.use(identity_name)),
                     entry("name", part_name(part)),
-                    entry("sym", part_sym(part)),
-                    entry("params", params),
+                    entry("sym", part_symbol(part)),
+                    entry("params", parameters),
                     entry("ty", builder.field(builder.use("r"), part + "_t")),
                     entry("strict", builder.boolean(False)),
-                    entry("cell", builder.use(cell)),
+                    entry("cell", builder.use(cell_name)),
                     entry("sip", argument(builder, "sip")),
                     entry("fails", argument(builder, "fails")),
                 ),
@@ -2489,12 +2598,12 @@ def dep_defs(builder, x):
 
     function_implementation(
         builder,
-        x,
+        statements,
         "c_coro_dep",
         body(
             builder,
             builder.let("fid", target_mb.fresh_unique(builder)),
-            *li._mod_new_stmts(builder, builder.use("fid"), argument(builder, "sip")),
+            *llvm_ir._llvm_module_new_statements(builder, builder.use("fid"), argument(builder, "sip")),
             builder.let("sym", target_mb.symbol_of(builder, argument(builder, "name"), builder.use("fid"))),
             builder.let(
                 "r",
@@ -2512,7 +2621,9 @@ def dep_defs(builder, x):
             ),
             builder.let("fs", builder.call_method(builder.use("m"), "funcs", builder.tuple())),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("fs"), "len"), builder.int_of(len(DEP_PARTS)))),
+                builder.not_(
+                    builder.equal(builder.field(builder.use("fs"), "len"), builder.int_of(len(DEPENDENCY_PARTS)))
+                ),
                 builder.module_builder.panic(builder.string("c_coro_dep: a coroutine's builder holds its five units")),
             ),
             builder.let("fr_params", builder.list_new(string_type(builder), builder.string("fr"))),
@@ -2520,11 +2631,11 @@ def dep_defs(builder, x):
             builder.foreach(
                 argument(builder, "params"), "pn", push(builder, builder.use("init_params"), builder.use("pn"))
             ),
-            *dep_of("init", builder.use("init_params")),
-            *dep_of("resume", builder.use("fr_params")),
-            *dep_of("destroy", builder.use("fr_params")),
-            *dep_of("result", builder.use("fr_params")),
-            *dep_of("new", argument(builder, "params")),
+            *dependency_of("init", builder.use("init_params")),
+            *dependency_of("resume", builder.use("fr_params")),
+            *dependency_of("destroy", builder.use("fr_params")),
+            *dependency_of("result", builder.use("fr_params")),
+            *dependency_of("new", argument(builder, "params")),
             builder.return_(
                 builder.record(
                     entry("frame_t", builder.field(builder.use("r"), "frame_t")),
@@ -2539,7 +2650,7 @@ def dep_defs(builder, x):
                             if part in CHECKED_PARTS
                             else entry(part, builder.use("v_" + part))
                         )
-                        for part in DEP_PARTS
+                        for part in DEPENDENCY_PARTS
                     ],
                     entry(
                         "await",
@@ -2576,62 +2687,63 @@ def dep_defs(builder, x):
     )
 
 
-def y_defs(builder, y, exported, mod_t):
+def outer_stage_definitions(builder, statements, exported, module_type):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
     await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
     bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is where
     its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
-    y.append(
+    statements.append(
         builder.let("suspend", lower_wrapper(builder, lowered_type_instance(builder, "lsuspend_t", builder.tuple())))
     )
     target_mb.function_definition(
         builder,
-        y,
+        statements,
         "llvm",
         "coro_fn",
         builder.record(
-            entry("mod", mod_t),
+            entry("mod", module_type),
             entry("name", string_type(builder)),
             entry("params", builder.list_type(string_type(builder))),
             entry("ty", eval_type(builder)),
             entry("body", builder.module_builder.types_expr()),
         ),
-        co_result_t(builder),
+        coroutine_result_type(builder),
     )
     function_module_throws(builder, "coro_fn")
     exported.append("coro_fn")
-    m = builder.use("m")
+    llvm_module = builder.use("m")
 
-    def global_t(ref, base):
+    def global_type(reference, base):
         """Host expression: the global type naming the constant symbol `ref` of `base`."""
         return builder.module_builder.as_(
             builder.call(
                 builder.field(builder.lower_use("k"), "lt_global_new"),
-                builder.record(entry("ref", ref), entry("base", base), entry("mem", builder.boolean(False))),
+                builder.record(entry("ref", reference), entry("base", base), entry("mem", builder.boolean(False))),
             ),
             eval_type(builder),
         )
 
-    def co_in(fn):
+    def coroutine_in(function_name):
         """Host expression: the checked `new`/`init` over the global `fn` (`lco_in_t`)."""
         return lower_wrapper(
             builder,
             builder.call(
-                builder.field(builder.lower_use("k"), "lco_in_t_new"), builder.record(entry("fn", builder.use(fn)))
+                builder.field(builder.lower_use("k"), "lco_in_t_new"),
+                builder.record(entry("fn", builder.use(function_name))),
             ),
         )
 
     function_implementation(
         builder,
-        y,
+        statements,
         "coro_fn",
         body(
             builder,
             builder.let("m", builder.call_method(argument(builder, "mod"), "m", builder.tuple())),
             # the coroutine's functions compile into a builder of their own; the units join the module's
             builder.let("cid", builder.call(builder.eval_builtin("fresh_unique"), builder.tuple())),
-            builder.let("b", builder.call_method(m, "child", builder.use("cid"))),
+            builder.let("b", builder.call_method(llvm_module, "child", builder.use("cid"))),
             builder.let(
                 "r",
                 module_must(
@@ -2649,34 +2761,35 @@ def y_defs(builder, y, exported, mod_t):
             builder.foreach(
                 builder.call_method(builder.use("b"), "funcs", builder.tuple()),
                 "u0",
-                builder.push(builder.call_method(m, "funcs", builder.tuple()), builder.use("u0")),
+                builder.push(builder.call_method(llvm_module, "funcs", builder.tuple()), builder.use("u0")),
             ),
             builder.let(
-                "init_g", global_t(builder.field(builder.use("r"), "init"), builder.field(builder.use("r"), "init_t"))
+                "init_g",
+                global_type(builder.field(builder.use("r"), "init"), builder.field(builder.use("r"), "init_t")),
             ),
             builder.let(
                 "resume_g",
-                global_t(builder.field(builder.use("r"), "resume"), builder.field(builder.use("r"), "resume_t")),
+                global_type(builder.field(builder.use("r"), "resume"), builder.field(builder.use("r"), "resume_t")),
             ),
             builder.let(
                 "destroy_g",
-                global_t(builder.field(builder.use("r"), "destroy"), builder.field(builder.use("r"), "destroy_t")),
+                global_type(builder.field(builder.use("r"), "destroy"), builder.field(builder.use("r"), "destroy_t")),
             ),
             builder.let(
                 "result_g",
-                global_t(builder.field(builder.use("r"), "result"), builder.field(builder.use("r"), "result_t")),
+                global_type(builder.field(builder.use("r"), "result"), builder.field(builder.use("r"), "result_t")),
             ),
             builder.let(
-                "new_g", global_t(builder.field(builder.use("r"), "new"), builder.field(builder.use("r"), "new_t"))
+                "new_g", global_type(builder.field(builder.use("r"), "new"), builder.field(builder.use("r"), "new_t"))
             ),
             builder.return_(
                 builder.record(
                     entry("frame_t", builder.field(builder.use("r"), "frame_t")),
-                    entry("init", co_in("init_g")),
+                    entry("init", coroutine_in("init_g")),
                     entry("resume", builder.call(builder.module_builder.eval_lower_empty(), builder.use("resume_g"))),
                     entry("destroy", builder.call(builder.module_builder.eval_lower_empty(), builder.use("destroy_g"))),
                     entry("result", builder.call(builder.module_builder.eval_lower_empty(), builder.use("result_g"))),
-                    entry("new", co_in("new_g")),
+                    entry("new", coroutine_in("new_g")),
                     entry("throws", builder.field(builder.use("r"), "throws")),
                     entry("returns", builder.field(builder.use("r"), "returns")),
                     entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),

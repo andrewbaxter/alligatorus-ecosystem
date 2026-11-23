@@ -18,50 +18,50 @@ EXIT_LEAK = "exit_leak"
 
 
 def module(builder, variant):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = builder.use
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
 
-    def size(n):
-        return k.num(n, "t_usize")
+    def size(byte_count):
+        return kit.num(byte_count, "t_usize")
 
     if variant in [LEAK, EXIT_LEAK]:
-        body = [k.lib("c", "malloc", size(8))]
+        body = [kit.lib("c", "malloc", size(8))]
     else:
-        k.text(top, "s_dot", ".")
+        kit.text(top, "s_dot", ".")
         body = [
-            builder.let("p", k.lib("c", "malloc", size(8))),
-            k.lib("c", "free", v("p")),
-            builder.let("q", k.lib("c", "calloc", size(4), size(8))),
-            k.lib("c", "free", v("q")),
-            builder.let("r", k.lib("c", "realloc", k.null(), size(8))),
-            k.set(v("r"), k.lib("c", "realloc", v("r"), size(4096))),
+            builder.let("p", kit.lib("c", "malloc", size(8))),
+            kit.lib("c", "free", use("p")),
+            builder.let("q", kit.lib("c", "calloc", size(4), size(8))),
+            kit.lib("c", "free", use("q")),
+            builder.let("r", kit.lib("c", "realloc", kit.null(), size(8))),
+            kit.set(use("r"), kit.lib("c", "realloc", use("r"), size(4096))),
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
-            k.lib("c", "free", k.lib("c", "realloc", v("r"), size(0))),
-            k.lib("c", "free", k.null()),
-            k.lib("c", "free", k.cast(k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")), "t_pv")),
+            kit.lib("c", "free", kit.lib("c", "realloc", use("r"), size(0))),
+            kit.lib("c", "free", kit.null()),
+            kit.lib("c", "free", kit.cast(kit.lib("c", "realpath", kit.cstr("s_dot"), kit.null("t_pu8")), "t_pv")),
         ]
     if variant in [EXIT, EXIT_LEAK]:
-        body.append(k.lib("c", "exit", k.i32(3)))
-    body.append(builder.return_(k.i32(0)))
+        body.append(kit.lib("c", "exit", kit.i32(3)))
+    body.append(builder.return_(kit.i32(0)))
     top.append(platform_let(builder))
     top.append(
         builder.let(
             "main",
             builder.call(
-                builder.field(v("platform"), "main_fn"),
+                builder.field(use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", v("ll")),
+                    builder.entry("mod", use("ll")),
                     builder.entry("params", builder.tuple()),
-                    builder.entry("ty", v("main_fn_t")),
+                    builder.entry("ty", use("main_fn_t")),
                     builder.entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("ll")))
     return top

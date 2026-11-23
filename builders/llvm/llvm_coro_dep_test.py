@@ -16,23 +16,26 @@ from .app import fails_check, frame_dep, func, llvm_setup, main_func
 from ..target_mb import library_coroutine_dependency
 from ..root_mode import APP, root_mode_finish
 
-LIB = "llvm-coro-dep-lib.atz"
-LIB_PART = "lib"
+LIBRARY = "llvm-coro-dep-lib.atz"
+LIBRARY_PART = "lib"
 APP_PART = "app"
 
 
-def _fn_t(builder, llvm, params, ret, throws=None):
+def _function_type(builder, llvm, parameter_types, result_type, throws=None):
     if throws is None:
         return builder.call(
-            builder.field(llvm, "fn"), builder.record(entry("params", builder.tuple(*params)), entry("ret", ret))
+            builder.field(llvm, "fn"),
+            builder.record(entry("params", builder.tuple(*parameter_types)), entry("ret", result_type)),
         )
     return builder.call(
         builder.field(llvm, "fn_throws"),
-        builder.record(entry("params", builder.tuple(*params)), entry("ret", ret), entry("throws", throws)),
+        builder.record(
+            entry("params", builder.tuple(*parameter_types)), entry("ret", result_type), entry("throws", throws)
+        ),
     )
 
 
-def _lib(builder):
+def _library(builder):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
@@ -48,20 +51,20 @@ def _lib(builder):
         )
     )
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def lof(base, name):
+    def lower_field(base, name):
         return builder.lower(builder.field(builder.use(base), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
     def suspend():
-        return builder.call(lof("llvm", "suspend"), builder.tuple())
+        return builder.call(lower_field("llvm", "suspend"), builder.tuple())
 
     def drops_cell():
-        return builder.call(builder.field(builder.call(lo("drops"), builder.tuple()), "at"), builder.number(0))
+        return builder.call(builder.field(builder.call(lower_use("drops"), builder.tuple()), "at"), builder.number(0))
 
     # the token: an i32 whose drop counts
     top.append(
@@ -85,20 +88,24 @@ def _lib(builder):
     )
     top.append(builder.let("own_tok", builder.field(builder.use("tok_r"), "own")))
     top.append(
-        builder.let("i32_fn_t", _fn_t(builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32")))
+        builder.let(
+            "i32_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32"))
+        )
     )
     top.append(
         builder.let(
             "thrower_fn_t",
-            _fn_t(builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32"), builder.use("t_i32")),
+            _function_type(
+                builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32"), builder.use("t_i32")
+            ),
         )
     )
 
-    def coro(name, fn_t, body_):
-        library_coroutine_dependency(builder, top, "llvm", name, ["n"], builder.use(fn_t), body_)
+    def coroutine(name, function_type, body_):
+        library_coroutine_dependency(builder, top, "llvm", name, ["n"], builder.use(function_type), body_)
 
-    n = builder.use("n")
-    coro(
+    limit = builder.use("n")
+    coroutine(
         "count",
         "i32_fn_t",
         builder.sequence(
@@ -109,7 +116,7 @@ def _lib(builder):
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.equal(builder.use("i"), n), builder.module_builder.return_label("steps")
+                            builder.equal(builder.use("i"), limit), builder.module_builder.return_label("steps")
                         ),
                         builder.module_builder.set(
                             builder.use("acc"),
@@ -125,18 +132,18 @@ def _lib(builder):
             builder.return_(builder.use("acc")),
         ),
     )
-    coro(
+    coroutine(
         "held",
         "i32_fn_t",
         builder.sequence(
-            builder.let("tok", builder.module_builder.as_(n, lo("own_tok"))),
+            builder.let("tok", builder.module_builder.as_(limit, lower_use("own_tok"))),
             builder.let("i", i32(0)),
             builder.module_builder.labeled(
                 "holds",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
-                            builder.equal(builder.use("i"), n), builder.module_builder.return_label("holds")
+                            builder.equal(builder.use("i"), limit), builder.module_builder.return_label("holds")
                         ),
                         suspend(),
                         builder.module_builder.set(
@@ -145,18 +152,19 @@ def _lib(builder):
                     )
                 ),
             ),
-            builder.return_(n),
+            builder.return_(limit),
         ),
     )
-    coro(
+    coroutine(
         "thrower",
         "thrower_fn_t",
         builder.sequence(
             suspend(),
             builder.if_only(
-                builder.module_builder.operator_gt(n, builder.number(2)), builder.call(lof("llvm", "throw"), n)
+                builder.module_builder.operator_gt(limit, builder.number(2)),
+                builder.call(lower_field("llvm", "throw"), limit),
             ),
-            builder.return_(n),
+            builder.return_(limit),
         ),
     )
     top.append(
@@ -169,7 +177,7 @@ def _lib(builder):
                 entry("own_tok", builder.use("own_tok")),
                 entry(
                     "resume_fn_t",
-                    _fn_t(
+                    _function_type(
                         builder,
                         builder.use("llvm"),
                         [
@@ -190,7 +198,7 @@ def _lib(builder):
 def _app(builder):
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lib", builder.import_local("lib", LIB)))
+    top.append(builder.let("lib", builder.import_local("lib", LIBRARY)))
     for name in ["count", "held", "thrower", "drops", "own_tok", "resume_fn_t"]:
         top.append(builder.let(name, builder.field(builder.use("lib"), name)))
     top.append(
@@ -205,7 +213,9 @@ def _app(builder):
         )
     )
     top.append(
-        builder.let("outer_fn_t", _fn_t(builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32")))
+        builder.let(
+            "outer_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("t_i32")], builder.use("t_i32"))
+        )
     )
     top.append(
         builder.let(
@@ -217,41 +227,46 @@ def _app(builder):
         )
     )
     top.append(
-        builder.let("pair_fn_t", _fn_t(builder, builder.use("llvm"), [builder.use("pair_t")], builder.use("t_i32")))
+        builder.let(
+            "pair_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("pair_t")], builder.use("t_i32"))
+        )
     )
-    top.append(builder.let("main_fn_t", _fn_t(builder, builder.use("llvm"), [], builder.use("t_i32"))))
+    top.append(builder.let("main_fn_t", _function_type(builder, builder.use("llvm"), [], builder.use("t_i32"))))
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def lof(base, name):
+    def lower_field(base, name):
         return builder.lower(builder.field(builder.use(base), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
-    def addr(name):
+    def address_of(name):
         return builder.call(
-            lof("llvm", "addr_of"), builder.record(entry("value", builder.use(name)), entry("to", lo("count_frame_p")))
+            lower_field("llvm", "addr_of"),
+            builder.record(entry("value", builder.use(name)), entry("to", lower_use("count_frame_p"))),
         )
 
     def drops():
-        return builder.call(builder.field(builder.call(lo("drops"), builder.tuple()), "at"), builder.number(0))
+        return builder.call(builder.field(builder.call(lower_use("drops"), builder.tuple()), "at"), builder.number(0))
 
-    def rf():
+    def resume_function():
         """The `resume` pointer `rp` as a callable function (a function value binds to nothing: called where made)."""
         return builder.call(
-            lof("llvm", "ptr_to_fn"), builder.record(entry("value", builder.use("rp")), entry("to", lo("resume_fn_t")))
+            lower_field("llvm", "ptr_to_fn"),
+            builder.record(entry("value", builder.use("rp")), entry("to", lower_use("resume_fn_t"))),
         )
 
-    def drive(co, frame_, steps_var):
-        label = "drive_" + co
+    def drive(coroutine, frame, steps_var):
+        label = "drive_" + coroutine
         return builder.module_builder.labeled(
             label,
             builder.module_builder.loop(
                 builder.sequence(
                     builder.if_only(
-                        builder.call(lof(co, "resume"), frame_), builder.module_builder.return_label(label)
+                        builder.call(lower_field(coroutine, "resume"), frame),
+                        builder.module_builder.return_label(label),
                     ),
                     builder.module_builder.set(
                         builder.use(steps_var),
@@ -262,7 +277,7 @@ def _app(builder):
         )
 
     # outer(n): count(n) + count(n + 1), each a `new` frame awaited in place.
-    n = builder.use("n")
+    limit = builder.use("n")
     top.append(
         func(
             builder,
@@ -272,13 +287,15 @@ def _app(builder):
             ["n"],
             "outer_fn_t",
             builder.sequence(
-                builder.let("cf", builder.call(lof("count", "new"), n)),
-                builder.let("a", builder.call(lof("count", "await"), addr("cf"))),
+                builder.let("cf", builder.call(lower_field("count", "new"), limit)),
+                builder.let("a", builder.call(lower_field("count", "await"), address_of("cf"))),
                 builder.module_builder.set(
                     builder.use("cf"),
-                    builder.call(lof("count", "new"), builder.module_builder.operator_add(n, builder.number(1))),
+                    builder.call(
+                        lower_field("count", "new"), builder.module_builder.operator_add(limit, builder.number(1))
+                    ),
                 ),
-                builder.let("b", builder.call(lof("count", "await"), addr("cf"))),
+                builder.let("b", builder.call(lower_field("count", "await"), address_of("cf"))),
                 builder.return_(builder.module_builder.operator_add(builder.use("a"), builder.use("b"))),
             ),
             kind="coro_fn",
@@ -294,7 +311,7 @@ def _app(builder):
             ["pr"],
             "pair_fn_t",
             builder.sequence(
-                builder.call(lof("llvm", "suspend"), builder.tuple()),
+                builder.call(lower_field("llvm", "suspend"), builder.tuple()),
                 builder.return_(
                     builder.module_builder.operator_add(
                         builder.field(builder.use("pr"), "a"), builder.field(builder.use("pr"), "b")
@@ -304,87 +321,89 @@ def _app(builder):
             kind="coro_fn",
         )
     )
-    for co in ["count", "held", "thrower", "outer", "pairsum"]:
-        top.append(frame_dep(builder, co))
+    for coroutine in ["count", "held", "thrower", "outer", "pairsum"]:
+        top.append(frame_dep(builder, coroutine))
     check = fails_check(builder)
     checks = [
         builder.let("fails", i32(0)),
         # count(5) driven from main: 5 suspends, 10.
-        builder.let("cf", builder.call(lo("count_frame"), builder.tuple())),
+        builder.let("cf", builder.call(lower_use("count_frame"), builder.tuple())),
         builder.let("steps", i32(0)),
-        builder.call(lof("count", "init"), builder.tuple(builder.use("cf"), i32(5))),
+        builder.call(lower_field("count", "init"), builder.tuple(builder.use("cf"), i32(5))),
         drive("count", builder.use("cf"), "steps"),
         check(builder.equal(builder.use("steps"), builder.number(5))),
-        check(builder.equal(builder.call(lof("count", "result"), builder.use("cf")), builder.number(10))),
+        check(builder.equal(builder.call(lower_field("count", "result"), builder.use("cf")), builder.number(10))),
         # resume through a function pointer, as an executor keeps it: count(2) steps twice.
         builder.let(
             "rp",
             builder.call(
-                lof("llvm", "fn_to_ptr"),
-                builder.record(entry("value", lof("count", "resume")), entry("to", lo("t_pv"))),
+                lower_field("llvm", "fn_to_ptr"),
+                builder.record(entry("value", lower_field("count", "resume")), entry("to", lower_use("t_pv"))),
             ),
         ),
-        builder.call(lof("count", "init"), builder.tuple(builder.use("cf"), i32(2))),
-        check(builder.not_(builder.call(rf(), builder.use("cf")))),
-        check(builder.not_(builder.call(rf(), builder.use("cf")))),
-        check(builder.call(rf(), builder.use("cf"))),
-        check(builder.equal(builder.call(lof("count", "result"), builder.use("cf")), builder.number(1))),
+        builder.call(lower_field("count", "init"), builder.tuple(builder.use("cf"), i32(2))),
+        check(builder.not_(builder.call(resume_function(), builder.use("cf")))),
+        check(builder.not_(builder.call(resume_function(), builder.use("cf")))),
+        check(builder.call(resume_function(), builder.use("cf"))),
+        check(builder.equal(builder.call(lower_field("count", "result"), builder.use("cf")), builder.number(1))),
         # outer(3) = 3 + 6, suspending 7 times.
-        builder.let("of", builder.call(lo("outer_frame"), builder.tuple())),
+        builder.let("of", builder.call(lower_use("outer_frame"), builder.tuple())),
         builder.let("osteps", i32(0)),
-        builder.call(lof("outer", "init"), builder.tuple(builder.use("of"), i32(3))),
+        builder.call(lower_field("outer", "init"), builder.tuple(builder.use("of"), i32(3))),
         drive("outer", builder.use("of"), "osteps"),
         check(builder.equal(builder.use("osteps"), builder.number(7))),
-        check(builder.equal(builder.call(lof("outer", "result"), builder.use("of")), builder.number(9))),
+        check(builder.equal(builder.call(lower_field("outer", "result"), builder.use("of")), builder.number(9))),
         # held(3) destroyed after two steps: the token drops once; the frame is finished.
-        builder.let("hf", builder.call(lo("held_frame"), builder.tuple())),
-        builder.call(lof("held", "init"), builder.tuple(builder.use("hf"), i32(3))),
-        check(builder.not_(builder.call(lof("held", "resume"), builder.use("hf")))),
-        check(builder.not_(builder.call(lof("held", "resume"), builder.use("hf")))),
+        builder.let("hf", builder.call(lower_use("held_frame"), builder.tuple())),
+        builder.call(lower_field("held", "init"), builder.tuple(builder.use("hf"), i32(3))),
+        check(builder.not_(builder.call(lower_field("held", "resume"), builder.use("hf")))),
+        check(builder.not_(builder.call(lower_field("held", "resume"), builder.use("hf")))),
         check(builder.equal(drops(), builder.number(0))),
-        builder.call(lof("held", "destroy"), builder.use("hf")),
+        builder.call(lower_field("held", "destroy"), builder.use("hf")),
         check(builder.equal(drops(), builder.number(1))),
-        check(builder.call(lof("held", "resume"), builder.use("hf"))),
+        check(builder.call(lower_field("held", "resume"), builder.use("hf"))),
         # held(2) run to completion: the token drops with the body.
         builder.let("hsteps", i32(0)),
-        builder.call(lof("held", "init"), builder.tuple(builder.use("hf"), i32(2))),
+        builder.call(lower_field("held", "init"), builder.tuple(builder.use("hf"), i32(2))),
         drive("held", builder.use("hf"), "hsteps"),
         check(builder.equal(builder.use("hsteps"), builder.number(2))),
         check(builder.equal(drops(), builder.number(2))),
         # thrower(5) throws 5 out of its second resume; thrower(1) yields 1.
-        builder.let("tf", builder.call(lo("thrower_frame"), builder.tuple())),
-        builder.call(lof("thrower", "init"), builder.tuple(builder.use("tf"), i32(5))),
+        builder.let("tf", builder.call(lower_use("thrower_frame"), builder.tuple())),
+        builder.call(lower_field("thrower", "init"), builder.tuple(builder.use("tf"), i32(5))),
         builder.let("caught", i32(0)),
         builder.module_builder.try_catch_finally(
             builder.sequence(
-                check(builder.not_(builder.call(lof("thrower", "resume"), builder.use("tf")))),
-                builder.call(lof("thrower", "resume"), builder.use("tf")),
+                check(builder.not_(builder.call(lower_field("thrower", "resume"), builder.use("tf")))),
+                builder.call(lower_field("thrower", "resume"), builder.use("tf")),
                 builder.module_builder.set(builder.use("caught"), i32(-1)),
             ),
-            ("err", lo("t_i32"), builder.module_builder.set(builder.use("caught"), builder.use("err"))),
+            ("err", lower_use("t_i32"), builder.module_builder.set(builder.use("caught"), builder.use("err"))),
             None,
         ),
         check(builder.equal(builder.use("caught"), builder.number(5))),
-        builder.call(lof("thrower", "init"), builder.tuple(builder.use("tf"), i32(1))),
+        builder.call(lower_field("thrower", "init"), builder.tuple(builder.use("tf"), i32(1))),
         builder.let("tsteps", i32(0)),
         builder.module_builder.try_catch_finally(
-            drive("thrower", builder.use("tf"), "tsteps"), ("err2", lo("t_i32"), check(builder.boolean(False))), None
+            drive("thrower", builder.use("tf"), "tsteps"),
+            ("err2", lower_use("t_i32"), check(builder.boolean(False))),
+            None,
         ),
         check(builder.equal(builder.use("tsteps"), builder.number(1))),
-        check(builder.equal(builder.call(lof("thrower", "result"), builder.use("tf")), builder.number(1))),
+        check(builder.equal(builder.call(lower_field("thrower", "result"), builder.use("tf")), builder.number(1))),
         # pairsum({a: 2, b: 5}): one suspend, 7
-        builder.let("pf", builder.call(lo("pairsum_frame"), builder.tuple())),
+        builder.let("pf", builder.call(lower_use("pairsum_frame"), builder.tuple())),
         builder.let("psteps", i32(0)),
         builder.call(
-            lof("pairsum", "init"),
+            lower_field("pairsum", "init"),
             builder.tuple(
                 builder.use("pf"),
-                builder.module_builder.as_(builder.record(entry("a", i32(2)), entry("b", i32(5))), lo("pair_t")),
+                builder.module_builder.as_(builder.record(entry("a", i32(2)), entry("b", i32(5))), lower_use("pair_t")),
             ),
         ),
         drive("pairsum", builder.use("pf"), "psteps"),
         check(builder.equal(builder.use("psteps"), builder.number(1))),
-        check(builder.equal(builder.call(lof("pairsum", "result"), builder.use("pf")), builder.number(7))),
+        check(builder.equal(builder.call(lower_field("pairsum", "result"), builder.use("pf")), builder.number(7))),
         builder.return_(builder.use("fails")),
     ]
     top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*checks)))
@@ -393,4 +412,4 @@ def _app(builder):
 
 
 def module(builder, part):
-    return _lib(builder) if part == LIB_PART else _app(builder)
+    return _library(builder) if part == LIBRARY_PART else _app(builder)

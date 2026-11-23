@@ -13,4 +13,4 @@ EXTERNS = [
 
 
 def module(builder):
-    return externs_module(builder, [(ex, []) for ex in EXTERNS])
+    return externs_module(builder, [(extern, []) for extern in EXTERNS])

@@ -17,15 +17,15 @@ ADDENDS = (5, 7)
 
 def module(builder):
     app = AppTest(builder)
-    k = Kit(builder)
-    v = builder.use
-    lo = app.lo
+    kit = Kit(builder)
+    use = builder.use
+    lower_use = app.lo
     app.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz"))
-    for prim in ["void", "isize"]:
-        app.prim(prim)
+    for primitive in ["void", "isize"]:
+        app.prim(primitive)
     app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
-    app.let("pair_t", k.record_t([("a", "t_i32"), ("b", "t_i32")]))
+    app.let("pair_t", kit.record_t([("a", "t_i32"), ("b", "t_i32")]))
     app.fn_type("pair_fn_t", [], "pair_t")
     app.fn_type("add_fn_t", ["t_i32", "t_i32"], "t_i32")
     app.block("slot", "t_pv")
@@ -35,53 +35,61 @@ def module(builder):
         builder.let(
             "pair_of",
             builder.call(
-                builder.field(v("wasm32"), "export_host_fn"),
+                builder.field(use("wasm32"), "export_host_fn"),
                 builder.record(
-                    builder.entry("mod", v("ll")),
+                    builder.entry("mod", use("ll")),
                     builder.entry("name", builder.string("pair_of")),
                     builder.entry("params", builder.list_new(builder.module_builder.types_string())),
-                    builder.entry("ty", v("pair_fn_t")),
+                    builder.entry("ty", use("pair_fn_t")),
                     builder.entry(
                         "body",
                         builder.stage(
-                            builder.sequence(builder.return_(k.make("pair_t", a=k.i32(PAIR[0]), b=k.i32(PAIR[1]))))
+                            builder.sequence(
+                                builder.return_(kit.make("pair_t", a=kit.i32(PAIR[0]), b=kit.i32(PAIR[1])))
+                            )
                         ),
                     ),
                 ),
             ),
         )
     )
-    app.func("add", ["x", "y"], "add_fn_t", builder.sequence(builder.return_(k.add(v("x"), v("y")))))
+    app.func("add", ["x", "y"], "add_fn_t", builder.sequence(builder.return_(kit.add(use("x"), use("y")))))
 
-    def mem(name, *args):
+    def memory_call(name, *arguments):
         return builder.call(
-            builder.lower(builder.field(v("wasm32"), name)), args[0] if len(args) == 1 else builder.tuple(*args)
+            builder.lower(builder.field(use("wasm32"), name)),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
     checks = [
-        builder.let("pr", builder.call(lo("pair_of"), builder.tuple())),
-        check(builder.equal(builder.field(v("pr"), "a"), builder.number(PAIR[0]))),
-        check(builder.equal(builder.field(v("pr"), "b"), builder.number(PAIR[1]))),
+        builder.let("pr", builder.call(lower_use("pair_of"), builder.tuple())),
+        check(builder.equal(builder.field(use("pr"), "a"), builder.number(PAIR[0]))),
+        check(builder.equal(builder.field(use("pr"), "b"), builder.number(PAIR[1]))),
         # the function's pointer through memory, called under its type
-        k.set(k.at(k.gptr("slot")), k.fn_ptr("add")),
+        kit.set(kit.at(kit.gptr("slot")), kit.fn_ptr("add")),
         builder.let(
             "added",
             builder.call(
-                k.fn_of(k.at(k.gptr("slot")), "add_fn_t"), builder.tuple(k.i32(ADDENDS[0]), k.i32(ADDENDS[1]))
+                kit.fn_of(kit.at(kit.gptr("slot")), "add_fn_t"), builder.tuple(kit.i32(ADDENDS[0]), kit.i32(ADDENDS[1]))
             ),
         ),
-        check(builder.equal(v("added"), builder.number(sum(ADDENDS)))),
+        check(builder.equal(use("added"), builder.number(sum(ADDENDS)))),
         # one page more: the growth yields the size before, the new page is addressable
-        builder.let("before", mem("memory_size", k.i32(0))),
-        builder.let("grown", mem("memory_grow", k.i32(0), k.num(1, "t_isize"))),
-        check(builder.equal(v("grown"), v("before"))),
-        check(builder.equal(mem("memory_size", k.i32(0)), k.add(v("before"), builder.number(1)))),
+        builder.let("before", memory_call("memory_size", kit.i32(0))),
+        builder.let("grown", memory_call("memory_grow", kit.i32(0), kit.num(1, "t_isize"))),
+        check(builder.equal(use("grown"), use("before"))),
+        check(builder.equal(memory_call("memory_size", kit.i32(0)), kit.add(use("before"), builder.number(1)))),
         builder.let(
             "fresh",
-            tm.convert(builder, k.lof("llvm", "int_to_ptr"), k.mul(v("before"), builder.number(PAGE)), lo("t_pi32")),
+            tm.convert(
+                builder,
+                kit.lof("llvm", "int_to_ptr"),
+                kit.mul(use("before"), builder.number(PAGE)),
+                lower_use("t_pi32"),
+            ),
         ),
-        k.set(k.at(v("fresh")), k.i32(42)),
-        check(builder.equal(k.at(v("fresh")), builder.number(42))),
-        check(k.ge(v("grown"), builder.number(0))),
+        kit.set(kit.at(use("fresh")), kit.i32(42)),
+        check(builder.equal(kit.at(use("fresh")), builder.number(42))),
+        check(kit.ge(use("grown"), builder.number(0))),
     ]
     return app.finish(checks)

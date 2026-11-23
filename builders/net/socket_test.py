@@ -56,30 +56,30 @@ def module(builder, mode=APP):
             )
         )
 
-    def lo(name):
+    def lowered(name):
         return builder.lower(builder.use(name))
 
-    def sk(name):
+    def socket_member(name):
         return builder.lower(builder.field(builder.use("sk"), name))
 
-    def i32(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), lowered("t_i32"))
 
-    def usize(n):
-        return builder.module_builder.as_(builder.number(n), lo("t_usize"))
+    def usize(number):
+        return builder.module_builder.as_(builder.number(number), lowered("t_usize"))
 
     def text(name):
-        return builder.module_builder.as_(builder.call(lo(name), builder.tuple()), sk("bytes_of"))
+        return builder.module_builder.as_(builder.call(lowered(name), builder.tuple()), socket_member("bytes_of"))
 
-    def call(name, *args):
-        return builder.call(sk(name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def call(name, *arguments):
+        return builder.call(socket_member(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    def caught(name, body_):
+    def caught(name, body):
         """`name` bound to the code `body_` throws, or -1 when it throws none."""
         return builder.let(
             name,
             builder.module_builder.try_catch_finally(
-                builder.sequence(body_, builder.return_(i32(-1))), ("err", lo("t_i32"), builder.use("err")), None
+                builder.sequence(body, builder.return_(i32(-1))), ("err", lowered("t_i32"), builder.use("err")), None
             ),
         )
 
@@ -87,28 +87,28 @@ def module(builder, mode=APP):
         return builder.call(builder.field(builder.use("buf"), "at"), usize(i))
 
     check = fails_check(builder)
-    a = builder.field(builder.use("pr"), "a")
-    b = builder.field(builder.use("pr"), "b")
-    buf = builder.use("buf")
+    socket_a = builder.field(builder.use("pr"), "a")
+    socket_b = builder.field(builder.use("pr"), "b")
+    buffer = builder.use("buf")
     checks = builder.sequence(
         builder.let("pr", call("pair", builder.tuple())),
-        builder.let("buf", builder.call(lo("bytes_new"), builder.tuple())),
+        builder.let("buf", builder.call(lowered("bytes_new"), builder.tuple())),
         builder.call(builder.field(builder.use("buf"), "zeroed"), usize(16)),
-        call("write_all", a, text("s_hello")),
-        check(builder.equal(call("read", b, buf, usize(0), usize(3)), builder.number(3))),
+        call("write_all", socket_a, text("s_hello")),
+        check(builder.equal(call("read", socket_b, buffer, usize(0), usize(3)), builder.number(3))),
         check(builder.equal(byte(0), builder.number(104))),
         check(builder.equal(byte(2), builder.number(108))),
-        call("read_exact", b, buf, usize(0), usize(2)),
+        call("read_exact", socket_b, buffer, usize(0), usize(2)),
         check(builder.equal(byte(0), builder.number(108))),
         check(builder.equal(byte(1), builder.number(111))),
-        call("shutdown_write", a),
-        check(builder.equal(call("read", b, buf, usize(0), usize(4)), builder.number(0))),
-        caught("eof", call("read_exact", b, buf, usize(0), usize(1))),
+        call("shutdown_write", socket_a),
+        check(builder.equal(call("read", socket_b, buffer, usize(0), usize(4)), builder.number(0))),
+        caught("eof", call("read_exact", socket_b, buffer, usize(0), usize(1))),
         check(builder.equal(builder.use("eof"), builder.number(0))),
         caught("missing", builder.let("m", call("unix_connect", text("s_missing")))),
         check(builder.equal(builder.use("missing"), builder.number(2))),
         caught("long", builder.let("l", call("unix_connect", text("s_long")))),
-        check(builder.equal(builder.use("long"), sk("enametoolong"))),
+        check(builder.equal(builder.use("long"), socket_member("enametoolong"))),
         caught("refused", builder.let("r", call("tcp_connect", text("s_loopback"), i32(1)))),
         check(builder.equal(builder.use("refused"), builder.number(111))),
         caught("nul", builder.let("n", call("tcp_connect", text("s_nul_host"), i32(5432)))),
@@ -120,7 +120,7 @@ def module(builder, mode=APP):
             checks,
             (
                 "err",
-                lo("t_i32"),
+                lowered("t_i32"),
                 builder.module_builder.set(
                     builder.use("fails"), builder.module_builder.operator_add(builder.use("err"), builder.number(100))
                 ),

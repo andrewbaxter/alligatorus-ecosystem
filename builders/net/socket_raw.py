@@ -41,17 +41,19 @@ CONSTS = [
 
 
 def module(builder):
-    x = []
-    x.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    statements = []
+    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_top(builder)
-    bind_types(builder, x, llvm)
+    bind_types(builder, statements, llvm)
     fields = []
-    for ex in EXTERNS:
-        x.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
-        fields.append(builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"))))
+    for extern in EXTERNS:
+        statements.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
+        fields.append(
+            builder.entry(extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_fn_t")))
+        )
     for name, value in CONSTS:
         fields.append(
             builder.entry(name, builder.module_builder.as_(builder.number(value), builder.module_builder.types_int()))
         )
-    x.append(builder.return_(builder.record(*fields)))
-    return x
+    statements.append(builder.return_(builder.record(*fields)))
+    return statements

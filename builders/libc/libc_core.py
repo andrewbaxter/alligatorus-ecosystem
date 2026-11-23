@@ -57,12 +57,14 @@ def externs_module(builder, externs, reexport=()):
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_top(builder)
     bind_types(builder, top, llvm)
-    for ex, _ in externs:
-        top.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
+    for extern, _ in externs:
+        top.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
     fields = []
-    for ex, libs in externs:
+    for extern, libraries in externs:
         fields.append(
-            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), *libs))
+            builder.entry(
+                extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_fn_t"), *libraries)
+            )
         )
     fields += [builder.entry(name, builder.field(builder.use("core"), name)) for name in reexport]
     top.append(builder.return_(builder.record(*fields)))
@@ -70,4 +72,4 @@ def externs_module(builder, externs, reexport=()):
 
 
 def module(builder):
-    return externs_module(builder, [(ex, []) for ex in EXTERNS])
+    return externs_module(builder, [(extern, []) for extern in EXTERNS])

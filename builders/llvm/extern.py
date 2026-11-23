@@ -3,7 +3,7 @@
 from ..eco_mb import entry
 
 # The primitive types every module binds as `t_<name>` (`bind_types`; with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
-PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
+PRIMITIVES = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
 
 
 def llvm_top(builder):
@@ -13,8 +13,8 @@ def llvm_top(builder):
 
 def bind_types(builder, out, llvm):
     """Binds `PRIMS` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
-    for t in PRIMS:
-        out.append(builder.let("t_" + t, llvm(t)))
+    for primitive in PRIMITIVES:
+        out.append(builder.let("t_" + primitive, llvm(primitive)))
     out.append(builder.let("t_pv", builder.call(llvm("ptr"), builder.use("t_void"))))
     out.append(builder.let("t_pu8", builder.call(llvm("ptr"), builder.use("t_u8"))))
 
@@ -27,21 +27,23 @@ class Extern:
         self.varargs = varargs
 
     def fn_type(self, builder, llvm):
-        ps = []
+        parameter_types = []
         for param in self.params:
-            ps.append(builder.use("t_" + param))
+            parameter_types.append(builder.use("t_" + param))
         return builder.call(
             llvm("fn_varargs" if self.varargs else "fn"),
-            builder.record(entry("params", builder.tuple(*ps)), entry("ret", builder.use("t_" + self.ret))),
+            builder.record(
+                entry("params", builder.tuple(*parameter_types)), entry("ret", builder.use("t_" + self.ret))
+            ),
         )
 
-    def declare(self, builder, extern_fn, const_fn_type, *libs):
-        lib_exprs = [builder.string(lib) for lib in libs]
+    def declare(self, builder, extern_function, function_type, *libraries):
+        library_expressions = [builder.string(lib) for lib in libraries]
         return builder.call(
-            extern_fn,
+            extern_function,
             builder.record(
                 entry("name", builder.string(self.name)),
-                entry("ty", const_fn_type),
-                entry("libs", builder.tuple(*lib_exprs)),
+                entry("ty", function_type),
+                entry("libs", builder.tuple(*library_expressions)),
             ),
         )

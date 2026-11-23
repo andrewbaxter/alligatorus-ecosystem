@@ -8,7 +8,7 @@ from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 # (binding, factory): the dependencies taken as values.
-DEPS = [("strict_half", "func_dep_strict"), ("plain_half", "func_dep")]
+DEPENDENCIES = [("strict_half", "func_dep_strict"), ("plain_half", "func_dep")]
 
 
 def module(builder, mode=APP):
@@ -20,30 +20,32 @@ def module(builder, mode=APP):
             "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
         )
     )
-    for name, params, ret in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
+    for name, parameter_types, result_type in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
         top.append(
             builder.let(
                 name,
                 builder.call(
                     builder.field(builder.use("llvm"), "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in params])),
-                        builder.entry("ret", builder.use(ret)),
+                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
+                        builder.entry("ret", builder.use(result_type)),
                     ),
                 ),
             )
         )
 
-    def lo(name):
+    def lower_use(name):
         return builder.lower(builder.use(name))
 
-    def lof(base, name):
+    def lower_field(base, name):
         return builder.lower(builder.field(builder.use(base), name))
 
-    def conv(fn, value, to):
-        return builder.call(lof("llvm", fn), builder.record(builder.entry("value", value), builder.entry("to", to)))
+    def convert(function_name, value, to):
+        return builder.call(
+            lower_field("llvm", function_name), builder.record(builder.entry("value", value), builder.entry("to", to))
+        )
 
-    for name, factory in DEPS:
+    for name, factory in DEPENDENCIES:
         top.append(
             builder.let(
                 name,
@@ -69,16 +71,16 @@ def module(builder, mode=APP):
         )
     check = fails_check(builder)
     checks = []
-    for name, _ in DEPS:
-        ptr = name + "_p"
-        checks.append(builder.let(ptr, conv("fn_to_ptr", lo(name), lo("t_pv"))))
+    for name, _ in DEPENDENCIES:
+        pointer_name = name + "_p"
+        checks.append(builder.let(pointer_name, convert("fn_to_ptr", lower_use(name), lower_use("t_pv"))))
         called = builder.call(
-            conv("ptr_to_fn", builder.use(ptr), lo("half_fn_t")),
-            builder.module_builder.as_(builder.number(5), lo("t_f64")),
+            convert("ptr_to_fn", builder.use(pointer_name), lower_use("half_fn_t")),
+            builder.module_builder.as_(builder.number(5), lower_use("t_f64")),
         )
         checks.append(check(builder.equal(called, builder.number(2.5))))
     body = builder.sequence(
-        builder.let("fails", builder.module_builder.as_(builder.number(0), lo("t_i32"))),
+        builder.let("fails", builder.module_builder.as_(builder.number(0), lower_use("t_i32"))),
         *checks,
         builder.return_(builder.use("fails"))
     )
