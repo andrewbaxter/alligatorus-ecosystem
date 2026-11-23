@@ -1307,12 +1307,18 @@ def lib_body(e, instrumented):
     def refused_head(prefix):
         """Statement: the codec's refusal `__pe` of the head `head` (a byte slice) as `malformed`: a request line's
         bad version `version`, else `syntax` at the codec's offset (a read error always has one)."""
-        offset = e.match_of(
-            e.fld(v("__pe"), "offset"), "__at", None, p("some", v("__at")), p("none", e.seq(k.trap(), usize(0)))
-        )
-        return e.seq(
-            *([k.if_(k.call("version_bad", v("head")), malformed("version"))] if prefix == "request" else []),
-            malformed("syntax", offset=offset),
+        return e.match_of(
+            e.fld(v("__pe"), "offset"),
+            "__at",
+            None,
+            p(
+                "some",
+                e.seq(
+                    *([k.if_(k.call("version_bad", v("head")), malformed("version"))] if prefix == "request" else []),
+                    malformed("syntax", offset=v("__at")),
+                ),
+            ),
+            p("none", k.trap()),
         )
 
     def space_skipped(label):

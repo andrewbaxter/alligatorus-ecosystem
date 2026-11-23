@@ -1,7 +1,20 @@
 """What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns, the
-awaits, buffers of constant text and stdout writes."""
+awaits, buffers of constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
+(`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
+refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
 from ..eco_mb import p
+from ..target_mb import conv
+
+# the handler address that ignores a signal (SIG_IGN)
+SIG_IGN = 1
+# the statuses a server answers a head the library refuses with (`Http.error_arm`), and their reasons
+REFUSALS = {
+    400: "Bad Request",
+    431: "Request Header Fields Too Large",
+    501: "Not Implemented",
+    505: "HTTP Version Not Supported",
+}
 
 
 def bind_libs(e, k, top):
@@ -85,16 +98,26 @@ class Io:
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
+    def span(self, ptr, len_):
+        """The `len_` (usize) bytes at `ptr` (a `ptr(u8)`) as a byte slice (`ex.span`; the module binds `ex_str_of`,
+        `bind_text`)."""
+        e = self.e
+        return e.mb.as_(e.tup(ptr, len_), self.k.lo("ex_str_of"))
+
+    def append(self, buf, ptr, len_):
+        """Statement: the `len_` bytes at `ptr` pushed onto the byte vec `buf`."""
+        return self.k.m(buf, "extend", self.span(ptr, len_))
+
     def bytes_of(self, ptr, len_):
         """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `len_` (usize) bytes at `ptr` (a
-        `ptr(u8)`); the module binds `ex_str_of` (`bind_text`)."""
+        `ptr(u8)`)."""
         e = self.e
         k = self.k
         return e.mb.labeled(
             "__tb",
             e.seq(
                 e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
-                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(ptr, len_), k.lo("ex_str_of"))),
+                self.append(e.v("__tb_b"), ptr, len_),
                 e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
             ),
         )
@@ -175,3 +198,275 @@ class Io:
             e.let("__pr", self.text_buf(text)),
             self.stdout(e.v("__pr"), k.num(0, "t_usize"), k.num(k.clen(text), "t_usize")),
         )
+
+
+class Http:
+    """What a server app over http.atz builds the same way, in its coroutine bodies: the library's record is bound as
+    `h` and its members under their own names (`LIB_NAMES` among them), the connection served is the local `conn`
+    and the deadline of the current wait the local `dl` (a u64), the loop over a connection's requests is labeled
+    `requests`; `texts` registers the texts the responses need, `deps` the dependencies."""
+
+    # the members of the library an app binds under the same names for this glue
+    LIB_NAMES = [
+        "conn",
+        "error",
+        "t_Response",
+        "bytes",
+        "bytes_ref",
+        "bytes_mut",
+        "bytes_new",
+        "headers_new",
+        "header",
+        "text_u64",
+        "too_large_what_head",
+        "response_write",
+        "body_write",
+        "body_end",
+    ]
+
+    def __init__(self, e, k, io):
+        self.e = e
+        self.k = k
+        self.io = io
+
+    def texts(self, top, reasons):
+        """Registers the response texts: `s_http11` and `s_reason_<status>` for each status of `reasons` (status to
+        reason phrase; `REFUSALS` among them)."""
+        self.k.text(top, "s_http11", "HTTP/1.1")
+        for status, reason in reasons.items():
+            self.k.text(top, "s_reason_%d" % status, reason)
+
+    def deps(self, top):
+        """The dependencies: `push_u64(dst, n)`, the decimal digits of `n` (a u64) pushed onto the byte vec `dst`."""
+        e = self.e
+        k = self.k
+        v = e.v
+        k.dep(
+            top,
+            "push_u64",
+            ["dst", "n"],
+            ["bytes_mut", "t_u64"],
+            "t_void",
+            e.let("div", k.num(1, "t_u64")),
+            k.loop(
+                "widen",
+                k.if_(k.lt(k.div(v("n"), v("div")), e.n(10)), k.brk("widen")),
+                k.set(v("div"), k.mul(v("div"), e.n(10))),
+            ),
+            k.loop(
+                "digits",
+                self.push(
+                    v("dst"), k.add(k.wrap(k.rem(k.div(v("n"), v("div")), e.n(10)), "t_u8"), k.num(ord("0"), "t_u8"))
+                ),
+                k.if_(k.eq(v("div"), e.n(1)), k.brk("digits")),
+                k.set(v("div"), k.div(v("div"), e.n(10))),
+            ),
+            k.ret(),
+        )
+
+    # --- the library's calls ---
+
+    def lib(self, name, *args):
+        """A call of the library dependency `name`."""
+        e = self.e
+        return e.call(self.k.lo(name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def awaited(self, name, *args):
+        """The library coroutine `name` awaited in place: its `call` (a borrow passed is lent for the await)."""
+        e = self.e
+        return e.call(self.k.lof(name, "call"), args[0] if len(args) == 1 else e.tup(*args))
+
+    # --- byte vecs ---
+
+    def blen(self, b):
+        """The length (usize) of the byte vec `b`."""
+        return self.k.num(self.e.fld(b, "len"), "t_usize")
+
+    def bat(self, b, i):
+        """Byte `i` of the byte vec `b`, in place (bounds-checked)."""
+        return self.e.call(self.e.fld(b, "at"), i)
+
+    def push(self, b, byte):
+        return self.k.m(b, "push", byte)
+
+    def push_text(self, b, name):
+        """Statement: the text dependency `name`'s bytes (no NUL) pushed onto the byte vec `b`."""
+        k = self.k
+        return self.io.append(b, k.cstr(name), k.num(k.clen(name), "t_usize"))
+
+    def push_u64(self, b, n):
+        """Statement: the decimal digits of `n` (a u64) pushed onto the byte vec `b`."""
+        return self.k.call("push_u64", b, n)
+
+    def text(self, name):
+        """A new owned byte vec of the text dependency `name` (no NUL)."""
+        return self.io.text_buf(name)
+
+    def decimal(self, n):
+        """A new owned byte vec of the decimal digits of `n` (a u64)."""
+        e = self.e
+        return e.mb.labeled(
+            "__dec",
+            e.seq(
+                e.let("__db", self.lib("bytes_new", e.tup())),
+                self.push_u64(e.v("__db"), n),
+                e.mb.return_to("__dec", e.call_m0(e.v("__db"), "move")),
+            ),
+        )
+
+    def copy(self, b):
+        """A new owned byte vec holding the bytes of `b`."""
+        e = self.e
+        return e.mb.labeled(
+            "__cp",
+            e.seq(
+                e.let("__cb", self.lib("bytes_new", e.tup())),
+                self.k.m(e.v("__cb"), "extend", self.k.m(b, "slice")),
+                e.mb.return_to("__cp", e.call_m0(e.v("__cb"), "move")),
+            ),
+        )
+
+    def texts_let(self, *names):
+        """Statements: each text dependency `s_<name>` of `names` as an owned byte vec `b_<name>` (what the library's
+        calls borrow)."""
+        return [self.e.let("b_" + name, self.text("s_" + name)) for name in names]
+
+    def b(self, name):
+        return self.e.v("b_" + name)
+
+    def print_(self, b):
+        """Statement: the byte vec `b` (a binding's name) written whole to stdout (awaited)."""
+        e = self.e
+        return self.io.stdout(e.v(b), self.k.num(0, "t_usize"), self.blen(e.v(b)))
+
+    # --- responses ---
+
+    def push_header(self, hl, name, value):
+        """Statement: the header `name` (a text dependency) saying `value` (an owned byte vec expression) pushed onto
+        the header list `hl`."""
+        return self.k.m(hl, "push", self.lib("header", self.text(name), value))
+
+    def headers(self, *pairs):
+        """A new owned header list of the (name text, value text) `pairs`."""
+        e = self.e
+        return e.mb.labeled(
+            "__hv",
+            e.seq(
+                e.let("__hl", self.lib("headers_new", e.tup())),
+                *[self.push_header(e.v("__hl"), n, self.text(val)) for n, val in pairs],
+                e.mb.return_to("__hv", e.call_m0(e.v("__hl"), "move")),
+            ),
+        )
+
+    def response(self, status, hl):
+        """The response `status` (its reason the text `s_reason_<status>`, `texts`) with the owned header list
+        expression `hl`."""
+        e = self.e
+        return e.mb.as_(
+            e.rec(
+                p("version", self.text("s_http11")),
+                p("status", self.k.num(status, "t_u16")),
+                p("reason", self.text("s_reason_%d" % status)),
+                p("headers", hl),
+            ),
+            self.k.lo("t_Response"),
+        )
+
+    def send(self, status, hl, head_only):
+        """Statements: the response `status` with the owned header list expression `hl` written to `conn`."""
+        e = self.e
+        return [
+            e.let("__resp", self.response(status, hl)),
+            self.awaited("response_write", e.v("conn"), e.v("__resp"), head_only, e.v("dl")),
+        ]
+
+    def refused(self, *stmts):
+        """Statements: a head the library refused answered by `stmts` (the response and its body, with `Connection:
+        close`), the body ended, and the connection done (left `requests`); the answer's own failure (the write's)
+        ends the connection anyway."""
+        e = self.e
+        k = self.k
+        return [
+            e.mb.try_catch_finally(
+                e.seq(*stmts, self.awaited("body_end", e.v("conn"), e.v("dl"))),
+                ("__e2", k.lo("error"), e.seq()),
+                None,
+            ),
+            k.brk("requests"),
+        ]
+
+    def error_arm(self, answer):
+        """The handler of a request's error `err` (the library's `error`): a head the peer sent that the library
+        refuses is answered (`answer(status)`, a statement over `refused`) 505 for a well-formed version other than
+        1.x (`malformed {version}`), 400 for anything else malformed, 501 for a transfer coding it does not decode
+        (`unsupported`), 431 for a head over the buffer (`too_large {head}`) and 400 for a chunk line or trailers
+        over it; any other error (the peer gone, the deadline) ends the connection unanswered."""
+        e = self.e
+        k = self.k
+        v = e.v
+        return e.match_of(
+            v("err"),
+            "__pl",
+            k.brk("requests"),
+            p("malformed", e.match_of(e.fld(v("__pl"), "reason"), "__reason", answer(400), p("version", answer(505)))),
+            p("unsupported", answer(501)),
+            p(
+                "too_large",
+                e.if_else(
+                    k.eq(e.fld(v("__pl"), "what"), e.call(k.lo("too_large_what_head"), e.tup())),
+                    answer(431),
+                    answer(400),
+                ),
+            ),
+        )
+
+    # --- main ---
+
+    def sigpipe_ignored(self):
+        """Statement: SIGPIPE ignored (glibc's `signal`, the handler address `SIG_IGN`): a write to a peer gone is a
+        failed write, not the end of the process."""
+        k = self.k
+        return k.lib(
+            "c_linux",
+            "signal",
+            k.lof("uv", "sig_pipe"),
+            conv(self.e, k.lof("llvm", "int_to_ptr"), k.num(SIG_IGN, "t_i64"), k.lo("t_pv")),
+        )
+
+    def env_u64(self, name, default, lo, hi, message):
+        """Statements (in `main`, labeled `main`): `name` bound (a u64) to the number the environment variable named
+        by the text `s_<name>_env` holds, `default` without it; a value that is not a decimal number from `lo` to
+        `hi` prints the text `message` and leaves `main` with 1."""
+        e = self.e
+        k = self.k
+        v = e.v
+        s = name + "_s"
+        return [
+            e.let(s, k.lib("c", "getenv", k.cstr("s_" + name + "_env"))),
+            e.let(name, k.num(default, "t_u64")),
+            k.if_(
+                e.not_(k.is_null(v(s))),
+                e.let(name + "_b", self.io.bytes_of(v(s), k.lib("c", "strlen", v(s)))),
+                e.let(
+                    name + "_ok",
+                    e.match_of(
+                        self.lib("text_u64", v(name + "_b")),
+                        "__n",
+                        None,
+                        p(
+                            "some",
+                            e.seq(
+                                k.set(v(name), v("__n")),
+                                k.and_(k.ge(v("__n"), e.n(lo)), k.le(v("__n"), e.n(hi))),
+                            ),
+                        ),
+                        p("none", k.b(False)),
+                    ),
+                ),
+                k.if_(
+                    e.not_(v(name + "_ok")),
+                    k.lib("c", "printf", k.cstr(message)),
+                    e.mb.return_to("main", k.num(1, "t_i32")),
+                ),
+            ),
+        ]
