@@ -70,6 +70,7 @@ SYS_IMPORTERS = (
         for m in [
             "lifetimes",
             "destructor",
+            "readonly",
             "box",
             "box_test",
             "raw_place_test",
@@ -463,6 +464,9 @@ LINUX = {
         ("leveled-test-err-frame.atz", "leveled_test", ("err_frame",)),
         ("leveled-test-land.atz", "leveled_test", ("land",)),
         ("leveled-test-err-land.atz", "leveled_test", ("err_land",)),
+        ("leveled-test-ro.atz", "leveled_test", ("ro",)),
+        ("leveled-test-err-ro-drop.atz", "leveled_test", ("err_ro_drop",)),
+        ("leveled-test-err-part-drop.atz", "leveled_test", ("err_part_drop",)),
         ("leveled-loop-test-llvm.atz", "leveled_loop_llvm", ("inline",)),
         ("leveled-struct-test-err-floor-llvm.atz", "leveled_loop_llvm", ("err_struct_floor",)),
         ("leveled-arr-test-err-floor-llvm.atz", "leveled_loop_llvm", ("err_arr_floor",)),

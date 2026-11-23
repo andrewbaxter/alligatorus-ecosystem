@@ -181,6 +181,11 @@ PUBLIC_EXPORTS = [
 TARGET = "lifetimes"
 
 
+def _binding_parts_t(e):
+    """values' `binding_parts` interface (a composite binding's parts), in a method's host code."""
+    return e.lower(e.fld(e.v("values"), "binding_parts"))
+
+
 def lvlh_t(e, module=False):
     """One level a binding holds: the set and the level (`holder_m`'s `levels`)."""
     return e.rec(p("set", t(e, "lset") if module else lt(e, "lset")), p("level", int_t(e)))
@@ -1077,8 +1082,9 @@ def _lset(e, x):
         ),
     )
     # release({xx, loc, level}): an owner of `level` is dropped, moved or reassigned: anything live in the scope
-    # (`eval.scope_bindings`: the live binding entries of the current scope chain) holding a higher level of this set
-    # (`holder_m`) is a lifetime violation (a shorter-lived reference could still point at the owner).
+    # (`eval.scope_bindings`: the live binding entries of the current scope chain; a composite binding's parts,
+    # values' `binding_parts`, are bindings of that scope too) holding a higher level of this set (`holder_m`) is a
+    # lifetime violation (a shorter-lived reference could still point at the owner).
     eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
     method(
         e,
@@ -1091,34 +1097,56 @@ def _lset(e, x):
             "m",
             e.seq(
                 tm.gather_let(e, "__rlc"),
+                # the scope's bindings, each composite's parts appended as it is reached (a worklist: parts nest)
+                e.let("__wl", e.list_new(e.mb.eval_binding())),
                 e.foreach(
-                    e.call(e.eval_builtin("scope_bindings"), a(e, "xx")),
-                    "__sb",
-                    e.seq(
-                        e.let("__h", tm.reinterpret_opt(e, e.v("__sb"), lt(e, "holder_m"), "__hv")),
-                        e.if_only(
-                            e.fld(e.v("__h"), "is_some"),
-                            e.foreach(
-                                im0(e, "holder_m", "levels", e.fld(e.v("__h"), "value")),
-                                "__hl",
-                                e.if_only(
-                                    and_b(
-                                        e,
-                                        same_set(e, e.fld(e.v("__hl"), "set"), outer(e)),
-                                        e.mb.operator_gt(e.fld(e.v("__hl"), "level"), a(e, "level")),
-                                    ),
-                                    _err_add(
-                                        e,
-                                        "__rlc",
-                                        a(e, "loc"),
-                                        e.cat(
-                                            e.s("lifetime "),
-                                            in_(e, "name"),
-                                            e.s(": an owner of level "),
-                                            to_str(e, a(e, "level")),
-                                            e.s(" is dropped while a value of level "),
-                                            to_str(e, e.fld(e.v("__hl"), "level")),
-                                            e.s(" is still alive"),
+                    e.call(e.eval_builtin("scope_bindings"), a(e, "xx")), "__sb", e.push(e.v("__wl"), e.v("__sb"))
+                ),
+                e.let("__wi", e.rec(p("v", e.int_of(0)))),
+                e.mb.labeled(
+                    "__wk",
+                    e.mb.loop(
+                        e.seq(
+                            e.if_only(
+                                e.not_(e.mb.operator_lt(e.fld(e.v("__wi"), "v"), e.fld(e.v("__wl"), "len"))),
+                                e.mb.return_label("__wk"),
+                            ),
+                            e.let("__sb", e.call_m(e.v("__wl"), "get", e.fld(e.v("__wi"), "v"))),
+                            e.incr(e.fld(e.v("__wi"), "v")),
+                            e.let("__pp", tm.reinterpret_opt(e, e.v("__sb"), _binding_parts_t(e), "__ppv")),
+                            e.if_only(
+                                e.fld(e.v("__pp"), "is_some"),
+                                e.foreach(
+                                    bim(e, _binding_parts_t(e), "binding_parts", e.fld(e.v("__pp"), "value"), e.tup()),
+                                    "__pb",
+                                    e.push(e.v("__wl"), e.v("__pb")),
+                                ),
+                            ),
+                            e.let("__h", tm.reinterpret_opt(e, e.v("__sb"), lt(e, "holder_m"), "__hv")),
+                            e.if_only(
+                                e.fld(e.v("__h"), "is_some"),
+                                e.foreach(
+                                    im0(e, "holder_m", "levels", e.fld(e.v("__h"), "value")),
+                                    "__hl",
+                                    e.if_only(
+                                        and_b(
+                                            e,
+                                            same_set(e, e.fld(e.v("__hl"), "set"), outer(e)),
+                                            e.mb.operator_gt(e.fld(e.v("__hl"), "level"), a(e, "level")),
+                                        ),
+                                        _err_add(
+                                            e,
+                                            "__rlc",
+                                            a(e, "loc"),
+                                            e.cat(
+                                                e.s("lifetime "),
+                                                in_(e, "name"),
+                                                e.s(": an owner of level "),
+                                                to_str(e, a(e, "level")),
+                                                e.s(" is dropped while a value of level "),
+                                                to_str(e, e.fld(e.v("__hl"), "level")),
+                                                e.s(" is still alive"),
+                                            ),
                                         ),
                                     ),
                                 ),

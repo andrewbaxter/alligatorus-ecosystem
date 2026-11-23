@@ -12,7 +12,13 @@ each must fail to compile. LAND (leveled-test-land.atz) lands level references o
 branch or none), `m0 = if c { o as L0 } else { s as L1 }` and `m1 = if c { s as L1 } else { o as L0 }`, each bound as
 `L1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND
 binds `m0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `L0`), which must
-fail to compile. The ERR modes log the rendered IR instead of building."""
+fail to compile. RO (leveled-test-ro.atz) adds a block `o` at level 0 of a second set `u` (`M0`/`M1`) and a level 1
+view of it (`o as M0 as M1`: a level reference converts to a higher level) bound as a read-only type over `M1`
+(readonly.atz: a wrapper binding over the level binding, the only holder of a level of `u`) and runs as APP does (exit
+status 2); ERR_RO_DROP moves `o` out while that wrapped level 1 reference is alive, which must fail to compile (the
+wrapper forwards the levels its inner holds). ERR_PART_DROP binds the level 1 view as a part of a tuple (the target's
+composite binding, its parts bound part by part) and moves `o` out while it is alive, which must fail to compile (a
+set's release scans the parts of a composite). The ERR modes log the rendered IR instead of building."""
 
 from .. import target_mb as tm
 from ..llvm.app import frame_dep, func, typed_func_dep
@@ -25,6 +31,9 @@ ERR_CARRY = "err_carry"
 ERR_FRAME = "err_frame"
 LAND = "land"
 ERR_LAND = "err_land"
+RO = "ro"
+ERR_RO_DROP = "err_ro_drop"
+ERR_PART_DROP = "err_part_drop"
 EXPECTED_DESTROYS = 1
 
 
@@ -128,6 +137,24 @@ def module(e, mode):
         )
     )
     top.append(e.let("rl_t", e.fld(e.v("rl"), "type")))
+    if mode in (RO, ERR_RO_DROP, ERR_PART_DROP):
+        # a second set, `u`: the wrapped reference is its only level 1 holder
+        top.append(
+            e.let("lu", e.call(e.fld(e.v("lifetimes"), "set"), e.rec(e.p("name", e.s("u")), e.p("count", e.n(2)))))
+        )
+        for i in [0, 1]:
+            top.append(
+                e.let(
+                    "M" + str(i),
+                    e.call(
+                        e.fld(e.v("lifetimes"), "at"),
+                        e.rec(e.p("set", e.v("lu")), e.p("index", e.n(i)), e.p("under", e.v("t_pv"))),
+                    ),
+                )
+            )
+    if mode in (RO, ERR_RO_DROP):
+        top.append(e.let("readonly", e.import_local("readonly", "readonly.atz")))
+        top.append(e.let("ro_m1", e.call(e.fld(e.v("readonly"), "type"), e.v("M1"))))
 
     def owned_block(name):
         return e.let(name, e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "own_blk")))
@@ -174,6 +201,18 @@ def module(e, mode):
     ]
     if mode == ERR_DROP:
         uses.append(e.let("b", e.call(e.fld(e.v("a"), "move"), e.tup())))
+    if mode in (RO, ERR_RO_DROP, ERR_PART_DROP):
+        # `o` takes level 0 of `u`; its level 1 view lives behind a wrapper binding: read-only over `M1` (readonly's
+        # binding over the level binding) or a tuple's part (the target's composite binding)
+        om1 = e.mb.as_(e.mb.as_(e.v("o"), _lo(e, "M0")), _lo(e, "M1"))
+        uses.append(owned_block("o"))
+        if mode == ERR_PART_DROP:
+            uses.append(e.let("w", e.tup(om1, e.mb.as_(e.n(1), _lo(e, "t_i32")))))
+        else:
+            uses.append(e.let("om1", e.mb.as_(om1, _lo(e, "ro_m1"))))
+        if mode != RO:
+            # the level 0 owner moved out while the wrapped level 1 reference is alive
+            uses.append(e.let("b", e.call(e.fld(e.v("o"), "move"), e.tup())))
     if mode == ERR_RETURN:
         uses.append(e.let("z", e.call(_lo(e, "leak"), e.tup())))
     if mode == ERR_CARRY:
@@ -216,5 +255,5 @@ def module(e, mode):
             ),
         )
     )
-    top.append(root_mode_finish(APP if mode in (APP, LAND) else IR, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP if mode in (APP, LAND, RO) else IR, e, e.v("platform"), e.v("ll")))
     return top

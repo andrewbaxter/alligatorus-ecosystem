@@ -42,10 +42,13 @@ from ..target_mb import (
     fn_def,
     fn_impl,
     has,
+    im0,
     in_,
+    int_t,
     is_equal,
     loc,
     lookup,
+    lt,
     lv,
     mk,
     ok_cve,
@@ -62,7 +65,7 @@ from ..target_mb import (
     unwrap_m,
     xx,
 )
-from . import borrows
+from . import borrows, lifetimes
 from .borrows import (
     binding_t,
     binding_use,
@@ -185,8 +188,44 @@ def _under_drop(e, x, obj):
     )
 
 
+def _holds(e, inner):
+    """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
+    `holder_m`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
+    return e.fld(tm.reinterpret_opt(e, inner, lt(e, "holder_m"), "__hb"), "is_some")
+
+
+def _tracker_forwards(e, x, obj):
+    """The borrow tracker's interfaces of the wrapper binding `obj` over `inner`, forwarded to it (lifetimes.atz
+    scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_m` lists the
+    inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_m` is the inner's own
+    state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            t(e, "holder_m"),
+            p(
+                "levels",
+                e.if_else(
+                    in_(e, "holder"),
+                    im0(e, "holder_m", "levels", reinterpret(e, in_(e, "inner"), "holder_m")),
+                    e.list_new(lv(e, "lvlh_t")),
+                ),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            t(e, "root_m"),
+            p("tracked", im0(e, "root_m", "tracked", reinterpret(e, in_(e, "inner"), "root_m"))),
+        )
+    )
+
+
 def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
-    """A binding wrapping the under binding whose loads are retagged to `wrap_type()`; `make(inner)` rebuilds it."""
+    """A binding wrapping the under binding whose loads are retagged to `wrap_type()`; `make(inner, holder)` rebuilds
+    it (`holder`: whether the inner holds lifetime levels, carried from the binding it rebuilds)."""
+    _tracker_forwards(e, x, obj)
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -210,7 +249,7 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
                 ),
             ),
             p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p("fork", make(tm.fork_inner(e, binding_t(e), in_(e, "inner")))),
+            p("fork", make(tm.fork_inner(e, binding_t(e), in_(e, "inner")), in_(e, "holder"))),
             p(
                 "merge",
                 body(
@@ -238,7 +277,7 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
                             binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(binding_t(e), make(e.v("m")))),
+                    e.ret(e.eresult_ok(binding_t(e), make(e.v("m"), in_(e, "holder")))),
                 ),
             ),
         )
@@ -250,10 +289,11 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
             p("get", setter_get_inner(e, in_(e, "setter"), obj)),
             p(
                 "set",
-                setter_set(
+                setter_set_inner(
                     e,
                     in_(e, "setter"),
-                    mk(e, obj, p("inner", a(e, "new_binding")), p("ty", in_(e, "ty"))),
+                    obj,
+                    lambda cur: make(a(e, "new_binding"), e.call_m(cur, "holder", e.tup())),
                     a(e, "drop_modified"),
                 ),
             ),
@@ -323,7 +363,7 @@ def _ro(e, x):
         "ro",
         "readonly",
         in_(e, "under"),
-        lambda inner, rt, initial: mk(e, "rob", p("inner", inner), p("ty", outer(e))),
+        lambda inner, rt, initial: mk(e, "rob", p("inner", inner), p("ty", outer(e)), p("holder", _holds(e, inner))),
     )
     _plain_binding(
         e,
@@ -331,15 +371,15 @@ def _ro(e, x):
         "rob",
         "robsetter",
         lambda: in_(e, "ty"),
-        lambda inner: mk(e, "rob", p("inner", inner), p("ty", in_(e, "ty"))),
+        lambda inner, holder: mk(e, "rob", p("inner", inner), p("ty", in_(e, "ty")), p("holder", holder)),
     )
 
 
 # ---- sealed ------------------------------------------------------------------------------------------------------
 
 
-def _sb(e, inner, sealed, done):
-    return mk(e, "sb", p("inner", inner), p("sealed", sealed), p("done", done))
+def _sb(e, inner, sealed, done, holder):
+    return mk(e, "sb", p("inner", inner), p("sealed", sealed), p("done", done), p("holder", holder))
 
 
 def _sealed(e, x):
@@ -385,8 +425,9 @@ def _sealed(e, x):
         "sealed",
         "sealed",
         in_(e, "under"),
-        lambda inner, rt, initial: _sb(e, inner, outer(e), e.b(False)),
+        lambda inner, rt, initial: _sb(e, inner, outer(e), e.b(False), _holds(e, inner)),
     )
+    _tracker_forwards(e, x, "sb")
     # the binding: loads yield a reference that knows whether the binding is sealed
     x.append(
         e.impl_interface(
@@ -426,6 +467,7 @@ def _sealed(e, x):
                     tm.fork_inner(e, binding_t(e), in_(e, "inner")),
                     in_(e, "sealed"),
                     in_(e, "done"),
+                    in_(e, "holder"),
                 ),
             ),
             p(
@@ -450,7 +492,7 @@ def _sealed(e, x):
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
-                            _sb(e, e.v("m"), in_(e, "sealed"), in_(e, "done")),
+                            _sb(e, e.v("m"), in_(e, "sealed"), in_(e, "done"), in_(e, "holder")),
                         )
                     ),
                 ),
@@ -469,7 +511,13 @@ def _sealed(e, x):
                     e,
                     in_(e, "setter"),
                     "sb",
-                    lambda cur: _sb(e, a(e, "new_binding"), in_(e, "sealed"), e.call_m(cur, "done", e.tup())),
+                    lambda cur: _sb(
+                        e,
+                        a(e, "new_binding"),
+                        in_(e, "sealed"),
+                        e.call_m(cur, "done", e.tup()),
+                        e.call_m(cur, "holder", e.tup()),
+                    ),
                     a(e, "drop_modified"),
                 ),
             ),
@@ -706,6 +754,7 @@ def _sealed(e, x):
                                 acc(e, xx(e), e.v("r"), "sref_m", "inner"),
                                 acc(e, xx(e), e.v("r"), "sref_m", "sealed"),
                                 e.b(True),
+                                _holds(e, acc(e, xx(e), e.v("r"), "sref_m", "inner")),
                             ),
                             e.b(True),
                         ),
@@ -724,6 +773,12 @@ def module(e):
     bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
+    # The borrow tracker's interfaces (lifetimes.atz) a wrapper binding forwards to its inner: a root's state
+    # (`root_m`) and the levels a binding holds (`holder_m`, one as `lvlh_t`: the set and the level).
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
+    for n in ["root_m", "holder_m"]:
+        x.append(e.let(n, e.rec(p("type", e.fld(e.v("lifetimes"), n)))))
+    x.append(e.let("lvlh_t", e.rec(p("set", e.fld(e.v("lifetimes"), "set_t")), p("level", int_t(e)))))
     def_iface(e, x, "ro_m", p("under", ty(e)))
     def_iface(e, x, "sealed_m", p("under", ty(e)))
     def_iface(
@@ -741,7 +796,7 @@ def module(e):
         x,
         "rob",
         "read-only binding",
-        e.rec(p("inner", binding_t(e)), p("ty", ty(e))),
+        e.rec(p("inner", binding_t(e)), p("ty", ty(e)), p("holder", bool_t(e))),
     )
     def_obj(
         e,
@@ -756,7 +811,7 @@ def module(e):
         x,
         "sb",
         "sealed binding",
-        e.rec(p("inner", binding_t(e)), p("sealed", ty(e)), p("done", bool_t(e))),
+        e.rec(p("inner", binding_t(e)), p("sealed", ty(e)), p("done", bool_t(e)), p("holder", bool_t(e))),
     )
     def_obj(
         e,
@@ -787,8 +842,9 @@ def module(e):
             e.stage(in_(e, "inner")),
         )
     )
-    for f, ft in [("inner", binding_t(e)), ("done", bool_t(e))]:
+    for f, ft in [("inner", binding_t(e)), ("done", bool_t(e)), ("holder", bool_t(e))]:
         x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+    x.append(e.method_impl(e.v("rob"), "holder", e.tup(), e.option_type_some(bool_t(e)), e.stage(in_(e, "holder"))))
     _ro(e, x)
     _sealed(e, x)
     fn_def(e, x, TARGET, "c_ro", ty(e), ty(e))
