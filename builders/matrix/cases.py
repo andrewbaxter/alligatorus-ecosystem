@@ -1146,8 +1146,8 @@ GENERATORS = {
     ),
     "d3_swap_body": lambda builder: _point_of(
         builder,
-        builder.field(operand(builder, "point"), "vertical"),
-        builder.field(operand(builder, "point"), "horizontal"),
+        builder.field(operand(builder, "point_value"), "vertical"),
+        builder.field(operand(builder, "point_value"), "horizontal"),
     ),
     "d4_set": _d4_set,
     "d5_tuple": lambda builder: builder.sequence(

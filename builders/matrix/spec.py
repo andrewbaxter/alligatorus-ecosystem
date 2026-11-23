@@ -310,7 +310,7 @@ CASES = [
         "d3",
         "a struct passed to and returned from a function",
         [expression("d3_swap", NUMERIC, ["type", "point", "swap"])],
-        [Function("swap", [("point", "point")], "point", [], False)],
+        [Function("swap", [("point_value", "point")], "point", [], False)],
         declarations=[_POINT],
     ),
     Case("d4", "a struct field assigned", [block("d4_set", NUMERIC, ["type", "point"])], declarations=[_POINT]),
