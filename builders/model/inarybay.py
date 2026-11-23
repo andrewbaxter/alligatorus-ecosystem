@@ -97,7 +97,7 @@ streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved
 
 from ..eco_mb import entry
 from . import inarybay_graph, inarybay_nodes, inarybay_plan, themodel
-from .iby import Lib
+from .iby import Library
 
 FILE = "inarybay.atz"
 
@@ -137,23 +137,23 @@ TYPES = ["schema", "scope", "node", "port", "net", "range", "variant", "default"
 
 
 def module(builder):
-    L = Lib(builder, "inarybay", "inarybay")
+    library = Library(builder, "inarybay", "inarybay")
     top = []
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    inarybay_graph.records(builder, L, top)
-    inarybay_plan.plan_record(builder, L, top)
+    inarybay_graph.records(builder, library, top)
+    inarybay_plan.plan_record(builder, library, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     names = inarybay_graph.FUNCTIONS + inarybay_nodes.FUNCTIONS + inarybay_plan.FUNCTIONS
     assert len(names) == len(set(names)), [n for n in names if names.count(n) > 1]
     for name in names:
-        L.declare(top, name)
-    inarybay_graph.functions(builder, L, top)
-    inarybay_nodes.functions(builder, L, top)
-    inarybay_plan.functions(builder, L, top)
+        library.declare(top, name)
+    inarybay_graph.functions(builder, library, top)
+    inarybay_nodes.functions(builder, library, top)
+    inarybay_plan.functions(builder, library, top)
     top.append(builder.finish(builder.use("d")))
     exports = [entry(name, builder.use(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
-    exports.append(entry("types", builder.record(*[entry(name, L.T(name)) for name in TYPES])))
+    exports.append(entry("types", builder.record(*[entry(name, library.record_type(name)) for name in TYPES])))
     top.append(builder.return_(builder.record(*exports)))
     return top

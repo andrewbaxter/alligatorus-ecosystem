@@ -158,19 +158,19 @@ def _make(builder, case, union, variant, payload):
 
 def helpers(f):
     """Byte and text helpers of the HTTP functions."""
-    builder, L = f.builder, f.L
-    ub = L.ubyte_t()
-    bt = L.ubytes_t()
+    builder, library = f.builder, f.library
+    ub = library.ubyte_type()
+    bt = library.ubytes_type()
     a = builder.use("arg")
-    nth = L.nth
-    it = L.int_t()
+    nth = library.tuple_element
+    it = library.int_type()
     ul = builder.module_builder.builtin("types", "ulong")
     f.plain(
         "utf8",
-        L.str_t(),
+        library.string_type(),
         bt,
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
+            builder.let("__out", library.new_list(ub)),
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), a),
                 "__sb",
@@ -182,9 +182,9 @@ def helpers(f):
     f.plain(
         "text",
         bt,
-        L.opt_t(L.str_t()),
+        library.option_type(library.string_type()),
         builder.sequence(
-            builder.let("__signed", L.new_list(builder.module_builder.types_byte())),
+            builder.let("__signed", library.new_list(builder.module_builder.types_byte())),
             builder.foreach(
                 a,
                 "__b",
@@ -202,12 +202,12 @@ def helpers(f):
         tuple_t(builder, bt, it, it),
         bt,
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
+            builder.let("__out", library.new_list(ub)),
             builder.let("__i", nth(a, 1)),
-            L.while_(
+            library.while_(
                 "__l",
                 builder.module_builder.operator_lt(builder.use("__i"), nth(a, 2)),
-                builder.push(builder.use("__out"), L.get(nth(a, 0), builder.use("__i"))),
+                builder.push(builder.use("__out"), library.get(nth(a, 0), builder.use("__i"))),
                 builder.increment(builder.use("__i")),
             ),
             builder.return_(builder.use("__out")),
@@ -217,7 +217,7 @@ def helpers(f):
     # ieq((a, b)): ASCII case-insensitive equality (`eq_ignore_ascii_case`)
     def low(x):
         return builder.if_else(
-            L.and_(
+            library.and_(
                 builder.module_builder.operator_ge(x, _ub(builder, 65)),
                 builder.module_builder.operator_le(x, _ub(builder, 90)),
             ),
@@ -228,35 +228,38 @@ def helpers(f):
     f.plain(
         "ieq",
         tuple_t(builder, bt, bt),
-        L.bool_t(),
+        library.bool_type(),
         body(
             builder,
             builder.if_only(
-                builder.not_(builder.equal(L.length(nth(a, 0)), L.length(nth(a, 1)))), return_method(builder, L.false())
+                builder.not_(builder.equal(library.length(nth(a, 0)), library.length(nth(a, 1)))),
+                return_method(builder, library.false()),
             ),
-            L.for_range(
+            library.for_range(
                 "__l",
                 "__i",
-                L.length(nth(a, 0)),
+                library.length(nth(a, 0)),
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            low(L.get(nth(a, 0), builder.use("__i"))), low(L.get(nth(a, 1), builder.use("__i")))
+                            low(library.get(nth(a, 0), builder.use("__i"))),
+                            low(library.get(nth(a, 1), builder.use("__i"))),
                         )
                     ),
-                    return_method(builder, L.false()),
+                    return_method(builder, library.false()),
                 ),
             ),
-            return_method(builder, L.true()),
+            return_method(builder, library.true()),
         ),
     )
 
     def matches(bytes_, at, pat):
-        cond = L.true()
+        cond = library.true()
         for i in reversed(range(len(pat))):
-            cond = L.and_(
+            cond = library.and_(
                 builder.equal(
-                    L.get(bytes_, builder.module_builder.operator_add(at, builder.int_of(i))), _ub(builder, pat[i])
+                    library.get(bytes_, builder.module_builder.operator_add(at, builder.int_of(i))),
+                    _ub(builder, pat[i]),
                 ),
                 cond,
             )
@@ -271,7 +274,7 @@ def helpers(f):
             builder,
             *[
                 builder.if_only(
-                    L.and_(
+                    library.and_(
                         builder.module_builder.operator_le(
                             builder.module_builder.operator_add(nth(a, 1), builder.int_of(len(w))), nth(a, 2)
                         ),
@@ -293,7 +296,7 @@ def helpers(f):
             builder,
             *[
                 builder.if_only(
-                    L.and_(
+                    library.and_(
                         builder.module_builder.operator_ge(
                             builder.module_builder.operator_sub(nth(a, 2), builder.int_of(len(w))), nth(a, 1)
                         ),
@@ -313,7 +316,7 @@ def helpers(f):
         bt,
         builder.sequence(
             builder.let("__s", builder.int_of(0)),
-            builder.let("__t", L.length(a)),
+            builder.let("__t", library.length(a)),
             builder.module_builder.labeled(
                 "__ls",
                 builder.module_builder.loop(
@@ -353,19 +356,19 @@ def helpers(f):
     # least one digit of the radix, without overflow), none when it is not one
     c = builder.use("__c")
     digit = builder.if_else(
-        L.and_(
+        library.and_(
             builder.module_builder.operator_ge(c, _ub(builder, 48)),
             builder.module_builder.operator_le(c, _ub(builder, 57)),
         ),
         builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 48)),
         builder.if_else(
-            L.and_(
+            library.and_(
                 builder.module_builder.operator_ge(c, _ub(builder, 97)),
                 builder.module_builder.operator_le(c, _ub(builder, 122)),
             ),
             builder.module_builder.operator_sub(builder.call_method(c, "wrap", ul), _ul(builder, 87)),
             builder.if_else(
-                L.and_(
+                library.and_(
                     builder.module_builder.operator_ge(c, _ub(builder, 65)),
                     builder.module_builder.operator_le(c, _ub(builder, 90)),
                 ),
@@ -378,15 +381,17 @@ def helpers(f):
     f.plain(
         "parse",
         tuple_t(builder, bt, ul),
-        L.opt_t(ul),
+        library.option_type(ul),
         body(
             builder,
             builder.let("__i", builder.int_of(0)),
             builder.if_only(
-                L.and_(L.nonempty(b), builder.equal(L.first(b), _ub(builder, ord("+")))),
+                library.and_(library.nonempty(b), builder.equal(library.first(b), _ub(builder, ord("+")))),
                 builder.module_builder.set(builder.use("__i"), builder.int_of(1)),
             ),
-            builder.if_only(builder.equal(builder.use("__i"), L.length(b)), return_method(builder, L.none(ul))),
+            builder.if_only(
+                builder.equal(builder.use("__i"), library.length(b)), return_method(builder, library.none(ul))
+            ),
             builder.let("__v", _ul(builder, 0)),
             builder.let(
                 "__max",
@@ -394,13 +399,14 @@ def helpers(f):
                     builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()), "wrap", ul
                 ),
             ),
-            L.while_(
+            library.while_(
                 "__l",
-                builder.module_builder.operator_lt(builder.use("__i"), L.length(b)),
-                builder.let("__c", L.get(b, builder.use("__i"))),
+                builder.module_builder.operator_lt(builder.use("__i"), library.length(b)),
+                builder.let("__c", library.get(b, builder.use("__i"))),
                 builder.let("__d", digit),
                 builder.if_only(
-                    builder.module_builder.operator_ge(builder.use("__d"), radix), return_method(builder, L.none(ul))
+                    builder.module_builder.operator_ge(builder.use("__d"), radix),
+                    return_method(builder, library.none(ul)),
                 ),
                 builder.if_only(
                     builder.module_builder.operator_gt(
@@ -409,7 +415,7 @@ def helpers(f):
                             builder.module_builder.operator_sub(builder.use("__max"), builder.use("__d")), radix
                         ),
                     ),
-                    return_method(builder, L.none(ul)),
+                    return_method(builder, library.none(ul)),
                 ),
                 builder.module_builder.set(
                     builder.use("__v"),
@@ -419,7 +425,7 @@ def helpers(f):
                 ),
                 builder.increment(builder.use("__i")),
             ),
-            return_method(builder, L.some(ul, builder.use("__v"))),
+            return_method(builder, library.some(ul, builder.use("__v"))),
         ),
     )
 
@@ -434,21 +440,21 @@ def helpers(f):
 
     f.plain(
         "unhex",
-        L.str_t(),
+        library.string_type(),
         bt,
         builder.sequence(
             builder.let("__b", f.call("utf8", a)),
-            builder.let("__out", L.new_list(ub)),
-            L.for_range(
+            builder.let("__out", library.new_list(ub)),
+            library.for_range(
                 "__l",
                 "__i",
-                builder.module_builder.operator_div(L.length(builder.use("__b")), builder.int_of(2)),
+                builder.module_builder.operator_div(library.length(builder.use("__b")), builder.int_of(2)),
                 builder.push(
                     builder.use("__out"),
                     builder.module_builder.operator_add(
                         builder.module_builder.operator_mul(
                             hexval(
-                                L.get(
+                                library.get(
                                     builder.use("__b"),
                                     builder.module_builder.operator_mul(builder.use("__i"), builder.int_of(2)),
                                 )
@@ -456,7 +462,7 @@ def helpers(f):
                             _ub(builder, 16),
                         ),
                         hexval(
-                            L.get(
+                            library.get(
                                 builder.use("__b"),
                                 builder.module_builder.operator_add(
                                     builder.module_builder.operator_mul(builder.use("__i"), builder.int_of(2)),
@@ -479,11 +485,11 @@ def helpers(f):
         body(
             builder,
             builder.if_only(
-                builder.equal(a, _ul(builder, 0)), return_method(builder, L.new_list(ub, _ub(builder, ord("0"))))
+                builder.equal(a, _ul(builder, 0)), return_method(builder, library.new_list(ub, _ub(builder, ord("0"))))
             ),
-            builder.let("__rev", L.new_list(ub)),
+            builder.let("__rev", library.new_list(ub)),
             builder.let("__v", a),
-            L.while_(
+            library.while_(
                 "__l",
                 builder.module_builder.operator_gt(builder.use("__v"), _ul(builder, 0)),
                 builder.let("__n", nib),
@@ -499,15 +505,15 @@ def helpers(f):
                     builder.use("__v"), builder.module_builder.operator_div(builder.use("__v"), _ul(builder, 16))
                 ),
             ),
-            builder.let("__out", L.new_list(ub)),
-            builder.let("__i", L.length(builder.use("__rev"))),
-            L.while_(
+            builder.let("__out", library.new_list(ub)),
+            builder.let("__i", library.length(builder.use("__rev"))),
+            library.while_(
                 "__l2",
                 builder.module_builder.operator_gt(builder.use("__i"), builder.int_of(0)),
                 builder.module_builder.set(
                     builder.use("__i"), builder.module_builder.operator_sub(builder.use("__i"), builder.int_of(1))
                 ),
-                builder.push(builder.use("__out"), L.get(builder.use("__rev"), builder.use("__i"))),
+                builder.push(builder.use("__out"), library.get(builder.use("__rev"), builder.use("__i"))),
             ),
             return_method(builder, builder.use("__out")),
         ),
@@ -516,12 +522,12 @@ def helpers(f):
 
 def functions(builder):
     f = Fns(builder, QUAL)
-    L = f.L
-    ub = L.ubyte_t()
+    library = f.library
+    ub = library.ubyte_type()
     us = builder.module_builder.builtin("types", "ushort")
     ul = builder.module_builder.builtin("types", "ulong")
-    bt = L.ubytes_t()
-    it = L.int_t()
+    bt = library.ubytes_type()
+    it = library.int_type()
     s = builder.field(builder.use("arg"), "inputs")
     v = builder.field(builder.use("arg"), "value")
     cx = builder.field(builder.use("arg"), "context")
@@ -578,7 +584,7 @@ def functions(builder):
         body(
             builder,
             builder.if_only(
-                L.or_(
+                library.or_(
                     builder.not_(
                         builder.equal(builder.module_builder.operator_mod(v, _ub(builder, 4)), _ub(builder, 0))
                     ),
@@ -638,9 +644,9 @@ def functions(builder):
             builder.return_(
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_mul(
-                        builder.call_method(L.nth(s, 0), "wrap", us), _us(builder, 256)
+                        builder.call_method(library.tuple_element(s, 0), "wrap", us), _us(builder, 256)
                     ),
-                    builder.call_method(L.nth(s, 1), "wrap", us),
+                    builder.call_method(library.tuple_element(s, 1), "wrap", us),
                 )
             )
         ),
@@ -672,17 +678,19 @@ def functions(builder):
         f.func(
             "dhcp_is_end",
             [entry("context", model_t(builder, "dhcp", "DhcpOption"))],
-            L.bool_t(),
-            builder.sequence(builder.return_(builder.match_of(cx, "__o", L.false(), entry("End", L.true())))),
+            library.bool_type(),
+            builder.sequence(
+                builder.return_(builder.match_of(cx, "__o", library.false(), entry("End", library.true())))
+            ),
         )
     # http: a header name, its first byte read as the line's tag
     f.func(
         "header_name_read",
         [entry("inputs", tuple_t(builder, ub, bt)), none_ctx],
-        L.str_t(),
+        library.string_type(),
         builder.sequence(
-            builder.let("__b", L.new_list(ub, L.nth(s, 0))),
-            builder.foreach(L.nth(s, 1), "__c", builder.push(builder.use("__b"), builder.use("__c"))),
+            builder.let("__b", library.new_list(ub, library.tuple_element(s, 0))),
+            builder.foreach(library.tuple_element(s, 1), "__c", builder.push(builder.use("__b"), builder.use("__c"))),
             builder.return_(
                 builder.match_of(
                     f.call("text", builder.use("__b")),
@@ -699,19 +707,19 @@ def functions(builder):
     def any_of(x, cs):
         """`x` is one of the bytes `cs`."""
         return (
-            L.or_(builder.equal(x, _ub(builder, cs[0])), any_of(x, cs[1:]))
+            library.or_(builder.equal(x, _ub(builder, cs[0])), any_of(x, cs[1:]))
             if len(cs) > 1
             else builder.equal(x, _ub(builder, cs[0]))
         )
 
     f.func(
         "header_name_write",
-        [entry("value", L.str_t()), none_ctx],
+        [entry("value", library.string_type()), none_ctx],
         tuple_t(builder, ub, bt),
         builder.sequence(
             builder.let("__b", f.call("utf8", v)),
             builder.if_only(
-                L.empty(builder.use("__b")),
+                library.empty(builder.use("__b")),
                 f.throw("header names must be non-empty tokens (no whitespace, ':', CR or LF)"),
             ),
             builder.foreach(
@@ -725,8 +733,8 @@ def functions(builder):
             builder.return_(
                 builder.module_builder.as_(
                     builder.tuple(
-                        L.first(builder.use("__b")),
-                        f.call("slice", builder.use("__b"), builder.int_of(1), L.length(builder.use("__b"))),
+                        library.first(builder.use("__b")),
+                        f.call("slice", builder.use("__b"), builder.int_of(1), library.length(builder.use("__b"))),
                     ),
                     builder.lower(tuple_t(builder, ub, bt)),
                 )
@@ -736,20 +744,20 @@ def functions(builder):
     f.func(
         "header_value_read",
         [entry("inputs", bt), none_ctx],
-        L.str_t(),
+        library.string_type(),
         builder.sequence(
             builder.let("__i", builder.int_of(0)),
-            L.while_(
+            library.while_(
                 "__l",
-                L.and_(
-                    builder.module_builder.operator_lt(builder.use("__i"), L.length(s)),
-                    any_of(L.get(s, builder.use("__i")), [ord(" "), ord("\t")]),
+                library.and_(
+                    builder.module_builder.operator_lt(builder.use("__i"), library.length(s)),
+                    any_of(library.get(s, builder.use("__i")), [ord(" "), ord("\t")]),
                 ),
                 builder.increment(builder.use("__i")),
             ),
             builder.return_(
                 builder.match_of(
-                    f.call("text", f.call("slice", s, builder.use("__i"), L.length(s))),
+                    f.call("text", f.call("slice", s, builder.use("__i"), library.length(s))),
                     "__t",
                     None,
                     entry("some", builder.use("__t")),
@@ -760,7 +768,7 @@ def functions(builder):
     )
     f.func(
         "header_value_write",
-        [entry("value", L.str_t()), none_ctx],
+        [entry("value", library.string_type()), none_ctx],
         bt,
         builder.sequence(
             builder.let("__b", f.call("utf8", v)),
@@ -769,7 +777,7 @@ def functions(builder):
                 "__c",
                 builder.if_only(any_of(builder.use("__c"), [13, 10]), f.throw("header values can't contain CR or LF")),
             ),
-            builder.let("__out", L.new_list(ub, _ub(builder, ord(" ")))),
+            builder.let("__out", library.new_list(ub, _ub(builder, ord(" ")))),
             builder.foreach(builder.use("__b"), "__c", builder.push(builder.use("__out"), builder.use("__c"))),
             builder.return_(builder.use("__out")),
         ),
@@ -784,15 +792,17 @@ def functions(builder):
         f.func(
             f"{case}_line_is_end",
             [entry("context", hl)],
-            L.bool_t(),
-            builder.sequence(builder.return_(builder.match_of(cx, "__l", L.false(), entry("End", L.true())))),
+            library.bool_type(),
+            builder.sequence(
+                builder.return_(builder.match_of(cx, "__l", library.false(), entry("End", library.true())))
+            ),
         )
         f.func(
             f"{case}_headers_read",
             [entry("inputs", builder.list_type(hl)), none_ctx],
             builder.list_type(hd),
             builder.sequence(
-                builder.let("__out", L.new_list(builder.lower(hd))),
+                builder.let("__out", library.new_list(builder.lower(hd))),
                 builder.foreach(
                     s,
                     "__l",
@@ -812,7 +822,7 @@ def functions(builder):
             [entry("value", builder.list_type(hd)), none_ctx],
             builder.list_type(hl),
             builder.sequence(
-                builder.let("__out", L.new_list(builder.lower(hl))),
+                builder.let("__out", library.new_list(builder.lower(hl))),
                 builder.foreach(
                     v,
                     "__h",
@@ -843,7 +853,7 @@ def functions(builder):
                     cx,
                     "__h",
                     builder.if_else(
-                        L.and_(
+                        library.and_(
                             is_name(builder.use("__h"), "transfer-encoding"),
                             f.call(
                                 "ieq",
@@ -853,7 +863,7 @@ def functions(builder):
                         ),
                         builder.module_builder.set(builder.use("__mode"), _ub(builder, 2)),
                         builder.if_only(
-                            L.and_(
+                            library.and_(
                                 is_name(builder.use("__h"), "content-length"),
                                 builder.equal(builder.use("__mode"), _ub(builder, 0)),
                             ),
@@ -899,11 +909,11 @@ def functions(builder):
         ul,
         builder.sequence(
             builder.let("__e", builder.int_of(0)),
-            L.while_(
+            library.while_(
                 "__l",
-                L.and_(
-                    builder.module_builder.operator_lt(builder.use("__e"), L.length(s)),
-                    builder.not_(builder.equal(L.get(s, builder.use("__e")), _ub(builder, ord(";")))),
+                library.and_(
+                    builder.module_builder.operator_lt(builder.use("__e"), library.length(s)),
+                    builder.not_(builder.equal(library.get(s, builder.use("__e")), _ub(builder, ord(";")))),
                 ),
                 builder.increment(builder.use("__e")),
             ),
@@ -932,25 +942,25 @@ def functions(builder):
     f.func(
         "chunk_has_data",
         [entry("context", ul)],
-        L.bool_t(),
+        library.bool_type(),
         builder.sequence(builder.return_(builder.not_(builder.equal(cx, _ul(builder, 0))))),
     )
     f.func(
         "chunk_last",
         [entry("context", ul)],
-        L.bool_t(),
+        library.bool_type(),
         builder.sequence(builder.return_(builder.equal(cx, _ul(builder, 0)))),
     )
     # the crate's check is empty: the size read is the size the data takes, nothing more to check
     f.func(
         "chunk_size_of_check",
-        [entry("inputs", ul), entry("context", L.opt_t(bt))],
+        [entry("inputs", ul), entry("context", library.option_type(bt))],
         None,
         builder.module_builder.labeled("m", builder.module_builder.return_label("m")),
     )
     f.func(
         "chunk_size_of_compute",
-        [entry("context", L.opt_t(bt))],
+        [entry("context", library.option_type(bt))],
         ul,
         builder.sequence(
             builder.return_(
@@ -958,7 +968,7 @@ def functions(builder):
                     cx,
                     "__c",
                     None,
-                    entry("some", builder.call_method(L.length(builder.use("__c")), "wrap", ul)),
+                    entry("some", builder.call_method(library.length(builder.use("__c")), "wrap", ul)),
                     entry("none", _ul(builder, 0)),
                 )
             )
@@ -966,10 +976,10 @@ def functions(builder):
     )
     f.func(
         "data_chunks_read",
-        [entry("inputs", builder.list_type(L.opt_t(bt))), none_ctx],
+        [entry("inputs", builder.list_type(library.option_type(bt))), none_ctx],
         builder.list_type(bt),
         builder.sequence(
-            builder.let("__out", L.new_list(bt)),
+            builder.let("__out", library.new_list(bt)),
             builder.foreach(
                 s,
                 "__c",
@@ -987,11 +997,11 @@ def functions(builder):
     f.func(
         "data_chunks_write",
         [entry("value", builder.list_type(bt)), none_ctx],
-        builder.list_type(L.opt_t(bt)),
+        builder.list_type(library.option_type(bt)),
         builder.sequence(
-            builder.let("__out", L.new_list(L.opt_t(bt))),
-            builder.foreach(v, "__c", builder.push(builder.use("__out"), L.some(bt, builder.use("__c")))),
-            builder.push(builder.use("__out"), L.none(bt)),
+            builder.let("__out", library.new_list(library.option_type(bt))),
+            builder.foreach(v, "__c", builder.push(builder.use("__out"), library.some(bt, builder.use("__c")))),
+            builder.push(builder.use("__out"), library.none(bt)),
             builder.return_(builder.use("__out")),
         ),
     )
@@ -1003,12 +1013,14 @@ def functions(builder):
         body(
             builder,
             builder.if_only(
-                builder.not_(builder.equal(L.length(s), builder.int_of(3))), f.throw("invalid status code")
+                builder.not_(builder.equal(library.length(s), builder.int_of(3))), f.throw("invalid status code")
             ),
             builder.if_only(
                 builder.equal(
-                    builder.match_of(f.call("text", s), "__t", None, entry("some", L.true()), entry("none", L.false())),
-                    L.false(),
+                    builder.match_of(
+                        f.call("text", s), "__t", None, entry("some", library.true()), entry("none", library.false())
+                    ),
+                    library.false(),
                 ),
                 f.throw("invalid status code"),
             ),
@@ -1035,7 +1047,7 @@ def functions(builder):
         body(
             builder,
             builder.if_only(
-                L.or_(
+                library.or_(
                     builder.module_builder.operator_lt(v, _us(builder, 100)),
                     builder.module_builder.operator_gt(v, _us(builder, 999)),
                 ),

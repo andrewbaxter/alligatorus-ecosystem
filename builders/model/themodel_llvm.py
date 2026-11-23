@@ -1156,7 +1156,7 @@ def module(builder):
         top.append(builder.let("box_" + name, builder.field(builder.use("box"), "h_" + name)))
     tm.fails_imported(builder, "box_declare", builder.use("bdecl_t"))
     tm.fails_imported(builder, "box_define", builder.module_builder.eval_value())
-    gen.typeof_fn(builder, top, "themodel_llvm")
+    gen.typeof_function(builder, top, "themodel_llvm")
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     _infos(builder, top)

@@ -5,7 +5,7 @@ inarybay_network_test.py): the crate's `quote!` closures as target functions in 
 from ..eco_mb import entry
 from ..target_mb import set_function
 from . import inarybay_dynamic_test
-from .iby import Lib
+from .iby import Library
 
 
 class Fns:
@@ -15,7 +15,7 @@ class Fns:
     def __init__(self, builder, qual):
         self.builder = builder
         self.qual = qual
-        self.L = Lib(builder, qual, qual)
+        self.library = Library(builder, qual, qual)
         self.stmts = []
         self.names = {}
         # functions over a schema's model types: declared with the others, implemented once the schema's graph
@@ -77,7 +77,7 @@ class Fns:
 
     def call(self, name, *args):
         """In a body: a call of the function `name` (several arguments are a tuple)."""
-        return self.L.call("fn_" + name, *args)
+        return self.library.call("fn_" + name, *args)
 
     def late_func(self, schema, name, arg_fields, ret, body_):
         """`func` over the types of `schema`'s model (`arg_fields` may name `g_<schema>` and its handles)."""

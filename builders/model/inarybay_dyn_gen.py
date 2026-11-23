@@ -21,7 +21,18 @@ from ..target_mb import (
     xx,
 )
 from .gen import cf_impl, codec_lookup
-from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, ret_code, up
+from .iby_snip import (
+    constant_call,
+    snippet,
+    arguments,
+    inarybay_field,
+    inarybay_call,
+    key,
+    lower_use,
+    lower_key,
+    return_code,
+    up,
+)
 
 CONST_FNS = [
     "gen_init",
@@ -65,11 +76,11 @@ def host_staged(builder, expr):
     )
 
 
-def throw(builder, L, kind, fields=(), offset=None):
+def throw(builder, library, kind, fields=(), offset=None):
     """In a snippet: throws the codec's error of the kind `kind` (its payload `fields`, (name, expression) pairs) at
     the node bound as `nid` (`offset` an int expression, none for a write error)."""
     off = (
-        L.none(builder.module_builder.types_int())
+        library.none(builder.module_builder.types_int())
         if offset is None
         else builder.call_method(
             builder.call(builder.module_builder.types_option(), builder.module_builder.types_int()), "some", offset
@@ -84,7 +95,7 @@ def throw(builder, L, kind, fields=(), offset=None):
     )
     return builder.module_builder.throw_(
         builder.module_builder.as_(
-            builder.record(entry("kind", k), entry("node", lo(builder, "nid")), entry("offset", off)),
+            builder.record(entry("kind", k), entry("node", lower_use(builder, "nid")), entry("offset", off)),
             up(builder, builder.field(builder.use("err_r"), "type")),
         )
     )
@@ -94,13 +105,13 @@ def codec_spec(builder):
     return ("obj", lowered_object_type(builder, "codec"))
 
 
-def codec_object(builder, L, top):
+def codec_object(builder, library, top):
     """The codec: the schema, the graph, the state types and slots per scope, the graph values by key and the
     generated functions."""
     ck = builder.module_builder.types_constkey()
     value_map_t = builder.map_type(ck, builder.module_builder.eval_value())
     type_map_t = builder.map_type(ck, builder.module_builder.eval_type())
-    T = lambda n: ib(builder, "types", n)  # noqa: E731
+    T = lambda n: inarybay_field(builder, "types", n)  # noqa: E731
     fields = [
         ("schema", T("schema")),
         ("graph", builder.field(builder.use("tmd"), "graph", "type")),
@@ -136,7 +147,7 @@ def codec_object(builder, L, top):
 
     def lookup(map_name, k, what):
         return codec_lookup(
-            builder, inner(map_name), key(builder, k), L.panic(builder.string(what + " is not of this codec"))
+            builder, inner(map_name), key(builder, k), library.panic(builder.string(what + " is not of this codec"))
         )
 
     for name, map_name, t_ in [
@@ -167,22 +178,30 @@ def codec_object(builder, L, top):
             "m",
             builder.sequence(
                 builder.foreach(
-                    builder.call_method(inner("slots"), "get", key(builder, builder.field(L.argn(0), "uid"))),
+                    builder.call_method(
+                        inner("slots"), "get", key(builder, builder.field(library.argument_element(0), "uid"))
+                    ),
                     "__sl",
                     builder.if_only(
-                        builder.equal(builder.field(builder.use("__sl"), "key"), L.argn(1)),
+                        builder.equal(builder.field(builder.use("__sl"), "key"), library.argument_element(1)),
                         builder.module_builder.return_to("m", builder.field(builder.use("__sl"), "type")),
                     ),
                 ),
-                L.panic(builder.string("no such slot")),
+                library.panic(builder.string("no such slot")),
             ),
         ),
     )
     method(
-        "reader", L.str_t(), builder.module_builder.eval_value(), lookup("readers", builder.use("arg"), "the prefix")
+        "reader",
+        library.string_type(),
+        builder.module_builder.eval_value(),
+        lookup("readers", builder.use("arg"), "the prefix"),
     )
     method(
-        "writer", L.str_t(), builder.module_builder.eval_value(), lookup("writers", builder.use("arg"), "the prefix")
+        "writer",
+        library.string_type(),
+        builder.module_builder.eval_value(),
+        lookup("writers", builder.use("arg"), "the prefix"),
     )
     method(
         "pread",
@@ -198,35 +217,38 @@ def codec_object(builder, L, top):
     )
 
 
-def host(builder, L, top):
+def host(builder, library, top):
     """Host helpers: a net's value type, the state chain from a scope to an ancestor, a slot's key."""
-    T = lambda n: ib(builder, "types", n)  # noqa: E731
-    g = builder.call_method_no_argument(L.argn(0), "graph")
+    T = lambda n: inarybay_field(builder, "types", n)  # noqa: E731
+    g = builder.call_method_no_argument(library.argument_element(0), "graph")
     type_of = lambda ref: builder.call_method(g, "type_of", ref)  # noqa: E731
     # net_type((codec, net)): the type of the net's value: fixed bytes a byte list, a bit field the unsigned int
     # carrying it, data its ref's type
-    L.func(
+    library.func(
         top,
         "net_type",
         builder.tuple(object_type(builder, "codec"), T("net")),
         builder.module_builder.eval_type(),
         builder.sequence(
-            builder.let("__t", L.first(builder.field(L.argn(1), "type"))),
-            builder.return_(type_of(ib_call(builder, "ptype_ref", builder.use("__t")))),
+            builder.let("__t", library.first(builder.field(library.argument_element(1), "type"))),
+            builder.return_(type_of(inarybay_call(builder, "ptype_ref", builder.use("__t")))),
         ),
     )
     # slot_key((kind, uid)): a state field's key: "n" a net, "s" a segment, "r" a write result, + the uid
-    L.func(
+    library.func(
         top,
         "slot_key",
-        builder.tuple(L.str_t(), L.unique_t()),
+        builder.tuple(library.string_type(), library.unique_type()),
         builder.module_builder.types_constkey(),
         builder.sequence(
             builder.return_(
                 key(
                     builder,
                     builder.concatenate(
-                        L.argn(0), builder.call(builder.eval_builtin("constkey_canonical"), key(builder, L.argn(1)))
+                        library.argument_element(0),
+                        builder.call(
+                            builder.eval_builtin("constkey_canonical"), key(builder, library.argument_element(1))
+                        ),
                     ),
                 )
             )
@@ -235,8 +257,8 @@ def host(builder, L, top):
     # chain({xx, loc, from, to, st}): the cve of the state of `to` (an ancestor of `from`, or `from`), reached from
     # `from`'s state `st` through `parent`
     cve_t = builder.module_builder.types_code_value()
-    arg = L.arg
-    L.func(
+    arg = library.argument
+    library.func(
         top,
         "chain",
         builder.record(
@@ -248,28 +270,28 @@ def host(builder, L, top):
         ),
         cve_t,
         builder.sequence(
-            builder.let("__cvs", L.new_list(cve_t, arg("st"))),
+            builder.let("__cvs", library.new_list(cve_t, arg("st"))),
             builder.let("__at", builder.record(entry("s", arg("from")))),
-            L.while_(
+            library.while_(
                 "__up",
-                builder.not_(L.same(builder.field(builder.use("__at"), "s"), arg("to"))),
+                builder.not_(library.same(builder.field(builder.use("__at"), "s"), arg("to"))),
                 builder.if_only(
-                    L.empty(builder.field(builder.use("__at"), "s", "parent")),
-                    L.panic(
+                    library.empty(builder.field(builder.use("__at"), "s", "parent")),
+                    library.panic(
                         builder.string("the scope "),
                         arg("to", "id"),
                         builder.string(" is not around "),
                         arg("from", "id"),
                     ),
                 ),
-                L.set_at(
+                library.set_at(
                     builder.use("__cvs"),
                     builder.int_of(0),
                     host_staged(
                         builder,
                         builder.call_method(
                             builder.module_builder.field(
-                                graft(builder, L.first(builder.use("__cvs"))), builder.string("parent")
+                                graft(builder, library.first(builder.use("__cvs"))), builder.string("parent")
                             ),
                             "get",
                             builder.int_of(0),
@@ -278,24 +300,24 @@ def host(builder, L, top):
                 ),
                 builder.module_builder.set(
                     builder.field(builder.use("__at"), "s"),
-                    builder.field(L.first(builder.field(builder.use("__at"), "s", "parent")), "scope"),
+                    builder.field(library.first(builder.field(builder.use("__at"), "s", "parent")), "scope"),
                 ),
             ),
-            builder.return_(L.first(builder.use("__cvs"))),
+            builder.return_(library.first(builder.use("__cvs"))),
         ),
     )
     # proc_args_type((codec, procedure, read)): a procedure function's argument type: {reader, offset} (or
     # {writer, value}) and a field per parameter
     rmap = builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
-    L.func(
+    library.func(
         top,
         "proc_args_type",
-        builder.tuple(object_type(builder, "codec"), T("scope"), L.bool_t()),
+        builder.tuple(object_type(builder, "codec"), T("scope"), library.bool_type()),
         builder.module_builder.eval_type(),
         builder.sequence(
             builder.let("__m", rmap),
             builder.if_else(
-                L.argn(2),
+                library.argument_element(2),
                 builder.sequence(
                     builder.call_method(
                         builder.use("__m"),
@@ -312,7 +334,7 @@ def host(builder, L, top):
                         "put",
                         builder.tuple(
                             key(builder, builder.string("offset")),
-                            builder.module_builder.as_(L.int_t(), builder.module_builder.eval_type()),
+                            builder.module_builder.as_(library.int_type(), builder.module_builder.eval_type()),
                         ),
                     ),
                 ),
@@ -332,27 +354,29 @@ def host(builder, L, top):
                         "put",
                         builder.tuple(
                             key(builder, builder.string("value")),
-                            L.call(
+                            library.call(
                                 "net_type",
-                                L.argn(0),
-                                ib_call(builder, "net_of", ib_call(builder, "root_port", L.argn(1))),
+                                library.argument_element(0),
+                                inarybay_call(
+                                    builder, "net_of", inarybay_call(builder, "root_port", library.argument_element(1))
+                                ),
                             ),
                         ),
                     ),
                 ),
             ),
             builder.foreach(
-                builder.field(L.argn(1), "params"),
+                builder.field(library.argument_element(1), "params"),
                 "__pp",
                 builder.call_method(
                     builder.use("__m"),
                     "put",
                     builder.tuple(
                         key(builder, builder.field(builder.use("__pp"), "name")),
-                        L.call(
+                        library.call(
                             "net_type",
-                            L.argn(0),
-                            ib_call(builder, "net_of", builder.field(builder.use("__pp"), "port")),
+                            library.argument_element(0),
+                            inarybay_call(builder, "net_of", builder.field(builder.use("__pp"), "port")),
                         ),
                     ),
                 ),
@@ -362,10 +386,10 @@ def host(builder, L, top):
     )
 
 
-def _state_of(builder, L, from_var, to_expr, st_var):
+def _state_of(builder, library, from_var, to_expr, st_var):
     """Host: the cve of the state of the scope `to_expr` from the scope bound as `from_var` with state cve
     `st_var`."""
-    return L.call(
+    return library.call(
         "chain",
         builder.record(
             entry("xx", xx(builder)),
@@ -396,11 +420,11 @@ def cell_set(builder, state, k_expr, value):
     )
 
 
-def _unwrap_slot(builder, L, state, k_expr):
+def _unwrap_slot(builder, library, state, k_expr):
     return cell_get(builder, state, k_expr)
 
 
-def values(builder, L, top):
+def values(builder, library, top):
     """`gen_val((codec, scope, port, st))`: the code of a port's value in the scope with state `st`;
     `gen_assign((codec, scope, port, st, value, write))`: the code storing `value` (a binding: it may be evaluated
     zero or one time) as the port's value when the port produces it in the pass (nothing when a higher priority
@@ -409,14 +433,14 @@ def values(builder, L, top):
     g = builder.call_method_no_argument(builder.use("codec"), "graph")
     store_of = builder.field(builder.use("net"), "store")
     prelude = [
-        builder.let("net", ib_call(builder, "net_of", builder.use("port"))),
-        builder.let("pname", ib_call(builder, "port_full_name", builder.use("port"))),
+        builder.let("net", inarybay_call(builder, "net_of", builder.use("port"))),
+        builder.let("pname", inarybay_call(builder, "port_full_name", builder.use("port"))),
         builder.let("nid", builder.field(builder.use("port"), "node", "id")),
-        builder.let("nt", L.call("net_type", builder.use("codec"), builder.use("net"))),
+        builder.let("nt", library.call("net_type", builder.use("codec"), builder.use("net"))),
     ]
 
     def slot(kind, uid):
-        return L.call("slot_key", builder.string(kind), uid)
+        return library.call("slot_key", builder.string(kind), uid)
 
     def val_body():
         """Host statements returning the value cve of `port` (bound with `scope`, `st`)."""
@@ -428,12 +452,16 @@ def values(builder, L, top):
                 "var",
                 builder.sequence(
                     builder.let(
-                        "sc", _state_of(builder, L, "scope", ib_call(builder, "owner", builder.use("net")), "st")
+                        "sc",
+                        _state_of(builder, library, "scope", inarybay_call(builder, "owner", builder.use("net")), "st"),
                     ),
                     builder.let("k", slot("n", builder.field(builder.use("net"), "uid"))),
-                    ret_code(
+                    return_code(
                         builder,
-                        S(builder, _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k"))),
+                        snippet(
+                            builder,
+                            _unwrap_slot(builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")),
+                        ),
                     ),
                 ),
             ),
@@ -441,30 +469,38 @@ def values(builder, L, top):
                 "slice",
                 builder.sequence(
                     builder.let(
-                        "sc", _state_of(builder, L, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
+                        "sc",
+                        _state_of(builder, library, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st"),
                     ),
                     builder.let("k", slot("s", builder.field(builder.use("__s"), "seg", "uid"))),
                     builder.let("start", builder.field(builder.use("__s"), "start")),
                     builder.let("len", builder.field(builder.use("__s"), "len")),
                     builder.if_else(
-                        L.and_(
+                        library.and_(
                             builder.equal(builder.use("start"), builder.int_of(0)),
                             builder.equal(builder.use("len"), builder.field(builder.use("__s"), "seg_len")),
                         ),
-                        ret_code(
+                        return_code(
                             builder,
-                            S(builder, _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k"))),
+                            snippet(
+                                builder,
+                                _unwrap_slot(
+                                    builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")
+                                ),
+                            ),
                         ),
-                        ret_code(
+                        return_code(
                             builder,
-                            S(
+                            snippet(
                                 builder,
                                 RT(
                                     builder,
                                     "sublist",
-                                    _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k")),
-                                    lo(builder, "start"),
-                                    lo(builder, "len"),
+                                    _unwrap_slot(
+                                        builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")
+                                    ),
+                                    lower_use(builder, "start"),
+                                    lower_use(builder, "len"),
                                 ),
                             ),
                         ),
@@ -475,27 +511,30 @@ def values(builder, L, top):
                 "bits",
                 builder.sequence(
                     builder.let(
-                        "sc", _state_of(builder, L, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
+                        "sc",
+                        _state_of(builder, library, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st"),
                     ),
                     builder.let("k", slot("s", builder.field(builder.use("__s"), "seg", "uid"))),
                     builder.let("sb", builder.field(builder.use("__s"), "start_bit")),
                     builder.let("nb", builder.field(builder.use("__s"), "bits")),
                     builder.let("msb", builder.field(builder.use("__s"), "msb")),
-                    ret_code(
+                    return_code(
                         builder,
-                        S(
+                        snippet(
                             builder,
                             builder.call_method(
                                 RT(
                                     builder,
                                     "bits_get",
-                                    _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k")),
-                                    lo(builder, "sb"),
-                                    lo(builder, "nb"),
-                                    lo(builder, "msb"),
+                                    _unwrap_slot(
+                                        builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")
+                                    ),
+                                    lower_use(builder, "sb"),
+                                    lower_use(builder, "nb"),
+                                    lower_use(builder, "msb"),
                                 ),
                                 "wrap",
-                                lo(builder, "nt"),
+                                lower_use(builder, "nt"),
                             ),
                         ),
                     ),
@@ -509,7 +548,7 @@ def values(builder, L, top):
         "gen_val",
         body(
             builder,
-            *args(
+            *arguments(
                 builder, "gen_val", [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port"), ("st", None)]
             ),
             *prelude,
@@ -525,11 +564,16 @@ def values(builder, L, top):
         entry(
             "var",
             builder.sequence(
-                builder.let("sc", _state_of(builder, L, "scope", ib_call(builder, "owner", builder.use("net")), "st")),
+                builder.let(
+                    "sc",
+                    _state_of(builder, library, "scope", inarybay_call(builder, "owner", builder.use("net")), "st"),
+                ),
                 builder.let("k", slot("n", builder.field(builder.use("net"), "uid"))),
-                ret_code(
+                return_code(
                     builder,
-                    S(builder, cell_set(builder, graft(builder, builder.use("sc")), lo(builder, "k"), value)),
+                    snippet(
+                        builder, cell_set(builder, graft(builder, builder.use("sc")), lower_use(builder, "k"), value)
+                    ),
                 ),
             ),
         ),
@@ -537,30 +581,32 @@ def values(builder, L, top):
             "slice",
             builder.sequence(
                 builder.let(
-                    "sc", _state_of(builder, L, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
+                    "sc", _state_of(builder, library, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
                 ),
                 builder.let("k", slot("s", builder.field(builder.use("__s"), "seg", "uid"))),
                 builder.let("start", builder.field(builder.use("__s"), "start")),
                 builder.let("len", builder.field(builder.use("__s"), "len")),
-                ret_code(
+                return_code(
                     builder,
-                    S(
+                    snippet(
                         builder,
                         builder.sequence(
                             builder.if_only(
-                                builder.not_(builder.equal(builder.field(value, "len"), lo(builder, "len"))),
+                                builder.not_(builder.equal(builder.field(value, "len"), lower_use(builder, "len"))),
                                 throw(
                                     builder,
-                                    L,
+                                    library,
                                     "length",
-                                    [("len", builder.field(value, "len")), ("expected", lo(builder, "len"))],
+                                    [("len", builder.field(value, "len")), ("expected", lower_use(builder, "len"))],
                                 ),
                             ),
                             RT(
                                 builder,
                                 "copy_into",
-                                _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k")),
-                                lo(builder, "start"),
+                                _unwrap_slot(
+                                    builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")
+                                ),
+                                lower_use(builder, "start"),
                                 value,
                             ),
                         ),
@@ -572,23 +618,23 @@ def values(builder, L, top):
             "bits",
             builder.sequence(
                 builder.let(
-                    "sc", _state_of(builder, L, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
+                    "sc", _state_of(builder, library, "scope", builder.field(builder.use("__s"), "seg", "scope"), "st")
                 ),
                 builder.let("k", slot("s", builder.field(builder.use("__s"), "seg", "uid"))),
                 builder.let("sb", builder.field(builder.use("__s"), "start_bit")),
                 builder.let("nb", builder.field(builder.use("__s"), "bits")),
                 builder.let("msb", builder.field(builder.use("__s"), "msb")),
-                ret_code(
+                return_code(
                     builder,
-                    S(
+                    snippet(
                         builder,
                         RT(
                             builder,
                             "bits_set",
-                            _unwrap_slot(builder, L, graft(builder, builder.use("sc")), lo(builder, "k")),
-                            lo(builder, "sb"),
-                            lo(builder, "nb"),
-                            lo(builder, "msb"),
+                            _unwrap_slot(builder, library, graft(builder, builder.use("sc")), lower_use(builder, "k")),
+                            lower_use(builder, "sb"),
+                            lower_use(builder, "nb"),
+                            lower_use(builder, "msb"),
                             builder.call_method(value, "wrap", builder.module_builder.types_long()),
                         ),
                     ),
@@ -602,7 +648,7 @@ def values(builder, L, top):
         "gen_assign",
         body(
             builder,
-            *args(
+            *arguments(
                 builder,
                 "gen_assign",
                 [
@@ -615,40 +661,48 @@ def values(builder, L, top):
                 ],
             ),
             *prelude,
-            builder.let("mode", ib_call(builder, "assign_mode", builder.use("port"), builder.use("write"))),
+            builder.let("mode", inarybay_call(builder, "assign_mode", builder.use("port"), builder.use("write"))),
             builder.if_only(
-                builder.equal(builder.use("mode"), builder.int_of(0)), ret_code(builder, S(builder, builder.sequence()))
+                builder.equal(builder.use("mode"), builder.int_of(0)),
+                return_code(builder, snippet(builder, builder.sequence())),
             ),
             builder.if_only(builder.equal(builder.use("mode"), builder.int_of(1)), assign),
             # a derived producer that lost: its value must agree with the stored one
             builder.let(
                 "cur",
-                S(
+                snippet(
                     builder,
-                    G(builder, "gen_val", lo(builder, "codec"), lo_key(builder, "scope"), lo_key(builder, "port"), st),
+                    constant_call(
+                        builder,
+                        "gen_val",
+                        lower_use(builder, "codec"),
+                        lower_key(builder, "scope"),
+                        lower_key(builder, "port"),
+                        st,
+                    ),
                 ),
             ),
             builder.let(
                 "eq",
-                S(
+                snippet(
                     builder,
-                    G(
+                    constant_call(
                         builder,
                         "gen_eq",
-                        lo(builder, "codec"),
+                        lower_use(builder, "codec"),
                         builder.lower(key(builder, builder.field(builder.use("net"), "uid"))),
                         graft(builder, builder.use("cur")),
                         value,
                     ),
                 ),
             ),
-            ret_code(
+            return_code(
                 builder,
-                S(
+                snippet(
                     builder,
                     builder.if_only(
                         builder.not_(graft(builder, builder.use("eq"))),
-                        throw(builder, L, "inconsistent"),
+                        throw(builder, library, "inconsistent"),
                     ),
                 ),
             ),
@@ -663,9 +717,11 @@ def values(builder, L, top):
         "gen_eq",
         body(
             builder,
-            *args(builder, "gen_eq", [("codec", codec_spec(builder)), ("netk", "key"), ("x", None), ("y", None)]),
+            *arguments(builder, "gen_eq", [("codec", codec_spec(builder)), ("netk", "key"), ("x", None), ("y", None)]),
             builder.let("net", builder.call_method(builder.use("codec"), "net_by", builder.use("netk"))),
-            builder.let("ref", ib_call(builder, "ptype_ref", L.first(builder.field(builder.use("net"), "type")))),
+            builder.let(
+                "ref", inarybay_call(builder, "ptype_ref", library.first(builder.field(builder.use("net"), "type")))
+            ),
             builder.match_of(
                 builder.call_method_no_argument(builder.use("ref"), "view"),
                 "__rv",
@@ -674,15 +730,15 @@ def values(builder, L, top):
                         builder.string("inarybay-dynamic: values of "),
                         builder.call(builder.lower(builder.field(builder.use("tm"), "ref_text")), builder.use("ref")),
                         builder.string(" can't be compared (net "),
-                        ib_call(builder, "net_describe", builder.use("net")),
+                        inarybay_call(builder, "net_describe", builder.use("net")),
                         builder.string(")"),
                     )
                 ),
                 entry(
                     "bytes",
-                    ret_code(
+                    return_code(
                         builder,
-                        S(
+                        snippet(
                             builder,
                             RT(builder, "bytes_eq", graft(builder, builder.use("x")), graft(builder, builder.use("y"))),
                         ),
@@ -691,9 +747,9 @@ def values(builder, L, top):
                 *[
                     entry(
                         tag,
-                        ret_code(
+                        return_code(
                             builder,
-                            S(
+                            snippet(
                                 builder,
                                 builder.equal(graft(builder, builder.use("x")), graft(builder, builder.use("y"))),
                             ),

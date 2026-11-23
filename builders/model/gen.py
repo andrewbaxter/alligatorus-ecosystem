@@ -74,10 +74,10 @@ def parts_object(builder, top, obj, desc, parts):
         )
 
 
-CONSTV_KINDS = ["int", "bool", "str", "bytes"]
+CONSTANT_VALUE_KINDS = ["int", "bool", "str", "bytes"]
 
 
-def by_constv(builder, tv, build, block=None):
+def by_constant_value(builder, tv, build, block=None):
     """Host: `build(kind)` for the kind of the inarybay constv `tv`, its value bound as `tvv`; with `block(label,
     *stmts)` (a valued block: an arm's sequence ending in a value yields nothing) the match yields `build`'s value."""
 
@@ -87,7 +87,7 @@ def by_constv(builder, tv, build, block=None):
             return builder.sequence(bind, build(kind))
         return block("__cb", bind, build(kind))
 
-    return builder.match_of(tv, "__tv", None, *[entry(kind, arm(kind)) for kind in CONSTV_KINDS])
+    return builder.match_of(tv, "__tv", None, *[entry(kind, arm(kind)) for kind in CONSTANT_VALUE_KINDS])
 
 
 def codec_lookup(builder, map_, key_expr, missing):
@@ -153,7 +153,7 @@ def object_lets(builder, graph, type_handle, field_value, empty):
     ]
 
 
-def typeof_fn(builder, top, qual):
+def typeof_function(builder, top, qual):
     """`typeof(x)` of the module `qual` (`<qual>.typeof`, bound as `typeof_b`): the type of the value `x` as a constant,
     for naming the type of a value where no type expression names it. In a set of its own (`dt`), finished first: a
     constant function is callable only once its set is finished."""

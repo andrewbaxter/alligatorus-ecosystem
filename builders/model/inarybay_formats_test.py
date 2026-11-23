@@ -22,7 +22,7 @@ from . import (
     themodel,
     themodel_dynamic,
 )
-from .iby import Lib
+from .iby import Library
 from .iby_check import Case
 from .iby_fns import Fns
 from .iby_mirror import Rec, Var
@@ -100,7 +100,7 @@ def _formats_functions(builder, f):
     s = builder.field(builder.use("arg"), "inputs")
     v = builder.field(builder.use("arg"), "value")
     cx = builder.field(builder.use("arg"), "context")
-    L = Lib(builder, QUAL, "inarybay_formats_test")
+    library = Library(builder, QUAL, "inarybay_formats_test")
 
     def n(x, t_):
         return builder.module_builder.as_(builder.number(x), t_)
@@ -157,7 +157,7 @@ def _formats_functions(builder, f):
                     builder.module_builder.set(
                         c, builder.module_builder.operator_xor(c, builder.call_method(builder.use("__b"), "wrap", lng))
                     ),
-                    L.for_range(
+                    library.for_range(
                         "__k",
                         "__i",
                         builder.int_of(8),

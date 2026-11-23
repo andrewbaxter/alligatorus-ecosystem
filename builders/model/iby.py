@@ -9,10 +9,10 @@ from ..eco_mb import entry
 from ..target_mb import _body_statements, set_function
 
 
-class Lib:
+class Library:
     def __init__(self, builder, qual, panic_prefix):
         self.builder = builder
-        self.qual = qual
+        self.qualifier = qual
         self.panic_prefix = panic_prefix
         # declared record type expressions made by `T`, by identity: a function taking one is given its argument
         # cast to it (an argument of a record type is an argument record, which cannot be bound or stored)
@@ -24,11 +24,12 @@ class Lib:
         builder = self.builder
         top.append(
             builder.let(
-                name + "_r", builder.call_method(builder.use("d"), "record", builder.string(self.qual + " " + name))
+                name + "_r",
+                builder.call_method(builder.use("d"), "record", builder.string(self.qualifier + " " + name)),
             )
         )
 
-    def impl(self, top, name, *fields):
+    def implement(self, top, name, *fields):
         builder = self.builder
         top.append(builder.call_method(builder.use(name + "_r"), "impl", builder.record(*fields)))
 
@@ -56,7 +57,7 @@ class Lib:
 
     def declare(self, top, name):
         builder = self.builder
-        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), self.qual + "." + name)))
+        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), self.qualifier + "." + name)))
         top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
 
     def func(self, top, name, arg_type, ret, body_, exc=None):
@@ -65,58 +66,58 @@ class Lib:
         rec = self._record_types.get(id(arg_type))
         if rec is not None:
             body_ = builder.sequence(
-                builder.let("arg", builder.module_builder.as_(builder.use("arg"), self.rt(rec))),
+                builder.let("arg", builder.module_builder.as_(builder.use("arg"), self.body_record_type(rec))),
                 *_body_statements(builder, body_)
             )
-        set_function(builder, top, self.qual, name, arg_type, ret, body_, exc, False)
+        set_function(builder, top, self.qualifier, name, arg_type, ret, body_, exc, False)
 
-    def T(self, name):
+    def record_type(self, name):
         """A declared record type, at the module level (signatures)."""
         out = self.builder.field(self.builder.use(name + "_r"), "type")
         self._record_types[id(out)] = name
         return out
 
-    def UT(self, name):
+    def union_type(self, name):
         """A union type, at the module level."""
         return self.builder.use(name + "_t")
 
     # --- in bodies ---
 
-    def rt(self, name):
+    def body_record_type(self, name):
         return self.builder.lower(self.builder.field(self.builder.use(name + "_r"), "type"))
 
-    def ut(self, name):
-        return self.builder.lower(self.UT(name))
+    def body_union_type(self, name):
+        return self.builder.lower(self.union_type(name))
 
-    def mk(self, name, *fields):
-        return self.builder.module_builder.as_(self.builder.record(*fields), self.rt(name))
+    def make(self, name, *fields):
+        return self.builder.module_builder.as_(self.builder.record(*fields), self.body_record_type(name))
 
-    def uv(self, union, tag, payload):
+    def union_value(self, union, tag, payload):
         """A value of the union `union`, variant `tag` over the payload record value."""
         builder = self.builder
         return builder.module_builder.as_(
-            builder.call(builder.lower(builder.use(union + "v_" + tag)), payload), self.ut(union)
+            builder.call(builder.lower(builder.use(union + "v_" + tag)), payload), self.body_union_type(union)
         )
 
-    def fn(self, name):
+    def function(self, name):
         return self.builder.lower(self.builder.use(name))
 
     def call(self, name, *args):
         builder = self.builder
         if len(args) == 0:
-            return builder.call(self.fn(name), builder.tuple())
-        return builder.call(self.fn(name), args[0] if len(args) == 1 else builder.tuple(*args))
+            return builder.call(self.function(name), builder.tuple())
+        return builder.call(self.function(name), args[0] if len(args) == 1 else builder.tuple(*args))
 
-    def opt_t(self, type_):
+    def option_type(self, type_):
         return self.builder.call(self.builder.module_builder.types_option(), type_)
 
     def some(self, type_, value):
-        return self.builder.call_method(self.opt_t(type_), "some", value)
+        return self.builder.call_method(self.option_type(type_), "some", value)
 
     def none(self, type_):
-        return self.builder.call_method(self.opt_t(type_), "none", self.builder.tuple())
+        return self.builder.call_method(self.option_type(type_), "none", self.builder.tuple())
 
-    def list_t(self, type_):
+    def list_type(self, type_):
         return self.builder.list_type(type_)
 
     def new_list(self, type_, *elems):
@@ -140,14 +141,14 @@ class Lib:
     def nonempty(self, list_):
         return self.builder.module_builder.operator_gt(self.length(list_), self.builder.int_of(0))
 
-    def nth(self, tup, i):
+    def tuple_element(self, tup, i):
         return self.builder.module_builder.field(tup, self.builder.number(i))
 
-    def arg(self, *fields):
+    def argument(self, *fields):
         return self.builder.field(self.builder.use("arg"), *fields)
 
-    def argn(self, i):
-        return self.nth(self.builder.use("arg"), i)
+    def argument_element(self, i):
+        return self.tuple_element(self.builder.use("arg"), i)
 
     def panic(self, *parts):
         builder = self.builder
@@ -175,7 +176,7 @@ class Lib:
         """Two graph values (records with a `uid`) are the same one."""
         return self.builder.equal(self.builder.field(a, "uid"), self.builder.field(b, "uid"))
 
-    def uniq(self):
+    def fresh_unique(self):
         return self.builder.call(self.builder.eval_builtin("fresh_unique"), self.builder.tuple())
 
     def block(self, label, *stmts):
@@ -224,23 +225,23 @@ class Lib:
             ),
         ]
 
-    def int_t(self):
+    def int_type(self):
         return self.builder.module_builder.types_int()
 
-    def long_t(self):
+    def long_type(self):
         return self.builder.module_builder.types_long()
 
-    def bool_t(self):
+    def bool_type(self):
         return self.builder.module_builder.types_bool()
 
-    def str_t(self):
+    def string_type(self):
         return self.builder.module_builder.types_string()
 
-    def ubyte_t(self):
+    def ubyte_type(self):
         return self.builder.module_builder.builtin("types", "ubyte")
 
-    def ubytes_t(self):
-        return self.builder.list_type(self.ubyte_t())
+    def ubytes_type(self):
+        return self.builder.list_type(self.ubyte_type())
 
-    def unique_t(self):
+    def unique_type(self):
         return self.builder.module_builder.types_unique()

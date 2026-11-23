@@ -504,7 +504,7 @@ def _build(builder, top):
     )
 
 
-def union_stmts(builder, g, variant, payload, bind):
+def union_statements(builder, g, variant, payload, bind):
     """Host statements (in a constant function, `arg` its `{xx, loc, ...}`) binding `bind` to the code value of the
     union value of the variant `variant` (a variant handle) of the graph `g` over the payload code value `payload`:
     the variant's constructor called through its function aspect, the result cast to the variant's union type."""
@@ -608,7 +608,7 @@ def _make(builder, top):
                     ("__p", None, "payload"),
                 ],
             ),
-            *union_stmts(builder, builder.use("__g"), builder.use("__v"), builder.use("__p"), "__u"),
+            *union_statements(builder, builder.use("__g"), builder.use("__v"), builder.use("__p"), "__u"),
             return_method(builder, ok_code_value(builder, builder.use("__u"))),
         ),
     )
@@ -619,7 +619,7 @@ def module(builder):
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    gen.typeof_fn(builder, top, "themodel_dynamic")
+    gen.typeof_function(builder, top, "themodel_dynamic")
     _graph_obj(builder, top)
     _build(builder, top)
     _make(builder, top)

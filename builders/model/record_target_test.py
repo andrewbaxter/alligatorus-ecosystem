@@ -46,7 +46,8 @@ def module(builder):
                     builder.module_builder.types_constkey(),
                     builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code_value()),
                     builder.entry(
-                        "a", builder.eresult_ok(builder.module_builder.types_code_value(), argument(builder, "argument"))
+                        "a",
+                        builder.eresult_ok(builder.module_builder.types_code_value(), argument(builder, "argument")),
                     ),
                 ),
             ),

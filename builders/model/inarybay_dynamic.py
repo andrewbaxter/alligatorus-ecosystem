@@ -46,22 +46,22 @@ from ..eco_mb import entry
 from ..target_mb import object_type
 from . import inarybay, inarybay_dyn_code, inarybay_dyn_gen, inarybay_dyn_nodes, inarybay_dyn_rt, inarybay_dyn_top
 from . import themodel, themodel_dynamic
-from .iby import Lib
+from .iby import Library
 
 FILE = "inarybay-dynamic.atz"
 
 
 def module(builder):
-    L = Lib(builder, "inarybay_dynamic", "inarybay-dynamic")
+    library = Library(builder, "inarybay_dynamic", "inarybay-dynamic")
     top = []
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
     top.append(builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)))
     top.append(builder.let("ib", builder.import_local("ib", inarybay.FILE)))
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    inarybay_dyn_rt.records(builder, L, top)
-    L.record(top, "slot")
-    L.impl(
+    inarybay_dyn_rt.records(builder, library, top)
+    library.record(top, "slot")
+    library.implement(
         top,
         "slot",
         entry("key", builder.module_builder.types_constkey()),
@@ -71,7 +71,7 @@ def module(builder):
     names = inarybay_dyn_rt.FUNCTIONS + inarybay_dyn_gen.HOST_FUNCTIONS
     assert len(names) == len(set(names))
     for name in names:
-        L.declare(top, name)
+        library.declare(top, name)
     for name in inarybay_dyn_gen.CONST_FNS:
         top.append(
             builder.let(
@@ -79,19 +79,19 @@ def module(builder):
                 builder.call_method(builder.use("d"), "const_func", builder.string("inarybay_dynamic." + name)),
             )
         )
-    inarybay_dyn_rt.objects(builder, L, top)
-    inarybay_dyn_gen.codec_object(builder, L, top)
-    inarybay_dyn_rt.functions(builder, L, top)
-    inarybay_dyn_gen.host(builder, L, top)
-    inarybay_dyn_gen.values(builder, L, top)
-    inarybay_dyn_code.scopes(builder, L, top)
-    inarybay_dyn_nodes.read_node(builder, L, top)
-    inarybay_dyn_nodes.write_node(builder, L, top)
-    inarybay_dyn_nodes.stream_node(builder, L, top)
-    inarybay_dyn_nodes.fn_args(builder, L, top)
-    inarybay_dyn_top.tops(builder, L, top)
-    inarybay_dyn_top.build(builder, L, top)
-    inarybay_dyn_top.read_write(builder, L, top)
+    inarybay_dyn_rt.objects(builder, library, top)
+    inarybay_dyn_gen.codec_object(builder, library, top)
+    inarybay_dyn_rt.functions(builder, library, top)
+    inarybay_dyn_gen.host(builder, library, top)
+    inarybay_dyn_gen.values(builder, library, top)
+    inarybay_dyn_code.scopes(builder, library, top)
+    inarybay_dyn_nodes.read_node(builder, library, top)
+    inarybay_dyn_nodes.write_node(builder, library, top)
+    inarybay_dyn_nodes.stream_node(builder, library, top)
+    inarybay_dyn_nodes.fn_args(builder, library, top)
+    inarybay_dyn_top.tops(builder, library, top)
+    inarybay_dyn_top.build(builder, library, top)
+    inarybay_dyn_top.read_write(builder, library, top)
     top.append(builder.finish(builder.use("d")))
     top.append(
         builder.return_(
@@ -100,14 +100,14 @@ def module(builder):
                 entry(
                     "error",
                     builder.record(
-                        entry("type", L.T("err")),
-                        entry("kind_type", L.UT("ekind")),
+                        entry("type", library.record_type("err")),
+                        entry("kind_type", library.union_type("ekind")),
                         entry("kind_name", builder.use("kind_name")),
                         entry("text", builder.use("error_text")),
                         entry("custom", builder.use("custom_error")),
                     ),
                 ),
-                entry("ctx", builder.record(entry("type", L.T("ctx")))),
+                entry("ctx", builder.record(entry("type", library.record_type("ctx")))),
                 entry(
                     "reader",
                     builder.record(

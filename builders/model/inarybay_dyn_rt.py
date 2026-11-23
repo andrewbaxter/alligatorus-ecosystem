@@ -72,41 +72,74 @@ ERROR_KINDS = {
 }
 
 
-def records(builder, L, top):
+def records(builder, library, top):
     """The error, the context a custom function is given, a varint read's outcome and a positioned region."""
     for name in ["err", "ctx", "varint", "fixup"]:
-        L.record(top, name)
+        library.record(top, name)
     # the error's kind: a union over the failures a codec reports, each variant's payload what that failure knows
-    L.union(top, "ekind")
+    library.union(top, "ekind")
     for kind, fields in ERROR_KINDS.items():
-        L.record(top, "ek_" + kind)
-        L.impl(
+        library.record(top, "ek_" + kind)
+        library.implement(
             top,
             "ek_" + kind,
-            *[entry(name, {"int": L.int_t(), "long": L.long_t(), "str": L.str_t()}[t_]) for name, t_ in fields]
+            *[
+                entry(name, {"int": library.int_type(), "long": library.long_type(), "str": library.string_type()}[t_])
+                for name, t_ in fields
+            ]
         )
-        L.variant(top, "ekind", kind, "ek_" + kind)
-    L.impl(top, "err", entry("kind", L.UT("ekind")), entry("node", L.str_t()), entry("offset", L.opt_t(L.int_t())))
-    L.impl(top, "ctx", entry("node", L.str_t()), entry("offset", L.int_t()), entry("writing", L.bool_t()))
+        library.variant(top, "ekind", kind, "ek_" + kind)
+    library.implement(
+        top,
+        "err",
+        entry("kind", library.union_type("ekind")),
+        entry("node", library.string_type()),
+        entry("offset", library.option_type(library.int_type())),
+    )
+    library.implement(
+        top,
+        "ctx",
+        entry("node", library.string_type()),
+        entry("offset", library.int_type()),
+        entry("writing", library.bool_type()),
+    )
     # status: 0 read, 1 the input ended, 2 the value overflows 64 bits
-    L.impl(top, "varint", entry("status", L.int_t()), entry("value", L.long_t()), entry("len", L.int_t()))
+    library.implement(
+        top,
+        "varint",
+        entry("status", library.int_type()),
+        entry("value", library.long_type()),
+        entry("len", library.int_type()),
+    )
     # a region written out of sequence: at `pos` from the start, or `pos` before the end (`end`)
-    L.impl(top, "fixup", entry("end", L.bool_t()), entry("pos", L.int_t()), entry("bytes", L.ubytes_t()))
+    library.implement(
+        top,
+        "fixup",
+        entry("end", library.bool_type()),
+        entry("pos", library.int_type()),
+        entry("bytes", library.ubytes_type()),
+    )
 
 
-def objects(builder, L, top):
+def objects(builder, library, top):
     """The reader and the writer: objects (a record passed to a function is a copy, so a position kept in one would
     not advance for the caller; a method mutates the object itself)."""
-    obytes = L.opt_t(L.ubytes_t())
+    obytes = library.option_type(library.ubytes_type())
     top.append(builder.let("reader", builder.define_object(builder.use("d"), "inarybay reader")))
     top.append(
         builder.object_implementation(
             builder.use("reader"),
-            builder.record(entry("bytes", L.ubytes_t()), entry("pos", L.int_t()), entry("end_tail", L.int_t())),
+            builder.record(
+                entry("bytes", library.ubytes_type()),
+                entry("pos", library.int_type()),
+                entry("end_tail", library.int_type()),
+            ),
         )
     )
     top.append(builder.let("writer", builder.define_object(builder.use("d"), "inarybay writer")))
-    top.append(builder.object_implementation(builder.use("writer"), builder.record(entry("out", L.ubytes_t()))))
+    top.append(
+        builder.object_implementation(builder.use("writer"), builder.record(entry("out", library.ubytes_type())))
+    )
     inner = lambda *xs: builder.field(builder.use("inner"), *xs)  # noqa: E731
     pos, data = inner("pos"), inner("bytes")
 
@@ -122,31 +155,32 @@ def objects(builder, L, top):
     method(
         "reader",
         "read",
-        L.int_t(),
+        library.int_type(),
         obytes,
         body(
             builder,
             builder.if_only(
                 builder.module_builder.operator_gt(
-                    builder.module_builder.operator_add(pos, builder.use("arg")), L.length(data)
+                    builder.module_builder.operator_add(pos, builder.use("arg")), library.length(data)
                 ),
-                return_method(builder, L.none(L.ubytes_t())),
+                return_method(builder, library.none(library.ubytes_type())),
             ),
-            builder.let("__out", L.call("sublist", data, pos, builder.use("arg"))),
+            builder.let("__out", library.call("sublist", data, pos, builder.use("arg"))),
             builder.module_builder.set(pos, builder.module_builder.operator_add(pos, builder.use("arg"))),
-            return_method(builder, L.some(L.ubytes_t(), builder.use("__out"))),
+            return_method(builder, library.some(library.ubytes_type(), builder.use("__out"))),
         ),
     )
     method(
         "reader",
         "read_all",
         builder.tuple(),
-        L.ubytes_t(),
+        library.ubytes_type(),
         builder.sequence(
             builder.let(
-                "__out", L.call("sublist", data, pos, builder.module_builder.operator_sub(L.length(data), pos))
+                "__out",
+                library.call("sublist", data, pos, builder.module_builder.operator_sub(library.length(data), pos)),
             ),
-            builder.module_builder.set(pos, L.length(data)),
+            builder.module_builder.set(pos, library.length(data)),
             builder.return_(builder.use("__out")),
         ),
     )
@@ -154,55 +188,63 @@ def objects(builder, L, top):
     method(
         "reader",
         "read_delimited",
-        L.ubytes_t(),
+        library.ubytes_type(),
         obytes,
         body(
             builder,
-            builder.let("__n", L.length(builder.use("arg"))),
+            builder.let("__n", library.length(builder.use("arg"))),
             builder.let("__i", pos),
-            L.while_(
+            library.while_(
                 "__l",
                 builder.module_builder.operator_le(
-                    builder.module_builder.operator_add(builder.use("__i"), builder.use("__n")), L.length(data)
+                    builder.module_builder.operator_add(builder.use("__i"), builder.use("__n")), library.length(data)
                 ),
                 builder.if_only(
-                    L.call(
-                        "bytes_eq", L.call("sublist", data, builder.use("__i"), builder.use("__n")), builder.use("arg")
+                    library.call(
+                        "bytes_eq",
+                        library.call("sublist", data, builder.use("__i"), builder.use("__n")),
+                        builder.use("arg"),
                     ),
                     builder.sequence(
                         builder.let(
                             "__out",
-                            L.call("sublist", data, pos, builder.module_builder.operator_sub(builder.use("__i"), pos)),
+                            library.call(
+                                "sublist", data, pos, builder.module_builder.operator_sub(builder.use("__i"), pos)
+                            ),
                         ),
                         builder.module_builder.set(
                             pos, builder.module_builder.operator_add(builder.use("__i"), builder.use("__n"))
                         ),
-                        return_method(builder, L.some(L.ubytes_t(), builder.use("__out"))),
+                        return_method(builder, library.some(library.ubytes_type(), builder.use("__out"))),
                     ),
                 ),
                 builder.increment(builder.use("__i")),
             ),
-            return_method(builder, L.none(L.ubytes_t())),
+            return_method(builder, library.none(library.ubytes_type())),
         ),
     )
     method(
         "reader",
         "at_eof",
         builder.tuple(),
-        L.bool_t(),
-        builder.sequence(builder.return_(builder.module_builder.operator_ge(pos, L.length(data)))),
+        library.bool_type(),
+        builder.sequence(builder.return_(builder.module_builder.operator_ge(pos, library.length(data)))),
     )
-    method("reader", "pos", builder.tuple(), L.int_t(), builder.sequence(builder.return_(pos)))
-    method("reader", "seek", L.int_t(), None, builder.module_builder.set(pos, builder.use("arg")))
-    method("reader", "len", builder.tuple(), L.int_t(), builder.sequence(builder.return_(L.length(data))))
-    method("reader", "data", builder.tuple(), L.ubytes_t(), builder.sequence(builder.return_(data)))
+    method("reader", "pos", builder.tuple(), library.int_type(), builder.sequence(builder.return_(pos)))
+    method("reader", "seek", library.int_type(), None, builder.module_builder.set(pos, builder.use("arg")))
+    method(
+        "reader", "len", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(data)))
+    )
+    method("reader", "data", builder.tuple(), library.ubytes_type(), builder.sequence(builder.return_(data)))
     # the largest distance from the end of any end-relative region read so far (a sized region must end its
     # sequential contents where that tail starts)
-    method("reader", "end_tail", builder.tuple(), L.int_t(), builder.sequence(builder.return_(inner("end_tail"))))
+    method(
+        "reader", "end_tail", builder.tuple(), library.int_type(), builder.sequence(builder.return_(inner("end_tail")))
+    )
     method(
         "reader",
         "tail_at_least",
-        L.int_t(),
+        library.int_type(),
         None,
         builder.if_only(
             builder.module_builder.operator_gt(builder.use("arg"), inner("end_tail")),
@@ -213,25 +255,25 @@ def objects(builder, L, top):
     method(
         "writer",
         "write",
-        L.ubytes_t(),
+        library.ubytes_type(),
         None,
         builder.foreach(builder.use("arg"), "__b", builder.push(out, builder.use("__b"))),
     )
-    method("writer", "bytes", builder.tuple(), L.ubytes_t(), builder.sequence(builder.return_(out)))
-    method("writer", "len", builder.tuple(), L.int_t(), builder.sequence(builder.return_(L.length(out))))
+    method("writer", "bytes", builder.tuple(), library.ubytes_type(), builder.sequence(builder.return_(out)))
+    method("writer", "len", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(out))))
 
 
-def functions(builder, L, top):
-    ub = L.ubyte_t()
-    a = L.argn
-    L.func(
+def functions(builder, library, top):
+    ub = library.ubyte_type()
+    a = library.argument_element
+    library.func(
         top,
         "zeros",
-        L.int_t(),
-        L.ubytes_t(),
+        library.int_type(),
+        library.ubytes_type(),
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
-            L.for_range(
+            builder.let("__out", library.new_list(ub)),
+            library.for_range(
                 "__l",
                 "__i",
                 builder.use("arg"),
@@ -240,82 +282,90 @@ def functions(builder, L, top):
             builder.return_(builder.use("__out")),
         ),
     )
-    L.func(
+    library.func(
         top,
         "sublist",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.int_t()),
-        L.ubytes_t(),
+        builder.tuple(library.ubytes_type(), library.int_type(), library.int_type()),
+        library.ubytes_type(),
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
-            L.for_range(
+            builder.let("__out", library.new_list(ub)),
+            library.for_range(
                 "__l",
                 "__i",
                 a(2),
                 builder.push(
-                    builder.use("__out"), L.get(a(0), builder.module_builder.operator_add(a(1), builder.use("__i")))
+                    builder.use("__out"),
+                    library.get(a(0), builder.module_builder.operator_add(a(1), builder.use("__i"))),
                 ),
             ),
             builder.return_(builder.use("__out")),
         ),
     )
-    L.func(
+    library.func(
         top,
         "copy_into",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.ubytes_t()),
+        builder.tuple(library.ubytes_type(), library.int_type(), library.ubytes_type()),
         None,
-        L.for_range(
+        library.for_range(
             "__l",
             "__i",
-            L.length(a(2)),
-            L.set_at(
-                a(0), builder.module_builder.operator_add(a(1), builder.use("__i")), L.get(a(2), builder.use("__i"))
+            library.length(a(2)),
+            library.set_at(
+                a(0),
+                builder.module_builder.operator_add(a(1), builder.use("__i")),
+                library.get(a(2), builder.use("__i")),
             ),
         ),
     )
-    L.func(
+    library.func(
         top,
         "concat",
-        builder.tuple(L.ubytes_t(), L.ubytes_t()),
-        L.ubytes_t(),
+        builder.tuple(library.ubytes_type(), library.ubytes_type()),
+        library.ubytes_type(),
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
+            builder.let("__out", library.new_list(ub)),
             builder.foreach(a(0), "__b", builder.push(builder.use("__out"), builder.use("__b"))),
             builder.foreach(a(1), "__b", builder.push(builder.use("__out"), builder.use("__b"))),
             builder.return_(builder.use("__out")),
         ),
     )
-    L.func(
+    library.func(
         top,
         "bytes_eq",
-        builder.tuple(L.ubytes_t(), L.ubytes_t()),
-        L.bool_t(),
+        builder.tuple(library.ubytes_type(), library.ubytes_type()),
+        library.bool_type(),
         body(
             builder,
             builder.if_only(
-                builder.not_(builder.equal(L.length(a(0)), L.length(a(1)))), return_method(builder, L.false())
+                builder.not_(builder.equal(library.length(a(0)), library.length(a(1)))),
+                return_method(builder, library.false()),
             ),
-            L.for_range(
+            library.for_range(
                 "__l",
                 "__i",
-                L.length(a(0)),
+                library.length(a(0)),
                 builder.if_only(
-                    builder.not_(builder.equal(L.get(a(0), builder.use("__i")), L.get(a(1), builder.use("__i")))),
-                    return_method(builder, L.false()),
+                    builder.not_(
+                        builder.equal(library.get(a(0), builder.use("__i")), library.get(a(1), builder.use("__i")))
+                    ),
+                    return_method(builder, library.false()),
                 ),
             ),
-            return_method(builder, L.true()),
+            return_method(builder, library.true()),
         ),
     )
     # int_from_bytes((bytes, start, len, big, signed)) -> long: the integer of `len` whole bytes from `start`,
     # sign-extended when signed and narrower than 64 bits
-    L.func(
+    library.func(
         top,
         "int_from_bytes",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.int_t(), L.bool_t(), L.bool_t()),
-        L.long_t(),
+        builder.tuple(
+            library.ubytes_type(), library.int_type(), library.int_type(), library.bool_type(), library.bool_type()
+        ),
+        library.long_type(),
         builder.sequence(
             builder.let("__v", _l(builder, 0)),
-            L.for_range(
+            library.for_range(
                 "__l",
                 "__i",
                 a(2),
@@ -335,14 +385,14 @@ def functions(builder, L, top):
                     builder.use("__v"),
                     builder.module_builder.operator_or(
                         builder.module_builder.operator_shl(builder.use("__v"), _l(builder, 8)),
-                        _wl(builder, L.get(a(0), builder.use("__at"))),
+                        _wl(builder, library.get(a(0), builder.use("__at"))),
                     ),
                 ),
             ),
             builder.return_(
                 builder.if_else(
                     a(4),
-                    L.call(
+                    library.call(
                         "sign_extend", builder.use("__v"), builder.module_builder.operator_mul(a(2), builder.int_of(8))
                     ),
                     builder.use("__v"),
@@ -351,14 +401,16 @@ def functions(builder, L, top):
         ),
     )
     # int_to_bytes((dest, start, len, big, value)): the low `len` bytes of `value` into dest
-    L.func(
+    library.func(
         top,
         "int_to_bytes",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.int_t(), L.bool_t(), L.long_t()),
+        builder.tuple(
+            library.ubytes_type(), library.int_type(), library.int_type(), library.bool_type(), library.long_type()
+        ),
         None,
         builder.sequence(
             builder.let("__v", a(4)),
-            L.for_range(
+            library.for_range(
                 "__l",
                 "__i",
                 a(2),
@@ -373,7 +425,7 @@ def functions(builder, L, top):
                         builder.module_builder.operator_add(a(1), builder.use("__i")),
                     ),
                 ),
-                L.set_at(
+                library.set_at(
                     a(0),
                     builder.use("__at"),
                     builder.call_method(
@@ -391,7 +443,7 @@ def functions(builder, L, top):
     # bit 0 is the least significant bit of byte 0 and bit i of the value is bit start + i
     bit_at = lambda i: builder.module_builder.operator_and(  # noqa: E731
         builder.module_builder.operator_ushr(
-            _wl(builder, L.get(a(0), builder.module_builder.operator_div(i, builder.int_of(8)))),
+            _wl(builder, library.get(a(0), builder.module_builder.operator_div(i, builder.int_of(8)))),
             _wl(
                 builder,
                 builder.if_else(
@@ -405,14 +457,14 @@ def functions(builder, L, top):
         ),
         _l(builder, 1),
     )
-    L.func(
+    library.func(
         top,
         "bits_get",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.int_t(), L.bool_t()),
-        L.long_t(),
+        builder.tuple(library.ubytes_type(), library.int_type(), library.int_type(), library.bool_type()),
+        library.long_type(),
         builder.sequence(
             builder.let("__v", _l(builder, 0)),
-            L.for_range(
+            library.for_range(
                 "__l",
                 "__i",
                 a(2),
@@ -436,12 +488,14 @@ def functions(builder, L, top):
         ),
     )
     # bits_set((seg, start, len, msb, value)): the low `len` bits of `value` into the field (bits outside it kept)
-    L.func(
+    library.func(
         top,
         "bits_set",
-        builder.tuple(L.ubytes_t(), L.int_t(), L.int_t(), L.bool_t(), L.long_t()),
+        builder.tuple(
+            library.ubytes_type(), library.int_type(), library.int_type(), library.bool_type(), library.long_type()
+        ),
         None,
-        L.for_range(
+        library.for_range(
             "__l",
             "__i",
             a(2),
@@ -480,7 +534,7 @@ def functions(builder, L, top):
                 ),
             ),
             builder.let("__at", builder.module_builder.operator_div(builder.use("__pos"), builder.int_of(8))),
-            builder.let("__old", _wl(builder, L.get(a(0), builder.use("__at")))),
+            builder.let("__old", _wl(builder, library.get(a(0), builder.use("__at")))),
             builder.let(
                 "__new",
                 builder.module_builder.operator_or(
@@ -493,7 +547,7 @@ def functions(builder, L, top):
                     builder.module_builder.operator_shl(builder.use("__bit"), builder.use("__shift")),
                 ),
             ),
-            L.set_at(
+            library.set_at(
                 a(0),
                 builder.use("__at"),
                 builder.call_method(
@@ -503,11 +557,11 @@ def functions(builder, L, top):
         ),
     )
     # sign_extend((v, bits)): the low `bits` bits of v as a signed value
-    L.func(
+    library.func(
         top,
         "sign_extend",
-        builder.tuple(L.long_t(), L.int_t()),
-        L.long_t(),
+        builder.tuple(library.long_type(), library.int_type()),
+        library.long_type(),
         body(
             builder,
             builder.if_only(builder.module_builder.operator_ge(a(1), builder.int_of(64)), return_method(builder, a(0))),
@@ -539,15 +593,15 @@ def functions(builder, L, top):
         ),
     )
     # fits((v, bits, signed)): v is representable in `bits` bits
-    L.func(
+    library.func(
         top,
         "fits",
-        builder.tuple(L.long_t(), L.int_t(), L.bool_t()),
-        L.bool_t(),
+        builder.tuple(library.long_type(), library.int_type(), library.bool_type()),
+        library.bool_type(),
         body(
             builder,
             builder.if_only(
-                builder.module_builder.operator_ge(a(1), builder.int_of(64)), return_method(builder, L.true())
+                builder.module_builder.operator_ge(a(1), builder.int_of(64)), return_method(builder, library.true())
             ),
             builder.if_only(
                 a(2),
@@ -560,7 +614,7 @@ def functions(builder, L, top):
                     ),
                     return_method(
                         builder,
-                        L.and_(
+                        library.and_(
                             builder.module_builder.operator_ge(
                                 a(0), builder.module_builder.operator_neg(builder.use("__lim"))
                             ),
@@ -574,13 +628,13 @@ def functions(builder, L, top):
             ),
         ),
     )
-    L.func(
+    library.func(
         top,
         "utf8",
-        L.str_t(),
-        L.ubytes_t(),
+        library.string_type(),
+        library.ubytes_type(),
         builder.sequence(
-            builder.let("__out", L.new_list(ub)),
+            builder.let("__out", library.new_list(ub)),
             builder.foreach(
                 builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
                 "__sb",
@@ -590,13 +644,13 @@ def functions(builder, L, top):
         ),
     )
     # text(bytes): the UTF-8 text, none when it is not UTF-8
-    L.func(
+    library.func(
         top,
         "text",
-        L.ubytes_t(),
-        L.opt_t(L.str_t()),
+        library.ubytes_type(),
+        library.option_type(library.string_type()),
         builder.sequence(
-            builder.let("__signed", L.new_list(builder.module_builder.types_byte())),
+            builder.let("__signed", library.new_list(builder.module_builder.types_byte())),
             builder.foreach(
                 builder.use("arg"),
                 "__b",
@@ -609,12 +663,12 @@ def functions(builder, L, top):
         ),
     )
     for name, builtin, in_t, out_t in [
-        ("double_from_bits", "double_from_bits", L.long_t(), builder.types_double()),
-        ("double_to_bits", "double_to_bits", builder.types_double(), L.long_t()),
-        ("float_from_bits", "float_from_bits", L.int_t(), builder.types_float()),
-        ("float_to_bits", "float_to_bits", builder.types_float(), L.int_t()),
+        ("double_from_bits", "double_from_bits", library.long_type(), builder.types_double()),
+        ("double_to_bits", "double_to_bits", builder.types_double(), library.long_type()),
+        ("float_from_bits", "float_from_bits", library.int_type(), builder.types_float()),
+        ("float_to_bits", "float_to_bits", builder.types_float(), library.int_type()),
     ]:
-        L.func(
+        library.func(
             top,
             name,
             in_t,
@@ -622,26 +676,26 @@ def functions(builder, L, top):
             builder.sequence(builder.return_(builder.call(builder.eval_builtin(builtin), builder.use("arg")))),
         )
     # varint_read(reader) -> varint: an unsigned LEB128 integer (up to 10 bytes)
-    vt = L.rt("varint")
-    L.func(
+    vt = library.body_record_type("varint")
+    library.func(
         top,
         "varint_read",
         builder.field(builder.use("reader"), "type"),
-        L.T("varint"),
+        library.record_type("varint"),
         body(
             builder,
             builder.let("__v", _l(builder, 0)),
             builder.let("__n", builder.int_of(0)),
-            L.while_(
+            library.while_(
                 "__l",
-                L.true(),
+                library.true(),
                 builder.let(
                     "__b",
                     builder.match_of(
                         builder.call_method(builder.use("arg"), "read", builder.int_of(1)),
                         "__rb",
                         None,
-                        entry("some", _wl(builder, L.first(builder.use("__rb")))),
+                        entry("some", _wl(builder, library.first(builder.use("__rb")))),
                         entry(
                             "none",
                             return_method(
@@ -659,7 +713,7 @@ def functions(builder, L, top):
                     ),
                 ),
                 builder.if_only(
-                    L.and_(
+                    library.and_(
                         builder.equal(builder.use("__n"), builder.int_of(9)),
                         builder.module_builder.operator_gt(builder.use("__b"), _l(builder, 1)),
                     ),
@@ -730,18 +784,18 @@ def functions(builder, L, top):
             ),
         ),
     )
-    L.func(
+    library.func(
         top,
         "varint_bytes",
-        L.long_t(),
-        L.ubytes_t(),
+        library.long_type(),
+        library.ubytes_type(),
         body(
             builder,
-            builder.let("__out", L.new_list(ub)),
+            builder.let("__out", library.new_list(ub)),
             builder.let("__v", builder.use("arg")),
-            L.while_(
+            library.while_(
                 "__l",
-                L.true(),
+                library.true(),
                 builder.let("__b", builder.module_builder.operator_and(builder.use("__v"), _l(builder, 0x7F))),
                 builder.module_builder.set(
                     builder.use("__v"), builder.module_builder.operator_ushr(builder.use("__v"), _l(builder, 7))
@@ -763,11 +817,11 @@ def functions(builder, L, top):
             return_method(builder, builder.use("__out")),
         ),
     )
-    L.func(
+    library.func(
         top,
         "zigzag_encode",
-        L.long_t(),
-        L.long_t(),
+        library.long_type(),
+        library.long_type(),
         builder.sequence(
             builder.return_(
                 builder.module_builder.operator_xor(
@@ -777,11 +831,11 @@ def functions(builder, L, top):
             )
         ),
     )
-    L.func(
+    library.func(
         top,
         "zigzag_decode",
-        L.long_t(),
-        L.long_t(),
+        library.long_type(),
+        library.long_type(),
         builder.sequence(
             builder.return_(
                 builder.module_builder.operator_xor(
@@ -798,18 +852,18 @@ def functions(builder, L, top):
     # distance and each end-relative one placed that far from the new end
     w_out = builder.call_method_no_argument(a(0), "bytes")
     place = lambda pos_, bytes_: builder.sequence(  # noqa: E731
-        builder.let("__end", builder.module_builder.operator_add(pos_, L.length(bytes_))),
-        L.while_(
+        builder.let("__end", builder.module_builder.operator_add(pos_, library.length(bytes_))),
+        library.while_(
             "__grow",
-            builder.module_builder.operator_lt(L.length(builder.use("__out")), builder.use("__end")),
+            builder.module_builder.operator_lt(library.length(builder.use("__out")), builder.use("__end")),
             builder.push(builder.use("__out"), builder.module_builder.as_(builder.number(0), ub)),
         ),
-        L.call("copy_into", builder.use("__out"), pos_, bytes_),
+        library.call("copy_into", builder.use("__out"), pos_, bytes_),
     )
-    L.func(
+    library.func(
         top,
         "apply_fixups",
-        builder.tuple(builder.field(builder.use("writer"), "type"), builder.list_type(L.T("fixup"))),
+        builder.tuple(builder.field(builder.use("writer"), "type"), builder.list_type(library.record_type("fixup"))),
         None,
         builder.module_builder.labeled(
             "m",
@@ -839,12 +893,12 @@ def functions(builder, L, top):
                 builder.let(
                     "__len",
                     builder.module_builder.operator_add(
-                        L.length(builder.use("__out")), builder.field(builder.use("__tail"), "v")
+                        library.length(builder.use("__out")), builder.field(builder.use("__tail"), "v")
                     ),
                 ),
-                L.while_(
+                library.while_(
                     "__ext",
-                    builder.module_builder.operator_lt(L.length(builder.use("__out")), builder.use("__len")),
+                    builder.module_builder.operator_lt(library.length(builder.use("__out")), builder.use("__len")),
                     builder.push(builder.use("__out"), builder.module_builder.as_(builder.number(0), ub)),
                 ),
                 builder.foreach(
@@ -864,11 +918,11 @@ def functions(builder, L, top):
         ),
     )
     # kind_name(kind): the error kind's tag
-    L.func(
+    library.func(
         top,
         "kind_name",
-        L.UT("ekind"),
-        L.str_t(),
+        library.union_type("ekind"),
+        library.string_type(),
         builder.sequence(
             builder.return_(
                 builder.match_of(
@@ -943,11 +997,11 @@ def functions(builder, L, top):
         entry("some", builder.concatenate(builder.string(" at offset "), builder.to_string(builder.use("__o")))),
         entry("none", builder.string_constant("")),
     )
-    L.func(
+    library.func(
         top,
         "error_text",
-        L.T("err"),
-        L.str_t(),
+        library.record_type("err"),
+        library.string_type(),
         builder.sequence(
             builder.let(
                 "__t",
@@ -970,42 +1024,53 @@ def functions(builder, L, top):
         ),
     )
     # custom_error({node, offset, detail}): the error a custom node's function throws
-    L.func(
+    library.func(
         top,
         "custom_error",
-        builder.record(entry("node", L.str_t()), entry("offset", L.opt_t(L.int_t())), entry("detail", L.str_t())),
-        L.T("err"),
+        builder.record(
+            entry("node", library.string_type()),
+            entry("offset", library.option_type(library.int_type())),
+            entry("detail", library.string_type()),
+        ),
+        library.record_type("err"),
         builder.sequence(
             builder.return_(
-                L.mk(
+                library.make(
                     "err",
-                    entry("kind", L.uv("ekind", "custom", L.mk("ek_custom", entry("detail", L.arg("detail"))))),
-                    entry("node", L.arg("node")),
-                    entry("offset", L.arg("offset")),
+                    entry(
+                        "kind",
+                        library.union_value(
+                            "ekind", "custom", library.make("ek_custom", entry("detail", library.argument("detail")))
+                        ),
+                    ),
+                    entry("node", library.argument("node")),
+                    entry("offset", library.argument("offset")),
                 )
             )
         ),
     )
     # find_back((window, signature, before)): the last index below `before` (and at least 0) where `signature`
     # starts in `window`, -1 when there is none
-    L.func(
+    library.func(
         top,
         "find_back",
-        builder.tuple(L.ubytes_t(), L.ubytes_t(), L.int_t()),
-        L.int_t(),
+        builder.tuple(library.ubytes_type(), library.ubytes_type(), library.int_type()),
+        library.int_type(),
         body(
             builder,
             builder.let("__i", builder.module_builder.operator_sub(a(2), builder.int_of(1))),
-            builder.let("__last", builder.module_builder.operator_sub(L.length(a(0)), L.length(a(1)))),
+            builder.let("__last", builder.module_builder.operator_sub(library.length(a(0)), library.length(a(1)))),
             builder.if_only(
                 builder.module_builder.operator_gt(builder.use("__i"), builder.use("__last")),
                 builder.module_builder.set(builder.use("__i"), builder.use("__last")),
             ),
-            L.while_(
+            library.while_(
                 "__l",
                 builder.module_builder.operator_ge(builder.use("__i"), builder.int_of(0)),
                 builder.if_only(
-                    L.call("bytes_eq", L.call("sublist", a(0), builder.use("__i"), L.length(a(1))), a(1)),
+                    library.call(
+                        "bytes_eq", library.call("sublist", a(0), builder.use("__i"), library.length(a(1))), a(1)
+                    ),
                     return_method(builder, builder.use("__i")),
                 ),
                 builder.module_builder.set(

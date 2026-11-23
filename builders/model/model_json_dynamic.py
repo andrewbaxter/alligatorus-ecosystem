@@ -416,7 +416,7 @@ def _op_bodies(builder):
         "some": option("some", v("v")),
         "none": option("none", builder.tuple()),
         "variant": builder.sequence(
-            *themodel_dynamic.union_stmts(builder, builder.use("g"), builder.use("vr"), builder.use("pl"), "__u"),
+            *themodel_dynamic.union_statements(builder, builder.use("g"), builder.use("vr"), builder.use("pl"), "__u"),
             return_method(builder, ok_code_value(builder, builder.use("__u"))),
         ),
         "throw": _code(builder, builder.module_builder.throw_(v("err"))),
