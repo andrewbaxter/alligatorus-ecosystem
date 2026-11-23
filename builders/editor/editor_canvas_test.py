@@ -80,7 +80,7 @@ def module(e):
         *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
         k.lib("json", "jw_array_end", v("w")),
         e.let("buf", written(e, v("w"))),
-        k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
+        k.call("log", *k.sargs(k.bytes_str(v("buf")))),
     )
     app.implement(
         "tool",
@@ -127,7 +127,7 @@ def module(e):
                 ),
             ),
             e.let("buf", written(e, v("w"))),
-            k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
+            k.call("log", *k.sargs(k.bytes_str(v("buf")))),
         ),
         e.let("main", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
         e.let(

@@ -121,7 +121,7 @@ def module(e, mode):
     checks = e.seq(
         e.let("s", e.call(_lo(e, "bytes_new"), e.tup())),
         *[method("s", "push", e.n(b)) for b in MESSAGE + b"\0"],
-        e.call(puts, e.fld(e.v("s"), "data")),
+        e.call(puts, e.fld(e.call(e.fld(e.v("s"), "slice"), e.tup()), "data")),
         e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
         counted_loop("fill", COUNT, method("v", "push", e.v("i"))),
         check(e.eq(e.fld(e.v("v"), "len"), e.n(COUNT))),

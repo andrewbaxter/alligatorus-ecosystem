@@ -16,9 +16,10 @@ Functions:
   holding a NUL byte throws `EAI_NONAME` (-2), as a name that does not resolve.
 - `unix_connect(path)`: a connected Unix domain stream socket to the socket file `path` (bytes); a path that does not
   fit `sockaddr_un` (107 bytes) or holds a NUL byte throws `ENAMETOOLONG`.
-- `read((s, buf, len))` -> `usize`: up to `len` (`usize`) bytes into `buf`, the count read (0 at the end of the
-  stream).
-- `read_exact((s, buf, len))`: exactly `len` (`usize`) bytes into `buf` (throws 0 when the stream ends first).
+- `read((s, b, at, len))` -> `usize`: up to `len` (`usize`) bytes into the byte vec `b` (a `ref`) from `at`, the
+  count read (0 at the end of the stream); a range past the vec's length traps.
+- `read_exact((s, b, at, len))`: exactly `len` (`usize`) bytes into `b` from `at` (throws 0 when the stream ends
+  first); a range past the vec's length traps.
 - `write_all((s, data))`: all of `data`.
 - `shutdown_write(s)`: the end of what is sent (the peer reads the end of the stream; reading continues).
 - Constants: socket-raw's `eintr`, `enametoolong`.
@@ -266,11 +267,27 @@ def _fns(e):
         ),
         e.ret(e.call(e.fld(e.v("s"), "move"), e.tup())),
     )
+    # buf_span(b, at, len): the `len` bytes of the byte vec `b` from `at`, a `ptr(u8)`; a range past its end traps
+    fn(
+        "buf_span",
+        ["b", "at", "len"],
+        ["buf_ref", "t_usize", "t_usize"],
+        "t_pu8",
+        e.let("n", e.mb.as_(e.fld(e.v("b"), "len"), _lo(e, "t_usize"))),
+        e.if_only(e.mb.operator_gt(e.v("at"), e.v("n")), _TG.trap(e, _D)),
+        e.if_only(e.mb.operator_gt(e.v("len"), e.mb.operator_sub(e.v("n"), e.v("at"))), _TG.trap(e, _D)),
+        e.ret(e.mb.operator_add(_cast(e, e.mb.field(e.v("b"), _lo(e, "vec_data_key")), "t_pu8"), e.v("at"))),
+    )
+
+    def span(b, at, len_):
+        return e.call(_lo(e, "buf_span"), e.tup(e.v(b), e.v(at), e.v(len_)))
+
     fn(
         "read",
-        ["s", "buf", "len"],
-        ["socket_ref", "t_pu8", "t_usize"],
+        ["s", "b", "at", "len"],
+        ["socket_ref", "buf_ref", "t_usize", "t_usize"],
         "t_usize",
+        e.let("buf", span("b", "at", "len")),
         e.let("got", _usize(e, 0)),
         _retrying(
             e,
@@ -290,9 +307,10 @@ def _fns(e):
     )
     fn(
         "read_exact",
-        ["s", "buf", "len"],
-        ["socket_ref", "t_pu8", "t_usize"],
+        ["s", "b", "at", "len"],
+        ["socket_ref", "buf_ref", "t_usize", "t_usize"],
         "t_void",
+        e.let("buf", span("b", "at", "len")),
         e.let("done", _usize(e, 0)),
         _loop(
             e,
@@ -390,6 +408,8 @@ def _fns(e):
 def module(e):
     x = []
     llvm = scratch.prelude(e, x, "raw", socket_raw.FILE, BLOCK_BYTES)
+    # the reads' destination: a borrowed byte vec, its storage reached through the sys-only key the prelude binds
+    x.append(e.let("buf_ref", e.fld(e.v("scratch_vec"), "ref")))
     x.append(e.let("t_u16", llvm("u16")))
     for name, of in [
         ("t_ppv", "t_pv"),

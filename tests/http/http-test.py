@@ -14,10 +14,13 @@ pipelining, empty lines before a request line, `Connection` lists, bodies by len
 the rest discarded) and chunked (with trailers, an extension after whitespace), `Expect: 100-continue` (the 100 before
 the body is sent; `/reject`'s 417 instead, the connection closed), HEAD, 204, HTTP/1.0 closing, heads split over
 packets and refusals (400 and the connection closed): garbage, a header name with a space, a bad, duplicate-differing
-or listed Content-Length, Content-Length with Transfer-Encoding, `chunked` twice or not last, an HTTP/1.1 request
-without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk sizes; a coding before
-`chunked` is 501, an oversized head 431; an idle connection, a body stalled past the deadline and one cut by EOF are
-dropped without the server failing.
+or listed Content-Length (one of 20 digits or over the u64 range among them; 19 digits and the u64 maximum are
+accepted, the body then stalled), Content-Length with Transfer-Encoding, `chunked` twice or not last, an HTTP/1.0
+request with Transfer-Encoding, an HTTP/1.1 request without `Host` or any with two, a `Host` value that is no
+host[:port] (valid ones accepted), CR or LF in the request line, a malformed version token, malformed chunk sizes and
+a chunk line over the buffer; a well-formed version other than 1.x is 505, a coding before `chunked` 501, an oversized
+head 431; an idle connection, a body stalled past the deadline and one cut by EOF are dropped without the server
+failing.
 
 `cost` (http-test-instrumented.atz, the server alone over http-instrumented.atz): a long head arriving a byte at a
 time is parsed once (the server's `/cost`). Either server exits 0 on SIGTERM (its heap balanced: the test platform
@@ -440,6 +443,21 @@ def full(port):
         port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3, 4\r\n\r\nabcd", "a differing Content-Length list"
     )
     refused(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\nabc", "a signed Content-Length")
+    # any digit count fitting a u64 is a length (the body then stalls: dropped at the deadline); past the u64 range
+    # or 20 digits is refused
+    for length in [b"1000000000000000000", b"18446744073709551615"]:
+        dropped(
+            port,
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: " + length + b"\r\n\r\nabc",
+            "a Content-Length of %d digits" % len(length),
+            False,
+        )
+    for length in [b"18446744073709551616", b"100000000000000000000"]:
+        refused(
+            port,
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: " + length + b"\r\n\r\nabc",
+            "a Content-Length past the u64 range (%d digits)" % len(length),
+        )
     refused(
         port,
         b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
@@ -459,6 +477,12 @@ def full(port):
         port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", "chunked not last"
     )
     refused(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\nabc", "a coding without chunked")
+    # an HTTP/1.0 recipient cannot frame a Transfer-Encoding (RFC 9112 6.1)
+    refused(
+        port,
+        b"POST /echo HTTP/1.0\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "HTTP/1.0 with Transfer-Encoding",
+    )
     # Host (RFC 9112 3.2): exactly one in HTTP/1.1, at most one in HTTP/1.0
     refused(port, b"GET /hello HTTP/1.1\r\n\r\n", "an HTTP/1.1 request without Host")
     refused(port, b"GET /hello HTTP/1.1\r\nHost: x\r\nHost: y\r\n\r\n", "two Host headers")
@@ -467,14 +491,25 @@ def full(port):
         s.sendall(b"GET /hello HTTP/1.1\r\nhOsT: x\r\n\r\n")
         st, h, b = s.response()
         check(st == 200 and b == b"hello\n", "Host matched case-insensitively: %r" % st)
+    # the Host value: a uri-host with an optional port (RFC 9112 3.2): a reg-name, an IP-literal, a port, an empty port
+    for host in [b"example.com:8080", b"[::1]", b"[::1]:80", b"x:", b"a-b.c_d~e%41", b""]:
+        with connect(port) as s:
+            s.sendall(b"GET /hello HTTP/1.1\r\nHost: " + host + b"\r\n\r\n")
+            st, h, b = s.response()
+            check(st == 200 and b == b"hello\n", "Host %r is valid: %r" % (host, st))
+    for host in [b"bad host", b"[zz]", b"x:8o", b"a/b", b"[::1", b"x@y", b"x:1:2"]:
+        refused(port, b"GET /hello HTTP/1.1\r\nHost: " + host + b"\r\n\r\n", "Host %r" % host)
     # CR or LF inside the request line, bad versions
     refused(port, b"G\rET /hello HTTP/1.1\r\nHost: x\r\n\r\n", "CR in the method")
     refused(port, b"GET /hel\nlo HTTP/1.1\r\nHost: x\r\n\r\n", "LF in the target")
     refused(port, b"GET /hel\rlo HTTP/1.1\r\nHost: x\r\n\r\n", "CR in the target")
     refused(port, b"GET /hello HTTP/1.1\rX\r\nHost: x\r\n\r\n", "CR in the version")
     refused(port, b"GET /hello X-Bad: a\r\nb HTTP/1.1\r\nHost: x\r\n\r\n", "a header in the request line")
-    for version in [b"HTTP/2.0", b"http/1.1", b"HTTP/1.1x", b"HTTP/1.", b"HTTP/11"]:
+    # a malformed version token is 400; a well-formed version other than 1.x is 505 (RFC 9110 15.6.6)
+    for version in [b"http/1.1", b"HTTP/1.1x", b"HTTP/1.", b"HTTP/11", b"HTTP/1.1.1", b"HTTP/x.1"]:
         refused(port, b"GET /hello " + version + b"\r\nHost: x\r\n\r\n", "version %r" % version)
+    for version in [b"HTTP/2.0", b"HTTP/0.9", b"HTTP/3.1"]:
+        refused(port, b"GET /hello " + version + b"\r\nHost: x\r\n\r\n", "version %r" % version, status=505)
     refused(port, b"GET /hello HTTP/1.1\r\nHost: x\r\nX: a\rb\r\n\r\n", "a bare CR in a header value")
     # chunk sizes: whitespace before an extension is allowed, nothing else after the digits
     with connect(port) as s:
@@ -487,6 +522,14 @@ def full(port):
             b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" + size + b"\r\nabc\r\n0\r\n\r\n",
             "chunk size %r" % size,
         )
+    # a chunk line over the buffer (its extension) is malformed (400), not an oversized head
+    refused(
+        port,
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3;ext="
+        + b"e" * 20000
+        + b"\r\nabc\r\n0\r\n\r\n",
+        "a chunk line over the buffer",
+    )
 
     # Connection: a comma list of tokens, case-insensitive
     with connect(port) as s:

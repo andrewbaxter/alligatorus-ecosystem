@@ -188,10 +188,9 @@ def _read(e, prefix, src, type_byte):
 
 
 def _write(e, prefix, value, type_byte):
-    """The message `prefix` written over `value` (an expression over a binding made before: the writer takes it, and
+    """The message `prefix` written over `value` (an expression over a binding made before: the writer lends it, and
     an owned temporary's cleanup would stand between the writer's exception and the catch): a new owned byte vec;
-    a writer's failure is a `protocol` error over the message's type byte (0 for the startup message). The writer
-    moves the binding inside the try: its catch only throws, so it is no branch the value must survive."""
+    a writer's failure is a `protocol` error over the message's type byte (0 for the startup message)."""
     return e.mb.try_catch_finally(
         e.call(_ibl(e, "write"), e.tup(_lo(e, "codec"), e.s(prefix), value)),
         ("__pe", _lo(e, "err_t"), _err(e, "protocol", type=type_byte)),
@@ -204,8 +203,8 @@ def _call(e, name, *args):
 
 
 def _slice(e, v):
-    """The vec `v` (an expression) as a socket byte slice."""
-    return e.mb.as_(e.tup(e.fld(v, "data"), e.fld(v, "len")), _sk(e, "bytes_of"))
+    """The vec `v` (an expression) as a socket byte slice (the vec's slice: the same slice type)."""
+    return e.call(e.fld(v, "slice"), e.tup())
 
 
 def _new_buf(e, name):
@@ -333,7 +332,7 @@ def _fns(e):
         "message",
         _new_buf(e, "hb"),
         e.call(e.fld(e.v("hb"), "zeroed"), _usize(e, 5)),
-        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("hb"), "data"), _usize(e, 5)))),
+        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.v("hb"), _usize(e, 0), _usize(e, 5)))),
         e.let("h", _read(e, "header", e.v("hb"), _u8(e, 0))),
         e.let("n", e.mb.operator_sub(e.fld(e.v("h"), "len"), _i32(e, 4))),
         e.if_only(
@@ -346,7 +345,7 @@ def _fns(e):
             e.mb.operator_gt(e.v("bn"), e.n(0)),
             e.seq(
                 e.call(e.fld(e.v("body"), "zeroed"), e.v("bn")),
-                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("body"), "data"), e.v("bn")))),
+                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.v("body"), _usize(e, 0), e.v("bn")))),
             ),
         ),
         e.ret(e.mb.as_(e.rec(p("type", e.fld(e.v("h"), "type")), p("body", e.v("body"))), _lo(e, "message"))),

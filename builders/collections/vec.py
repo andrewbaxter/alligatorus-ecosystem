@@ -6,9 +6,10 @@
   `usize`, the triple's: llvm-arch.atz);
 - `new()` yields an empty owned vec (destructor.atz) whose drop frees the data and the header: the only way a vec
   is made (the adopting type and the unowned handle type are not exported, so no pointer becomes a vec);
-- on a vec value: `len`, `cap`, `data` (ptr(elem): the raw storage, whose places are plain places of the element
-  type, so reading an element that drops through it is the unsafe path) are read-only places (readonly.atz:
-  assigning one is a compile error, so the header cannot be desynchronized from the heap); `at(i)` is the element's
+- on a vec value: `len`, `cap` are read-only places (readonly.atz: assigning one is a compile error, so the header
+  cannot be desynchronized from the heap), and so is the raw storage (ptr(elem), whose places are plain places of
+  the element type), reached by the sys-only key `data_key` the implementation module vec-llvm-sys.atz exports
+  (`v.[data_key]`: the sys layers alone, registry.py `SYS_IMPORTERS`; a plain `.data` is no field); `at(i)` is the element's
   in-place use (bounds-checked through slice.atz's `slice_idx`: an index out of range traps); `push(x)`, `clear()` are
   methods; `pop()` is `some` of the last element taken off the vec, or `none` when the vec is empty (option.atz);
   `slice()` is the slice (slice.atz) of the current elements; `insert(i, x)` puts `x` at `i` (0 to the length; the
@@ -21,6 +22,9 @@ not taken). - the elements are stored as themselves and handled through their ty
   the element out (`pop` as an option owning it), shifting moves elements by take and put, and `clear()` and the
   owned vec's drop drop every element that drops (each taken out, then dropped).
 `zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).
+`copy_within((dst, src, n))` copies the `n` elements from `src` over those from `dst` (the ranges may overlap) and
+`copy_from((at, s))` the slice `s`'s elements over those from `at`: both length-checked (a range past the length
+traps, as `at` does) and for elements without a destructor only (they duplicate elements).
 The methods and the helpers (`vec_<elem>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
 dependency. Memory comes from libc; an allocation that fails traps, as does growing
@@ -42,6 +46,7 @@ from ..memory.destructor import (
 )
 from ..target_mb import (
     bind_value_aspects,
+    fresh_unique,
     drop_i,
     TargetLlvm,
     layout_of,
@@ -78,6 +83,9 @@ from ..target_mb import (
 )
 
 FILE = "vec-llvm.atz"
+# The implementation, whose record adds the sys-only `data_key` to the public one (`type` alone): imported only by the
+# sys layers (registry.py `SYS_IMPORTERS`).
+FILE_SYS = "vec-llvm-sys.atz"
 
 # The header's cells (each as wide as a pointer: the data pointer, then `usize` cells).
 HEADER_CELLS = 3
@@ -95,6 +103,8 @@ METHODS = [
     "remove",
     "extend",
     "zeroed",
+    "copy_within",
+    "copy_from",
 ]
 # How each method borrows the vec (values.atz's `mkind_i`): accessors inherit the reference's kind and yield borrows.
 KINDS = {
@@ -107,7 +117,11 @@ KINDS = {
     "remove": ("mut", "value"),
     "extend": ("mut", "value"),
     "zeroed": ("mut", "value"),
+    "copy_within": ("mut", "value"),
+    "copy_from": ("mut", "value"),
 }
+# the methods whose argument is a tuple: the host local its elements bind to, and their count
+TUPLE_ARGS = {"insert": ("__ins", 2), "copy_within": ("__cw", 3), "copy_from": ("__cf", 2)}
 # Stage depths. The dependencies are made in the const function's host body (so they are constants wherever they are
 # lowered); their bodies are staged there, so a body sees the host locals one lower up and module-level values two
 # up. The setup staged in the caller's context also sits one below the host body.
@@ -447,6 +461,56 @@ def _extend_body(e, tg, dm, dh):
     )
 
 
+def _range_checked(e, tg, d, at, n):
+    """Statement: the range of `n` elements from `at` lies within the vec `v`'s length, else a trap (as `at` and a
+    slice's `sub` do)."""
+    len_ = _cell(e, e.v("v"), LEN_CELL, d)
+    return e.seq(
+        e.if_only(e.mb.operator_gt(at, len_), tg.trap(e, d)),
+        e.if_only(e.mb.operator_gt(n, e.mb.operator_sub(len_, at)), tg.trap(e, d)),
+    )
+
+
+def _elem_pv(e, tg, base, idx, d, dh):
+    """The address of element `idx` after `base` (a ptr(elem)) as the plain pointer."""
+    return conv(e, up(e, e.v("ptr_cast"), dh), tg.elem_ptr_at(e, base, idx), up(e, e.v("pv"), d))
+
+
+def _copy_within_body(e, tg, dm, dh):
+    """copy_within(v, dst, src, n): the `n` elements from `src` copied over the `n` from `dst` (the ranges may
+    overlap: one memory move), both within the length, else a trap."""
+    size = up(e, e.v("elem_size"), dh)
+    data = _data(e, e.v("v"), dm, dh)
+    return e.seq(
+        _range_checked(e, tg, dm, e.v("dst"), e.v("n")),
+        _range_checked(e, tg, dm, e.v("src"), e.v("n")),
+        tg.mem_move(
+            e,
+            _elem_pv(e, tg, data, e.v("dst"), dm, dh),
+            _elem_pv(e, tg, data, e.v("src"), dm, dh),
+            e.mb.operator_mul(e.v("n"), size),
+            dm,
+        ),
+    )
+
+
+def _copy_from_body(e, tg, dm, dh):
+    """copy_from(v, at, s): the slice `s`'s elements copied over the elements from `at` (within the length, else a
+    trap); the slice views other memory (one of this vec's own ranges would be `copy_within`)."""
+    size = up(e, e.v("elem_size"), dh)
+    return e.seq(
+        e.let("n", e.fld(e.v("s"), "len")),
+        _range_checked(e, tg, dm, e.v("at"), e.v("n")),
+        tg.mem_copy(
+            e,
+            _elem_pv(e, tg, _data(e, e.v("v"), dm, dh), e.v("at"), dm, dh),
+            conv(e, up(e, e.v("ptr_cast"), dh), e.fld(e.v("s"), "data"), up(e, e.v("pv"), dm)),
+            e.mb.operator_mul(e.v("n"), size),
+            dm,
+        ),
+    )
+
+
 def _drop_elems(e, tg, d, dh):
     """A statement dropping every element (elements that drop): each is taken out into a binding whose drop drops
     it."""
@@ -548,11 +612,25 @@ SETUP_DEPS = [
         _extend_body,
         lambda e, fn_t: fn_t([e.v("pv"), e.v("slice_t")], e.v("void")),
     ),
+    (
+        "m_copy_within",
+        "copy_within",
+        ("v", "dst", "src", "n"),
+        _copy_within_body,
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("usize"), e.v("usize"), e.v("usize")], e.v("void")),
+    ),
+    (
+        "m_copy_from",
+        "copy_from",
+        ("v", "at", "s"),
+        _copy_from_body,
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("usize"), e.v("slice_t")], e.v("void")),
+    ),
 ]
 HOST_FN_TYPES = ["push_t", "insert_t", "remove_t"]
 # The setup dependencies that copy elements out of a slice: present (an option's value) only for elements without a
 # destructor, the methods using them refused for the others.
-COPYING_DEPS = {"m_extend"}
+COPYING_DEPS = {"m_extend", "m_copy_within", "m_copy_from"}
 # What the vec type carries: the element and pointer types, the slice and option types of its elements, and its
 # method dependencies.
 FIELDS = [
@@ -577,6 +655,8 @@ FIELDS = [
     "m_remove",
     "m_extend",
     "m_zeroed",
+    "m_copy_within",
+    "m_copy_from",
 ]
 
 
@@ -748,6 +828,7 @@ def _vt(e, x):
         ptr_cast=e.lower(e.v("ptr_cast")),
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(e)],
+        place_keys={"data": e.lower(e.v("data_key"))},
     )
     levels_impl(e, x, "vt")
 
@@ -755,6 +836,15 @@ def _vt(e, x):
         f = "m_" + kind
         # a copying dependency is present whenever its method passed the prelude (elements without a destructor)
         return e.lower(e.fld(e.v(f), "value") if f in COPYING_DEPS else e.v(f))
+
+    def copying_refused(what):
+        """Host statements: the method (`what` it does) refused for elements with a destructor."""
+        return [
+            e.if_only(
+                e.v("elem_drops"),
+                ret_m(e, err_cve(e, loc(e), "vec: " + what + ": not for elements with a destructor")),
+            )
+        ]
 
     def method_body(kind):
         if kind == "at":
@@ -778,14 +868,11 @@ def _vt(e, x):
             )
         if kind in ("push", "extend", "zeroed"):
             return e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument"))))
-        if kind == "insert":
+        if kind in TUPLE_ARGS:
+            bind, count = TUPLE_ARGS[kind]
             return e.call(
                 dep(kind),
-                e.tup(
-                    self_v(e),
-                    graft(e, e.call_m(e.v("__ins"), "get", e.int_of(0))),
-                    graft(e, e.call_m(e.v("__ins"), "get", e.int_of(1))),
-                ),
+                e.tup(self_v(e), *[graft(e, e.call_m(e.v(bind), "get", e.int_of(i))) for i in range(count)]),
             )
         if kind == "remove":
             return e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument"))))
@@ -802,18 +889,14 @@ def _vt(e, x):
         host=("at",),
         method_prelude={
             "insert": tuple_elements(e, "vec: insert takes (index, value)", a(e, "argument"), "__ins", 2),
-            "extend": [
-                e.if_only(
-                    e.v("elem_drops"),
-                    ret_m(
-                        e,
-                        err_cve(
-                            e,
-                            loc(e),
-                            "vec: extend copies a slice's elements: not for elements with a destructor",
-                        ),
-                    ),
-                )
+            "extend": copying_refused("extend copies a slice's elements"),
+            "copy_within": [
+                *tuple_elements(e, "vec: copy_within takes (dst, src, n)", a(e, "argument"), "__cw", 3),
+                *copying_refused("copy_within duplicates elements"),
+            ],
+            "copy_from": [
+                *tuple_elements(e, "vec: copy_from takes (at, slice)", a(e, "argument"), "__cf", 2),
+                *copying_refused("copy_from copies a slice's elements"),
             ],
             "zeroed": [
                 e.if_only(
@@ -832,10 +915,17 @@ def _vt(e, x):
     )
 
 
-def module(e):
+def module(e, variant="public"):
+    if variant == "public":
+        return [
+            e.let("sys", e.import_local("vec_sys", FILE_SYS)),
+            e.ret(e.rec(p("type", e.fld(e.v("sys"), "type")))),
+        ]
     tg = _Target()
     x = []
     tg.imports(e, x)
+    # the key of the sys-only `data` place (a unique the sys surface exports: no other key is it)
+    x.append(e.let("data_key", fresh_unique(e)))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -905,6 +995,6 @@ def module(e):
         arg="type",
     )
     x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("vec_b"), "func")))))
+    x.append(e.ret(e.rec(p("type", e.fld(e.v("vec_b"), "func")), p("data_key", e.v("data_key")))))
 
     return x

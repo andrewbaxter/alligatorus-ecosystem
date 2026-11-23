@@ -17,9 +17,9 @@ Types:
   record, owned: freed with the connection); dropping a connection closes its stream. `conn_new(tcp, cap)` makes
   one over a connected or accepted stream (`cap` a usize; zero, a buffer no head fits, is `invalid`); `conn_ref`/
   `conn_mut` are lifetimes.atz's borrows of it, what the coroutines take.
-- `deadline` arguments (u64) are absolute executor times (`ex.now()` in milliseconds): every wait on the peer inside
-  a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response has one
-  deadline across its head and body.
+- `deadline` arguments (u64, always the last) are absolute executor times (`ex.now()` in milliseconds): every wait on
+  the peer inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response
+  has one deadline across its head and body.
 - the heads are the protocol's (http-proto.atz), as the application reads and writes them: `t_Request` is
   `{method, target, version, headers}` and `t_Response` `{version, status, reason, headers}` (llvm records, owned
   through their fields; `status` a u16, 100..999 both ways, `reason` the text after it, empty when the status line has
@@ -27,27 +27,36 @@ Types:
   vec's own `push`/`extend` fill it; an executor `ex.buf` is the same vec), `headers` the owned vec of headers
   `t_Header` (`{name, value}`, two owned `bytes`; `headers_ref`, `headers_mut`, `headers_new`), in order, the
   headers alone: the empty line ending a head on the wire is the codec's (http-proto.atz's presented header lines),
-  never in the vec. A header is read in place (`lines.at(i).name`). `graph` and `codec` are the protocol's.
+  never in the vec. A header is read in place (`lines.at(i).name`). `request_ref`/`response_ref` are the heads'
+  shared borrows (lifetimes.atz), what the write coroutines take: the codec's lent root types.
 - `error` is a union (an llvm exception; every coroutine throws it): `io {code}` (an executor status, i64:
   `uv.e_timedout` past the deadline, `uv.e_eof` when the peer ends the stream inside a head or a declared body,
-  `uv.e_ai_*` when a name does not resolve, `uv.e_connrefused`, ...), `malformed {offset}` (a head or chunk framing
-  the peer sent that the codec refuses (see http-proto.atz: a method or header name not a token, a control byte in a
-  target, value or reason, a version not `HTTP/1.<digit>`, a status not three digits or below 100, ...) or one it is
-  short of bytes for once the head's terminator has arrived; `offset` (an option of a usize) `some` of where in the
-  head, `none` for framing the library refuses: a `Content-Length` that is not a decimal number or a list of
-  differing ones, a request without exactly one `Host` (none in HTTP/1.1, more than one in any version: RFC 9112
-  3.2), both `Transfer-Encoding` and `Content-Length` (request smuggling, RFC 9112 6.3), a request's
-  `Transfer-Encoding` not ending in `chunked` or naming it twice (RFC 9112 6.3: its body cannot be framed), a
-  response's naming `chunked` twice, a chunk not followed by CRLF), `unsupported` (a request's `Transfer-Encoding`
-  with a coding besides the final `chunked`: the library decodes none, and a server answers 501, RFC 9112 7),
-  `too_large {limit}` (a head longer than the connection's buffer, `limit` its capacity: usize) and `invalid
-  {offset}` (what the application asked that the library refuses: a head it built that the codec refuses to write, a
-  header name or value with forbidden bytes (header injection), a status outside 100..999 (`offset` `none`: a write
-  has no input position), the same framing refusals as `malformed` on a head it writes, a head read while the body
-  before it is unfinished, a head written while the body before it is, a body write past the declared length, with
-  no body declared or of a range outside its data, a body ended short of it, a `body_read` range of no bytes, a
-  connection of no buffer); `error_<kind>` are the variants' constructors. Nothing the peer sends and nothing the
-  application asks out of turn traps.
+  `uv.e_ai_*` when a name does not resolve, `uv.e_connrefused`, ...), `malformed {reason}` (what the peer sent is
+  refused; `reason` a union, `malformed_reason`: `syntax {offset}` a head or chunk line the codec refuses (see
+  http-proto.atz: a method or header name not a token, a control byte in a target, value or reason, a status not
+  three digits or below 100, ...) or one it is short of bytes for once the terminator has arrived, `offset` (usize)
+  where in it; `version` a request line whose version is well-formed, `HTTP/<digit>.<digit>`, with a major version
+  other than 1 (what a server answers 505 to, RFC 9110 15.6.6: the codec refuses it as syntax, and the library then
+  classifies the request line itself: the bytes after its second space up to CR); a version token that is not
+  well-formed (`HTTP/1.`, `HTTP/11`, `HTTP/1.1x`, `http/1.1`) stays `syntax`; `host` a request's `Host` value that is not a
+  `uri-host [":" port]` (RFC 9112 3.2, RFC 3986 3.2.2: an IP-literal of hex digits, `:` and `.` in brackets, or a
+  reg-name of unreserved, sub-delims and pct-encoded bytes, then an optional `:` and digits); `framing` the framing
+  the library refuses: a `Content-Length` that is not a decimal number fitting a u64 or a list of differing ones, a
+  request without exactly one `Host` (none in HTTP/1.1, more than one in any version: RFC 9112 3.2), both
+  `Transfer-Encoding` and `Content-Length` (request smuggling, RFC 9112 6.3), an HTTP/1.0 request with a
+  `Transfer-Encoding` (RFC 9112 6.1: a 1.0 recipient cannot frame it), a request's `Transfer-Encoding` not ending in
+  `chunked` or naming it twice (RFC 9112 6.3: its body cannot be framed), a response's naming `chunked` twice;
+  `chunk` a chunk's data not followed by CRLF), `unsupported` (a request's `Transfer-Encoding` with a coding besides
+  the final `chunked`: the library decodes none, and a server answers 501, RFC 9112 7), `too_large {what}` (more
+  bytes than the connection's buffer holds before a terminator arrives; `what` an enumeration, `too_large_what`:
+  `head` (a head: a server answers 431), `chunk_line`, `trailers`) and `invalid {offset}` (what the application
+  asked that the library refuses: a head it built that the codec refuses to write, a header name or value with
+  forbidden bytes (header injection), a status outside 100..999 (`offset` `none`: a write has no input position),
+  the same framing refusals as `malformed` on a head it writes, a head read while the body before it is unfinished,
+  a head written while the body before it is, a body write past the declared length, with no body declared or of a
+  range outside its data, a body ended short of it, a `body_read` range of no bytes, a connection of no buffer);
+  `error_<kind>` are the variants' constructors, `malformed_reason_<reason>` the reasons', `too_large_what_<what>`
+  the enumeration's constants. Nothing the peer sends and nothing the application asks out of turn traps.
 
 Coroutines (each but `connect` takes `conn: conn_mut` first and a deadline last; a coroutine is awaited in place by
 its `call`, a plain call in the application's coroutine, `request_read.call(conn, deadline)`, which lends the
@@ -61,24 +70,24 @@ borrowed connection for the await):
   with a body whose `Expect` lists `100-continue` (RFC 9110 10.1.1) is answered `HTTP/1.1 100 Continue` once, when
   the application first reads its body (`body_read`, `body_discard`) and no body bytes have arrived yet; a response
   the application writes before that answers the request instead (nothing is sent then, whenever the body is read).
-- `response_read(conn, deadline, head_only)` -> `t_Response`: the next response head; `head_only` (i1) says the
+- `response_read(conn, head_only, deadline)` -> `t_Response`: the next response head; `head_only` (i1) says the
   request was HEAD, so the response has no body whatever it declares, as a 1xx, 204 or 304 has none: such a head is
-  returned bodiless (`body_read` yields 0 at once), and after a 1xx (an interim response: `100 Continue` when the
+  returned bodiless (`body_read` yields `none` at once), and after a 1xx (an interim response: `100 Continue` when the
   request carried `Expect: 100-continue`, a 103, ...) the application calls `response_read` again for the final
   one, so a client sending `Expect` loops on 1xx. Else chunked when `Transfer-Encoding` ends in `chunked` (RFC 9112
   6.3; the codings before it, `gzip, chunked` say, are the application's: the body it reads is the chunked payload,
   undecoded), running until the peer closes when that header names codings without a final `chunked`, else of its
   `Content-Length`, else (neither header) running until close (the connection then not kept).
-- `body_read(conn, buf, at, deadline)` -> usize: the next bytes of the current body copied into `buf` (an `ex.buf`,
-  borrowed mutably) from `at` (usize) to its end: their count, 0 once the body is over (a chunked body's last chunk
-  read and its trailers parsed and dropped), so a body is read in a loop until 0; `at` not below the buffer's length
-  is `invalid`. A peer closing inside a declared body is `io {code: uv.e_eof}`; a body running until close ends at
+- `body_read(conn, buf, at, deadline)` -> an option of a usize: the next bytes of the current body copied into `buf`
+  (an `ex.buf`, borrowed mutably) from `at` (usize) to its end: `some` of their count (never 0), `none` once the body
+  is over (a chunked body's last chunk read and its trailers parsed and dropped), so a body is read in a loop until
+  `none`; `at` not below the buffer's length is `invalid`. A peer closing inside a declared body is `io {code: uv.e_eof}`; a body running until close ends at
   the close.
 - `body_discard(conn, deadline)`: the rest of the current body read and dropped (what an application not wanting a
   body, or the rest of one past its buffer, does before reading the next head).
-- `request_write(conn, message, deadline)` and `response_write(conn, message, head_only, deadline)`: the head written
-  (taken: its fields move into the codec's writer, and the bytes it makes move into the write: `ex.write_own`); the
-  body framing for `body_write` is what the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each
+- `request_write(conn, message, deadline)` and `response_write(conn, message, head_only, deadline)`: the head
+  (`request_ref`/`response_ref`: borrowed, the application keeps it) serialized from the borrowed message by the
+  codec's writer, the bytes it makes moving into the write (`ex.write_own`); the body framing for `body_write` is what the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each
   `body_write` one chunk, `body_end` the last; the codings before it are the application's), else `Content-Length: n`
   (the writes must add up to `n` before `body_end`), else nothing (`head_only`, a 1xx, 204 or 304 status say so for
   a response whatever its headers). A body running until close is not framed here: write it with `ex.write` on the
@@ -103,8 +112,8 @@ Dependencies (indices are usize, texts byte vec borrows, comparisons ASCII case-
 (conn_ref -> i1), `body_done(conn)` (whether no body is left to read), `header_find(lines, name)` (headers_ref ->
 `some` index of the first header with that name, `none` when none has it), `header_value_is(lines, i, text)`
 (whether header `i`'s value is `text`), `header_value_u64(lines, i)` (header `i`'s value as a decimal number: an
-option of a u64, `none` for a value that is not up to 18 digits; `i` an index `header_find` yielded: one past the
-headers is a bug, it traps as the vec's `at` does), `header_has_token(lines, name, token)` (whether a header `name`'s
+option of a u64, `none` for a value that is not decimal digits fitting a u64; `i` an index `header_find` yielded: one
+past the headers is a bug, it traps as the vec's `at` does), `header_has_token(lines, name, token)` (whether a header `name`'s
 value, read as a comma list, holds the token), `text_eq(a, b)` (-> i1), `text_u64(a)` (the decimal number, an option
 of a u64 as `header_value_u64`'s), `header(name, value)` (two owned `bytes`, taken -> a new `t_Header`); in the
 instrumented build `conn_stats(conn)` (conn_ref -> `t_stats` `{parses, scanned}`, u64s: the codec's runs on the
@@ -132,15 +141,17 @@ FILE = "http.atz"
 
 _TG = TargetLlvm()
 # the module-level imports the constant function's body lowers in
-IMPORTS = ["lib", "box", "union", "option", "enum", "lt", "tm", "tml", "ibl", "uv", "ex", "c", "values"]
+IMPORTS = ["lib", "box", "union", "option", "enum", "vec", "lt", "tm", "tml", "ibl", "uv", "ex", "c", "values"]
 
 ERROR_KINDS = {
     "io": [("code", "t_i64")],
-    "malformed": [("offset", "t_option_usize")],
+    "malformed": [("reason", "malformed_reason")],
     "unsupported": [],
-    "too_large": [("limit", "t_usize")],
+    "too_large": [("what", "too_large_what_t")],
     "invalid": [("offset", "t_option_usize")],
 }
+# why a message is `malformed` (`syntax` carries where in the head the codec stopped)
+MALFORMED_REASONS = ["syntax", "version", "host", "framing", "chunk"]
 # the framing state: what is buffered (positions in the read buffer), how far the search for the terminator of the
 # head being read has come (`scan`, from `start`: the next position a terminator may begin at), the body being read
 # (its mode, where a chunked one is (`read_chunk`) and what is left of a declared length or chunk), the body being
@@ -160,14 +171,17 @@ STATE = [
     ("expect", "t_i1"),
 ]
 # the enumerations (enum-llvm.atz; the first variant is a zeroed state's): how a body is read (none left), where a
-# chunked body is, how a body is written, and what a parsing loop's `more` asks of its next round (nothing, bytes (the
-# stream may not end), bytes or the end)
+# chunked body is, how a body is written, what a parsing loop's `more` asks of its next round (nothing, bytes (the
+# stream may not end), bytes or the end), and what overran the buffer (`too_large`)
 ENUMS = [
     ("read_mode", ["none", "length", "chunked", "until_close"]),
     ("chunk_step", ["head", "data", "crlf", "trailers"]),
     ("write_mode", ["none", "length", "chunked"]),
     ("more", ["none", "needed", "until_close"]),
+    ("too_large_what", ["head", "chunk_line", "trailers"]),
 ]
+# what each message a parsing loop reads is to `too_large`
+TOO_LARGE_WHAT = {"request": "head", "response": "head", "chunk": "chunk_line", "trailers": "trailers"}
 # what a head's headers say of its body: reading (`framing_request`, `framing_response`) the mode, the length a
 # `Content-Length` declares, whether the connection may serve another message and whether `100 Continue` is expected;
 # writing (`framing_write`) the mode and the length
@@ -197,11 +211,18 @@ TEXTS = [
     ("s_crlf", "\r\n"),
 ]
 CRLF_LEN = 2
-# a chunk as one gather write: its size line, its data, CRLF
-CHUNK_SPANS = 3
-MAX_DECIMAL_DIGITS = 18
-# where a version (`HTTP/1.<digit>`, as the codec reads it) has its minor digit
+# a decimal number fits a u64 while it is below this before its last digit, or equal to it with that digit at most
+# U64_MAX_LAST_DIGIT (18446744073709551615 = U64_MAX_DIV_10 * 10 + 5)
+U64_MAX_DIV_10 = 1844674407370955161
+U64_MAX_LAST_DIGIT = 5
+# a version as the codec reads it: `HTTP/1.<digit>`; a well-formed one is `HTTP/<digit>.<digit>`, its major digit at
+# VERSION_MAJOR_AT and its minor at VERSION_MINOR_AT
+VERSION_PREFIX = "HTTP/"
+VERSION_LEN = 8
+VERSION_MAJOR_AT = 5
 VERSION_MINOR_AT = 7
+# the heads the application reads and writes (the codec's chunk lines and trailers are the library's own)
+PUBLIC_MODEL_TYPES = ["Request", "Response", "Header"]
 COROUTINES = [
     "request_read",
     "response_read",
@@ -249,20 +270,19 @@ def lib_body(e, instrumented):
     for name in ["usize", "u64"]:
         x.append(let("option_" + name, e.call(e.fld(v("option"), "type"), v("t_" + name))))
         x.append(let("t_option_" + name, e.fld(v("option_" + name), "type")))
-    # a gather write's ranges in place: a stack array of spans, its elements reached through a pointer
-    x.append(let("t_pspan", e.call(e.fld(v("lib"), "ptr"), e.fld(v("ex"), "span"))))
-    x.append(let("ex_spans_of", e.fld(v("ex"), "spans_of")))
-    x.append(
-        let(
-            "t_chunk_spans",
-            e.call(e.fld(v("lib"), "array"), e.rec(p("elem", e.fld(v("ex"), "span")), p("count", e.n(CHUNK_SPANS)))),
-        )
-    )
+    # a gather write's ranges: a vec of spans the connection keeps (cleared and filled per write, its slice given to
+    # `ex.write_gather`: no allocation after `conn_new`)
+    x.append(let("spans_r", e.call(e.fld(v("vec"), "type"), v("t_span"))))
+    x.append(let("spans_vec", e.fld(v("spans_r"), "type")))
+    x.append(let("spans_new", e.fld(v("spans_r"), "new")))
     x.append(let("err_t", e.fld(v("ibl"), "error", "type")))
     x.append(let("graph", e.fld(st, "graph")))
     x.append(let("codec", e.fld(st, "codec")))
     for name in proto.MODEL_TYPES:
         x.append(let("t_" + name, e.call_m(e.fld(st, "types"), "get", e.s(name))))
+    # the heads' borrows: the codec's lent root types (what its `write` takes: the message is serialized from them)
+    for name in ["request", "response"]:
+        x.append(let(name + "_ref", e.call_m(v("codec"), "wval", e.s(name))))
     for name, info in [
         ("bytes", e.call_m0(v("graph"), "bytes")),
         ("headers", e.call_m(e.fld(st, "lists"), "get", e.s("headers"))),
@@ -302,7 +322,9 @@ def lib_body(e, instrumented):
         for kd, _ in payloads:
             x.append(let(f"{name}_{kd}", e.call(e.fld(e.fld(v(name + "_union"), "make"), "get"), e.s(kd))))
 
-    # the error
+    # the error: `malformed`'s reason first (its `syntax` payload a record of the offset)
+    x.append(let("malformed_syntax_t", e.call(e.fld(v("lib"), "record"), e.rec(p("offset", v("t_usize"))))))
+    union_lets("malformed_reason", [(r, "malformed_syntax_t" if r == "syntax" else None) for r in MALFORMED_REASONS])
     for kind, fields in ERROR_KINDS.items():
         if fields:
             x.append(
@@ -335,7 +357,9 @@ def lib_body(e, instrumented):
             "conn",
             e.call(
                 e.fld(v("lib"), "record"),
-                e.rec(p("stream", v("stream")), p("buf", v("buf")), p("state", v("state_t"))),
+                e.rec(
+                    p("stream", v("stream")), p("buf", v("buf")), p("state", v("state_t")), p("spans", v("spans_vec"))
+                ),
             ),
         )
     )
@@ -394,6 +418,9 @@ def lib_body(e, instrumented):
     def more(variant):
         return enum_const("more", variant)
 
+    def tlw(variant):
+        return enum_const("too_large_what", variant)
+
     def some_of(prim, x):
         """`some` of `x` (`t_option_<prim>`)."""
         return e.call(e.fld(k.lo("option_" + prim), "some"), x)
@@ -411,16 +438,20 @@ def lib_body(e, instrumented):
         """Whether the option `opt` holds a value (i1)."""
         return e.match_of(opt, "__found", None, p("some", true()), p("none", false()))
 
+    def payload(fields):
+        """A variant's payload: the record of `fields` (name to expression), the empty tuple for none."""
+        return e.rec(*[p(n, val) for n, val in fields.items()]) if fields else e.tup()
+
     def throw(kind, **fields):
-        payload = e.rec(*[p(n, val) for n, val in fields.items()]) if fields else e.tup()
-        return e.call(k.lof("lib", "throw"), e.call(k.lo("error_" + kind), payload))
+        return e.call(k.lof("lib", "throw"), e.call(k.lo("error_" + kind), payload(fields)))
+
+    def malformed(reason, **fields):
+        """Statement: what the peer sent is refused for `reason` (`MALFORMED_REASONS`; `syntax` over `offset`)."""
+        return throw("malformed", reason=e.call(k.lo("malformed_reason_" + reason), payload(fields)))
 
     def misuse():
         """Statement: what the application asked is refused (`invalid`, no input position)."""
         return throw("invalid", offset=none_u())
-
-    def c(name, *args):
-        return k.lib("c", name, *args)
 
     def kon(name):
         return k.lof("uv", name)
@@ -435,16 +466,25 @@ def lib_body(e, instrumented):
         """The place of the field `name` of the connection `conn`'s framing state (in its box)."""
         return e.fld(e.call(e.fld(e.fld(v("conn"), "state"), "get"), e.tup()), name)
 
-    def bdata(b):
-        """The bytes of the byte vec `b` (an `ex.buf`, a text: the vec's data)."""
-        return k.cast(e.fld(b, "data"), "t_pu8")
-
     def blen(b):
         """The byte count of the byte vec `b`, a usize."""
         return k.num(e.fld(b, "len"), "t_usize")
 
-    def base():
-        return bdata(buffer())
+    def slen(s):
+        """The byte count of the byte slice `s`, a usize."""
+        return k.num(e.fld(s, "len"), "t_usize")
+
+    def span_bytes(b):
+        """The bytes of the byte vec `b` as a byte slice (the vec's slice: the span type)."""
+        return e.call(e.fld(b, "slice"), e.tup())
+
+    def sub(s, from_, to):
+        """The byte slice `s` from `from_` up to `to` (usizes; out of its range traps)."""
+        return e.call(e.fld(s, "sub"), e.tup(from_, to))
+
+    def buffered(from_, to):
+        """The connection's read buffer from `from_` up to `to` (positions in it) as a byte slice."""
+        return sub(span_bytes(buffer()), from_, to)
 
     def unread():
         return k.sub(st("end"), st("start"))
@@ -466,8 +506,9 @@ def lib_body(e, instrumented):
         usize being at most 64 bits."""
         return k.numc(n, "t_u64")
 
-    def at(vec, i):
-        return e.call(e.fld(vec, "at"), i)
+    def at(s, i):
+        """The byte `i` of the byte vec or slice `s` (its `at`: out of range traps)."""
+        return e.call(e.fld(s, "at"), i)
 
     def lower(x):
         """The byte `x` (u8) with an ASCII capital made small."""
@@ -479,23 +520,16 @@ def lib_body(e, instrumented):
     def incr(name):
         return k.set(v(name), k.add(v(name), e.n(1)))
 
-    def span(ptr, len_):
-        """The `len_` (usize) bytes at `ptr` as a byte slice (a view)."""
-        return e.mb.as_(e.tup(ptr, len_), k.lo("span_of"))
-
     def span_text(name):
-        """The text dependency `name`'s bytes (no NUL) as a byte slice."""
-        return span(k.cstr(name), k.num(k.clen(name), "t_usize"))
-
-    def span_bytes(b):
-        """The bytes of the byte vec `b` as a byte slice."""
-        return span(bdata(b), blen(b))
+        """The text dependency `name`'s bytes (no NUL) as a byte slice (the slice's constructing cast over the
+        constant's pointer and length)."""
+        return e.mb.as_(e.tup(k.cstr(name), k.num(k.clen(name), "t_usize")), k.lo("span_of"))
 
     def codec_read(prefix, src):
         return e.call(e.lower(e.fld(v("ibl"), "read")), e.tup(k.lo("codec"), e.s(prefix), src))
 
     def codec_write(prefix, value):
-        """The message `prefix` written over `value` (an expression over a binding: the writer takes it): a new
+        """The message `prefix` written over `value` (an expression over a binding: the writer lends it): a new
         owned byte vec; the codec's refusal is `invalid`."""
         return e.mb.try_catch_finally(
             e.call(e.lower(e.fld(v("ibl"), "write")), e.tup(k.lo("codec"), e.s(prefix), value)),
@@ -504,25 +538,21 @@ def lib_body(e, instrumented):
             None,
         )
 
-    def spans_let():
-        """Statements: a stack array of spans, `spans_at` the pointer its elements are set through."""
+    def gather_write(*spans):
+        """Statements: the byte slices `spans` written to the connection's stream as one write (`ex.write_gather`
+        over the connection's span vec, filled anew: what the stream does not take at once is copied, so nothing is
+        held past the call), a failure thrown."""
+        spans_vec = e.fld(v("conn"), "spans")
         return [
-            let("spans", e.call(k.lof("values", "zero"), k.lo("t_chunk_spans"))),
-            let("spans_at", e.call(k.lof("lib", "addr_of"), e.rec(p("value", v("spans")), p("to", k.lo("t_pspan"))))),
-        ]
-
-    def gather_write(n):
-        """Statements: the first `n` spans at `spans_at` (`spans_let`) written to the connection's stream as one
-        write, a failure thrown."""
-        spans = e.mb.as_(e.tup(v("spans_at"), usize(n)), k.lo("ex_spans_of"))
-        return [
-            let("__ws", io.await_op(timed(io.ex("write_gather", stream(), spans)))),
+            k.m(spans_vec, "clear"),
+            *[k.m(spans_vec, "push", span) for span in spans],
+            let("__ws", io.await_op(timed(io.ex("write_gather", stream(), k.m(spans_vec, "slice"))))),
             k.if_(k.lt(v("__ws"), e.n(0)), throw("io", code=v("__ws"))),
         ]
 
     def text_write(name):
         """Statements: the text dependency `name` written to the connection's stream (in place), a failure thrown."""
-        return [*spans_let(), k.set(k.at(v("spans_at"), usize(0)), span_text(name)), *gather_write(1)]
+        return gather_write(span_text(name))
 
     # --- dependencies ---
     def dep(name, params, types, ret, *stmts):
@@ -549,22 +579,17 @@ def lib_body(e, instrumented):
     def text_is(a, b):
         """Whether the byte vec `a` (a place: a text, a header's name or value) is the byte slice `b`, ASCII
         case-insensitive."""
-        return k.call("range_eq", bdata(a), usize(0), blen(a), b)
+        return k.call("range_eq", span_bytes(a), b)
 
-    # range_eq(a, start, end, b): whether the bytes `start` up to `end` at `a` are the byte slice `b`,
-    # case-insensitive
+    # range_eq(a, b): whether the byte slices `a` and `b` hold the same bytes, case-insensitive
     dep(
         "range_eq",
-        ["a", "start", "end", "b"],
-        ["t_pu8", "t_usize", "t_usize", "t_span"],
+        ["a", "b"],
+        ["t_span", "t_span"],
         "t_i1",
-        let("count", blen(v("b"))),
-        k.if_(k.ne(k.sub(v("end"), v("start")), v("count")), k.ret(false())),
-        loop_i(
-            "cmp",
-            v("count"),
-            k.if_(k.ne(lower(k.at(v("a"), k.add(v("start"), v("i")))), lower(at(v("b"), v("i")))), k.ret(false())),
-        ),
+        let("count", slen(v("b"))),
+        k.if_(k.ne(slen(v("a")), v("count")), k.ret(false())),
+        loop_i("cmp", v("count"), k.if_(k.ne(lower(at(v("a"), v("i"))), lower(at(v("b"), v("i")))), k.ret(false()))),
         k.ret(true()),
     )
     dep("text_eq", ["a", "b"], ["bytes_ref", "bytes_ref"], "t_i1", k.ret(text_is(v("a"), span_bytes(v("b")))))
@@ -595,8 +620,8 @@ def lib_body(e, instrumented):
     )
 
     def header_values(name, *stmts):
-        """A loop over the headers `lines` named by the byte slice `name`: `stmts` over `vdata` (the value's bytes, a
-        pointer) and `count` (their number, usize)."""
+        """A loop over the headers `lines` named by the byte slice `name`: `stmts` over `value` (the value's bytes, a
+        byte slice) and `count` (their number, usize)."""
         return loop_over(
             "fields",
             "field_i",
@@ -604,15 +629,15 @@ def lib_body(e, instrumented):
             e.fld(v("lines"), "len"),
             k.if_(
                 text_is(e.fld(header_at(v("field_i")), "name"), name),
-                let("vdata", bdata(e.fld(header_at(v("field_i")), "value"))),
-                let("count", blen(e.fld(header_at(v("field_i")), "value"))),
+                let("value", span_bytes(e.fld(header_at(v("field_i")), "value"))),
+                let("count", slen(v("value"))),
                 *stmts,
             ),
         )
 
     def val_at(j):
         """The byte `j` of the value `header_values` is at."""
-        return k.at(v("vdata"), j)
+        return at(v("value"), j)
 
     # list_count(lines, name, token): the elements of the comma lists the headers `name` hold (RFC 9110 5.6.1: empty
     # ones dropped, each trimmed of spaces and tabs), how many of them are `token` (case-insensitive) and whether the
@@ -653,7 +678,7 @@ def lib_body(e, instrumented):
                     k.if_(
                         k.gt(v("past"), v("first")),
                         incr("total"),
-                        k.set(v("last"), k.call("range_eq", v("vdata"), v("first"), v("past"), v("token"))),
+                        k.set(v("last"), k.call("range_eq", sub(v("value"), v("first"), v("past")), v("token"))),
                         k.if_(v("last"), incr("matched")),
                     ),
                     k.set(v("from"), k.add(v("j"), e.n(1))),
@@ -677,8 +702,12 @@ def lib_body(e, instrumented):
         k.ret(listed(span_bytes(v("name")), span_bytes(v("token")))),
     )
 
+    def between(x, lo, hi):
+        """Whether the byte `x` is from the character `lo` to `hi`, both included."""
+        return both(k.ge(x, e.n(ord(lo))), k.le(x, e.n(ord(hi))))
+
     def digit(d):
-        return both(k.ge(d, e.n(ord("0"))), k.le(d, e.n(ord("9"))))
+        return between(d, "0", "9")
 
     def length(kind, *fields):
         """A `t_length` of `kind` (`LENGTH_KINDS`) over `fields`."""
@@ -688,9 +717,24 @@ def lib_body(e, instrumented):
     def invalid_length():
         return k.ret(length("invalid"))
 
+    def digit_pushed(d, refuse):
+        """Statements: the decimal number `num` (u64) grown by the digit byte `d` (u8), the statement `refuse` (it
+        leaves) when the result would not fit a u64."""
+        return [
+            let("dv", k.sub(k.numc(d, "t_u64"), e.n(ord("0")))),
+            k.if_(
+                either(
+                    k.gt(v("num"), u64(U64_MAX_DIV_10)),
+                    both(k.eq(v("num"), u64(U64_MAX_DIV_10)), k.gt(v("dv"), e.n(U64_MAX_LAST_DIGIT))),
+                ),
+                refuse,
+            ),
+            k.set(v("num"), k.add(k.mul(v("num"), e.n(10)), v("dv"))),
+        ]
+
     # content_length(lines): the length the `Content-Length` headers declare: each a comma list of decimal numbers
     # (RFC 9110 8.6), all the same; `absent` without one, `invalid` for anything else (an empty or non-decimal
-    # element, differing numbers, more digits than fit)
+    # element, differing numbers, one not fitting a u64)
     dep(
         "content_length",
         ["lines"],
@@ -728,17 +772,8 @@ def lib_body(e, instrumented):
                             blank(v("d")),
                             k.if_(k.gt(v("digits"), e.n(0)), k.set(v("after"), true())),
                             e.seq(
-                                k.if_(
-                                    either(
-                                        e.not_(digit(v("d"))),
-                                        either(v("after"), k.eq(v("digits"), e.n(MAX_DECIMAL_DIGITS))),
-                                    ),
-                                    invalid_length(),
-                                ),
-                                k.set(
-                                    v("num"),
-                                    k.add(k.mul(v("num"), e.n(10)), k.sub(k.numc(v("d"), "t_u64"), e.n(ord("0")))),
-                                ),
+                                k.if_(either(e.not_(digit(v("d"))), v("after")), invalid_length()),
+                                *digit_pushed(v("d"), invalid_length()),
                                 incr("digits"),
                             ),
                         ),
@@ -748,45 +783,41 @@ def lib_body(e, instrumented):
         ),
         k.ret(v("found")),
     )
-    # digits_u64(ptr, count): the `count` bytes at `ptr` as a decimal number: `some`, `none` for no digits, anything
-    # but digits or more than MAX_DECIMAL_DIGITS of them
+    # digits_u64(s): the byte slice `s` as a decimal number: `some`, `none` for no digits, anything but digits or a
+    # number not fitting a u64
     dep(
         "digits_u64",
-        ["ptr", "count"],
-        ["t_pu8", "t_usize"],
+        ["s"],
+        ["t_span"],
         "t_option_u64",
         let("num", u64(0)),
-        k.if_(either(k.eq(v("count"), e.n(0)), k.gt(v("count"), e.n(MAX_DECIMAL_DIGITS))), k.ret(none_of("u64"))),
+        let("count", slen(v("s"))),
+        k.if_(k.eq(v("count"), e.n(0)), k.ret(none_of("u64"))),
         loop_i(
             "digits",
             v("count"),
-            let("d", k.at(v("ptr"), v("i"))),
+            let("d", at(v("s"), v("i"))),
             k.if_(e.not_(digit(v("d"))), k.ret(none_of("u64"))),
-            k.set(v("num"), k.add(k.mul(v("num"), e.n(10)), k.sub(k.numc(v("d"), "t_u64"), e.n(ord("0"))))),
+            *digit_pushed(v("d"), k.ret(none_of("u64"))),
         ),
         k.ret(some_of("u64", v("num"))),
     )
-    dep(
-        "text_u64",
-        ["a"],
-        ["bytes_ref"],
-        "t_option_u64",
-        k.ret(k.call("digits_u64", bdata(v("a")), blen(v("a")))),
-    )
+    dep("text_u64", ["a"], ["bytes_ref"], "t_option_u64", k.ret(k.call("digits_u64", span_bytes(v("a")))))
 
     def crlf_at(i):
-        return both(k.eq(k.at(v("ptr"), i), e.n(ord("\r"))), k.eq(k.at(v("ptr"), k.add(i, e.n(1))), e.n(ord("\n"))))
+        return both(k.eq(at(v("s"), i), e.n(ord("\r"))), k.eq(at(v("s"), k.add(i, e.n(1))), e.n(ord("\n"))))
 
-    # terminator_find(ptr, len, from, empty): the end of the first terminator starting at or past `from` within the
-    # `len` bytes at `ptr` (`some` of the length of what it ends, a usize), `none` when there is none yet: a CRLF;
-    # with `empty`, the CRLF of an empty line (one at the start, or one right after another CRLF): a head's or a
-    # trailer section's end. Each position from `from` is looked at once (a caller searches from where the last
-    # search stopped, `len - 1`, as the bytes arrive).
+    # terminator_find(s, from, empty): the end of the first terminator starting at or past `from` within the byte
+    # slice `s` (`some` of the length of what it ends, a usize), `none` when there is none yet: a CRLF; with `empty`,
+    # the CRLF of an empty line (one at the start, or one right after another CRLF): a head's or a trailer section's
+    # end. Each position from `from` is looked at once (a caller searches from where the last search stopped, the
+    # length less one, as the bytes arrive).
     dep(
         "terminator_find",
-        ["ptr", "len", "from", "empty"],
-        ["t_pu8", "t_usize", "t_usize", "t_i1"],
+        ["s", "from", "empty"],
+        ["t_span", "t_usize", "t_i1"],
         "t_option_usize",
+        let("len", slen(v("s"))),
         let("i", v("from")),
         k.loop(
             "scan",
@@ -829,7 +860,7 @@ def lib_body(e, instrumented):
         ["lines", "i"],
         ["headers_ref", "t_usize"],
         "t_option_u64",
-        k.ret(k.call("digits_u64", bdata(e.fld(header_at(v("i")), "value")), blen(e.fld(header_at(v("i")), "value")))),
+        k.ret(k.call("digits_u64", span_bytes(e.fld(header_at(v("i")), "value")))),
     )
     dep(
         "conn_new",
@@ -844,6 +875,7 @@ def lib_body(e, instrumented):
                     p("stream", v("tcp")),
                     p("buf", io.ex("buf_new", v("cap"))),
                     p("state", e.call(k.lo("state_new"), e.call(k.lof("values", "zero"), k.lo("t_state")))),
+                    p("spans", e.call(k.lo("spans_new"), e.tup())),
                 ),
                 k.lo("conn"),
             )
@@ -901,13 +933,16 @@ def lib_body(e, instrumented):
     def connection_has(token):
         return listed(span_text("s_connection"), span_text(token))
 
+    def version_let():
+        """Statement: `version_1_0`, whether the message's `version` (`HTTP/1.<digit>`: the codec checks) is 1.0."""
+        return let("version_1_0", k.eq(at(v("version"), usize(VERSION_MINOR_AT)), e.n(ord("0"))))
+
     def keep_alive_let():
         """Statements: `keep_alive`, whether the connection stays open after the message whose read `mode` and
-        `version` these are: HTTP/1.1 unless `Connection` lists `close`; HTTP/1.0 only when it lists `keep-alive`
+        `version_1_0` these are: HTTP/1.1 unless `Connection` lists `close`; HTTP/1.0 only when it lists `keep-alive`
         and not `close`; never after a body running until close, nor a chunked HTTP/1.0 one (RFC 9112 6.1)."""
         return [
-            # the version is `HTTP/1.<digit>` (the codec checks): 1.0 closes unless asked, later ones keep unless asked
-            let("version_1_0", k.eq(at(v("version"), usize(VERSION_MINOR_AT)), e.n(ord("0")))),
+            # 1.0 closes unless asked, later versions keep unless asked
             let(
                 "keep_alive",
                 e.if_else(
@@ -935,24 +970,111 @@ def lib_body(e, instrumented):
         """Statements: a declared body of `n` (u64) bytes to read: none when 0."""
         return [k.set(v("left"), n), k.set(v("mode"), e.if_else(k.eq(n, e.n(0)), rm("none"), rm("length")))]
 
-    # a request has exactly one `Host` (RFC 9112 3.2): none is refused in HTTP/1.1, more than one in any version;
-    # its body is chunked (`Transfer-Encoding` ending in `chunked`, once: another arrangement is `malformed`, a coding
-    # besides it `unsupported`: the library does not decode it, RFC 9112 7), else of its `Content-Length`, else none;
-    # it expects `100 Continue` (`expect`) when `Expect` lists `100-continue` and it has a body, in HTTP/1.1 (RFC 9110
-    # 10.1.1: an HTTP/1.0 request's expectation is ignored)
-    refuse_malformed = throw("malformed", offset=none_u())
+    def byte_in(x, chars):
+        """Whether the byte `x` is one of the Python string `chars`."""
+        cond = k.eq(x, e.n(ord(chars[0])))
+        for ch in chars[1:]:
+            cond = either(cond, k.eq(x, e.n(ord(ch))))
+        return cond
+
+    def alpha(x):
+        return either(between(x, "a", "z"), between(x, "A", "Z"))
+
+    def hex_digit(x):
+        return either(digit(x), either(between(x, "a", "f"), between(x, "A", "F")))
+
+    # host_valid(s): whether the byte slice `s` is a `uri-host [":" port]` (RFC 9112 3.2; RFC 3986 3.2.2-3.2.3): an
+    # IP-literal (`[`, hex digits, `:` and `.`, `]`) or a reg-name (unreserved, sub-delims and pct-encoded bytes, as
+    # many as there are: empty included), then nothing or `:` and digits (as many as there are)
+    dep(
+        "host_valid",
+        ["s"],
+        ["t_span"],
+        "t_i1",
+        let("n", slen(v("s"))),
+        let("i", usize(0)),
+        k.if_else(
+            both(k.gt(v("n"), e.n(0)), k.eq(at(v("s"), usize(0)), e.n(ord("[")))),
+            e.seq(
+                k.set(v("i"), usize(1)),
+                k.loop(
+                    "literal",
+                    k.if_(k.ge(v("i"), v("n")), k.ret(false())),
+                    k.if_(k.eq(at(v("s"), v("i")), e.n(ord("]"))), k.brk("literal")),
+                    k.if_(
+                        e.not_(either(hex_digit(at(v("s"), v("i"))), byte_in(at(v("s"), v("i")), ":."))), k.ret(false())
+                    ),
+                    incr("i"),
+                ),
+                # the literal has at least one byte between the brackets, and the closing one is passed
+                k.if_(k.eq(v("i"), e.n(1)), k.ret(false())),
+                incr("i"),
+            ),
+            k.loop(
+                "name",
+                k.if_(k.ge(v("i"), v("n")), k.brk("name")),
+                let("b", at(v("s"), v("i"))),
+                k.if_(k.eq(v("b"), e.n(ord(":"))), k.brk("name")),
+                k.if_else(
+                    k.eq(v("b"), e.n(ord("%"))),
+                    e.seq(
+                        k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.ret(false())),
+                        k.if_(
+                            e.not_(
+                                both(
+                                    hex_digit(at(v("s"), k.add(v("i"), e.n(1)))),
+                                    hex_digit(at(v("s"), k.add(v("i"), e.n(2)))),
+                                )
+                            ),
+                            k.ret(false()),
+                        ),
+                        k.set(v("i"), k.add(v("i"), e.n(3))),
+                    ),
+                    e.seq(
+                        k.if_(
+                            e.not_(either(either(alpha(v("b")), digit(v("b"))), byte_in(v("b"), "-._~!$&'()*+,;="))),
+                            k.ret(false()),
+                        ),
+                        incr("i"),
+                    ),
+                ),
+            ),
+        ),
+        # what follows the host is nothing, or a port: `:` and digits
+        k.if_(k.ge(v("i"), v("n")), k.ret(true())),
+        k.if_(k.ne(at(v("s"), v("i")), e.n(ord(":"))), k.ret(false())),
+        incr("i"),
+        k.loop(
+            "port",
+            k.if_(k.ge(v("i"), v("n")), k.ret(true())),
+            k.if_(e.not_(digit(at(v("s"), v("i")))), k.ret(false())),
+            incr("i"),
+        ),
+    )
+
+    # a request has exactly one `Host` (RFC 9112 3.2): none is refused in HTTP/1.1, more than one in any version, one
+    # whose value is not a `uri-host [":" port]` too (`host_valid`); an HTTP/1.0 request with a `Transfer-Encoding`
+    # is refused (RFC 9112 6.1: a 1.0 recipient cannot frame it); its body is chunked (`Transfer-Encoding` ending in
+    # `chunked`, once: another arrangement is `malformed`, a coding besides it `unsupported`: the library does not
+    # decode it, RFC 9112 7), else of its `Content-Length`, else none; it expects `100 Continue` (`expect`) when
+    # `Expect` lists `100-continue` and it has a body, in HTTP/1.1 (RFC 9110 10.1.1: an HTTP/1.0 request's
+    # expectation is ignored)
+    refuse_malformed = malformed("framing")
     dep(
         "framing_request",
         ["lines", "version"],
         ["headers_ref", "bytes_ref"],
         "t_framing_read",
+        version_let(),
         let("hosts", usize(0)),
-        header_values(span_text("s_host"), incr("hosts")),
+        header_values(
+            span_text("s_host"), incr("hosts"), k.if_(e.not_(k.call("host_valid", v("value"))), malformed("host"))
+        ),
         k.if_(
-            either(
-                k.gt(v("hosts"), e.n(1)),
-                both(k.eq(v("hosts"), e.n(0)), k.ne(at(v("version"), usize(VERSION_MINOR_AT)), e.n(ord("0")))),
-            ),
+            either(k.gt(v("hosts"), e.n(1)), both(k.eq(v("hosts"), e.n(0)), e.not_(v("version_1_0")))), refuse_malformed
+        ),
+        k.if_(
+            both(v("version_1_0"), found(k.call("header_index", v("lines"), span_text("s_transfer_encoding")))),
             refuse_malformed,
         ),
         let("mode", rm("none")),
@@ -988,6 +1110,7 @@ def lib_body(e, instrumented):
         ["lines", "version", "status", "head_only"],
         ["headers_ref", "bytes_ref", "t_u16", "t_i1"],
         "t_framing_read",
+        version_let(),
         let("mode", rm("until_close")),
         let("left", u64(0)),
         k.if_else(
@@ -1045,20 +1168,20 @@ def lib_body(e, instrumented):
         )
         lib_coro_dep(e, x, "lib", name, params, v(name + "_fn_t"), e.mb.labeled("fn", e.seq(*stmts)))
 
-    # fill(conn, deadline) -> i64: more bytes from the peer into the buffer (what is unread moved to its start when
-    # the end is reached): their count, 0 at the end of the stream; a full buffer holding one unfinished head is
-    # `too_large`
+    # fill(conn, what, deadline) -> i64: more bytes from the peer into the buffer (what is unread moved to its start
+    # when the end is reached): their count, 0 at the end of the stream; a full buffer holding one unfinished message
+    # (`what`, a `too_large_what`) is `too_large`
     coro(
         "fill",
-        ["conn", "deadline"],
-        ["conn_mut", "t_u64"],
+        ["conn", "what", "deadline"],
+        ["conn_mut", "too_large_what_t", "t_u64"],
         "t_i64",
         let("cap", blen(buffer())),
         k.if_(k.eq(st("start"), st("end")), k.set(st("start"), usize(0)), k.set(st("end"), usize(0))),
         k.if_(
             k.eq(st("end"), v("cap")),
-            k.if_(k.eq(st("start"), e.n(0)), throw("too_large", limit=v("cap"))),
-            c("memmove", k.cast(base(), "t_pv"), k.cast(k.add(base(), st("start")), "t_pv"), unread()),
+            k.if_(k.eq(st("start"), e.n(0)), throw("too_large", what=v("what"))),
+            k.m(buffer(), "copy_within", e.tup(usize(0), st("start"), unread())),
             k.set(st("end"), unread()),
             k.set(st("start"), usize(0)),
         ),
@@ -1070,9 +1193,9 @@ def lib_body(e, instrumented):
     )
 
     def fill():
-        """In a coroutine taking `conn` and `deadline`: `fill` awaited on them (its `call`: the connection's borrow
-        reborrowed for the await)."""
-        return e.call(k.lof("fill", "call"), e.tup(v("conn"), v("deadline")))
+        """In a coroutine taking `conn` and `deadline`, over the local `what` (what is being read, a
+        `too_large_what`): `fill` awaited on them (its `call`: the connection's borrow reborrowed for the await)."""
+        return e.call(k.lof("fill", "call"), e.tup(v("conn"), v("what"), v("deadline")))
 
     def more_read():
         """Statement: when the local `more` says so (a loop round found too few bytes: `needed`, the stream ending
@@ -1103,8 +1226,8 @@ def lib_body(e, instrumented):
                     k.lt(unread(), e.n(CRLF_LEN)),
                     e.not_(
                         both(
-                            k.eq(k.at(base(), st("start")), e.n(ord("\r"))),
-                            k.eq(k.at(base(), k.add(st("start"), e.n(1))), e.n(ord("\n"))),
+                            k.eq(at(buffer(), st("start")), e.n(ord("\r"))),
+                            k.eq(at(buffer(), k.add(st("start"), e.n(1))), e.n(ord("\n"))),
                         )
                     ),
                 ),
@@ -1121,18 +1244,22 @@ def lib_body(e, instrumented):
         the connection's `scan`): until it has arrived the head is read further (`more` set and the loop `again`
         next: this one, starting with `more_read`, or an enclosing one that does), so a head arriving a byte at a
         time costs each byte one look. Whatever the codec refuses of the bytes up to the terminator is
-        `malformed` (its offset where in the head). A request's empty lines before it are dropped first."""
+        `malformed` (`syntax`, its offset where in the head; a request line whose well-formed version is not 1.x
+        `version`: `version_bad`). A request's empty lines before it are dropped first. The local `what` names the
+        message to `too_large`."""
         return k.loop(
             label,
             *([more_read()] if again == label else []),
             *([crlf_skipped()] if prefix == "request" else []),
             let("count", unread()),
-            let("head", k.add(base(), st("start"))),
             let(
                 "head_len",
                 e.match_of(
                     k.call(
-                        "terminator_find", v("head"), v("count"), st("scan"), false() if prefix == "chunk" else true()
+                        "terminator_find",
+                        buffered(st("start"), st("end")),
+                        st("scan"),
+                        false() if prefix == "chunk" else true(),
                     ),
                     "__found",
                     None,
@@ -1152,6 +1279,7 @@ def lib_body(e, instrumented):
                                 k.set(st("scan"), v("__next")),
                             ),
                             k.set(v("more"), more("needed")),
+                            k.set(v("what"), tlw(TOO_LARGE_WHAT[prefix])),
                             k.cont(again),
                         ),
                     ),
@@ -1161,17 +1289,84 @@ def lib_body(e, instrumented):
             *counted("scanned", wire(k.sub(k.sub(v("head_len"), e.n(CRLF_LEN - 1)), st("scan")))),
             k.set(st("scan"), usize(0)),
             *counted("parses", u64(1)),
+            let("head", buffered(st("start"), k.add(st("start"), v("head_len")))),
             # the read alone is guarded (a guard has one exception type)
             let(
                 "parsed",
                 e.mb.try_catch_finally(
-                    codec_read(prefix, span(v("head"), v("head_len"))),
-                    ("__pe", k.lo("err_t"), throw("malformed", offset=e.fld(v("__pe"), "offset"))),
+                    codec_read(prefix, v("head")),
+                    ("__pe", k.lo("err_t"), refused_head(prefix)),
                     None,
                 ),
             ),
             *on_value,
         )
+
+    def refused_head(prefix):
+        """Statement: the codec's refusal `__pe` of the head `head` (a byte slice) as `malformed`: a request line's
+        bad version `version`, else `syntax` at the codec's offset (a read error always has one)."""
+        return e.match_of(
+            e.fld(v("__pe"), "offset"),
+            "__at",
+            None,
+            p(
+                "some",
+                e.seq(
+                    *([k.if_(k.call("version_bad", v("head")), malformed("version"))] if prefix == "request" else []),
+                    malformed("syntax", offset=v("__at")),
+                ),
+            ),
+            p("none", k.trap()),
+        )
+
+    def space_skipped(label):
+        """Statements: `i` moved past the next space of the byte slice `head` (false returned when there is none
+        before the end `n`)."""
+        return [
+            k.loop(
+                label,
+                k.if_(k.ge(v("i"), v("n")), k.ret(false())),
+                k.if_(k.eq(at(v("head"), v("i")), e.n(ord(" "))), k.brk(label)),
+                incr("i"),
+            ),
+            incr("i"),
+        ]
+
+    # version_bad(head): whether the request line starting the byte slice `head` (what the codec refused) has a
+    # well-formed version (the bytes after its second space up to CR: `HTTP/<digit>.<digit>`) whose major version is
+    # not 1: what a server answers 505 to (RFC 9110 15.6.6); a version token not of that form is syntax
+    dep(
+        "version_bad",
+        ["head"],
+        ["t_span"],
+        "t_i1",
+        let("n", slen(v("head"))),
+        let("i", usize(0)),
+        *space_skipped("method"),
+        *space_skipped("target"),
+        let("from", v("i")),
+        k.loop(
+            "version",
+            k.if_(k.ge(v("i"), v("n")), k.ret(false())),
+            k.if_(k.eq(at(v("head"), v("i")), e.n(ord("\r"))), k.brk("version")),
+            incr("i"),
+        ),
+        k.if_(k.ne(k.sub(v("i"), v("from")), e.n(VERSION_LEN)), k.ret(false())),
+        *[
+            k.if_(k.ne(at(v("head"), k.add(v("from"), e.n(j))), e.n(ord(ch))), k.ret(false()))
+            for j, ch in enumerate(VERSION_PREFIX)
+        ],
+        let("major", at(v("head"), k.add(v("from"), e.n(VERSION_MAJOR_AT)))),
+        k.ret(
+            both(
+                both(digit(v("major")), k.ne(v("major"), e.n(ord("1")))),
+                both(
+                    k.eq(at(v("head"), k.add(v("from"), e.n(VERSION_MAJOR_AT + 1))), e.n(ord("."))),
+                    digit(at(v("head"), k.add(v("from"), e.n(VERSION_MINOR_AT)))),
+                ),
+            )
+        ),
+    )
 
     def consumed():
         """Statement: the parsed head's bytes taken off the buffer (the codec's position, a usize)."""
@@ -1200,6 +1395,7 @@ def lib_body(e, instrumented):
         "t_Request",
         body_unfinished_refused(),
         let("more", more("none")),
+        let("what", tlw("head")),
         parse(
             "head",
             "request",
@@ -1212,11 +1408,12 @@ def lib_body(e, instrumented):
     )
     coro(
         "response_read",
-        ["conn", "deadline", "head_only"],
-        ["conn_mut", "t_u64", "t_i1"],
+        ["conn", "head_only", "deadline"],
+        ["conn_mut", "t_i1", "t_u64"],
         "t_Response",
         body_unfinished_refused(),
         let("more", more("none")),
+        let("what", tlw("head")),
         parse(
             "head",
             "response",
@@ -1259,6 +1456,7 @@ def lib_body(e, instrumented):
         return e.seq(
             continued(),
             let("more", more("none")),
+            let("what", tlw("chunk_line")),
             k.loop(
                 "body",
                 k.if_(in_state("none"), done),
@@ -1285,10 +1483,10 @@ def lib_body(e, instrumented):
                     k.if_(k.lt(unread(), e.n(2)), k.set(v("more"), more("needed")), k.cont("body")),
                     k.if_(
                         either(
-                            k.ne(k.at(base(), st("start")), e.n(ord("\r"))),
-                            k.ne(k.at(base(), k.add(st("start"), e.n(1))), e.n(ord("\n"))),
+                            k.ne(at(buffer(), st("start")), e.n(ord("\r"))),
+                            k.ne(at(buffer(), k.add(st("start"), e.n(1))), e.n(ord("\n"))),
                         ),
-                        throw("malformed", offset=none_u()),
+                        malformed("chunk"),
                     ),
                     k.set(st("start"), k.add(st("start"), e.n(2))),
                     k.set(st("read_chunk"), cs("head")),
@@ -1344,20 +1542,19 @@ def lib_body(e, instrumented):
         "body_read",
         ["conn", "buf", "at", "deadline"],
         ["conn_mut", "buf_mut", "t_usize", "t_u64"],
-        "t_usize",
-        # a range of no bytes would read as the body's end
+        "t_option_usize",
+        # a range of no bytes could not tell bytes from the body's end
         k.if_(k.ge(v("at"), blen(v("buf"))), misuse()),
         let("room", k.sub(blen(v("buf")), v("at"))),
-        let("dst", k.add(bdata(v("buf")), v("at"))),
         body_loop(
-            k.ret(usize(0)),
+            k.ret(none_u()),
             lambda *limit: [
                 let("count", min_(v("room"), unread())),
                 *limited(limit),
-                c("memcpy", k.cast(v("dst"), "t_pv"), k.cast(k.add(base(), st("start")), "t_pv"), v("count")),
+                k.m(v("buf"), "copy_from", e.tup(v("at"), buffered(st("start"), k.add(st("start"), v("count"))))),
                 k.set(st("start"), k.add(st("start"), v("count"))),
             ],
-            k.ret(v("count")),
+            k.ret(some_u(v("count"))),
         ),
     )
     coro(
@@ -1377,15 +1574,15 @@ def lib_body(e, instrumented):
     )
 
     def write_head(name, params, types, prefix, none):
-        """The coroutine writing a head of `prefix` (the parameter `message`, taken: the codec's writer takes it,
-        and the bytes it makes move into the write): the body framing to write is the head's, none when `none`. The
-        framing becomes the connection's once the head is written; a body before it unfinished (chunked, or a length
-        not all written) is the application's misuse. A `100 Continue` still expected is not sent afterwards: this
-        response answers the request."""
+        """The coroutine writing a head of `prefix` (the parameter `message`, borrowed: `<prefix>_ref`, the codec's
+        lent root; the head is serialized from the borrowed message, and the bytes made move into the write): the
+        body framing to write is the head's, none when `none`. The framing becomes the connection's once the head is
+        written; a body before it unfinished (chunked, or a length not all written) is the application's misuse. A
+        `100 Continue` still expected is not sent afterwards: this response answers the request."""
         coro(
             name,
             ["conn", "message"] + params + ["deadline"],
-            ["conn_mut", "t_" + prefix.capitalize()] + types + ["t_u64"],
+            ["conn_mut", prefix + "_ref"] + types + ["t_u64"],
             "t_void",
             k.if_(
                 either(
@@ -1420,16 +1617,12 @@ def lib_body(e, instrumented):
         "t_void",
         # the range lies in the data
         k.if_(or_(k.gt(v("at"), blen(v("data"))), k.gt(v("len"), k.sub(blen(v("data")), v("at")))), misuse()),
-        let("from", k.add(bdata(v("data")), v("at"))),
-        # the spans written, in place (`ex.write_gather`: what the stream does not take at once is copied, so
-        # nothing here is held past the call)
-        *spans_let(),
+        let("range", sub(span_bytes(v("data")), v("at"), k.add(v("at"), v("len")))),
         k.if_(
             k.eq(st("write_mode"), wm("length")),
             k.if_(k.gt(wire(v("len")), st("write_left")), misuse()),
             k.set(st("write_left"), k.sub(st("write_left"), wire(v("len")))),
-            k.set(k.at(v("spans_at"), usize(0)), span(v("from"), v("len"))),
-            *gather_write(1),
+            *gather_write(v("range")),
             k.ret(),
         ),
         k.if_(k.ne(st("write_mode"), wm("chunked")), misuse()),
@@ -1437,10 +1630,7 @@ def lib_body(e, instrumented):
         # one chunk, one write: the size line, the data, CRLF
         let("chunk_head", e.mb.as_(e.rec(p("size", wire(v("len")))), k.lo("t_ChunkHead"))),
         let("size_line", codec_write("chunk", v("chunk_head"))),
-        k.set(k.at(v("spans_at"), usize(0)), span_bytes(v("size_line"))),
-        k.set(k.at(v("spans_at"), usize(1)), span(v("from"), v("len"))),
-        k.set(k.at(v("spans_at"), usize(2)), span_text("s_crlf")),
-        *gather_write(CHUNK_SPANS),
+        *gather_write(span_bytes(v("size_line")), v("range"), span_text("s_crlf")),
     )
     coro(
         "body_end",
@@ -1508,11 +1698,13 @@ def lib_body(e, instrumented):
         throw("io", code=v("last")),
     )
 
-    members = ["conn", "conn_ref", "conn_mut", "error", "graph", "codec"]
+    members = ["conn", "conn_ref", "conn_mut", "error", "request_ref", "response_ref"]
     members += ["error_" + kind for kind in ERROR_KINDS]
+    members += ["malformed_reason"] + ["malformed_reason_" + r for r in MALFORMED_REASONS]
+    members += ["too_large_what_t"] + ["too_large_what_" + w for w in ENUMS[-1][1]]
     members += [f"{n}_{part}" for n in ["bytes", "headers"] for part in ["ref", "mut", "new"]]
     members += ["bytes", "headers"]
-    members += ["t_" + n for n in proto.MODEL_TYPES]
+    members += ["t_" + n for n in PUBLIC_MODEL_TYPES]
     members += ["text_eq", "text_u64", "header", "header_find", "header_value_is", "header_value_u64"]
     members += ["header_has_token", "conn_new", "conn_keep_alive", "body_done"]
     if instrumented:
@@ -1525,7 +1717,7 @@ def module(e, instrumented=False):
     """The library (`http.atz`), or with `instrumented` the build the tests import (`FILE_INSTRUMENTED`: the
     parsing cost counted, `conn_stats`)."""
     top = []
-    _TG.imports(e, top, libs=("union", "option", "enum"))
+    _TG.imports(e, top, libs=("union", "option", "enum", "vec"))
     top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
     top.append(e.let("box", e.import_local("box", box.FILES[box.BOX])))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))

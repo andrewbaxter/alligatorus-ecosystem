@@ -29,6 +29,7 @@ by the exported functions), and a `sink` is a `bytes_mut`, the caller's buffer
 appended (it points into the buffer: read it before the buffer grows again; a printer writes UTF-8 only); the kit's
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from . import core, kit, spec, table, tzdb_module
 
@@ -481,7 +482,7 @@ def _text_to_string(e, body):
     """The body of `text_to_string(t)`: `t` itself when its bytes are UTF-8, else `text_invalid_utf8`."""
     r = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
     errs = lambda: body.union("e")  # noqa: E731
-    zero = core.int_const(e, 0, lambda: body.prim("i64"))
+    zero = tm.int_const(e, 0, lambda: body.prim("i64"))
     valid = e.call(body.fn("tzif_utf8_valid"), e.tup(e.v("t"), zero, e.call(body.fn("text_len"), e.v("t"))))
     invalid = e.mb.as_(e.call(e.fld(errs(), "text_invalid_utf8"), e.tup()), e.fld(errs(), "type"))
     ok = e.mb.as_(e.call(e.fld(r(), "ok"), e.v("t")), e.fld(r(), "type"))

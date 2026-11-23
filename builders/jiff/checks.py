@@ -27,7 +27,8 @@ A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op 
 
 import itertools
 
-from . import core, spec
+from .. import target_mb as tm
+from . import spec
 
 
 def _i128(e, body, value):
@@ -36,7 +37,7 @@ def _i128(e, body, value):
     lo = value & (2**64 - 1)
     if lo >= 2**63:
         lo -= 2**64
-    parts = e.tup(core.int_const(e, hi, lambda: body.prim("i64")), core.int_const(e, lo, lambda: body.prim("i64")))
+    parts = e.tup(tm.int_const(e, hi, lambda: body.prim("i64")), tm.int_const(e, lo, lambda: body.prim("i64")))
     return e.call(body.fn("i128_from_parts"), parts)
 
 
@@ -69,7 +70,7 @@ def const(e, body, ty, value):
     if ty == "f64":
         return e.mb.as_(e.n(float(value)), body.prim("f64"))
     if spec.is_prim(ty):
-        return core.int_const(e, value, lambda: body.prim(ty))
+        return tm.int_const(e, value, lambda: body.prim(ty))
     if spec.is_list(ty):
         inner = spec.list_inner(ty)
         elems = [const(e, body, inner, v) for v in value]
@@ -238,7 +239,7 @@ UTF8_FIXTURES = [spec.fixture_of(data) for data in UTF8_BYTES]
 def utf8_stmt(e, body, index, fx):
     """The statement of the `text_to_string` check (index `index`) of the fixture `fx`."""
     data = spec.FIXTURES[fx]
-    n = lambda value: core.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
+    n = lambda value: tm.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
     text = e.call(body.fn("bytes_text"), e.tup(body.fixture(fx), n(0), n(len(data))))
     name = "u" + str(index) + "_v"
     try:

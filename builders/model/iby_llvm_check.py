@@ -5,12 +5,11 @@ case throws, and exiting with the number of failures; the modules are the setup 
 function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFns) and one
 app per case (`Suite`, binding what the setup yields and running the case: `finish_case`).
 
-Values on llvm move: inarybay-llvm.atz's `write` takes the value it writes, a `let` of a binding moves it. So a
+Values on llvm move (a `let` of a binding moves it; inarybay-llvm.atz's `write` lends the value it writes). So a
 case's value variables are recipes (how the value is made: read from bytes, built from a Python mirror value, or a
-copy of another variable modified), materialized into a fresh binding when first used and again whenever a
-consuming use (a write) has taken the live binding; a round trip's write-back is deferred to the end of the case so
-the checks on the value read come first. Byte variables (written output, input data) are owned byte vecs, only ever
-borrowed (reads, comparisons), never consumed; a payload taken out of a value (`part`) is a copy.
+copy of another variable modified), materialized into a fresh binding when first used and again when a modified copy
+has taken the live binding over. Byte variables (written output, input data) are owned byte vecs, only ever borrowed
+(reads, comparisons), never consumed; a payload taken out of a value (`part`) is a copy.
 
 `Case(suite, mirror, label)` mirrors iby_check.Case: `read`, `round_trip`, `check(var, path, expected)` (paths as
 iby_check: field names, list indexes, `("var", name)` a union's variant payload, `"some"` an option's value, `"len"`
@@ -376,7 +375,6 @@ class Case:
         self.live = {}
         self.data = {}
         self.pybytes = {}
-        self.deferred = []
 
     # --- expressions ---
 
@@ -583,16 +581,10 @@ class Case:
         return name
 
     def use(self, var):
-        """The live binding of `var` (made again when a write took it)."""
+        """The live binding of `var` (made again when a modified copy took it over)."""
         if self.live[var] is None:
             self._materialize(var)
         return self.e.v(self.live[var])
-
-    def take(self, var):
-        """`use`, the binding consumed."""
-        x = self.use(var)
-        self.live[var] = None
-        return x
 
     def _def_read(self, var, data_name, prefix):
         e = self.e
@@ -702,9 +694,16 @@ class Case:
         self._def_read(var, src, prefix)
 
     def round_trip(self, var, data, prefix=""):
-        """`read`, then (at the case's end) the value written again is `data`."""
+        """`read`, then the value written again is `data`."""
         self.read(var, data, prefix)
-        self.deferred.append((var, self.data[var + "__src"], prefix))
+        self._written_back(var, self.data[var + "__src"], prefix)
+
+    def _written_back(self, var, src, prefix):
+        """The value `var` written by `prefix` is the bytes bound as `src`."""
+        e = self.e
+        out = self.fresh("rt")
+        self.stmts.append(e.let(out, self._run("write", prefix, self.use(var))))
+        self._check(self.bytes_same(e.v(out), e.v(src)))
 
     def check(self, var, path, expected):
         expr, t_, wraps = self.path(*self.start(var), path, self.false())
@@ -719,10 +718,11 @@ class Case:
         self._check(self.wrap(wraps, e.match_of(base, pv, self.false(), p(expected, self.true()))))
 
     def write(self, var, value, prefix=""):
-        """`var` is the bytes the mirror value `value` writes."""
+        """`var` is the bytes the mirror value `value` writes (bound first: the writer lends it)."""
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
-        self.stmts += stmts
-        self._bind_written(var, prefix, x)
+        name = self.fresh("wv")
+        self.stmts += stmts + [self.e.let(name, x)]
+        self._bind_written(var, prefix, self.e.v(name))
 
     def _bind_written(self, var, prefix, x):
         name = self.fresh(var)
@@ -730,7 +730,7 @@ class Case:
         self.data[var] = name
 
     def write_var(self, out, var, prefix=""):
-        self._bind_written(out, prefix, self.take(var))
+        self._bind_written(out, prefix, self.use(var))
 
     def read_var(self, var, data_var, prefix=""):
         self._def_read(var, self.data[data_var], prefix)
@@ -752,9 +752,9 @@ class Case:
         self._check(self.bytes_same(self.e.v(self.data[var]), self.e.v(lit)))
 
     def _fails(self, fn, prefix, arg_stmts, arg, kind, node, offset):
-        """Running `fn` over `arg` (made by `arg_stmts`, inside the try: a value the call takes must not be a binding
-        from outside it, moved in the body alone) throws the error of `kind` at the node `node`, read at `offset`
-        (None: a write error, its offset `none`). The body and the catch are sequences (neither yields a value)."""
+        """Running `fn` over `arg` (made by `arg_stmts`, inside the try) throws the error of `kind` at the node `node`,
+        read at `offset` (None: a write error, its offset `none`). The body and the catch are sequences (neither
+        yields a value)."""
         e = self.e
         err, ek, eo = self.fresh("err"), self.fresh("ek"), self.fresh("eo")
         if offset is None:
@@ -790,13 +790,11 @@ class Case:
 
     def write_err(self, value, kind, node, prefix=""):
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
-        self._fails("write", prefix, stmts, x, kind, node, None)
+        name = self.fresh("wv")
+        self._fails("write", prefix, stmts + [self.e.let(name, x)], self.e.v(name), kind, node, None)
 
     def write_var_err(self, var, kind, node, prefix=""):
-        """`var` made again inside the try (its live binding, if any, is left to drop unused)."""
-        name = self.fresh(var)
-        self.live[var] = None
-        self._fails("write", prefix, self.recipes[var](name), self.e.v(name), kind, node, None)
+        self._fails("write", prefix, [], self.use(var), kind, node, None)
 
     def read_err(self, data, kind, node, offset, prefix=""):
         stmts, lit = self.bytes_lit(data)
@@ -812,9 +810,9 @@ class Case:
         self.pybytes[var] = bytes(data)
 
     def layer(self, var, data_var, prefix):
-        """`var` read by the layer `prefix` from the bytes `data_var`, which it writes again (at the case's end)."""
+        """`var` read by the layer `prefix` from the bytes `data_var`, which it writes again."""
         self.read_var(var, data_var, prefix)
-        self.deferred.append((var, self.data[data_var], prefix))
+        self._written_back(var, self.data[data_var], prefix)
 
     def part(self, new, var, path):
         """`new` is a copy of the bytes at `path` of `var`."""
@@ -974,11 +972,6 @@ class Case:
         """The case's statement: a `try` failing the case on an error, unless every codec call is inside an
         expected-error `try` (then the catch could never run)."""
         e = self.e
-        for var, src, prefix in self.deferred:
-            out = self.fresh("rt")
-            self.stmts.append(e.let(out, self._run("write", prefix, self.take(var))))
-            self._check(self.bytes_same(e.v(out), e.v(src)))
-        self.deferred = []
         if not self.uncaught:
             return e.seq(*self.stmts)
         return e.mb.try_catch_finally(
@@ -996,7 +989,7 @@ def check_labels(suite, spec):
 def shared(c, m, label):
     """A case over the mirror `m` sharing `c`'s statements, bindings and checks."""
     o = Case(c.s, m, label)
-    o.stmts, o.recipes, o.types, o.live, o.data, o.deferred = c.stmts, c.recipes, c.types, c.live, c.data, c.deferred
+    o.stmts, o.recipes, o.types, o.live, o.data = c.stmts, c.recipes, c.types, c.live, c.data
     o.pybytes, o.checks, o.uncaught = c.pybytes, c.checks, c.uncaught
     return o
 

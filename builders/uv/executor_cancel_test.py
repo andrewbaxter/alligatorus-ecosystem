@@ -16,6 +16,7 @@ executor's teardown, over pipes. Four runs:
 The exit status is the failed checks. ERR_PENDING_STREAM moves a stream out while a read on it is pending, which must
 fail to compile."""
 
+from ..collections import vec
 from ..eco_mb import p
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -32,6 +33,9 @@ def module(e, mode=APP):
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
+    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     # the pipes' descriptors: an owned i32 vec (`pipe` fills two at a time through its `data`), dropped at the end
     top.append(e.let("ints_new", e.fld(e.call(e.fld(e.v("vec"), "type"), e.v("t_i32")), "new")))
     top.append(e.let("holder_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
@@ -208,7 +212,7 @@ def module(e, mode=APP):
 
     def fds_at(i):
         """The pointer to descriptor `i` in the vec's storage: a `pipe` call's pair."""
-        return k.cast(k.add(e.fld(v("fds"), "data"), e.n(i)), "t_pv")
+        return k.cast(k.add(e.mb.field(v("fds"), k.lo("vec_data_key")), e.n(i)), "t_pv")
 
     body = tasks.main_body(
         e,

@@ -12,12 +12,12 @@ slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, 
 place and never copied) and yields `{value, pos}` (the value and where it ended in `src`, a usize). The value owns
 everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
 its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
-`write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
-`iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)`
--> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow
-types, a struct or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant
-functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a byte slice) and `write((codec, prefix, v))` -> a new
-owned byte vec call them.
+`write`, `iby_write_<prefix>(v)` writes the value `v` (lent: the caller's value is untouched) and yields a new owned
+byte vec; every procedure gets `iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}`
+and `iby_pwrite_<id>(v, <params>)` -> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text,
+lists, options and maps as their borrow types, a struct or union holding owned values as lifetimes.atz's shared
+borrow of it, plain values copied). The constant functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a
+byte slice) and `write((codec, prefix, v))` -> a new owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
@@ -69,6 +69,7 @@ place from the value given (a nested scope's root is its parent's value, a field
 never moved out of it).
 """
 
+from ..collections import vec
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects
@@ -89,6 +90,10 @@ def module(e):
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract
+    # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
+    top.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    top.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
     bind_value_aspects(e, top)
     top.append(e.let("d", e.define()))

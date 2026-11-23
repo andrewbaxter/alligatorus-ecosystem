@@ -137,7 +137,7 @@ def copy_bytes(e, bind, ptr_expr, n_expr):
         e.let(bind + "_n", n_expr),
         e.let(bind, bytes_new(e)),
         e.call(e.fld(e.v(bind), "zeroed"), e.v(bind + "_n")),
-        RT(e, "iby_copy", e.fld(e.v(bind), "data"), ptr_expr, e.v(bind + "_n")),
+        RT(e, "iby_copy", e.mb.field(e.v(bind), M(e, "vec_data_key")), ptr_expr, e.v(bind + "_n")),
     ]
 
 
@@ -729,6 +729,8 @@ def build(e, top):
                 *res_type(e.v("rt")),
                 e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
                 e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
+                # the writer borrows the root (its type lent, as a procedure's root is): the value stays the caller's
+                e.let("wlent", lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
                 e.match_of(
                     e.fld(e.v("s"), "config"),
                     "cfg",
@@ -759,7 +761,7 @@ def build(e, top):
                                 e.call_m(
                                     e.call_m0(c, "wvals"),
                                     "put",
-                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("rt")),
+                                    e.tup(e.fld(e.v("cfg"), "prefix"), e.v("wlent")),
                                 ),
                             ),
                             e.if_only(
@@ -774,7 +776,7 @@ def build(e, top):
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_write_"), e.fld(e.v("cfg"), "prefix")),
                                             ["__iby_v"],
-                                            fn_throws([e.v("rt")], e.v("btype")),
+                                            fn_throws([e.v("wlent")], e.v("btype")),
                                             _gen_body(e, "gen_write_top", e.v("__iby_v")),
                                         ),
                                     ),
@@ -988,7 +990,7 @@ def _scope_fns(e, top):
                     RT(
                         e,
                         "iby_fixups_len",
-                        e.fld(e.v("__fx"), "data"),
+                        e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                         e.fld(e.v("__fx"), "len"),
                         e.fld(e.v("__out"), "len"),
                     ),
@@ -997,9 +999,9 @@ def _scope_fns(e, top):
                 RT(
                     e,
                     "iby_fixups_apply",
-                    e.fld(e.v("__out"), "data"),
+                    e.mb.field(e.v("__out"), M(e, "vec_data_key")),
                     e.v("__fl"),
-                    e.fld(e.v("__fx"), "data"),
+                    e.mb.field(e.v("__fx"), M(e, "vec_data_key")),
                     e.fld(e.v("__fx"), "len"),
                 ),
             ]
@@ -1112,7 +1114,7 @@ def _scope_fns(e, top):
                 is_byte_vec(e, e.v("net")),
                 writing(
                     [
-                        *copy_bytes(e, "__tv", e.fld(tag_val, "data"), e.fld(tag_val, "len")),
+                        *copy_bytes(e, "__tv", e.mb.field(tag_val, M(e, "vec_data_key")), e.fld(tag_val, "len")),
                         assign(e.v("__tv")),
                     ]
                 ),
@@ -1294,7 +1296,7 @@ def values(e, top):
         """In a snippet: `use(ptr)` (a snippet expression over the pointer to the segment's first byte: reading, in
         the input; writing, its buffer, a field of the writing state)."""
         if write:
-            return use(e.fld(field(e, state(e, "sgk"), "ssk"), "data"))
+            return use(e.mb.field(field(e, state(e, "sgk"), "ssk"), M(e, "vec_data_key")))
         return use(e.mb.operator_add(e.v("__data"), field(e, state(e, "sgk"), "spk")))
 
     def held(place, raw):
@@ -1618,7 +1620,7 @@ def values(e, top):
                                         e,
                                         "iby_copy",
                                         e.mb.operator_add(ptr, lo(e, "start")),
-                                        e.fld(e.v("__sv"), "data"),
+                                        e.mb.field(e.v("__sv"), M(e, "vec_data_key")),
                                         usize(e, lo(e, "len")),
                                     ),
                                 ),
@@ -1756,9 +1758,9 @@ def values(e, top):
                                 RT(
                                     e,
                                     "iby_bytes_eq",
-                                    e.fld(graft(e, e.v("x")), "data"),
+                                    e.mb.field(graft(e, e.v("x")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("x")), "len"),
-                                    e.fld(graft(e, e.v("y")), "data"),
+                                    e.mb.field(graft(e, e.v("y")), M(e, "vec_data_key")),
                                     e.fld(graft(e, e.v("y")), "len"),
                                 ),
                             ),
@@ -1778,8 +1780,9 @@ def values(e, top):
 def tops(e, top):
     """`gen_read_top((codec, scope, src))`: a top level scope's reader body: the input the bytes the borrowed byte
     slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended;
-    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a borrow) the root's
-    binding, the scope written into its buffer, which is the result (a new owned byte vec); `gen_proc_read((codec,
+    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (the root lent: a
+    borrow, the caller's value untouched) the root's binding, the scope written into its buffer, which is the result
+    (a new owned byte vec); `gen_proc_read((codec,
     scope))` a procedure reader's body: the input its parameters `__data`, `__end` and `__pos0` (where it starts), its
     parameters bound by name (`root_name`)."""
     cf_impl(
