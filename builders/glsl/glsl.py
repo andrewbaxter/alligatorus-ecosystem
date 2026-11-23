@@ -2555,6 +2555,7 @@ def _def_module(e, x):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
     )
@@ -2681,6 +2682,7 @@ def _def_module(e, x):
             "decl",
             str_(e),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(push(e, in_(e, "decls"), e.v("arg"))),
         ),
     )
@@ -2690,6 +2692,7 @@ def _def_module(e, x):
             "func_text",
             str_(e),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(push(e, in_(e, "funcs"), e.v("arg"))),
         ),
     )
@@ -4558,6 +4561,7 @@ def module(e):
             "render",
             e.tup(),
             e.option_type_some(_render_t(e)),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )
@@ -4567,6 +4571,7 @@ def module(e):
             "m",
             e.tup(),
             e.option_type_some(e.fld(e.v("k"), "mod_t")),
+            e.mb.opt_none_type(),
             e.stage(in_(e, "m")),
         ),
     )
@@ -4576,6 +4581,7 @@ def module(e):
             "decl",
             str_(e),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "decl", e.v("arg"))),
         )
     )

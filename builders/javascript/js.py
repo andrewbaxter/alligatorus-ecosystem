@@ -3274,6 +3274,7 @@ def _record_type(e, x):
             "set_fields",
             e.rec(e.p("keys", e.list_type(e.mb.types_constkey())), e.p("elems", e.list_type(ty(e)))),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 e.seq(
                     e.if_only(
@@ -3927,6 +3928,7 @@ def _object_type(e, x):
             "set_artifact_id",
             e.mb.builtin("types", "artifact_id_source"),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 e.mb.set(
                     in_(e, "artifact_id"),
@@ -3943,6 +3945,7 @@ def _object_type(e, x):
                 "add_" + kind,
                 _member_t(e),
                 e.option_type_none(),
+                e.mb.opt_none_type(),
                 e.stage(push(e, in_(e, kind), e.v("arg"))),
             )
         )
@@ -4157,6 +4160,7 @@ def _tagged_type(e, x):
             "set_variants",
             _variants_t(e),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 e.seq(
                     e.if_only(
@@ -6480,6 +6484,7 @@ def module(e):
             "add",
             e.rec(e.p("text", str_(e)), e.p("loc", _loc_opt_t(e))),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.seq(push(e, in_(e, "lines"), a(e, "text")), push(e, in_(e, "locs"), a(e, "loc")))),
         )
     )
@@ -6489,6 +6494,7 @@ def module(e):
             "add_all",
             t(e, "jtext"),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 e.seq(
                     e.foreach(e.call_m(e.v("arg"), "lines", e.tup()), "l0", push(e, in_(e, "lines"), e.v("l0"))),
@@ -6946,6 +6952,7 @@ def module(e):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
     )
@@ -7581,6 +7588,7 @@ def module(e):
             "export",
             e.rec(e.p("name", str_(e)), e.p("as", str_(e))),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(
                 push(
                     e,
@@ -7616,6 +7624,7 @@ def module(e):
             "run",
             e.mb.types_expr(),
             e.option_type_some(er_cve_t(e)),
+            e.mb.opt_none_type(),
             # The body's lowering, its statements appended to the module's; its errors are the result's.
             e.stage(
                 body(
@@ -8025,9 +8034,10 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.rec(e.p("frames", str_(e))),
-            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
-            # may throw, unwraps it (`target_mb.module_must`)
+            # the assembly's eresult as the builder's; module-level code, which may throw, unwraps it
+            # (`target_mb.module_must`)
             e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e))),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "render", e.v("arg"))),
         )
     )
@@ -8037,6 +8047,7 @@ def module(e):
             "m",
             e.tup(),
             e.option_type_some(e.fld(e.v("k"), "mod_t")),
+            e.mb.opt_none_type(),
             e.stage(in_(e, "m")),
         )
     )
@@ -8046,6 +8057,7 @@ def module(e):
             "run",
             e.mb.types_expr(),
             e.option_type_some(er_cve_t(e)),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "run", e.v("arg"))),
         )
     )
@@ -8055,6 +8067,7 @@ def module(e):
             "export",
             e.rec(e.p("name", str_(e)), e.p("as", str_(e))),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "export", e.v("arg"))),
         )
     )
@@ -8064,6 +8077,7 @@ def module(e):
             "fresh",
             e.tup(),
             e.option_type_some(str_(e)),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "fresh", e.tup())),
         )
     )

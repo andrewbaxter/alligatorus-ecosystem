@@ -190,7 +190,7 @@ def _lmb_t(e, name):
 
 
 def _method(e, out, obj, name, arg_type, ret, body_):
-    out.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.stage(body_)))
+    out.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.mb.opt_none_type(), e.stage(body_)))
 
 
 def _ff(e):

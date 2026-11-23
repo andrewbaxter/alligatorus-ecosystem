@@ -109,7 +109,7 @@ def objects(e, L, top):
 
     def method(obj, name, arg_t, ret, body_):
         ret_t = e.option_type_some(ret) if ret is not None else e.option_type_none()
-        top.append(e.method_impl(e.v(obj), name, arg_t, ret_t, e.stage(body_)))
+        top.append(e.method_impl(e.v(obj), name, arg_t, ret_t, e.mb.opt_none_type(), e.stage(body_)))
 
     # read(n): the next n bytes, none when fewer remain (nothing is consumed then)
     method(

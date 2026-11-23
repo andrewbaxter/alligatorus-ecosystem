@@ -1792,6 +1792,7 @@ def def_iface(e, out, name, *methods, d="d", id_name=None):
                     p("name", e.s(key)),
                     p("arg", arg),
                     p("ret", e.option_type_some(value)),
+                    p("exception_type", e.mb.opt_none_type()),
                 ),
             )
         )
@@ -1803,7 +1804,7 @@ def def_obj(e, out, name, desc, inner_type, d="d"):
 
 
 def method(e, out, obj, name, arg_type, ret, body_):
-    out.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.stage(body_)))
+    out.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.mb.opt_none_type(), e.stage(body_)))
 
 
 def ret_m(e, value):

@@ -1068,7 +1068,9 @@ def _lset(e, x):
         ("name", str_(e)),
         ("count", int_t(e)),
     ]:
-        x.append(e.method_impl(e.v("lset"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+        x.append(
+            e.method_impl(e.v("lset"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+        )
     method(
         e,
         x,
@@ -2541,8 +2543,19 @@ def _level_objs(e, x):
         ("st", rstate_t(e, module=True)),
         ("tid", int_t(e)),
     ]:
-        x.append(e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
-    x.append(e.method_impl(e.v("latb"), "inner", e.tup(), e.option_type_some(binding_t(e)), e.stage(in_(e, "inner"))))
+        x.append(
+            e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f)))
+        )
+    x.append(
+        e.method_impl(
+            e.v("latb"),
+            "inner",
+            e.tup(),
+            e.option_type_some(binding_t(e)),
+            e.mb.opt_none_type(),
+            e.stage(in_(e, "inner")),
+        )
+    )
     # a level binding holds its level (`holder_m`) while it is bound
     x.append(
         e.impl_interface(

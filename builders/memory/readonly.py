@@ -839,12 +839,22 @@ def module(e):
             "inner",
             e.tup(),
             e.option_type_some(binding_t(e)),
+            e.mb.opt_none_type(),
             e.stage(in_(e, "inner")),
         )
     )
     for f, ft in [("inner", binding_t(e)), ("done", bool_t(e)), ("holder", bool_t(e))]:
-        x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
-    x.append(e.method_impl(e.v("rob"), "holder", e.tup(), e.option_type_some(bool_t(e)), e.stage(in_(e, "holder"))))
+        x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f))))
+    x.append(
+        e.method_impl(
+            e.v("rob"),
+            "holder",
+            e.tup(),
+            e.option_type_some(bool_t(e)),
+            e.mb.opt_none_type(),
+            e.stage(in_(e, "holder")),
+        )
+    )
     _ro(e, x)
     _sealed(e, x)
     fn_def(e, x, TARGET, "c_ro", ty(e), ty(e))

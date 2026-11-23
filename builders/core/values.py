@@ -605,6 +605,7 @@ def module(e):
                 e.p("name", e.s("retag")),
                 e.p("arg", e.mb.eval_type()),
                 e.p("ret", e.option_type_some(e.mb.eval_value())),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -620,6 +621,7 @@ def module(e):
                 e.p("name", e.s("retag_slot")),
                 e.p("arg", e.mb.eval_type()),
                 e.p("ret", e.option_type_some(e.mb.eval_binding_slot())),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -633,6 +635,7 @@ def module(e):
                 e.p("name", e.s("binding_parts")),
                 e.p("arg", e.tup()),
                 e.p("ret", e.option_type_some(e.list_type(e.mb.eval_binding()))),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
