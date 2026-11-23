@@ -2,7 +2,9 @@
 without raw allocation: a fixed-size out-parameter block is a zeroed stack local (a struct holding an `llvm.array` of
 i64, so any slot in it is 8-byte aligned; a struct has a zero, an array alone does not) whose address `llvm.addr_of`
 gives, gone when the function returns; a NUL-terminated copy of
-bytes is an owned byte vec (vec-llvm.atz), freed when its binding drops, whichever way the function leaves.
+bytes is an owned byte vec (vec-llvm.atz), freed when its binding drops, whichever way the function leaves; its
+storage is read through vec-llvm-sys's `data_key` (the modules built over this prelude are sys layers:
+registry.py `SYS_IMPORTERS`).
 
 `prelude(e, out, raw_name, raw_file, sizes)` is the module-level start of a typed layer over a C library's raw
 layer (sqlite.atz, socket.atz): the target, libc (`heap`), slice and vec, values.atz, the raw layer as `raw`
@@ -13,6 +15,7 @@ destroy)` binds the destructor type `name` (`<name>`, `own_<name>`, `<name>_ref`
 binding) with the staged statement `destroy()` over `self`.
 """
 
+from ..collections import vec
 from ..core import values
 from ..eco_mb import p
 from ..memory import destructor
@@ -33,6 +36,8 @@ def _words(size):
 
 def prelude(e, out, raw_name, raw_file, sizes):
     TargetLlvm().imports(e, out, heap=True, libs=("slice", "vec"))
+    out.append(e.let("vec_sys", e.import_local("vec_sys", vec.FILE_SYS)))
+    out.append(e.let("vec_data_key", e.fld(e.v("vec_sys"), "data_key")))
     out.append(e.let("values", e.import_local("values", values.FILE)))
     out.append(e.let("raw", e.import_local(raw_name, raw_file)))
     out.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
@@ -102,7 +107,7 @@ def cstr_copy(e, name, b):
         e.let(vec, e.call(e.lower(e.fld(e.v("scratch_vec"), "new")), e.tup())),
         # the bytes and the NUL after them, all zero
         e.call(e.fld(e.v(vec), "zeroed"), e.mb.operator_add(n, e.n(1))),
-        e.let(name, conv(e, _lo(e, "ptr_cast"), e.fld(e.v(vec), "data"), _lo(e, "t_pu8"))),
+        e.let(name, conv(e, _lo(e, "ptr_cast"), e.mb.field(e.v(vec), _lo(e, "vec_data_key")), _lo(e, "t_pu8"))),
         # an empty slice may have no data pointer, which memcpy must not be given
         e.if_only(
             e.not_(e.eq(n, e.n(0))),
