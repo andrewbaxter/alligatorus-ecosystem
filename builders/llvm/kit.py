@@ -139,9 +139,12 @@ class Kit:
         return e.mb.field(e.call(self.lo(name), e.tup()), e.n(0))
 
     def num(self, v, ty):
-        """`v` (a Python number or an expression) as the type binding `ty`."""
+        """`v` (a Python number or an expression) as the type binding `ty`; an int past what a literal holds exactly
+        (`tm.LITERAL_MAX`) is built from two halves (`tm.int_const`)."""
         e = self.e
-        if isinstance(v, (int, float)):
+        if isinstance(v, int):
+            return tm.int_const(e, v, lambda: self.lo(ty))
+        if isinstance(v, float):
             v = e.n(v)
         return e.mb.as_(v, self.lo(ty))
 

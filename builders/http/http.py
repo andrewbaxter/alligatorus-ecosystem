@@ -724,8 +724,8 @@ def lib_body(e, instrumented):
             let("dv", k.sub(k.numc(d, "t_u64"), e.n(ord("0")))),
             k.if_(
                 either(
-                    k.gt(v("num"), e.n(U64_MAX_DIV_10)),
-                    both(k.eq(v("num"), e.n(U64_MAX_DIV_10)), k.gt(v("dv"), e.n(U64_MAX_LAST_DIGIT))),
+                    k.gt(v("num"), u64(U64_MAX_DIV_10)),
+                    both(k.eq(v("num"), u64(U64_MAX_DIV_10)), k.gt(v("dv"), e.n(U64_MAX_LAST_DIGIT))),
                 ),
                 refuse,
             ),

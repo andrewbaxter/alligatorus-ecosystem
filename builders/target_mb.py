@@ -1759,6 +1759,21 @@ def num(e, v):
     return e.n(v)
 
 
+# The largest integer a number literal holds exactly (the literal is a double).
+LITERAL_MAX = 2**53
+
+
+def int_const(e, value, ty):
+    """The int constant `value` as the target type `ty()` (a thunk making a fresh type expression). Beyond
+    `LITERAL_MAX` in magnitude it is `hi * 2^32 + lo` (`0 <= lo < 2^32`), which never overflows an i64 on the way."""
+    if abs(value) <= LITERAL_MAX:
+        return e.mb.as_(e.n(value), ty())
+    lo = value % 2**32
+    hi = (value - lo) // 2**32
+    scaled = e.mb.operator_mul(e.mb.as_(e.n(hi), ty()), e.mb.as_(e.n(2**32), ty()))
+    return e.mb.operator_add(scaled, e.mb.as_(e.n(lo), ty()))
+
+
 def op_id(e, op_):
     return e.eval_builtin("aspect_operator_" + op_ + "_id")
 
