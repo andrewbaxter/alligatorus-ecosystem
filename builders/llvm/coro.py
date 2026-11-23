@@ -967,6 +967,8 @@ def result_t(e):
         p("new_t", ty(e)),
         p("throws", bool_t(e)),
         p("returns", bool_t(e)),
+        p("params", e.list_type(ty(e))),
+        p("ret", ty(e)),
     )
 
 
@@ -1857,6 +1859,8 @@ def split_tail(e, rt):
                     p("new_t", fn_t(e, e.v("ptypes"), e.v("frame_t"), e.opt_none(ty(e)))),
                     p("throws", e.fld(e.v("throws"), "is_some")),
                     p("returns", e.not_(e.v("is_void"))),
+                    p("params", e.v("ptypes")),
+                    p("ret", e.v("fret")),
                 ),
             )
         ),
@@ -1871,7 +1875,8 @@ CHECKED_PARTS = ["init", "new"]
 
 def co_result_t(e):
     """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
-    throws and returns, where its body is."""
+    throws and returns, its declared parameter types and result type (the language-level types of its `ty`: what a
+    library checking what a frame holds asks about, never the frame struct's own parts), where its body is."""
     return e.rec(
         p("frame_t", ty(e)),
         *[p(part, e.mb.eval_value()) for part in DEP_PARTS],
@@ -1879,6 +1884,8 @@ def co_result_t(e):
         p("call", e.mb.eval_value()),
         p("throws", bool_t(e)),
         p("returns", bool_t(e)),
+        p("params", e.list_type(ty(e))),
+        p("ret", ty(e)),
         p("loc", target_mb.loc_t(e)),
     )
 
@@ -2013,6 +2020,8 @@ def dep_defs(e, x):
                     ),
                     p("throws", e.fld(e.v("r"), "throws")),
                     p("returns", e.fld(e.v("r"), "returns")),
+                    p("params", e.fld(e.v("r"), "params")),
+                    p("ret", e.fld(e.v("r"), "ret")),
                     p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
                 )
             ),
@@ -2022,9 +2031,10 @@ def dep_defs(e, x):
 
 def y_defs(e, y, exported, mod_t):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
-    await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
-    bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is where
-    its body is (what a library checking a coroutine it takes reports errors at)."""
+    await, new, throws, returns, params, ret, loc}` (see the module docstring); `await` is the `await_t` value other
+    coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result,
+    `params` and `ret` its declared parameter and result types, `loc` is where its body is (what a library checking a
+    coroutine it takes reports errors at)."""
     exported.append("suspend")
     y.append(e.let("suspend", lower_wrap(e, lty(e, "lsuspend_t", e.tup()))))
     target_mb.fn_def(
@@ -2096,6 +2106,8 @@ def y_defs(e, y, exported, mod_t):
                     p("new", co_in("new_g")),
                     p("throws", e.fld(e.v("r"), "throws")),
                     p("returns", e.fld(e.v("r"), "returns")),
+                    p("params", e.fld(e.v("r"), "params")),
+                    p("ret", e.fld(e.v("r"), "ret")),
                     p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
                     p(
                         "await",

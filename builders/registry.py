@@ -137,6 +137,8 @@ SYS_IMPORTERS = (
         ("web", "webidl_hooks"),
         ("pipewire", "pipewire"),
         ("uv", "executor"),
+        # box.py's mutex variant (an owned type over a raw block, as the other box variants)
+        ("uv", "mutex"),
         # the executor's escape probes own heap blocks through destructor-sys's `type`
         ("uv", "executor_test"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
@@ -331,6 +333,7 @@ LIBS = {
         ("box-llvm.atz", "box", ("box",), (ARCH_X86_64, ARCH_WASM32)),
         ("shared-llvm.atz", "box", ("shared",), (ARCH_X86_64, ARCH_WASM32)),
         ("cell-llvm.atz", "box", ("cell",), (ARCH_X86_64, ARCH_WASM32)),
+        ("shared-atomic-llvm.atz", "box", ("shared_atomic",), (ARCH_X86_64, ARCH_WASM32)),
         ("view-test-lib-llvm.atz", "view_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
         ("recv-test-lib-llvm.atz", "recv_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
@@ -484,6 +487,8 @@ LINUX = {
     ],
     "uv": [
         ("libuv-1.52.atz", "libuv", ()),
+        ("mutex-uv.atz", "mutex", ()),
+        ("executor-uv-core.atz", "executor_core", ()),
         ("executor-uv.atz", "executor", ()),
         ("executor-uv-test.atz", "executor_test", ()),
         ("executor-uv-test-err-ret.atz", "executor_test", ("err_ret",)),

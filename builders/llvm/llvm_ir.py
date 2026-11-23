@@ -7,7 +7,7 @@ conversions are named constant functions taking `{value, to}`: `ptr_cast` (point
 an in-memory global to a pointer type: its address), `fn_to_ptr` (a function under a pointer type: a declared
 function's symbol, a function dependency's, defined in the module on first use, or a function reference),
 `ptr_to_fn` (a pointer value under a function type: a call of it is an indirect call), `addr_of` (the address of a
-struct or array place: a binding, field or element),
+place in memory: a binding, field or element holding a struct, an array, a number or a pointer),
 `ptr_to_int` (`ptrtoint` to the address-sized `isize`), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
@@ -12772,10 +12772,12 @@ def module(e):
         e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lambda t_: or_b(e, lfn(t_), has(e, xx(e), t_, "lfdep_m")), lptr, fn_ref
     )
 
-    # The address of an aggregate place (a struct or array binding, field or element: it lives in memory) under a
-    # pointer type; an aggregate value not in memory (a register) has none.
+    # The address of a place in memory (a struct, array, number or pointer binding, field or element) under a pointer
+    # type; a value not in memory (a register) has none.
     def aggregate(ty_):
-        return or_b(e, has(e, xx(e), ty_, "lstruct"), has(e, xx(e), ty_, "larr"))
+        return functools.reduce(
+            lambda acc, kind: or_b(e, acc, has(e, xx(e), ty_, kind)), ["larr", "lint", "lfloat", "lptr"], has(e, xx(e), ty_, "lstruct")
+        )
 
     def addr_of(cv, to):
         return e.if_else(

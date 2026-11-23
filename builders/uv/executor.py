@@ -101,6 +101,7 @@ from ..eco_mb import p
 from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
+from . import executor_core
 from .libuv import SOCKADDR_STORAGE
 from .. import target_mb as tm
 from ..target_mb import errs_t, loc_t, module_fail
@@ -108,54 +109,7 @@ from ..target_mb import errs_t, loc_t, module_fail
 FILE = "executor-uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
 SERVICE_LEN = 6
-# fcntl's F_GETFD and open's flags (Linux)
-F_GETFD = 1
-O_RDONLY = 0
-O_WRONLY = 1
 
-_TASK = [
-    ("resume", "t_pv"),
-    ("destroy", "t_pv"),
-    ("frame", "t_pv"),
-    ("next", "t_pv"),
-    ("all_next", "t_pv"),
-    ("all_prev", "t_pv"),
-    ("queued", "t_i32"),
-]
-_STATE = [
-    ("head", "t_pv"),
-    ("tail", "t_pv"),
-    ("all", "t_pv"),
-    ("current", "t_pv"),
-    ("out_head", "t_pv"),
-    ("out_tail", "t_pv"),
-    ("out_cur", "t_pv"),
-    ("out_cb", "t_pv"),
-    ("running", "t_i32"),
-    ("live", "t_i32"),
-    ("stop", "t_i32"),
-    ("stopping", "t_i32"),
-    ("detached", "t_i32"),
-    ("stdio_held", "t_i32"),
-]
-_OP = [
-    ("task", "t_pv"),
-    ("req", "t_pv"),
-    ("aux", "t_pv"),
-    ("data", "t_pv"),
-    ("target", "t_pv"),
-    ("cancel", "t_pv"),
-    ("ctx", "t_pv"),
-    ("timer", "t_pv"),
-    ("next", "t_pv"),
-    ("ddrop", "t_pv"),
-    ("cap", "t_usize"),
-    ("off", "t_usize"),
-    ("done", "t_i32"),
-    ("abandoned", "t_i32"),
-    ("timed", "t_i32"),
-    ("result", "t_i64"),
-]
 _STREAM = [
     ("handle", "t_pv"),
     ("rop", "t_pv"),
@@ -199,7 +153,8 @@ PENDING_FNS = [
         "read_within",
         [("s", "stream"), ("b", "buf"), ("at", "t_usize"), ("len", "t_usize"), ("ms", "t_u64")],
         [("s", "s"), ("b", "b")],
-        lambda k, v: k.call(
+        lambda k, v: k.lib(
+            "core",
             "ex_op_arm",
             k.call("ex_read_start", v("s"), _span(k, v("b"), v("at"), v("len")), v("len")),
             v("ms"),
@@ -233,17 +188,17 @@ PENDING_FNS = [
         "tcp_connect",
         [("s", "stream"), ("a", "addrs"), ("i", "t_usize"), ("ms", "t_u64")],
         [("s", "s"), ("a", "a")],
-        lambda k, v: k.call(
-            "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
+        lambda k, v: k.lib(
+            "core", "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
         ),
     ),
 ]
 
-# (export, module-level binding): what the module yields besides `task`.
+# (export, the core's dependency): what the module yields straight from the core.
+CORE_EXPORTS = [("run", "ex_run"), ("stop", "ex_stop"), ("teardown", "ex_teardown"), ("now", "ex_now")]
+# (export, module-level binding): what the module yields besides `task` and the core's.
 EXPORTS = [
-    ("run", "ex_run"),
-    ("stop", "ex_stop"),
-    ("teardown", "ex_teardown"),
+    ("group", "ex_group_up"),
     ("timeout", "ex_timeout"),
     ("signal_watch_new", "ex_signal_watch_new"),
     ("signal_next", "ex_signal_next"),
@@ -253,7 +208,6 @@ EXPORTS = [
     ("file_fd", "ex_file_fd"),
     ("op_ready", "ex_op_ready"),
     ("op_take", "ex_op_take_ref"),
-    ("now", "ex_now"),
     ("count", "ex_count"),
     ("sleep", "ex_sleep"),
     ("signal", "ex_signal"),
@@ -306,8 +260,8 @@ def module(e):
     top = []
     k.bind(top)
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
+    top.append(e.let("core", e.import_local("executor_core", executor_core.FILE)))
     top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec.FILE_SYS)))
     top.append(e.let("vec_data_key", e.fld(e.v("vec"), "data_key")))
@@ -327,14 +281,10 @@ def module(e):
         )
     )
     top.append(e.let("t_sockname", k.struct_t("ex.sockname", [("len", "t_i32"), ("sa", "t_sa_block")])))
-    for name, fields in [
-        ("task", _TASK),
-        ("exec", _STATE),
-        ("op", _OP),
-        ("stream", _STREAM),
-        ("file", _FILE),
-        ("watch", _WATCH),
-    ]:
+    # the scheduler's structs and callback types are the core's (shared with it: a typed value is cast to them)
+    for name in executor_core.TYPE_EXPORTS:
+        top.append(e.let(name, e.fld(e.v("core"), name)))
+    for name, fields in [("stream", _STREAM), ("file", _FILE), ("watch", _WATCH)]:
         top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
         top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
     # buffers: byte vecs (their handle and adopting types for the operations holding one)
@@ -360,12 +310,6 @@ def module(e):
     ]:
         top.append(e.let(name, e.fld(e.v("event_r"), part)))
     top.append(e.let("event_raw", e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("event_t")), "raw")))
-    top.append(e.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
-    top.append(e.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
-    top.append(e.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
-    top.append(e.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
-    k.global_(top, "ex_state", "t_exec")
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
     k.text(top, "s_port_fmt", "%d")
 
     v = e.v
@@ -382,10 +326,8 @@ def module(e):
         return k.lof("uv", name)
 
     def state(name):
-        return k.fld(k.gptr("ex_state"), name)
-
-    def task(t, name):
-        return k.fld(k.cast(t, "t_p_task"), name)
+        """A field of the current loop's state (the core's)."""
+        return k.fld(call("ex_loop_current"), name)
 
     op = k.fld
     stream = k.fld
@@ -432,6 +374,9 @@ def module(e):
         return e.mb.as_(e.b(False), k.lo("t_i1"))
 
     def call(f, *args):
+        """A call of the module's dependency `f`, or of the core's when it is one of its exports."""
+        if f in executor_core.FN_EXPORTS:
+            return k.lib("core", f, *args) if args else k.lib("core", f, e.tup())
         return k.call(f, *args) if args else k.call(f, e.tup())
 
     def incr(place, by):
@@ -440,32 +385,6 @@ def module(e):
     def not_null(ptr):
         return e.not_(k.is_null(ptr))
 
-    # libuv's loop on first use, the standard descriptors held first: one the process was started without is
-    # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
-    # closed one's does, and no descriptor libuv or the app opens takes its number (libuv refuses to close one)
-    k.text(top, "s_dev_null", "/dev/null")
-    k.dep(
-        top,
-        "ex_loop",
-        [],
-        [],
-        "t_pv",
-        k.if_(
-            k.eq(state("stdio_held"), e.n(0)),
-            k.set(state("stdio_held"), i32(1)),
-            *[
-                k.if_(
-                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), e.n(0)),
-                    k.if_(
-                        k.ne(c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), e.n(fd)), trap()
-                    ),
-                )
-                for fd in range(3)
-            ],
-        ),
-        k.ret(uv("uv_default_loop", e.tup())),
-    )
-    k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
 
     # --- owned types ---
     def owned(name, under, destroy):
@@ -482,208 +401,7 @@ def module(e):
         top.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
         top.append(e.let(name + "_ref", e.fld(e.v(name + "_r"), "ref")))
 
-    # --- tasks ---
-    k.dep(
-        top,
-        "ex_wake",
-        ["t"],
-        ["t_pv"],
-        "t_void",
-        k.if_(k.is_null(v("t")), k.ret()),
-        # Tasks being destroyed are not run again.
-        k.if_(k.ne(state("stopping"), e.n(0)), k.ret()),
-        k.if_(k.ne(task(v("t"), "queued"), e.n(0)), k.ret()),
-        k.set(task(v("t"), "queued"), i32(1)),
-        k.set(task(v("t"), "next"), k.null()),
-        k.if_else(
-            k.is_null(state("tail")),
-            k.set(state("head"), v("t")),
-            k.set(task(state("tail"), "next"), v("t")),
-        ),
-        k.set(state("tail"), v("t")),
-    )
-    k.dep(
-        top,
-        "ex_spawn",
-        ["frame", "resume", "destroy"],
-        ["t_pv", "t_pv", "t_pv"],
-        "t_void",
-        let("t", malloc(sizeof("t_p_task"))),
-        k.set(task(v("t"), "resume"), v("resume")),
-        k.set(task(v("t"), "destroy"), v("destroy")),
-        k.set(task(v("t"), "frame"), v("frame")),
-        k.set(task(v("t"), "next"), k.null()),
-        k.set(task(v("t"), "queued"), i32(0)),
-        k.set(task(v("t"), "all_prev"), k.null()),
-        k.set(task(v("t"), "all_next"), state("all")),
-        k.if_(not_null(state("all")), k.set(task(state("all"), "all_prev"), v("t"))),
-        k.set(state("all"), v("t")),
-        incr(state("live"), 1),
-        call("ex_wake", v("t")),
-    )
-    k.dep(
-        top,
-        "ex_task_end",
-        ["t"],
-        ["t_pv"],
-        "t_void",
-        let("n", task(v("t"), "all_next")),
-        let("p", task(v("t"), "all_prev")),
-        k.if_(not_null(v("n")), k.set(task(v("n"), "all_prev"), v("p"))),
-        k.if_else(not_null(v("p")), k.set(task(v("p"), "all_next"), v("n")), k.set(state("all"), v("n"))),
-        free(task(v("t"), "frame")),
-        free(v("t")),
-        incr(state("live"), -1),
-    )
-    k.dep(top, "ex_stop", [], [], "t_void", k.set(state("stop"), i32(1)))
 
-    # --- operations ---
-    k.dep(
-        top,
-        "ex_op_new",
-        ["req_size"],
-        ["t_usize"],
-        "t_p_op",
-        let("o", as_op(malloc(sizeof("t_p_op")))),
-        k.set(op(v("o"), "task"), k.null()),
-        k.set(op(v("o"), "req"), malloc(v("req_size"))),
-        k.set(op(v("o"), "aux"), k.null()),
-        k.set(op(v("o"), "data"), k.null()),
-        k.set(op(v("o"), "target"), k.null()),
-        k.set(op(v("o"), "cancel"), k.null()),
-        k.set(op(v("o"), "ctx"), k.null()),
-        k.set(op(v("o"), "timer"), k.null()),
-        k.set(op(v("o"), "next"), k.null()),
-        k.set(op(v("o"), "ddrop"), k.null()),
-        k.set(op(v("o"), "cap"), k.num(0, "t_usize")),
-        k.set(op(v("o"), "off"), k.num(0, "t_usize")),
-        k.set(op(v("o"), "done"), i32(0)),
-        k.set(op(v("o"), "abandoned"), i32(0)),
-        k.set(op(v("o"), "timed"), i32(0)),
-        k.set(op(v("o"), "result"), k.num(0, "t_i64")),
-        k.ret(v("o")),
-    )
-    k.dep(
-        top,
-        "ex_op_free",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        free(op(v("o"), "req")),
-        k.if_(not_null(op(v("o"), "aux")), free(op(v("o"), "aux"))),
-        # `data` is the operation's: plain bytes, or an owned value it drops through `ddrop`
-        k.if_else(
-            k.is_null(op(v("o"), "ddrop")),
-            k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
-            e.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
-        ),
-        free(k.cast(v("o"), "t_pv")),
-    )
-    k.dep(
-        top,
-        "ex_timer_closed",
-        ["h"],
-        ["t_pv"],
-        "t_void",
-        free(v("h")),
-        incr(state("detached"), -1),
-    )
-    k.dep(
-        top,
-        "ex_op_disarm",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        let("t", op(v("o"), "timer")),
-        k.if_(k.is_null(v("t")), k.ret()),
-        k.set(op(v("o"), "timer"), k.null()),
-        incr(state("detached"), 1),
-        uv("uv_close", v("t"), k.fn_ptr("ex_timer_closed")),
-    )
-    k.dep(
-        top,
-        "ex_op_finish",
-        ["o", "result"],
-        ["t_p_op", "t_i64"],
-        "t_void",
-        call("ex_op_disarm", v("o")),
-        # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
-        k.if_(
-            k.ne(op(v("o"), "abandoned"), e.n(0)),
-            incr(state("detached"), -1),
-            call("ex_op_free", v("o")),
-            k.ret(),
-        ),
-        k.set(op(v("o"), "result"), v("result")),
-        k.set(op(v("o"), "done"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
-    )
-    k.dep(
-        top,
-        "ex_op_done",
-        ["o"],
-        ["t_p_op"],
-        "t_i1",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(true())),
-        k.if_(k.ne(op(v("o"), "timed"), e.n(0)), k.ret(true())),
-        k.set(op(v("o"), "task"), state("current")),
-        k.ret(false()),
-    )
-    k.dep(
-        top,
-        "ex_op_take",
-        ["o"],
-        ["t_p_op"],
-        "t_i64",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(op(v("o"), "result"))),
-        k.ret(k.numc(kon("e_timedout"), "t_i64")),
-    )
-    # The deadline of an operation: past `ms` it is ready, its outcome `uv.e_timedout`, and releasing it (as awaiting
-    # does) cancels what is still running.
-    k.dep(
-        top,
-        "ex_on_op_timer",
-        ["h"],
-        ["t_pv"],
-        "t_void",
-        let("o", as_op(uv("uv_handle_get_data", v("h")))),
-        call("ex_op_disarm", v("o")),
-        k.set(op(v("o"), "timed"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
-    )
-    k.dep(
-        top,
-        "ex_op_arm",
-        ["o", "ms"],
-        ["t_p_op", "t_u64"],
-        "t_p_op",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(v("o"))),
-        # a deadline already set is replaced
-        call("ex_op_disarm", v("o")),
-        let("h", malloc(uv("uv_handle_size", kon("handle_timer")))),
-        checked(uv("uv_timer_init", loop(), v("h"))),
-        uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "timer"), v("h")),
-        checked(uv("uv_timer_start", v("h"), k.fn_ptr("ex_on_op_timer"), v("ms"), k.num(0, "t_u64"))),
-        k.ret(v("o")),
-    )
-    k.dep(
-        top,
-        "ex_op_release",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        call("ex_op_disarm", v("o")),
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), call("ex_op_free", v("o")), k.ret()),
-        k.set(op(v("o"), "abandoned"), i32(1)),
-        incr(state("detached"), 1),
-        let("c", op(v("o"), "cancel")),
-        k.if_(
-            not_null(v("c")),
-            k.set(op(v("o"), "cancel"), k.null()),
-            e.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
-        ),
-    )
     owned("op", "t_p_op", call("ex_op_release", v("self")))
     k.dep(
         top,
@@ -1202,137 +920,13 @@ def module(e):
         started(uv("uv_write", op(v("o"), "req"), v("h"), v("b"), k.num(1, "t_u32"), k.fn_ptr("ex_on_write"))),
         k.ret(own_op(v("o"))),
     )
-    # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_cur`), the
-    # rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it stopped (`o.off`
-    # of `o.cap`). The completion callback resubmits, so the write stores its address (`out_cb`) for the submit.
-    k.dep(
-        top,
-        "ex_stdout_submit",
-        ["o"],
-        ["t_p_op"],
-        "t_i32",
-        k.set(state("out_cur"), k.cast(v("o"), "t_pv")),
-        let("b", k.cast(op(v("o"), "aux"), "t_p_uv_buf")),
-        k.set(k.fld(v("b"), "base"), k.add(k.cast(op(v("o"), "data"), "t_pu8"), op(v("o"), "off"))),
-        k.set(k.fld(v("b"), "len"), k.sub(op(v("o"), "cap"), op(v("o"), "off"))),
-        let(
-            "st",
-            uv(
-                "uv_fs_write",
-                loop(),
-                op(v("o"), "req"),
-                i32(1),
-                v("b"),
-                k.num(1, "t_u32"),
-                k.num(-1, "t_i64"),
-                state("out_cb"),
-            ),
-        ),
-        k.if_(k.lt(v("st"), e.n(0)), uv("uv_fs_req_cleanup", op(v("o"), "req")), k.set(state("out_cur"), k.null())),
-        k.ret(v("st")),
-    )
-    # The queue runs on until a write is in flight or it is empty.
-    k.dep(
-        top,
-        "ex_stdout_pump",
-        [],
-        [],
-        "t_void",
-        k.loop(
-            "pump",
-            k.if_(not_null(state("out_cur")), k.brk("pump")),
-            let("n", state("out_head")),
-            k.if_(k.is_null(v("n")), k.brk("pump")),
-            k.set(state("out_head"), op(as_op(v("n")), "next")),
-            k.if_(k.is_null(state("out_head")), k.set(state("out_tail"), k.null())),
-            let("st", call("ex_stdout_submit", as_op(v("n")))),
-            k.if_(k.lt(v("st"), e.n(0)), finish(as_op(v("n")), v("st"))),
-        ),
-    )
-    k.dep(
-        top,
-        "ex_on_stdout",
-        ["req"],
-        ["t_pv"],
-        "t_void",
-        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        k.set(state("out_cur"), k.null()),
-        k.if_else(
-            k.lt(v("r"), e.n(0)),
-            finish(v("o"), v("r")),
-            seq(
-                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), call("ex_count", v("r")))),
-                k.if_else(
-                    k.lt(op(v("o"), "off"), op(v("o"), "cap")),
-                    seq(
-                        let("st", call("ex_stdout_submit", v("o"))),
-                        k.if_(k.lt(v("st"), e.n(0)), finish(v("o"), v("st"))),
-                    ),
-                    finish(v("o"), k.numc(op(v("o"), "cap"), "t_i64")),
-                ),
-            ),
-        ),
-        call("ex_stdout_pump"),
-    )
-    # Released while queued: it leaves the queue; in flight, the write runs on and frees it.
-    k.dep(
-        top,
-        "ex_stdout_cancel",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        k.if_(k.eq(k.to_int(state("out_cur")), k.to_int(v("o"))), k.ret()),
-        let("prev", k.null()),
-        let("cur", state("out_head")),
-        k.loop(
-            "unlink",
-            k.if_(k.is_null(v("cur")), k.brk("unlink")),
-            k.if_(
-                k.eq(k.to_int(v("cur")), k.to_int(v("o"))),
-                k.if_else(
-                    k.is_null(v("prev")),
-                    k.set(state("out_head"), op(v("o"), "next")),
-                    k.set(op(as_op(v("prev")), "next"), op(v("o"), "next")),
-                ),
-                k.if_(k.eq(k.to_int(state("out_tail")), k.to_int(v("o"))), k.set(state("out_tail"), v("prev"))),
-                k.brk("unlink"),
-            ),
-            k.set(v("prev"), v("cur")),
-            k.set(v("cur"), op(as_op(v("cur")), "next")),
-        ),
-        finish(v("o"), kon("e_canceled")),
-    )
-    k.dep(
-        top,
-        "ex_stdout_raw",
-        ["data", "len"],
-        ["t_pu8", "t_usize"],
-        "op_t",
-        k.set(state("out_cb"), k.fn_ptr("ex_on_stdout")),
-        let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
-        *copied(v("data"), v("len")),
-        *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
-        k.set(op(v("o"), "cap"), v("len")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_stdout_cancel")),
-        k.if_else(
-            k.is_null(state("out_tail")),
-            k.set(state("out_head"), k.cast(v("o"), "t_pv")),
-            k.set(op(as_op(state("out_tail")), "next"), k.cast(v("o"), "t_pv")),
-        ),
-        k.set(state("out_tail"), k.cast(v("o"), "t_pv")),
-        call("ex_stdout_pump"),
-        k.ret(own_op(v("o"))),
-    )
     k.dep(
         top,
         "ex_stdout_write",
         ["br", "at", "len"],
         ["buf_ref", "t_usize", "t_usize"],
         "op_t",
-        k.ret(call("ex_stdout_raw", span(raw(v("br")), v("at"), v("len")), v("len"))),
+        k.ret(own_op(call("ex_stdout_raw", span(raw(v("br")), v("at"), v("len")), v("len")))),
     )
     # The drop of an owned buffer an operation holds (`o.data`, its `ddrop`): adopted back, dropped.
     k.dep(
@@ -1381,84 +975,6 @@ def module(e):
         k.ret(own_op(v("o"))),
     )
 
-    k.dep(
-        top,
-        "ex_settle",
-        [],
-        [],
-        "t_void",
-        k.loop(
-            "settle",
-            k.if_(
-                e.mb.operator_and(k.eq(state("detached"), e.n(0)), k.is_null(state("out_cur"))),
-                k.brk("settle"),
-            ),
-            k.if_(k.eq(uv("uv_run", loop(), kon("run_once")), e.n(0)), k.brk("settle")),
-        ),
-    )
-    k.dep(
-        top,
-        "ex_run",
-        [],
-        [],
-        "t_i32",
-        # from inside a task: a bug
-        k.if_(k.ne(state("running"), e.n(0)), trap()),
-        k.set(state("running"), i32(1)),
-        k.loop(
-            "run",
-            k.loop(
-                "drain",
-                let("t", state("head")),
-                k.if_(k.is_null(v("t")), k.brk("drain")),
-                k.set(state("head"), task(v("t"), "next")),
-                k.if_(k.is_null(state("head")), k.set(state("tail"), k.null())),
-                k.set(task(v("t"), "queued"), i32(0)),
-                k.set(state("current"), v("t")),
-                let("done", e.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
-                k.set(state("current"), k.null()),
-                k.if_(v("done"), call("ex_task_end", v("t"))),
-            ),
-            k.if_(k.ne(state("stop"), e.n(0)), k.brk("run")),
-            k.if_(k.eq(state("live"), e.n(0)), k.brk("run")),
-            let("active", uv("uv_run", loop(), kon("run_once"))),
-            # Nothing pending in libuv and nothing woken: the remaining tasks wait for what never comes.
-            k.if_(e.mb.operator_and(k.eq(v("active"), e.n(0)), k.is_null(state("head"))), k.brk("run")),
-        ),
-        let("stuck", state("live")),
-        k.if_(k.ne(state("stop"), e.n(0)), k.set(v("stuck"), i32(0))),
-        k.if_(
-            k.gt(state("live"), e.n(0)),
-            k.set(state("stopping"), i32(1)),
-            k.loop(
-                "teardown",
-                let("t", state("all")),
-                k.if_(k.is_null(v("t")), k.brk("teardown")),
-                e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
-                call("ex_task_end", v("t")),
-            ),
-            k.set(state("stopping"), i32(0)),
-            k.set(state("head"), k.null()),
-            k.set(state("tail"), k.null()),
-        ),
-        call("ex_settle"),
-        k.set(state("stop"), i32(0)),
-        k.set(state("running"), i32(0)),
-        k.ret(v("stuck")),
-    )
-    k.dep(
-        top,
-        "ex_teardown",
-        [],
-        [],
-        "t_void",
-        # from inside a task, or with tasks spawned and not run: a bug
-        k.if_(k.ne(state("running"), e.n(0)), trap()),
-        k.if_(k.ne(state("live"), e.n(0)), trap()),
-        # a handle still open (a stream, a signal watch) fails the close: a bug
-        checked(uv("uv_loop_close", loop())),
-        uv("uv_library_shutdown", e.tup()),
-    )
 
     # reads
     k.dep(
@@ -2148,10 +1664,19 @@ def module(e):
             )
         )
 
-    # --- task(co): the checked spawn of a coroutine ---
+    # --- group(n): the group of n loops (one thread each), made before any task is spawned ---
+    k.dep(
+        top,
+        "ex_group_up",
+        ["n"],
+        ["t_i32"],
+        "t_void",
+        let("__g", call("ex_group_new", v("n"))),
+    )
+
+    # --- task(co), task_on(co): the checked spawn of a coroutine ---
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
-    top.append(e.let("task_b", e.def_func(e.v("d"), "task")))
     co_t = e.rec(
         p("frame_t", e.mb.eval_type()),
         p("init", e.mb.eval_value()),
@@ -2163,30 +1688,44 @@ def module(e):
         p("new", e.mb.eval_value()),
         p("throws", e.mb.types_bool()),
         p("returns", e.mb.types_bool()),
+        p("params", e.list_type(e.mb.eval_type())),
+        p("ret", e.mb.eval_type()),
         p("loc", loc_t(e)),
     )
     # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
     k2 = Kit(e, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
-    spawn_body = e.seq(
-        let(
-            "p",
-            tm.alloc_or_trap(
-                e,
-                k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
-                k2.lof("llvm", "ptr_to_int"),
-                k2.lo("t_isize"),
-                e.call(k2.lof("llvm", "trap"), e.tup()),
+
+    def fn_ptr2(name):
+        return e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host(name)), p("to", k2.lo("t_pv"))))
+
+    def spawn_body(on, loop_expr):
+        """The spawn's statements: the frame moved to the heap and the task made on `loop_expr` (with `on`, the
+        loop at the index `i`)."""
+        return e.seq(
+            let(
+                "p",
+                tm.alloc_or_trap(
+                    e,
+                    k2.lib("c", "malloc", k2.sizeof(fr_ptr_t)),
+                    k2.lof("llvm", "ptr_to_int"),
+                    k2.lo("t_isize"),
+                    e.call(k2.lof("llvm", "trap"), e.tup()),
+                ),
             ),
-        ),
-        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
-        k2.call(
-            "ex_spawn",
-            v("p"),
-            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("resume")), p("to", k2.lo("t_pv")))),
-            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("destroy")), p("to", k2.lo("t_pv")))),
-        ),
-    )
+            k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+            k2.lib(
+                "core",
+                "ex_spawn_at",
+                loop_expr,
+                v("p"),
+                fn_ptr2("resume"),
+                fn_ptr2("destroy"),
+                k2.null(),
+                k2.null(),
+                k2.null(),
+            ),
+        )
 
     def arg(name):
         return e.fld(e.v("arg"), name)
@@ -2194,54 +1733,87 @@ def module(e):
     def lo_llvm(name):
         return e.lower(e.fld(e.v("llvm"), name))
 
-    top.append(
-        e.func_impl(
-            e.v("task_b"),
-            co_t,
-            e.option_type_some(e.mb.eval_value()),
-            # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
-            e.option_type_some(errs_t(e)),
-            e.stage(
+    def thread_checks(on):
+        """Host statements: every declared parameter type of the coroutine passes the detach walk (nothing in the
+        frame refers to a binding of the spawning function: the task outlives it) and, for a spawn onto another loop
+        (`on`), the send walk (the frame runs on that loop's thread), errors at the coroutine (values.atz)."""
+        return [
+            e.foreach(
+                arg("params"),
+                "__pt",
                 e.seq(
-                    e.if_only(
-                        arg("throws"),
-                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
-                    ),
-                    e.if_only(
-                        arg("returns"),
-                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
-                    ),
-                    e.let("resume", arg("resume")),
-                    e.let("destroy", arg("destroy")),
-                    e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
-                    e.ret(
-                        e.call(
-                            lo_llvm("func_dep"),
-                            e.rec(
-                                p("name", e.s("spawn")),
-                                p("params", e.list_new(e.mb.types_string(), e.s("fr"))),
-                                p(
-                                    "ty",
-                                    e.call(
-                                        lo_llvm("h_fn"),
-                                        e.rec(
-                                            p("params", e.list_new(e.mb.eval_type(), arg("frame_t"))),
-                                            p("ret", e.lower(e.v("t_void"))),
-                                        ),
-                                    ),
-                                ),
-                                p("body", e.stage(spawn_body)),
+                    *[
+                        tm.module_must(
+                            e,
+                            e.call(
+                                e.lower(e.fld(e.v("values"), name + "_check")),
+                                e.rec(p("xx", tm.runtime_xx(e)), p("loc", arg("loc")), p("type", e.v("__pt"))),
                             ),
                         )
-                    ),
-                )
-            ),
+                        for name in (["detach", "send"] if on else ["detach"])
+                    ]
+                ),
+            )
+        ]
+
+    for name, on in [("task", False), ("task_on", True)]:
+        top.append(e.let(name + "_b", e.def_func(e.v("d"), name)))
+        loop_expr = (
+            k2.lib("core", "ex_loop_at", k2.lib("core", "ex_group", e.tup()), v("i"))
+            if on
+            else k2.lib("core", "ex_loop_current", e.tup())
         )
-    )
+        params = (["i"] if on else []) + ["fr"]
+        param_types = ([e.lower(e.v("t_i32"))] if on else []) + [arg("frame_t")]
+        top.append(
+            e.func_impl(
+                e.v(name + "_b"),
+                co_t,
+                e.option_type_some(e.mb.eval_value()),
+                # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
+                e.option_type_some(errs_t(e)),
+                e.stage(
+                    e.seq(
+                        e.if_only(
+                            arg("throws"),
+                            module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        ),
+                        e.if_only(
+                            arg("returns"),
+                            module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
+                        ),
+                        *thread_checks(on),
+                        e.let("resume", arg("resume")),
+                        e.let("destroy", arg("destroy")),
+                        e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                        e.ret(
+                            e.call(
+                                lo_llvm("func_dep"),
+                                e.rec(
+                                    p("name", e.s("spawn")),
+                                    p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                                    p(
+                                        "ty",
+                                        e.call(
+                                            lo_llvm("h_fn"),
+                                            e.rec(
+                                                p("params", e.list_new(e.mb.eval_type(), *param_types)),
+                                                p("ret", e.lower(e.v("t_void"))),
+                                            ),
+                                        ),
+                                    ),
+                                    p("body", e.stage(spawn_body(on, loop_expr))),
+                                ),
+                            )
+                        ),
+                    )
+                ),
+            )
+        )
 
     top.append(e.finish(e.v("d")))
 
-    fields = [p("task", e.fld(e.v("task_b"), "func"))]
+    fields = [p(name, e.fld(e.v(name + "_b"), "func")) for name in ["task", "task_on"]]
     for name, _, _, _ in PENDING_FNS:
         fields += [
             p(name, v(name + "_fn")),
@@ -2250,6 +1822,7 @@ def module(e):
             p("pending_" + name, v("pd_" + name)),
         ]
     fields += [p(name, v(binding)) for name, binding in EXPORTS]
+    fields += [p(name, e.fld(e.v("core"), dep)) for name, dep in CORE_EXPORTS]
     # every dependency the module made compiles, used here or not (llvm.atz's `deps_check`)
     top.append(e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()))
     top.append(e.ret(e.rec(*fields)))
