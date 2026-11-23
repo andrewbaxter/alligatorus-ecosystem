@@ -114,6 +114,8 @@ big = os.urandom(300 * 1024)
 # past the socket buffers (tcp_wmem's maximum is 4 MiB): the server's writes wait on the reader
 slow = os.urandom(6 * 1024 * 1024)
 SLOW_RCVBUF = 4096
+# the pace of the slow download: 6 MiB in about 3 s, a third of a 4 MiB send buffer (tcp_wmem's maximum) in 0.7 s
+SLOW_RATE = 2 * 1000 * 1000
 with open(os.path.join(root, "index.html"), "wb") as f:
     f.write(index)
 with open(os.path.join(root, "a.txt"), "wb") as f:
@@ -317,9 +319,10 @@ try:
         s.send(b"GET /big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
         s.sock.recv(100)
 
-    # A slow download: the reader, its receive buffer small, takes the body in bursts with pauses below the timeout
-    # for far longer than the timeout in all; each of the server's writes is within its own deadline, so the file
-    # arrives whole.
+    # A slow download: the reader, its receive buffer small, takes the body at a steady pace (SLOW_RATE bytes per
+    # second) for far longer than the timeout in all. The server's send buffer fills and the kernel reports it
+    # writable again only once about a third of it has drained, so the pace must keep that wait well inside the
+    # timeout: each of the server's writes then completes within its own deadline and the file arrives whole.
     def slow_socket():
         sock = socket.socket()
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SLOW_RCVBUF)
@@ -334,16 +337,15 @@ try:
             data += sock.recv(65536)
         head, _, data = data.partition(b"\r\n\r\n")
         t0 = time.monotonic()
-        burst = 0
         while len(data) < len(slow):
             chunk = sock.recv(65536)
             if not chunk:
                 break
             data += chunk
-            burst += len(chunk)
-            if burst >= 512 * 1024:
-                burst = 0
-                time.sleep(0.3)
+            due = t0 + len(data) / SLOW_RATE
+            now = time.monotonic()
+            if due > now:
+                time.sleep(due - now)
         took = time.monotonic() - t0
     check(head.startswith(b"HTTP/1.1 200"), "the slow download starts: %r" % head[:40])
     check(data == slow and took > 2 * TIMEOUT_MS / 1000, "the slow download is whole past the timeout: %.1fs" % took)
