@@ -20,26 +20,26 @@ ROOT = pathlib.Path(__file__).resolve().parent
 def _tokens(node):
     out = []
 
-    def walk(n):
-        if isinstance(n, ast.Constant):
-            out.append(repr(n.value))
+    def walk(current):
+        if isinstance(current, ast.Constant):
+            out.append(repr(current.value))
             return
-        if isinstance(n, (ast.Name, ast.arg)):
+        if isinstance(current, (ast.Name, ast.arg)):
             out.append("N")
             return
-        if isinstance(n, ast.Attribute):
-            walk(n.value)
-            out.append("." + n.attr)
+        if isinstance(current, ast.Attribute):
+            walk(current.value)
+            out.append("." + current.attr)
             return
-        out.append(type(n).__name__)
-        for child in ast.iter_child_nodes(n):
+        out.append(type(current).__name__)
+        for child in ast.iter_child_nodes(current):
             walk(child)
 
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
         body = body[1:]
-    for stmt in body:
-        walk(stmt)
+    for statement in body:
+        walk(statement)
     return out
 
 
@@ -53,45 +53,47 @@ def functions():
         tree = ast.parse(path.read_text(), str(path))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                toks = _tokens(node)
-                if len(toks) >= MIN_TOKENS:
+                tokens = _tokens(node)
+                if len(tokens) >= MIN_TOKENS:
                     found.append(
                         (
                             path.relative_to(ROOT),
                             node.name,
-                            toks,
+                            tokens,
                             (node.lineno, node.end_lineno),
                         )
                     )
     return found
 
 
-def _nested(a, b):
-    """Whether the functions `a` and `b` (same file) are one inside the other."""
-    (pa, _, _, (sa, ea)), (pb, _, _, (sb, eb)) = a, b
-    return pa == pb and (sa <= sb <= ea or sb <= sa <= eb)
+def _nested(first, second):
+    """Whether the functions `first` and `second` (same file) are one inside the other."""
+    (first_path, _, _, (first_start, first_end)), (second_path, _, _, (second_start, second_end)) = first, second
+    return first_path == second_path and (
+        first_start <= second_start <= first_end or second_start <= first_start <= second_end
+    )
 
 
 def pairs(found):
-    """The (a, b, ratio) pairs at or above the threshold, each function paired with its closest twin only."""
+    """The (first, second, ratio) pairs at or above the threshold, each function paired with its closest twin only."""
     out = []
-    by_len = sorted(found, key=lambda f: len(f[2]))
-    for i, fa in enumerate(by_len):
-        pa, na, ta, _ = fa
+    by_length = sorted(found, key=lambda function: len(function[2]))
+    for i, first in enumerate(by_length):
+        first_path, first_name, first_tokens, _ = first
         best = None
-        for fb in by_len[i + 1 :]:
-            pb, nb, tb, _ = fb
-            if len(tb) > len(ta) / THRESHOLD:
+        for second in by_length[i + 1 :]:
+            second_path, second_name, second_tokens, _ = second
+            if len(second_tokens) > len(first_tokens) / THRESHOLD:
                 break
-            if (pa == pb and na == nb) or _nested(fa, fb):
+            if (first_path == second_path and first_name == second_name) or _nested(first, second):
                 continue
             # the two cheap upper bounds first: most pairs fall below the threshold there
-            m = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
-            if m.real_quick_ratio() < THRESHOLD or m.quick_ratio() < THRESHOLD:
+            matcher = difflib.SequenceMatcher(None, first_tokens, second_tokens, autojunk=False)
+            if matcher.real_quick_ratio() < THRESHOLD or matcher.quick_ratio() < THRESHOLD:
                 continue
-            ratio = m.ratio()
+            ratio = matcher.ratio()
             if ratio >= THRESHOLD and (best is None or ratio > best[2]):
-                best = (f"{pa}:{na}", f"{pb}:{nb}", ratio)
+                best = (f"{first_path}:{first_name}", f"{second_path}:{second_name}", ratio)
         if best is not None:
             out.append(best)
     return out
@@ -99,8 +101,8 @@ def pairs(found):
 
 def main():
     found = pairs(functions())
-    for a, b, ratio in sorted(found, key=lambda t: -t[2]):
-        print(f"duplicate ({ratio:.2f}): {a} ~ {b}")
+    for first, second, ratio in sorted(found, key=lambda pair: -pair[2]):
+        print(f"duplicate ({ratio:.2f}): {first} ~ {second}")
     if found:
         print(f"{len(found)} duplicate function pair(s) in the builders", file=sys.stderr)
         sys.exit(1)

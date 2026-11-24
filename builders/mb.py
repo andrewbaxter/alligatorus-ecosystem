@@ -1,4 +1,4 @@
-"""Source-expression builder: one `Mb` per module, ids assigned in construction order.
+"""Source-expression builder: one `ModuleBuilder` per module, ids assigned in construction order.
 
 Nodes are plain dicts in the SourceModule JSON shape (`{"id": n, "variant": {...}}`), with
 variant fields inserted in codec order so the serialized module matches the Java codec byte for byte.
@@ -8,7 +8,7 @@ import math
 import re
 
 
-def _opt(value):
+def _option(value):
     return {"none": None} if value is None else {"some": value}
 
 
@@ -51,13 +51,13 @@ class ModuleBuilder:
         """The binding named by the constant key expression `key`."""
         return self._node("scope_use", key)
 
-    def call(self, func, arg):
-        return self._node("call", {"func": func, "arg": arg})
+    def call(self, function, argument):
+        return self._node("call", {"func": function, "arg": argument})
 
-    def pipe(self, self_, func, arg):
+    def pipe(self, self_, function, argument):
         """`self_ | func arg`: calls `func` with `self_` spliced into `arg` (prepended to a tuple, the `self` field of
         a record, else `(self_, arg)`)."""
-        return self._node("pipe", {"self": self_, "func": func, "arg": arg})
+        return self._node("pipe", {"self": self_, "func": function, "arg": argument})
 
     def field(self, base, key):
         return self._node("field", {"base": base, "key": key})
@@ -85,7 +85,7 @@ class ModuleBuilder:
         return self._node("labeled", {"label": label, "inner": inner})
 
     def _return(self, label, value):
-        return self._node("return", {"label": _opt(label), "value": _opt(value)})
+        return self._node("return", {"label": _option(label), "value": _option(value)})
 
     def return_(self, value):
         return self._return(None, value)
@@ -164,7 +164,7 @@ class ModuleBuilder:
 
     def record(self, entries):
         """`entries`: list of (key expr, value expr)."""
-        return self._node("record", [{"key": k, "value": v} for k, v in entries])
+        return self._node("record", [{"key": key, "value": value} for key, value in entries])
 
     def scope_use(self, key):
         node_id = self._fresh_id()
@@ -419,8 +419,8 @@ class ModuleBuilder:
         return self._node(
             "if",
             {
-                "conditions": [{"condition": c, "body": b} for c, b in cases],
-                "fallback": _opt(else_body),
+                "conditions": [{"condition": condition, "body": body} for condition, body in cases],
+                "fallback": _option(else_body),
             },
         )
 
@@ -431,8 +431,8 @@ class ModuleBuilder:
             {
                 "base": base,
                 "element_key": element_key,
-                "cases": [{"condition": c, "body": b} for c, b in cases],
-                "fallback": _opt(fallback),
+                "cases": [{"condition": condition, "body": body} for condition, body in cases],
+                "fallback": _option(fallback),
             },
         )
 
@@ -451,8 +451,8 @@ class ModuleBuilder:
             "try",
             {
                 "body": body,
-                "catch_clause": _opt(catch),
-                "finally_block": _opt(finally_block),
+                "catch_clause": _option(catch),
+                "finally_block": _option(finally_block),
             },
         )
 
@@ -463,15 +463,15 @@ def _java_double(value):
         return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
     sign = "-" if value < 0 else ""
     parsed = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:e([+-]\d+))?", repr(abs(value)))
-    int_part, frac_part, exp_part = (
+    integer_part, fraction_part, exponent_part = (
         parsed.group(1),
         parsed.group(2) or "",
         parsed.group(3),
     )
-    all_digits = int_part + frac_part
+    all_digits = integer_part + fraction_part
     digits = all_digits.lstrip("0")
     # value = 0.<digits> * 10^point
-    point = len(int_part) - (len(all_digits) - len(digits)) + (int(exp_part) if exp_part else 0)
+    point = len(integer_part) - (len(all_digits) - len(digits)) + (int(exponent_part) if exponent_part else 0)
     digits = digits.rstrip("0")
     if 1e-3 <= abs(value) < 1e7:
         if point <= 0:
@@ -479,9 +479,9 @@ def _java_double(value):
         if point >= len(digits):
             return f"{sign}{digits}{'0' * (point - len(digits))}.0"
         return f"{sign}{digits[:point]}.{digits[point:]}"
-    sci_exp = point - 1
-    frac = digits[1:] or "0"
-    return f"{sign}{digits[0]}.{frac}E{sci_exp}"
+    scientific_exponent = point - 1
+    fraction = digits[1:] or "0"
+    return f"{sign}{digits[0]}.{fraction}E{scientific_exponent}"
 
 
 _ESCAPES = {
@@ -493,13 +493,13 @@ _ESCAPES = {
     "\r": "\\r",
     "\f": "\\f",
 }
-_ESCAPE_RE = re.compile('["\\\\\x00-\x1f  ]')
+_ESCAPE_PATTERN = re.compile('["\\\\\x00-\x1f  ]')
 
 
 def _escape(match):
-    ch = match.group(0)
-    escaped = _ESCAPES.get(ch)
-    return escaped if escaped is not None else f"\\u{ord(ch):04x}"
+    character = match.group(0)
+    escaped = _ESCAPES.get(character)
+    return escaped if escaped is not None else f"\\u{ord(character):04x}"
 
 
 def _encode(value, out):
@@ -514,7 +514,7 @@ def _encode(value, out):
     elif isinstance(value, int):
         out.append(str(value))
     elif isinstance(value, str):
-        out.append('"' + _ESCAPE_RE.sub(_escape, value) + '"')
+        out.append('"' + _ESCAPE_PATTERN.sub(_escape, value) + '"')
     elif isinstance(value, list):
         out.append("[")
         for i, element in enumerate(value):
