@@ -25,15 +25,16 @@ The functions (`box_<element>_new`, `_element`, `_free`; shared's `shared_<eleme
 Memory comes from libc.
 
 A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
-functions `host_declare({xx, loc, element})` and `host_define({xx, loc, decl, element})` split `type(element)` in two.
-`host_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it yields
-a `box_declaration` (exported as `bdecl.type`) whose `type()`, `ref()`, `mut()` (and shared's `clone()`/`count()`, a
-cell's guards) are `type(element)`'s, the dependencies whose bodies read the layout (`_element`, `_free`/`_release`)
-declared only, with no level floor. `host_define` once the element is complete (`element` the declared element or the
-type over it the element is in the end: an owned union over its declared view, whose drop the box's drop runs; `get()`
-reads the declared element) checks it (no borrow part, a size and an alignment, no lifetime levels), gives those
-dependencies their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the complete element.
-`type(element)` is `host_declare` with the element's floor followed by `host_define` over the same type.
+functions `host_declare({xx, loc, element})` and `host_define({xx, loc, declaration, element})` split `type(element)` in
+two. `host_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it
+yields a `box_declaration` (exported as `box_declaration.type`) whose `type()`, `ref()`, `mut()` (and shared's
+`clone()`/`count()`, a cell's guards) are `type(element)`'s, the dependencies whose bodies read the layout (`_element`,
+`_free`/`_release`) declared only, with no level floor. `host_define` once the element is complete (`element` the
+declared element or the type over it the element is in the end: an owned union over its declared view, whose drop the
+box's drop runs; `get()` reads the declared element) checks it (no borrow part, a size and an alignment, no lifetime
+levels), gives those dependencies their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the
+complete element. `type(element)` is `host_declare` with the element's floor followed by `host_define` over the same
+type.
 """
 
 from .. import target_mb
@@ -318,7 +319,7 @@ def _handle(builder, out, object_name, description, kinds):
         entry(
             field,
             (
-                builder.field(builder.use("destructor"), "floor_t")
+                builder.field(builder.use("destructor"), "floor_type")
                 if field == "floor"
                 else builder.module_builder.eval_value() if field.startswith("dependency_") else eval_type(builder)
             ),
@@ -421,7 +422,7 @@ def _declaration_parts(builder, variant):
     value_type = builder.module_builder.eval_value()
     parts = [(field, eval_type(builder)) for field in ["type", "ref", "mut", "own", "element", "element_pointer"]]
     parts += [
-        ("floor", builder.field(builder.use("destructor"), "floor_t")),
+        ("floor", builder.field(builder.use("destructor"), "floor_type")),
         ("name", builder.module_builder.types_string()),
     ]
     parts += [("dependency_element", value_type), ("dependency_free", value_type)]
@@ -487,7 +488,7 @@ def _declare(builder, variant, label):
         builder.let(
             "owned_parts",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_type")),
+                builder.lower(builder.field(builder.use("destructor"), "host_type")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -555,13 +556,13 @@ def _declare(builder, variant, label):
 
 
 def _define(builder, target, variant, label):
-    """The body of `host_define({xx, loc, decl, element})`: the element checks (no borrow part, a size and an alignment,
-    no level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s dependency;
-    yields `new`, the owning constructor."""
+    """The body of `host_define({xx, loc, declaration, element})`: the element checks (no borrow part, a size and an
+    alignment, no level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s
+    dependency; yields `new`, the owning constructor."""
     fail = _failing(builder)
     declaration = builder.use("declaration")
     out = [
-        builder.let("declaration", argument(builder, "decl")),
+        builder.let("declaration", argument(builder, "declaration")),
         builder.let("element", argument(builder, "element")),
         *_lowered(builder),
     ]
@@ -805,7 +806,7 @@ def _guards(builder, label, fail):
                             builder,
                             builder.field(builder.use("lifetimes"), "call_of"),
                             builder.record(
-                                entry("dep", builder.lower(builder.use(guard + "_dependency"))),
+                                entry("dependency", builder.lower(builder.use(guard + "_dependency"))),
                                 entry("parameters", builder.tuple(builder.lower(builder.use("cell_input")))),
                                 entry("return_type", builder.lower(builder.use(guard + "_type"))),
                             ),
@@ -848,7 +849,7 @@ def module(builder, variant=BOX):
     for field, field_type in _declaration_parts(builder, variant):
         accessor(builder, out, "box_declaration", field, field_type)
     xx_loc_fields = [entry("xx", target_mb.xx_type(builder)), entry("loc", target_mb.loc_type(builder))]
-    floor_type = builder.field(builder.use("destructor"), "floor_t")
+    floor_type = builder.field(builder.use("destructor"), "floor_type")
     set_function(
         builder,
         out,
@@ -886,7 +887,9 @@ def module(builder, variant=BOX):
         variant,
         "host_define",
         builder.record(
-            *xx_loc_fields, entry("decl", object_type(builder, "box_declaration")), entry("element", eval_type(builder))
+            *xx_loc_fields,
+            entry("declaration", object_type(builder, "box_declaration")),
+            entry("element", eval_type(builder)),
         ),
         builder.module_builder.eval_value(),
         _define(builder, target, variant, label),
@@ -942,7 +945,7 @@ def module(builder, variant=BOX):
                     "host_define",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("decl", builder.use("__declaration")),
+                    entry("declaration", builder.use("__declaration")),
                     entry("element", builder.use("element")),
                 ),
                 code_value_type(builder),
@@ -971,7 +974,7 @@ def module(builder, variant=BOX):
                 entry("type", builder.field(builder.use("box_definition"), "func")),
                 entry("host_declare", builder.use("host_declare")),
                 entry("host_define", builder.use("host_define")),
-                entry("bdecl", builder.record(entry("type", object_type(builder, "box_declaration")))),
+                entry("box_declaration", builder.record(entry("type", object_type(builder, "box_declaration")))),
             )
         )
     )

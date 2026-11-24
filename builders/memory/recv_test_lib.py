@@ -1,17 +1,16 @@
 """recv-test-lib-llvm.atz: a test library (recv-test's): a kinded owned handle whose `mut`-self method takes a tracked
 borrow of its own type. `recv.cell(())` (a const function, as every library's type factory) yields `{new, ref}`:
-`new()` an owned cell (destructor-sys's `h_owning`: a heap i32 holding 1) of the handle type `cell_handle` (target_mb's
-`handle_type` over `ptr(void)`, the cell read as an i32), `ref` the owned type's shared borrow type. On a cell: `get()`
-(`shared` self) is its value, `add(other)` (`mut` self; `other` a `ref`) adds the referenced cell's value into it.
-`first.add(second as ref)` over two cells
-is fine; `first.add(first as ref)` must be refused by the tracker (lifetimes.atz `activation_check`: an argument holding
-a borrow of the receiver's root while the receiver is promoted to mutable for the call), not by a type error. `make()`
-(`shared` self, a `borrow` result: values.atz's `method_result_borrow`) yields a NEW owned cell by value: a
-borrow-result method's body must yield a place of the receiver, so `first.make()` is a compile error (lifetimes
-`h_wrap`: a borrow needs a place), not a compiler panic (recv-test-err-borrow). The method dependencies are fields of
-the handle (host locals of the method bodies): `method_get` directly; `method_add`, whose type names the owned type's
-borrow (made from the handle value, which holds the fields), through `late_methods`, a map by method name filled once
-the owned type exists."""
+`new()` an owned cell (destructor-sys's `host_owning`: a heap i32 holding 1) of the handle type `cell_handle`
+(target_mb's `handle_type` over `ptr(void)`, the cell read as an i32), `ref` the owned type's shared borrow type. On a
+cell: `get()` (`shared` self) is its value, `add(other)` (`mut` self; `other` a `ref`) adds the referenced cell's value
+into it. `first.add(second as ref)` over two cells is fine; `first.add(first as ref)` must be refused by the tracker
+(lifetimes.atz `activation_check`: an argument holding a borrow of the receiver's root while the receiver is promoted to
+mutable for the call), not by a type error. `make()` (`shared` self, a `borrow` result: values.atz's
+`method_result_borrow`) yields a NEW owned cell by value: a borrow-result method's body must yield a place of the
+receiver, so `first.make()` is a compile error (lifetimes `host_wrap`: a borrow needs a place), not a compiler panic
+(recv-test-err-borrow). The method dependencies are fields of the handle (host locals of the method bodies):
+`method_get` directly; `method_add`, whose type names the owned type's borrow (made from the handle value, which holds
+the fields), through `late_methods`, a map by method name filled once the owned type exists."""
 
 from ..core import values
 from ..eco_mb import entry
@@ -140,7 +139,7 @@ def _setup(builder, out, target):
         builder.let(
             "owned_parts",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -214,7 +213,7 @@ def module(builder):
         builder.let("pointer_i32", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("i32")))
     )
     fields = [
-        entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+        entry("floor", builder.field(builder.use("destructor"), "floor_type")),
         entry("pointer_void", eval_type(builder)),
         entry("method_get", builder.module_builder.eval_value()),
         entry("late_methods", builder.map_type(string_type(builder), builder.module_builder.eval_value())),

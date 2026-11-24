@@ -941,7 +941,7 @@ def _setup(builder, target, out):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -973,7 +973,7 @@ def _vec_handle_type(builder, statements):
                 bool_type(builder)
                 if field_name == "element_drops"
                 else (
-                    builder.field(builder.use("destructor"), "floor_t")
+                    builder.field(builder.use("destructor"), "floor_type")
                     if field_name == "floor"
                     else (
                         builder.call(builder.module_builder.types_option(), builder.module_builder.eval_value())

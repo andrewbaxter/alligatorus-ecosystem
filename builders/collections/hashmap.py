@@ -1120,7 +1120,7 @@ def _setup(builder, target, layout, with_values, out):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -1152,7 +1152,7 @@ def _table_handle_type(builder, statements, target, layout, with_values):
                 int_type(builder)
                 if field_name == "value_size"
                 else (
-                    builder.field(builder.use("destructor"), "floor_t")
+                    builder.field(builder.use("destructor"), "floor_type")
                     if field_name == "floor"
                     else (
                         builder.module_builder.eval_value()

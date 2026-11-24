@@ -19,7 +19,7 @@ destroys the previous one first. When the binding is dropped unmoved, `destroy(v
 in some branches but not others is a compile error.
 
 Through lifetimes.atz, an owned binding is a root: loading it yields a reference (`owned_reference`) whose fields,
-element accessors, methods and `match` carry the root (lifetimes' `h_wrap`), that casts to the borrow types over the
+element accessors, methods and `match` carry the root (lifetimes' `host_wrap`), that casts to the borrow types over the
 under (`ref`/`mut`, the ones `destructor.type` returns beside the owned type) but not to the under itself (a plain value
 could outlive the binding; a host import's argument gets it through values.atz's `plain_aspect`, and the sys surface's
 `raw` field does (destructor-sys.atz's `raw_key`: a plain `.raw()` call is refused, public-test-err-raw), for a
@@ -222,16 +222,16 @@ PUBLIC_EXPORTS = [
     "level_type_interface",
     "levels_interface",
     "levels_interface_id",
-    "floor_t",
-    "floor_rec_t",
+    "floor_type",
+    "floor_record_type",
     "floor_join",
 ]
 SYS_EXPORTS = [
     "type",
     "adopt",
     "owned_of",
-    "h_type",
-    "h_owning",
+    "host_type",
+    "host_owning",
     "owning_of",
     "owning",
     "owner_parts",
@@ -339,7 +339,7 @@ def _host_functions(builder, out):
                 "destroy_code",
                 host_call_record(
                     builder,
-                    "h_cat",
+                    "host_concatenate",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
                     entry("first", builder.field(builder.use("bound"), "code")),
@@ -352,7 +352,7 @@ def _host_functions(builder, out):
                     code_value_has_value(builder, builder.use("destroy_result")),
                     host_call_record(
                         builder,
-                        "h_cat",
+                        "host_concatenate",
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
                         entry("first", builder.use("destroy_code")),
@@ -366,7 +366,7 @@ def _host_functions(builder, out):
             builder.return_(
                 host_call_record(
                     builder,
-                    "h_cat",
+                    "host_concatenate",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
                     entry("first", builder.use("result_drop_code")),
@@ -441,7 +441,7 @@ def _floor_of(builder, type_, result_inner_type):
                             "host_floor_join",
                             entry("xx", xx(builder)),
                             entry("loc", loc(builder)),
-                            entry("acc", builder.option_none(lower_use(builder, "floor_record_type"))),
+                            entry("accumulated", builder.option_none(lower_use(builder, "floor_record_type"))),
                             entry("type", _under_of(builder, type_)),
                         ),
                         result_inner_type,
@@ -467,7 +467,7 @@ def _floor_of(builder, type_, result_inner_type):
                                     "host_floor_join",
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
-                                    entry("acc", builder.field(builder.use("__parts_floor"), "value")),
+                                    entry("accumulated", builder.field(builder.use("__parts_floor"), "value")),
                                     entry("type", builder.field(builder.use("__part"), "value")),
                                 ),
                                 result_inner_type,
@@ -498,9 +498,9 @@ def _part_types(builder, type_):
 
 
 def _floor_join_function(builder, out):
-    """`destructor.floor_join({xx, loc, acc, type})`: the floor `acc` (an aggregate's so far) joined with the floor of
-    the part type `type`: the higher level, in one set (parts of different sets in one aggregate are an error);
-    an aggregate folds its field or element types through it for its `levels_interface`."""
+    """`destructor.floor_join({xx, loc, accumulated, type})`: the floor `accumulated` (an aggregate's so far) joined
+    with the floor of the part type `type`: the higher level, in one set (parts of different sets in one aggregate are
+    an error); an aggregate folds its field or element types through it for its `levels_interface`."""
     function_definition(
         builder,
         out,
@@ -509,7 +509,7 @@ def _floor_join_function(builder, out):
         builder.record(
             entry("xx", builder.types_expr_context()),
             entry("loc", builder.types_loc()),
-            entry("acc", builder.use("floor_type")),
+            entry("accumulated", builder.use("floor_type")),
             entry("type", eval_type(builder)),
         ),
         builder.call(builder.module_builder.types_eresult(), builder.use("floor_type")),
@@ -524,17 +524,17 @@ def _floor_join_function(builder, out):
             builder.let("part_floor", _floor_of(builder, argument(builder, "type"), floor_type)),
             builder.if_only(
                 builder.not_(builder.field(builder.use("part_floor"), "is_some")),
-                return_method(builder, builder.eresult_ok(floor_type, argument(builder, "acc"))),
+                return_method(builder, builder.eresult_ok(floor_type, argument(builder, "accumulated"))),
             ),
             builder.if_only(
-                builder.not_(builder.field(argument(builder, "acc"), "is_some")),
+                builder.not_(builder.field(argument(builder, "accumulated"), "is_some")),
                 return_method(builder, builder.eresult_ok(floor_type, builder.use("part_floor"))),
             ),
             builder.if_only(
                 builder.not_(
                     same_set(
                         builder,
-                        builder.field(builder.field(argument(builder, "acc"), "value"), "set"),
+                        builder.field(builder.field(argument(builder, "accumulated"), "value"), "set"),
                         builder.field(builder.field(builder.use("part_floor"), "value"), "set"),
                     )
                 ),
@@ -546,7 +546,7 @@ def _floor_join_function(builder, out):
                         builder.concatenate(
                             builder.string("lifetime: references of the sets "),
                             builder.call_method(
-                                builder.field(builder.field(argument(builder, "acc"), "value"), "set"),
+                                builder.field(builder.field(argument(builder, "accumulated"), "value"), "set"),
                                 "name",
                                 builder.tuple(),
                             ),
@@ -567,10 +567,10 @@ def _floor_join_function(builder, out):
                     builder.if_else(
                         builder.module_builder.operator_gt(
                             builder.field(builder.field(builder.use("part_floor"), "value"), "level"),
-                            builder.field(builder.field(argument(builder, "acc"), "value"), "level"),
+                            builder.field(builder.field(argument(builder, "accumulated"), "value"), "level"),
                         ),
                         builder.use("part_floor"),
-                        argument(builder, "acc"),
+                        argument(builder, "accumulated"),
                     ),
                 )
             ),
@@ -1070,7 +1070,7 @@ def _level_new(builder, owned, result_inner_type):
                                 "host_floor_join",
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
-                                entry("acc", builder.option_none(lower_use(builder, "floor_record_type"))),
+                                entry("accumulated", builder.option_none(lower_use(builder, "floor_record_type"))),
                                 entry("type", _under_of(builder, owned)),
                             ),
                             result_inner_type,
@@ -2691,7 +2691,7 @@ def _owned_reference(builder, out):
     # Fields: the sys keys' `raw` (lifetimes' `borrow_raw`: the plain under, unchecked) and `forget`, `.move()` and
     # `.drop()` first;
     # every other field is the under type's, given this reference's provenance (an owned part's reference becomes a
-    # borrow of it at this root: `h_wrap`).
+    # borrow of it at this root: `host_wrap`).
     delegate_field(
         builder,
         out,
@@ -3205,8 +3205,8 @@ def refuse_borrow_part(builder, label, what, type_, fail):
 
 
 def floor_none(builder):
-    """The empty level floor (destructor's `floor_t`), in a module binding `destructor`."""
-    return builder.option_none(builder.lower(builder.field(builder.use("destructor"), "floor_rec_t")))
+    """The empty level floor (destructor's `floor_type`), in a module binding `destructor`."""
+    return builder.option_none(builder.lower(builder.field(builder.use("destructor"), "floor_record_type")))
 
 
 def floor_join(builder, accumulated, type_, result_inner_type):
@@ -3216,7 +3216,10 @@ def floor_join(builder, accumulated, type_, result_inner_type):
     result = builder.call(
         builder.lower(builder.field(builder.use("destructor"), "floor_join")),
         builder.record(
-            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("acc", accumulated), entry("type", type_)
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("accumulated", accumulated),
+            entry("type", type_),
         ),
     )
     if result_inner_type is None:
@@ -3546,7 +3549,7 @@ def _leveled_function(builder, out):
                     "host_floor_join",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("acc", builder.option_none(lower_use(builder, "floor_record_type"))),
+                    entry("accumulated", builder.option_none(lower_use(builder, "floor_record_type"))),
                     entry("type", _under_of(builder, builder.use("owned_type"))),
                 ),
             ),
@@ -4167,8 +4170,8 @@ def module(builder, variant="public"):
                 entry("mut", builder.use("host_mutable")),
                 entry("adopt", builder.use("host_adopt")),
                 entry("owned_of", builder.use("host_owned_of")),
-                entry("h_type", builder.use("host_type")),
-                entry("h_owning", builder.use("host_owning")),
+                entry("host_type", builder.use("host_type")),
+                entry("host_owning", builder.use("host_owning")),
                 entry("owning_of", builder.use("host_owning_of")),
                 entry("owning", builder.field(builder.use("owning_definition"), "func")),
                 entry("owner_parts", builder.field(builder.use("owner_parts_definition"), "func")),
@@ -4181,8 +4184,8 @@ def module(builder, variant="public"):
                 entry("level_type_interface", object_type(builder, "level_type_interface")),
                 entry("levels_interface", object_type(builder, "levels_interface")),
                 entry("levels_interface_id", builder.use("levels_interface_id")),
-                entry("floor_t", builder.use("floor_type")),
-                entry("floor_rec_t", builder.use("floor_record_type")),
+                entry("floor_type", builder.use("floor_type")),
+                entry("floor_record_type", builder.use("floor_record_type")),
                 entry("floor_join", builder.use("host_floor_join")),
                 entry("raw_key", builder.use("raw_key")),
                 entry("forget_key", builder.use("forget_key")),

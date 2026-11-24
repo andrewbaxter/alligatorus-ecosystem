@@ -4,7 +4,7 @@ a shared borrow of its own type): `first = new(); second = new(); first.add(seco
 recv-test-err.atz (mode `error`) must fail to build: `first.add(first as ref)`, the receiver's own root held shared by
 the argument while the receiver is promoted to mutable for the call (lifetimes.atz `activation_check`).
 recv-test-err-borrow.atz (mode `error_borrow`) must fail to build: `first.make()`, a borrow-result method whose body
-yields a new owned cell by value (not a place of the receiver: lifetimes.atz `h_wrap` reports it, instead of
+yields a new owned cell by value (not a place of the receiver: lifetimes.atz `host_wrap` reports it, instead of
 panicking)."""
 
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start

@@ -9,14 +9,14 @@ an `under` it owns, destructor.atz's owned types) the reference reads as the und
 (`delegate_field`), element accessors and methods (`borrow_method`, kinds from values.atz's `method_kind_aspect`) and
 `match` (`borrow_union`), carries the root (an `root_reference_type`: its id and the handle leading to the binding,
 through which the tracker resolves the root's own state in the context of each check) and the path down from it, and
-holds a reservation of its place while it is a value (`h_wrap`, `h_use`). Passed to a call, it is held as a borrow at
-its parameter's kind until the call has all its arguments (values.atz's `argument_aspect`): a call's argument borrows
+holds a reservation of its place while it is a value (`host_wrap`, `host_use`). Passed to a call, it is held as a borrow
+at its parameter's kind until the call has all its arguments (values.atz's `argument_aspect`): a call's argument borrows
 coexist, so two overlapping ones of which one is mutable are refused. A reference to an owned thing refuses to convert
 to its plain under (the plain value could outlive the borrow); only a host import's argument gets it, through
 values.atz's `plain_aspect`, and the sys surface's `raw` field (`borrow_raw`, named by destructor-sys.atz's `raw_key`
-alone: a plain `.raw()` call is refused). The hooks `h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to
-them are shared with destructor.atz, which binds the same names from this module's exports for its owned root
-references."""
+alone: a plain `.raw()` call is refused). The hooks `host_use`, `host_wrap`, `host_concatenate` and the helpers here
+that build calls to them are shared with destructor.atz, which binds the same names from this module's exports for its
+owned root references."""
 
 from .. import target_mb
 
@@ -294,7 +294,7 @@ def concatenate_in_method(builder, first, second, result_inner_type):
             builder,
             host_call_record(
                 builder,
-                "h_cat",
+                "host_concatenate",
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
                 entry("first", first),
@@ -544,13 +544,15 @@ def states_merge(builder, self_state, others, object_, name):
     """Statements binding `name` to the merged root state of a binding (`self_state` this branch's) and its `others`
     (`object_` bindings, their `state` read): the union of the branches' stakes (tracker `state_merge`)."""
     return [
-        builder.let(name + "_o", builder.list_new(root_state_type(builder))),
+        builder.let(name + "_others", builder.list_new(root_state_type(builder))),
         builder.foreach(
             others,
-            "o2",
+            "other_binding",
             builder.push(
-                builder.use(name + "_o"),
-                builder.call_method(reinterpret(builder, builder.use("o2"), object_), "state", builder.tuple()),
+                builder.use(name + "_others"),
+                builder.call_method(
+                    reinterpret(builder, builder.use("other_binding"), object_), "state", builder.tuple()
+                ),
             ),
         ),
         builder.let(
@@ -558,7 +560,7 @@ def states_merge(builder, self_state, others, object_, name):
             builder.call_method(
                 tracker(builder),
                 "state_merge",
-                builder.record(entry("self", self_state), entry("others", builder.use(name + "_o"))),
+                builder.record(entry("self", self_state), entry("others", builder.use(name + "_others"))),
             ),
         ),
     ]
@@ -1025,7 +1027,7 @@ def reference_kind(builder, kind):
     constant kind is widened to the kind type first: a match sees both variants)."""
     return builder.match_of(
         builder.module_builder.as_(kind, builder.lower(borrow_kind_type(builder))),
-        "__k",
+        "__kind",
         None,
         entry("mut", builder.module_builder.eval_reference_kind_mut()),
         entry("ref", builder.module_builder.eval_reference_kind_ref()),
@@ -1285,7 +1287,7 @@ def reference_materialize_in_method(builder, under, code_value, kind, type_, res
 
 
 def use_in_method(builder, origin, path, kind, held, result_inner_type, what=""):
-    """Statement value: the borrow check of a temporary `kind` use (h_use) by the holder of reservation `held` (an
+    """Statement value: the borrow check of a temporary `kind` use (host_use) by the holder of reservation `held` (an
     option), leaving the method on an error; `what` names the operation in the error."""
     return unwrap_method(
         builder,
@@ -1293,7 +1295,7 @@ def use_in_method(builder, origin, path, kind, held, result_inner_type, what="")
             builder,
             host_call_record(
                 builder,
-                "h_use",
+                "host_use",
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
                 entry("origin", origin),
@@ -1309,15 +1311,16 @@ def use_in_method(builder, origin, path, kind, held, result_inner_type, what="")
 
 
 def wrap_in_method(builder, access_result, capability, origin, path, key, held, loans, result_inner_type):
-    """Statement value: `h_wrap` of the access result `access_result`, given the accessed reference's provenance and the
-    loans it holds (`loans`: a `lifetimes.call_of` result's, which the reference reached from it holds from here on)."""
+    """Statement value: `host_wrap` of the access result `access_result`, given the accessed reference's provenance and
+    the loans it holds (`loans`: a `lifetimes.call_of` result's, which the reference reached from it holds from here
+    on)."""
     return unwrap_method(
         builder,
         as_eresult(
             builder,
             host_call_record(
                 builder,
-                "h_wrap",
+                "host_wrap",
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
                 entry("access_result", access_result),
@@ -1774,7 +1777,7 @@ def borrow_union_dispatch(builder, under, capability, origin, path, held, loans,
 
 
 def _payload_in_place(builder, wrapped):
-    """The payload reference `wrapped` (h_wrap's result, a variable) of a `match` on a reference, read in place: a
+    """The payload reference `wrapped` (host_wrap's result, a variable) of a `match` on a reference, read in place: a
     borrow is marked a payload (`borrow_type`'s `payload`), so the case binds it as a reborrow of the matched place
     (Rust's `match &slot { Some(h) => .. }` binding `h: &P`, `&mut P` through a mutable place: no root of its own,
     `borrow_binding`'s `alias`), which the arm can yield; a reference to an element view (elem-view.atz: a payload whose
@@ -1951,15 +1954,15 @@ def _host_functions(builder, out):
         builder,
         out,
         TARGET,
-        "h_cat",
+        "host_concatenate",
         builder.record(*xx_loc_fields(), entry("first", code_type(builder)), entry("second", code_type(builder))),
         code_type(builder),
     )
-    function_fails(builder, "h_cat")
+    function_fails(builder, "host_concatenate")
     function_implementation(
         builder,
         out,
-        "h_cat",
+        "host_concatenate",
         body(
             builder,
             builder.if_only(
@@ -1993,13 +1996,13 @@ def _host_functions(builder, out):
         ),
     )
 
-    # h_use({xx, loc, origin, path, kind, held, what}): a temporary `kind` use of a reference holding reservation
+    # host_use({xx, loc, origin, path, kind, held, what}): a temporary `kind` use of a reference holding reservation
     # `held` (an option): checked against the other live borrows of its root when it has one.
     function_definition(
         builder,
         out,
         TARGET,
-        "h_use",
+        "host_use",
         builder.record(
             *xx_loc_fields(),
             entry("origin", optional_origin_type(builder)),
@@ -2010,11 +2013,11 @@ def _host_functions(builder, out):
         ),
         int_type(builder),
     )
-    function_fails(builder, "h_use", boxed=builder.module_builder.types_int_box())
+    function_fails(builder, "host_use", boxed=builder.module_builder.types_int_box())
     function_implementation(
         builder,
         out,
-        "h_use",
+        "host_use",
         body(
             builder,
             builder.if_only(
@@ -2044,7 +2047,7 @@ def _host_functions(builder, out):
             ),
         ),
     )
-    # h_wrap({xx, loc, r, cap, origin, path, key, held, loans}): the result `r` of a field access, element
+    # host_wrap({xx, loc, r, cap, origin, path, key, held, loans}): the result `r` of a field access, element
     # access or match on a reference, given the reference's provenance: a bound method becomes a tracked method
     # (`borrow_method`), a borrow place a reference at the path extended by `key` (its kind narrowed to `capability`),
     # any other dynamic place a plain reference at that path (an owned part a borrow of its owner at the path), a
@@ -2061,7 +2064,7 @@ def _host_functions(builder, out):
         builder,
         out,
         TARGET,
-        "h_wrap",
+        "host_wrap",
         builder.record(
             *xx_loc_fields(),
             entry("access_result", code_value_type(builder)),
@@ -2074,10 +2077,10 @@ def _host_functions(builder, out):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_wrap")
+    function_fails(builder, "host_wrap")
 
     def hold(tracked, path):
-        """Expression (in h_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
+        """Expression (in host_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
         and has a root: a new one derived from the one passed in (tracker `derive`: a shared stake on the access's
         path `path`; the loans the reference holds, a block landing's other roots, stay its as they are), which ends
         (the reference it came from is consumed by this access, so what stays reserved is only the part reached);
@@ -2136,7 +2139,7 @@ def _host_functions(builder, out):
         )
 
     def not_place_error():
-        """Statement (in h_wrap): the error for an owned result (`result_type` its owner type) that is not a place (a
+        """Statement (in host_wrap): the error for an owned result (`result_type` its owner type) that is not a place (a
         borrow-result method's body yielding an owned value by value, a temporary): a borrow needs a place. Asked
         (`reference_is_place`) before `make`, whose own errors are then the target's refusals."""
         return target_mb.fail_error(
@@ -2157,13 +2160,13 @@ def _host_functions(builder, out):
     function_implementation(
         builder,
         out,
-        "h_wrap",
+        "host_wrap",
         body(
             builder,
             # every access result is a value (a payload-less variant's payload is a unit value)
             builder.if_only(
                 builder.not_(code_value_has_value(builder, argument(builder, "access_result"))),
-                builder.module_builder.panic(builder.string("lifetimes.h_wrap: an access result without a value")),
+                builder.module_builder.panic(builder.string("lifetimes.host_wrap: an access result without a value")),
             ),
             builder.let("result_type", code_value_value_type(builder, argument(builder, "access_result"))),
             builder.let("access_path", _path_add(builder, argument(builder, "path"), argument(builder, "key"))),
@@ -2479,9 +2482,9 @@ def _borrow_type_implementation(builder, out):
     layers' `unchecked_borrow` makes a raw pointer or host handle a borrow). Its value is the pointer to the place
     (`ref_type`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its place
     (shared for one a load makes, of the cast's kind for one a cast makes) that refuses conflicting uses and borrows by
-    others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of accesses and
-    casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a cast), bound (the
-    binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation covers: a block
+    others, made where the reference is (host_wrap, loading a borrow binding, a cast), derived down a chain of accesses
+    and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a cast), bound
+    (the binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation covers: a block
     landing's covers every arrival's root (`land`), while its type names one root (the landing's join, its `merge`
     below: the first rooted arrival's provenance under a fresh reservation at the lesser kind, which every arrival's
     cast to it joins). Its own uses are checked against the other borrows: a mutable use through the reference is
@@ -3307,7 +3310,7 @@ def _borrow_type_implementation(builder, out):
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
+                # a reference carries its under's view (host_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
                     builder.equal(
@@ -3472,11 +3475,11 @@ def _borrow_type_implementation(builder, out):
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
         # value of its under type that is a dropping composite (a record with owned parts: the payload of a union read
         # in place) as its view (values.atz's `view_aspect`: the parts read as owner-typed values, nothing moved, so no
-        # later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where it is
-        # derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
-        # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values
-        # (make the value owned first: destructor.local), and a raw pointer or host handle re-enters as a borrow only
-        # through the sys layers' `unchecked_borrow`.
+        # later materialization moves a part out of its owner; `host_wrap` gives the reference its provenance where it
+        # is derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
+        # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values (make
+        # the value owned first: destructor.local), and a raw pointer or host handle re-enters as a borrow only through
+        # the sys layers' `unchecked_borrow`.
         body(
             builder,
             # an output (a `lifetimes.func` result) is made only from a reference (its cast checks the level)
@@ -4300,7 +4303,7 @@ def _borrow_type_implementation(builder, out):
     # composite's part bound at its place in the composite's slot, as the composite's type holds it). One question
     # decides it, the one Rust's Copy answers: a type that drops (values.atz's `drop_aspect`: an owner, or a composite
     # with owned parts) is a place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding
-    # derive from the borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy,
+    # derive from the borrow (`host_wrap`). A type that does not drop is a value: a derived reference to one is a copy,
     # read once where it is bound.
     def no_reference(result_type, what):
         return builder.if_only(
@@ -5071,7 +5074,7 @@ def payload_borrow_bind(builder, out, object_name, under, element):
                         has_origin(builder, borrow_type_field(builder, element, "origin")),
                         builder.sequence(
                             builder.let(
-                                "__b",
+                                "__borrow",
                                 unwrap_method(
                                     builder,
                                     builder.call_method(
@@ -5479,7 +5482,7 @@ def definitions(builder, out):
     root_id = [entry("state", root_state_type(builder, module=True)), entry("id", int_type(builder))]
     define_interface(builder, out, "owner_interface", entry("under", eval_type(builder)))
     # A reference to an owned binding (destructor's `oref`): the owner type it refers to. Reached from a root (a part
-    # of an owned record through a reference to it, the payload of a borrowed union), `h_wrap` makes it a borrow of
+    # of an owned record through a reference to it, the payload of a borrowed union), `host_wrap` makes it a borrow of
     # that owner at the root.
     define_interface(builder, out, "owner_reference_interface", entry("owner", eval_type(builder)))
     # A type whose values hold loans (destructor's owned types; a `lifetimes.call_of` result holds its borrowed
@@ -5689,9 +5692,9 @@ def build(builder, out):
 VALUE_EXPORTS = [
     "tracker",
     "raw_key",
-    "h_cat",
-    "h_use",
-    "h_wrap",
+    "host_concatenate",
+    "host_use",
+    "host_wrap",
     "borrow_type_identity_id",
     "owner_interface_id",
     "owner_reference_interface_id",
@@ -5739,9 +5742,9 @@ def bind_exports(builder, out, library):
     for name in VALUE_EXPORTS:
         out.append(builder.let(name, builder.field(library, name)))
     # The host functions among them fail (fn_fails in `_host_functions`): their calls here are unwrapped too.
-    target_mb.fails_imported(builder, "h_cat", code_type(builder))
-    target_mb.fails_imported(builder, "h_use", int_type(builder), boxed=builder.module_builder.types_int_box())
-    target_mb.fails_imported(builder, "h_wrap", code_value_type(builder))
+    target_mb.fails_imported(builder, "host_concatenate", code_type(builder))
+    target_mb.fails_imported(builder, "host_use", int_type(builder), boxed=builder.module_builder.types_int_box())
+    target_mb.fails_imported(builder, "host_wrap", code_value_type(builder))
     for name in TYPE_EXPORTS + SYS_TYPE_EXPORTS:
         out.append(builder.let(name, builder.record(entry("type", builder.field(library, name)))))
     for name in NEW_EXPORTS:
@@ -5754,7 +5757,7 @@ LEVELED_SPECIFICATION = ("record", [("level", "int"), ("type", "type")])
 def CALL_OF_SPECIFICATION(builder):
     return (
         "record",
-        [("dep", "wrapper"), ("parameters", ("tuple", "type", eval_type(builder))), ("return_type", "type")],
+        [("dependency", "wrapper"), ("parameters", ("tuple", "type", eval_type(builder))), ("return_type", "type")],
     )
 
 
@@ -5764,11 +5767,12 @@ def function_builder(builder, out):
     `lifetimes.input({level, type})` is the borrow type `type` as an input of the function at `level` (each
     parameter its own, in order), `lifetimes.output({level, type})` the same as its output (at the level after the
     inputs); either yields `type` itself when it is not a borrow type. The function is defined with those types (the
-    target's `function_dependency`), and `lifetimes.call_of({dep, parameters, return_type})` is the callable over it
-    (`dep` the function's lowering wrapper, as the target's `function_dependency` yields it; `parameters`, `return_type`
-    its parameter and result types as made above): a constant callable (its lowering wrapper; the function in a body).
-    All three serve dynamic arguments too (a dependency is a host value), as the targets' factories do. Levels need no
-    set to qualify them: a level never leaves the body of its function, so every level in a body is that function's own.
+    target's `function_dependency`), and `lifetimes.call_of({dependency, parameters, return_type})` is the callable over
+    it (`dependency` the function's lowering wrapper, as the target's `function_dependency` yields it; `parameters`,
+    `return_type` its parameter and result types as made above): a constant callable (its lowering wrapper; the function
+    in a body). All three serve dynamic arguments too (a dependency is a host value), as the targets' factories do.
+    Levels need no set to qualify them: a level never leaves the body of its function, so every level in a body is that
+    function's own.
 
     In the body, a parameter's references carry its level, as does everything reached from them (fields, elements,
     `match`, reborrows); converting to the output checks the level (`_borrow_type_implementation`'s cast): the result
@@ -5783,14 +5787,16 @@ def function_builder(builder, out):
     holding its loans, so it never outlives the caller's bindings by being passed or returned as a plain owned value.
     Inside a body with levels, the result also carries the latest level its borrowed arguments carry (none when one
     carries none), so a function can return what a call over its parameters returns."""
-    define_interface(builder, out, "borrowing_function_interface", entry("dep", builder.module_builder.eval_value()))
+    define_interface(
+        builder, out, "borrowing_function_interface", entry("dependency", builder.module_builder.eval_value())
+    )
     define_object(
         builder,
         out,
         "borrowing_function",
         "lifetime function",
         builder.record(
-            entry("dep", builder.module_builder.eval_value()),
+            entry("dependency", builder.module_builder.eval_value()),
             entry("parameters", builder.list_type(eval_type(builder))),
             entry("return_type", eval_type(builder)),
         ),
@@ -5799,7 +5805,7 @@ def function_builder(builder, out):
         builder.implement_interface(
             builder.use("borrowing_function"),
             object_type(builder, "borrowing_function_interface"),
-            entry("dep", inner_field(builder, "dep")),
+            entry("dependency", inner_field(builder, "dependency")),
         )
     )
     self_type(
@@ -6064,7 +6070,7 @@ def function_builder(builder, out):
                                 loc(builder),
                                 builder.stage(
                                     builder.call(
-                                        builder.lower(inner_field(builder, "dep")),
+                                        builder.lower(inner_field(builder, "dependency")),
                                         builder.module_builder.graft(builder.use("call_argument")),
                                     )
                                 ),
@@ -6299,7 +6305,7 @@ def function_builder(builder, out):
                     construct(
                         builder,
                         "borrowing_function",
-                        entry("dep", builder.field(builder.use("__argument"), "dep")),
+                        entry("dependency", builder.field(builder.use("__argument"), "dependency")),
                         entry("parameters", builder.field(builder.use("__argument"), "parameters")),
                         entry("return_type", builder.field(builder.use("__argument"), "return_type")),
                     ),

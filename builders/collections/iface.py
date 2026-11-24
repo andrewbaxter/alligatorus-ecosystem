@@ -612,7 +612,7 @@ def _declare(builder, statements):
         builder.let(
             "__owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_type")),
+                builder.lower(builder.field(builder.use("destructor"), "host_type")),
                 builder.record(
                     entry("under", builder.use("__raw")),
                     entry(

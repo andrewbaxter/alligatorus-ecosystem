@@ -359,7 +359,7 @@ def _objects(builder, statements):
     shape = _shape()
     base_fields = [entry(field_name, eval_type(builder)) for field_name in BASE_TYPES] + [
         entry("drops", bool_type(builder)),
-        entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+        entry("floor", builder.field(builder.use("destructor"), "floor_type")),
         entry("slots", builder.list_type(eval_type(builder))),
         entry("element_pooled", _spool_type(builder)),
     ]
