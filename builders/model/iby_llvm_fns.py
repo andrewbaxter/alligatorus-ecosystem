@@ -151,8 +151,9 @@ class LlvmFns:
         """The function `name`: a staged body (a constant `types.expr`, a host value the schema holds like the dynamic
         layer's function values) whose result is the snippet `expr` (a statement for a function yielding nothing)
         over the argument record's `fields`, read by `arg` as plain names: the generator binds them in a nested scope
-        and evaluates the body there (inarybay_llvm_nodes `node_fn`). The body is staged where the schema uses it
+        and evaluates the body there (inarybay_llvm_nodes `node_function`). The body is staged where the schema uses it
         (inside the setup function: a module-level constant lowered in would resolve the names at the module).
         Module references in it (`U`) are two lowerings. The value is the constant expression a `stage` in a constant
-        function's body yields (the schema's `value` fields hold host values; `node_fn` casts it to `types.expr`)."""
+        function's body yields (the schema's `value` fields hold host values; `node_function` casts it to `types.expr`).
+        """
         self.names[name] = self.builder.stage(expr)

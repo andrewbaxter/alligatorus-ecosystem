@@ -8,7 +8,7 @@ LITTLE = "little"
 
 
 def uint(mirror, scope, id_, byte_count):
-    """Big endian unsigned int from the next `nbytes` bytes."""
+    """Big endian unsigned int from the next `byte_count` bytes."""
     int_node = scope.int(id_, BIG, False)
     mirror.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), int_node.input())
     return int_node.output()
@@ -28,7 +28,7 @@ def bits_u8(mirror, scope, id_, bits):
 
 
 def length_string(mirror, scope, id_, byte_count):
-    """A big endian length prefix of `nbytes` bytes and UTF-8 bytes."""
+    """A big endian length prefix of `byte_count` bytes and UTF-8 bytes."""
     length = uint(mirror, scope, f"{id_}_len", byte_count)
     bytes_node = scope.serial().dynamic_bytes(f"{id_}_bytes")
     mirror.connect(length, bytes_node.len())
@@ -469,7 +469,7 @@ def sized_scan(mirror):
 
 
 def uint_little_endian(mirror, scope, id_, byte_count):
-    """Little endian unsigned int from the next `nbytes` bytes."""
+    """Little endian unsigned int from the next `byte_count` bytes."""
     int_node = scope.int(id_, LITTLE, False)
     mirror.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), int_node.input())
     return int_node.output()

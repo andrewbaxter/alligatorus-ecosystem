@@ -230,7 +230,7 @@ def _int_bounds(builder, signed, bits):
 
 
 def _parse_int(builder, signed, bits):
-    """Snippet: the number text bound as `__s` as an integer of the width: a bigint by `BigInt` (its failure: not an
+    """Snippet: the number text bound as `__text` as an integer of the width: a bigint by `BigInt` (its failure: not an
     integer), bounded, made a number below 64 bits."""
     low, high = _int_bounds(builder, signed, bits)
     parsed = builder.module_builder.try_catch_finally(
@@ -392,7 +392,7 @@ def _operator_bodies(builder):
     def grafted(name):
         return graft(builder, builder.use(name))
 
-    def map_info():
+    def map_information():
         return builder.call_method(builder.use("graph"), "map", builder.use("ref"))
 
     return {
@@ -409,7 +409,7 @@ def _operator_bodies(builder):
         "bytes_items": _code(builder, builder.call(_up(builder, builder.use("numbers_from")), grafted("value"))),
         "map_new": builder.sequence(
             *_call_value(
-                builder, _declared(builder, builder.call_method_no_argument(map_info(), "new")), builder.tuple()
+                builder, _declared(builder, builder.call_method_no_argument(map_information(), "new")), builder.tuple()
             )
         ),
         "map_put": _code(
@@ -417,7 +417,9 @@ def _operator_bodies(builder):
         ),
         "map_each": builder.sequence(
             *_call_value(
-                builder, _declared(builder, builder.call_method_no_argument(map_info(), "entries")), grafted("map")
+                builder,
+                _declared(builder, builder.call_method_no_argument(map_information(), "entries")),
+                grafted("map"),
             )
         ),
         "map_key": _code(builder, builder.module_builder.field(grafted("entry"), builder.number(0))),

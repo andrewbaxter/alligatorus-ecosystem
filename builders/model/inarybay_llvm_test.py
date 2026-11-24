@@ -86,10 +86,10 @@ class Values:
         self.count += 1
         return f"__{self.case}_{self.count}"
 
-    def vec(self, info, elements):
+    def vector(self, information, elements):
         builder, lower_use = self.builder, self.lower_use
         name = self.fresh()
-        self.statements.append(builder.let(name, builder.call(lower_use(info + "_new"), builder.tuple())))
+        self.statements.append(builder.let(name, builder.call(lower_use(information + "_new"), builder.tuple())))
         for element in elements:
             self.statements.append(builder.call(builder.field(builder.use(name), "push"), element))
         return builder.use(name)
@@ -130,16 +130,16 @@ class Values:
             return builder.module_builder.as_(builder.number(value), lower_use("t_f" + str(type_[1])))
         if type_[0] in ("vec", "string"):
             data = value.encode() if isinstance(value, str) else value
-            return self.vec(
+            return self.vector(
                 "bytes_" + self.case,
                 [builder.module_builder.as_(builder.number(byte), lower_use("t_u8")) for byte in data],
             )
         if type_[0] == "list":
-            return self.vec(list_info(self.case, type_[1]), [self.of(type_[1], element) for element in value])
+            return self.vector(list_information(self.case, type_[1]), [self.of(type_[1], element) for element in value])
         raise ValueError(type_)
 
 
-def list_info(case, element_type):
+def list_information(case, element_type):
     return f"{case}_list_{'_'.join(str(part) for part in data_of(element_type))}"
 
 
@@ -228,13 +228,16 @@ def module(builder, part="test"):
                 )
         top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("graph_" + name), "bytes")))
         for element_type in list_types(mirror):
-            info = list_info(name, element_type)
+            information = list_information(name, element_type)
             top.append(
                 builder.let(
-                    info, builder.call_method(builder.use("graph_" + name), "list", mirror.ref(("list", element_type)))
+                    information,
+                    builder.call_method(builder.use("graph_" + name), "list", mirror.ref(("list", element_type))),
                 )
             )
-            top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
+            top.append(
+                builder.let(information + "_new", builder.call_method_no_argument(builder.use(information), "new"))
+            )
         top.append(
             builder.let(f"bytes_{name}_new", builder.call_method_no_argument(builder.use("bytes_" + name), "new"))
         )
@@ -243,7 +246,7 @@ def module(builder, part="test"):
         return builder.lower(builder.field(builder.use("ibl"), name))
 
     def same(binding, hex_):
-        """Whether the byte vec `var` holds the bytes of `hex_`."""
+        """Whether the byte vector `binding` holds the bytes of `hex_`."""
         data = bytes.fromhex(hex_)
         condition = builder.equal(builder.field(builder.use(binding), "len"), builder.number(len(data)))
         for i, byte in enumerate(data):
@@ -261,14 +264,14 @@ def module(builder, part="test"):
             inarybay_llvm_field("write"), builder.tuple(lower_use("codec_" + case), builder.string(""), value)
         )
 
-    def read(case, byte_vec):
-        """The byte vec `byte_vec` read through its slice."""
+    def read(case, byte_vector):
+        """The byte vector `byte_vector` read through its slice."""
         return builder.call(
             inarybay_llvm_field("read"),
             builder.tuple(
                 lower_use("codec_" + case),
                 builder.string(""),
-                builder.call(builder.field(byte_vec, "slice"), builder.tuple()),
+                builder.call(builder.field(byte_vector, "slice"), builder.tuple()),
             ),
         )
 
@@ -374,7 +377,7 @@ def module(builder, part="test"):
         )
 
     def buffer(name, case, data):
-        """Statements binding `name` to a new byte vec of `data`."""
+        """Statements binding `name` to a new byte vector of `data`."""
         return [
             builder.let(name, builder.call(lower_use(f"bytes_{case}_new"), builder.tuple())),
             *[
@@ -387,7 +390,7 @@ def module(builder, part="test"):
         ]
 
     def view(name, before, length):
-        """The `n` bytes of the byte vec `name` after the first `before`: a sub-slice."""
+        """The `length` bytes of the byte vector `name` after the first `before`: a sub-slice."""
         return builder.call(
             builder.field(builder.call(builder.field(builder.use(name), "slice"), builder.tuple()), "sub"),
             builder.tuple(

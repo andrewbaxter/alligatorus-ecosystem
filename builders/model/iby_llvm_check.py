@@ -125,11 +125,11 @@ def boxed_types(mirror):
     return boxed
 
 
-def list_info(case, element_type):
+def list_information(case, element_type):
     return f"{case}_list_{type_name_part(element_type)}"
 
 
-def option_info(case, element_type):
+def option_information(case, element_type):
     return f"{case}_option_{type_name_part(element_type)}"
 
 
@@ -262,8 +262,8 @@ def setup_module(builder, qualifier, cases, node_functions):
 
 class Suite:
     """The test apps' common part: `setup_file`'s `setup` run at compile time (`setup`), each case's graph, codec,
-    types, variants and collection infos bound; `finish_case(label)` is the app of one case, its statement run by `main`
-    (`current` is the case whose C strings and data constants are being made)."""
+    types, variants and collection information objects bound; `finish_case(label)` is the app of one case, its statement
+    run by `main` (`current` is the case whose C strings and data constants are being made)."""
 
     def __init__(self, builder, cases, function_names, setup_file):
         self.builder = builder
@@ -336,26 +336,32 @@ class Suite:
                 )
             lists, options = collect_types(mirror)
             for element_type in lists:
-                info = list_info(name, element_type)
+                information = list_information(name, element_type)
                 top.append(
                     builder.let(
-                        info,
+                        information,
                         builder.call_method(builder.use("graph_" + name), "list", mirror.ref(("list", element_type))),
                     )
                 )
-                top.append(builder.let(info + "_new", builder.call_method_no_argument(builder.use(info), "new")))
+                top.append(
+                    builder.let(information + "_new", builder.call_method_no_argument(builder.use(information), "new"))
+                )
             for element_type in options:
-                info = option_info(name, element_type)
+                information = option_information(name, element_type)
                 top.append(
                     builder.let(
-                        info,
+                        information,
                         builder.call_method(
                             builder.use("graph_" + name), "option", mirror.ref(("option", element_type))
                         ),
                     )
                 )
                 for part in ["some", "none", "ref", "mut"]:
-                    top.append(builder.let(info + "_" + part, builder.call_method_no_argument(builder.use(info), part)))
+                    top.append(
+                        builder.let(
+                            information + "_" + part, builder.call_method_no_argument(builder.use(information), part)
+                        )
+                    )
 
     def lower_use(self, name):
         return self.builder.lower(self.builder.use(name))
@@ -643,7 +649,7 @@ class Case:
     def value(self, type_, value, held=False):
         """Statements and the expression of the mirror value `value` of the mirror type `type_`; (statements,
         expression). `held`: the value is a field, payload or element of another: of a boxed type, it is boxed
-        (`tml.box`)."""
+        (`themodel_llvm.box`)."""
         builder, mirror = self.builder, self.mirror
         type_ = data_of(type_)
         if type_[0] == "named":
@@ -664,20 +670,20 @@ class Case:
             statements, name = self.bytes_lit(value.encode() if isinstance(value, str) else value)
             return statements, self.move(name)
         if type_[0] == "list":
-            info = list_info(mirror.name, type_[1])
+            information = list_information(mirror.name, type_[1])
             name = self.fresh("list")
-            statements = [builder.let(name, builder.call(self.lower_use(info + "_new"), builder.tuple()))]
+            statements = [builder.let(name, builder.call(self.lower_use(information + "_new"), builder.tuple()))]
             for value_expr in value:
                 element_statements, element_expr = self.value(type_[1], value_expr, True)
                 statements += element_statements
                 statements.append(builder.call(builder.field(builder.use(name), "push"), element_expr))
             return statements, self.move(name)
         if type_[0] == "option":
-            info = option_info(mirror.name, type_[1])
+            information = option_information(mirror.name, type_[1])
             if value is None:
-                return [], builder.call(self.lower_use(info + "_none"), builder.tuple())
+                return [], builder.call(self.lower_use(information + "_none"), builder.tuple())
             statements, value_expr = self.value(type_[1], value.value, True)
-            return statements, builder.call(self.lower_use(info + "_some"), value_expr)
+            return statements, builder.call(self.lower_use(information + "_some"), value_expr)
         raise ValueError(type_)
 
     def _named(self, name, value):
@@ -808,8 +814,8 @@ class Case:
             if step == "len":
                 expr, type_ = self.length(expr), ("usize",)
             elif step == "some":
-                info, match_binding = option_info(mirror.name, type_[1]), self.fresh("some")
-                ref = self.lower_use(info + ("_mut" if mutable else "_ref"))
+                information, match_binding = option_information(mirror.name, type_[1]), self.fresh("some")
+                ref = self.lower_use(information + ("_mut" if mutable else "_ref"))
                 wraps.append(
                     lambda inner, matched=expr, match_binding=match_binding, ref=ref: builder.match_of(
                         builder.module_builder.as_(matched, ref),
@@ -848,9 +854,9 @@ class Case:
         if type_[0] == "option":
             if expected is not None:
                 raise ValueError("an option's value is checked through the `some` step")
-            info, match_binding = option_info(self.mirror.name, type_[1]), self.fresh("option")
+            information, match_binding = option_information(self.mirror.name, type_[1]), self.fresh("option")
             return builder.match_of(
-                builder.module_builder.as_(expr, self.lower_use(info + "_ref")),
+                builder.module_builder.as_(expr, self.lower_use(information + "_ref")),
                 match_binding,
                 None,
                 entry("some", self.false()),

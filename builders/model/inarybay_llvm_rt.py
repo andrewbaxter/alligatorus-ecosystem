@@ -14,10 +14,10 @@ from ..target_mb import body, convert, library_function_type, library_function_d
 # bytes), `unterminated` (it ended before a delimiter), `before_start` (a region `distance` bytes before the end of a
 # shorter stream), `varint` (a varint overflowing 64 bits), `magic` (a const that did not match), `tag` (an enum tag
 # no variant takes), `utf8`, `mismatch` (an `assert_eq`), `unconsumed` (a sized or scanned region read `consumed` of
-# its `len` bytes), `not_found` (no signature found by a scan), `range` (a length or position `value` read that is
+# its `length` bytes), `not_found` (no signature found by a scan), `range` (a length or position `value` read that is
 # negative or doesn't fit a usize: `bits` usize's width). Writing: `range` (`value` doesn't fit in `bits` bits),
-# `length` (a fixed byte field given `len` bytes, not `expected`), `count` (a fixed array of `len` elements, not
-# `expected`), `inconsistent` (two derived values differ), `region` (a region of `len` bytes with `room` for fewer).
+# `length` (a fixed byte field given `length` bytes, not `expected`), `count` (a fixed array of `length` elements, not
+# `expected`), `inconsistent` (two derived values differ), `region` (a region of `length` bytes with `room` for fewer).
 # `custom`: a custom node's function failed (`detail` its own text, a C string). As inarybay-dynamic.atz's.
 ERROR_KINDS = {
     "eof": [("needed", "type_usize")],
@@ -38,7 +38,7 @@ ERROR_KINDS = {
     "custom": [("detail", "type_pointer_u8")],
 }
 
-# The bytes of a fixup record's header (`end`, `pos`, the region's length: inarybay_fixups_length).
+# The bytes of a fixup record's header (`end`, the position, the region's length: inarybay_fixups_length).
 FIXUP_HEADER_SIZE = 17
 
 PRIMITIVES = ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "f32", "f64", "void"]
@@ -140,7 +140,8 @@ def _constant(builder, number, type_name):
 
 
 def _while(builder, label, condition, *statements):
-    """In a dependency body: `stmts` while `cond` holds, in a block labeled `label` (a `return_label` leaves it)."""
+    """In a dependency body: `statements` while `condition` holds, in a block labeled `label` (a `return_label` leaves
+    it)."""
     return builder.module_builder.labeled(
         label,
         builder.foreach(
@@ -859,9 +860,9 @@ def _bodies(builder):
             return_method(builder, _none(builder)),
         ),
         # Fixups (regions a stream root places after the rest of it is written) are records in a byte buffer:
-        # `end` (1 byte), `pos` and the region's length (usizes, as 8 bytes each, little-endian: FIXUP_HEADER_SIZE bytes
-        # of header), then the region's bytes. The length of the stream once they are placed: start-relative ones
-        # extend it to their end, then it grows by the largest end distance.
+        # `end` (1 byte), the position and the region's length (usizes, as 8 bytes each, little-endian:
+        # FIXUP_HEADER_SIZE bytes of header), then the region's bytes. The length of the stream once they are placed:
+        # start-relative ones extend it to their end, then it grows by the largest end distance.
         "inarybay_fixups_length": body(
             builder,
             builder.let("out", builder.use("length")),
@@ -893,8 +894,8 @@ def _bodies(builder):
             ),
             return_method(builder, add(builder.use("out"), builder.use("tail"))),
         ),
-        # each region copied to its place in the `len` bytes at out (already that long, zero past what was written):
-        # a start-relative one at `pos`, an end-relative one `pos` before the end
+        # each region copied to its place in the `length` bytes at out (already that long, zero past what was
+        # written): a start-relative one at its position, an end-relative one its position before the end
         "inarybay_fixups_apply": body(
             builder,
             let_zero("i"),

@@ -79,7 +79,7 @@ def module(builder):
                 "boxed_" + handle_name, builder.call_method(builder.use("graph"), "boxed", builder.use(handle_name))
             )
         )
-    for info, parts in [
+    for information, parts in [
         ("points", ["new"]),
         ("sizes", ["new"]),
         ("tags", ["new"]),
@@ -90,7 +90,9 @@ def module(builder):
         ("b_option", ["some", "none", "ref"]),
     ]:
         for part in parts:
-            top.append(builder.let(info + "_" + part, builder.call_method_no_argument(builder.use(info), part)))
+            top.append(
+                builder.let(information + "_" + part, builder.call_method_no_argument(builder.use(information), part))
+            )
 
     def f64(value):
         return module_builder.as_(builder.number(value), lower_use("t_f64"))
@@ -113,8 +115,8 @@ def module(builder):
             builder.field(builder.use(value), name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
         )
 
-    def new(info):
-        return builder.call(lower_use(info + "_new"), builder.tuple())
+    def new(information):
+        return builder.call(lower_use(information + "_new"), builder.tuple())
 
     def box(handle, value):
         return builder.call(

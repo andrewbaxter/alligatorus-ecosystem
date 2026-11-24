@@ -101,7 +101,7 @@ def delimited_bytes(mirror):
 
 
 def _dynamic_bytes(shared_length):
-    """Bytes counted by a one-byte length; `shared_len`: the length is a field of the object too."""
+    """Bytes counted by a one-byte length; `shared_length`: the length is a field of the object too."""
 
     def build(mirror):
         scope = mirror.scope("root")

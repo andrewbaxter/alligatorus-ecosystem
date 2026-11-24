@@ -39,9 +39,9 @@ On a graph `graph`:
 - `graph.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
 - `graph.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `graph.list(ref)`
   the `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
-  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_info` of an option ref
-  (`type()`, `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the `map_info` of a
-  map ref (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
+  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_information` of an
+  option ref (`type()`, `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the
+  `map_information` of a map ref (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
 - refs the model does not have (a generator's own: a list of a field's type) are made by the host functions
   `type_of({xx, loc, graph, ref})`, `list_of(...)`, `option_of(...)` and `map_of(...)` (failing: eresults), which
   make a collection type the first time a ref needs it, in the caller's context (`xx`), and keep it in the graph.
@@ -102,16 +102,16 @@ FLOAT_TYPES = {32: "f32", 64: "f64"}
 
 FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box_of", "implement", "build_h"]
 
-# The collection info objects: their parts, read by accessor methods (`eval_type` parts are types the library's
+# The collection information objects: their parts, read by accessor methods (`eval_type` parts are types the library's
 # constant function yields, `types_lower_empty` parts its constructors).
-COLLECTION_INFO_OBJECTS = {
+COLLECTION_INFORMATION_OBJECTS = {
     "vecinfo": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
         ("new", "types_lower_empty"),
     ],
-    "option_info": [
+    "option_information": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -119,7 +119,7 @@ COLLECTION_INFO_OBJECTS = {
         ("none", "types_lower_empty"),
         ("of", "types_lower_empty"),
     ],
-    "map_info": [
+    "map_information": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -129,16 +129,16 @@ COLLECTION_INFO_OBJECTS = {
 
 # The collection host functions (`<name>_of`): the graph map keeping them by ref text, the ref variant and its payload
 # fields (their types are the library's constant function's argument: one lowered, several as a tuple), the library
-# (a `LIBRARIES` binding) and the info object made of the result.
+# (a `LIBRARIES` binding) and the information object made of the result.
 COLLECTIONS = [
     ("list_of", "lists", "list", ["elem"], "vec", "vecinfo"),
-    ("option_of", "options", "option", ["elem"], "option", "option_info"),
-    ("map_of", "maps", "map", ["key", "value"], "map", "map_info"),
+    ("option_of", "options", "option", ["elem"], "option", "option_information"),
+    ("map_of", "maps", "map", ["key", "value"], "map", "map_information"),
 ]
 
-# The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an info object, or
+# The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an information object, or
 # `bdecl`: box-llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a map to a
-# constant one); `boxes` holds the boxed types' declared boxes, `box_news` their constructors once the types are
+# constant one); `boxes` holds the boxed types' declared boxes, `box_constructors` their constructors once the types are
 # implemented.
 GRAPH_MAPS = [
     ("types", "types_constkey", "eval_type"),
@@ -150,8 +150,8 @@ GRAPH_MAPS = [
     ("box_constructors", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
-    ("options", "types_string", "option_info"),
-    ("maps", "types_string", "map_info"),
+    ("options", "types_string", "option_information"),
+    ("maps", "types_string", "map_information"),
 ]
 
 
@@ -178,8 +178,9 @@ def _llvm_type(builder, name):
 
 
 def _builder_type(builder, name):
-    """A builder type by its `builder.module_builder` name, an info object's type or `bdecl` (at module level)."""
-    if name in COLLECTION_INFO_OBJECTS:
+    """A builder type by its `builder.module_builder` name, an information object's type or `bdecl` (at module
+    level)."""
+    if name in COLLECTION_INFORMATION_OBJECTS:
         return object_type(builder, name)
     if name == "bdecl":
         return builder.use("box_declaration_type")
@@ -188,7 +189,7 @@ def _builder_type(builder, name):
 
 def _lowered_builder_type(builder, name):
     """`_builder_type` in a body."""
-    if name in COLLECTION_INFO_OBJECTS:
+    if name in COLLECTION_INFORMATION_OBJECTS:
         return lowered_object_type(builder, name)
     if name == "bdecl":
         return builder.lower(builder.use("box_declaration_type"))
@@ -231,17 +232,18 @@ def _macro(builder, label, library_function, staged_argument, bind, fields, valu
     ]
 
 
-def _info_parts(info):
-    """An info object's type parts and constructor parts."""
-    types_ = [part for part, kind in COLLECTION_INFO_OBJECTS[info] if kind == "eval_type"]
-    return types_, [part for part, kind in COLLECTION_INFO_OBJECTS[info] if kind == "types_lower_empty"]
+def _information_parts(information):
+    """An information object's type parts and constructor parts."""
+    types_ = [part for part, kind in COLLECTION_INFORMATION_OBJECTS[information] if kind == "eval_type"]
+    return types_, [part for part, kind in COLLECTION_INFORMATION_OBJECTS[information] if kind == "types_lower_empty"]
 
 
-def _info_new(builder, info, bind):
-    """The info object `info` made of the bindings `bind_<part>` (`_macro`'s): constructors as their host data."""
-    types_, values_ = _info_parts(info)
+def _information_new(builder, information, bind):
+    """The information object `information` made of the bindings `bind_<part>` (`_macro`'s): constructors as their host
+    data."""
+    types_, values_ = _information_parts(information)
     return builder.call(
-        builder.lower(builder.field(builder.use(info), "new")),
+        builder.lower(builder.field(builder.use(information), "new")),
         builder.record(
             *[entry(part, builder.use(bind + "_" + part)) for part in types_],
             *[entry(part, target_mb.wrapper_data(builder, builder.use(bind + "_" + part))) for part in values_],
@@ -249,8 +251,8 @@ def _info_new(builder, info, bind):
     )
 
 
-def _collection_info_objects(builder, top):
-    for object_name, parts in COLLECTION_INFO_OBJECTS.items():
+def _collection_information_objects(builder, top):
+    for object_name, parts in COLLECTION_INFORMATION_OBJECTS.items():
         gen.parts_object(builder, top, object_name, "themodel-llvm " + object_name, parts)
 
 
@@ -379,8 +381,8 @@ def _graph_object(builder, top):
     for name, map_name, result_type in [
         ("type_of", "refs", builder.module_builder.eval_type()),
         ("list", "lists", object_type(builder, "vecinfo")),
-        ("option", "options", object_type(builder, "option_info")),
-        ("map", "maps", object_type(builder, "map_info")),
+        ("option", "options", object_type(builder, "option_information")),
+        ("map", "maps", object_type(builder, "map_information")),
     ]:
         _method(
             builder,
@@ -482,9 +484,9 @@ def _ref_functions(builder, top):
         """The type of the ref `ref` (a recursive call: a named ref implements its type first)."""
         return host_call_record(builder, "type_of", *_ref_arguments(builder, ref))
 
-    # the collections: the library's type over the payload's types, kept as an info object
-    for name, map_name, variant, fields, library, info in COLLECTIONS:
-        types_, values_ = _info_parts(info)
+    # the collections: the library's type over the payload's types, kept as an information object
+    for name, map_name, variant, fields, library, information in COLLECTIONS:
+        types_, values_ = _information_parts(information)
         lowered = [builder.lower(builder.use(_part_binding(field))) for field in fields]
         set_function(
             builder,
@@ -492,7 +494,7 @@ def _ref_functions(builder, top):
             "themodel_llvm",
             name,
             argument_type,
-            object_type(builder, info),
+            object_type(builder, information),
             cached(
                 map_name,
                 [
@@ -510,7 +512,7 @@ def _ref_functions(builder, top):
                         types_,
                         values_,
                     ),
-                    builder.let("__new", _info_new(builder, info, "collection")),
+                    builder.let("__new", _information_new(builder, information, "collection")),
                 ],
             ),
             fails=True,
@@ -520,7 +522,7 @@ def _ref_functions(builder, top):
     # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
     # value as the type itself (inarybay-llvm's slots: the value a pass makes, boxed only when a field, payload or
     # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
-    option_types, option_values = _info_parts("option_info")
+    option_types, option_values = _information_parts("option_information")
     set_function(
         builder,
         top,
@@ -532,7 +534,7 @@ def _ref_functions(builder, top):
             entry("graph", object_type(builder, "graph")),
             entry("type", builder.module_builder.eval_type()),
         ),
-        object_type(builder, "option_info"),
+        object_type(builder, "option_information"),
         builder.sequence(
             builder.let("__element", argument(builder, "type")),
             *_macro(
@@ -544,7 +546,7 @@ def _ref_functions(builder, top):
                 option_types,
                 option_values,
             ),
-            builder.return_(_info_new(builder, "option_info", "collection")),
+            builder.return_(_information_new(builder, "option_information", "collection")),
         ),
         fails=True,
         declare=False,
@@ -961,7 +963,7 @@ def _build(builder, top):
                 builder.field(builder.use("vec"), "type"),
                 builder.lower(builder.use("__u8")),
                 "byte_vector",
-                *_info_parts("vecinfo"),
+                *_information_parts("vecinfo"),
             ),
             builder.let(
                 "__graph",
@@ -969,7 +971,7 @@ def _build(builder, top):
                     builder.lower(builder.field(builder.use("graph"), "new")),
                     builder.record(
                         entry("model", argument(builder, "model")),
-                        entry("bytes", _info_new(builder, "vecinfo", "byte_vector")),
+                        entry("bytes", _information_new(builder, "vecinfo", "byte_vector")),
                         *[
                             entry(
                                 map_name,
@@ -1273,7 +1275,7 @@ def module(builder):
     gen.typeof_function(builder, top, "themodel_llvm")
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    _collection_info_objects(builder, top)
+    _collection_information_objects(builder, top)
     _graph_object(builder, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     for name in FUNCTIONS:
@@ -1299,7 +1301,7 @@ def module(builder):
                 ],
                 *[
                     entry(object_name, builder.record(entry("type", object_type(builder, object_name))))
-                    for object_name in COLLECTION_INFO_OBJECTS
+                    for object_name in COLLECTION_INFORMATION_OBJECTS
                 ],
             )
         )

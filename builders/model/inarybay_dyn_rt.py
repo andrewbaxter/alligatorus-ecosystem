@@ -48,9 +48,10 @@ def _wrap_long(builder, value):
 # bytes), `unterminated` (it ended before a delimiter), `before_start` (a region `distance` bytes before the end of
 # a shorter stream), `varint` (a varint overflowing 64 bits), `magic` (a const that did not match), `tag` (an enum tag
 # no variant takes), `utf8`, `mismatch` (an `assert_eq`), `unconsumed` (a sized or scanned region read `consumed` of
-# its `len` bytes), `not_found` (no signature found by a scan). Writing: `range` (`value` doesn't fit in `bits` bits),
-# `length` (a fixed byte field given `len` bytes, not `expected`), `count` (a fixed array of `len` elements, not
-# `expected`), `inconsistent` (two derived values differ), `region` (a region of `len` bytes with `room` for fewer).
+# its `length` bytes), `not_found` (no signature found by a scan). Writing: `range` (`value` doesn't fit in `bits`
+# bits), `length` (a fixed byte field given `length` bytes, not `expected`), `count` (a fixed array of `length`
+# elements, not `expected`), `inconsistent` (two derived values differ), `region` (a region of `length` bytes with
+# `room` for fewer).
 # `custom`: a custom node's function failed (`detail` its own text).
 ERROR_KINDS = {
     "eof": [("needed", "int")],
@@ -114,7 +115,7 @@ def records(builder, library, top):
         entry("value", library.long_type()),
         entry("length", library.int_type()),
     )
-    # a region written out of sequence: at `pos` from the start, or `pos` before the end (`end`)
+    # a region written out of sequence: at `position` from the start, or `position` before the end (`end`)
     library.implement(
         top,
         "fixup",
@@ -382,7 +383,7 @@ def functions(builder, library, top):
             return_method(builder, library.true()),
         ),
     )
-    # int_from_bytes((bytes, start, len, big, signed)) -> long: the integer of `len` whole bytes from `start`,
+    # int_from_bytes((bytes, start, length, big, signed)) -> long: the integer of `length` whole bytes from `start`,
     # sign-extended when signed and narrower than 64 bits
     library.define_function(
         top,

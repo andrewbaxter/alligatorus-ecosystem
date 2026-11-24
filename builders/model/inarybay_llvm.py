@@ -13,11 +13,12 @@ buffer, read in place and never copied) and yields `{value, pos}` (the value and
 The value owns everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is
 a copy of its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call);
 with `write`, `inarybay_write_<prefix>(value)` writes `value` (lent: the caller's value is untouched) and yields a new
-owned byte vec; every procedure gets `inarybay_procedure_read_<id>(data, end, pos, <params>)` (`end` and `pos` usizes)
--> `{value, pos}` and `inarybay_procedure_write_<id>(value, <params>)` -> a new owned byte vec, its value and parameters
-lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct or union holding owned values as
-lifetimes.atz's shared borrow of it, plain values copied). The constant functions `read((codec, prefix, input))` ->
-`{value, pos}` (`input` a byte slice) and `write((codec, prefix, written_value))` -> a new owned byte vec call them.
+owned byte vec; every procedure gets `inarybay_procedure_read_<id>(data, end, position_start, <params>)` (`end` and
+`position_start` usizes) -> `{value, pos}` and `inarybay_procedure_write_<id>(value, <params>)` -> a new owned byte vec,
+its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct or union
+holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions `read((codec,
+prefix, input))` -> `{value, pos}` (`input` a byte slice) and `write((codec, prefix, written_value))` -> a new owned
+byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a

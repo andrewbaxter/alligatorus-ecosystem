@@ -88,7 +88,7 @@ def _constructor(builder, tag):
 
 
 def _getters(builder, out, object_name, fields):
-    """A method per field of `obj` yielding the field: `(name, type)` pairs."""
+    """A method per field of `object_name` yielding the field: `(name, type)` pairs."""
     for name, type_ in fields:
         _method(
             builder,
@@ -102,7 +102,7 @@ def _getters(builder, out, object_name, fields):
 
 
 def _method(builder, out, object_name, name, argument_type, result_type, body):
-    """A method of `obj`; `ret` is None for one yielding nothing."""
+    """A method of `object_name`; `result_type` is None for one yielding nothing."""
     return_type = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
     out.append(
         builder.method_implementation(
@@ -117,7 +117,8 @@ def _method(builder, out, object_name, name, argument_type, result_type, body):
 
 
 def _function(builder, out, name, argument_type, result_type, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
+    """A function of the set, bound as `name` (its value) from `name_b`; `result_type` is None for one yielding
+    nothing."""
     set_function(builder, out, "themodel", name, argument_type, result_type, body_)
 
 
@@ -315,7 +316,7 @@ def _bits_allowed(builder, bits, allowed):
 
 
 def _data_object(builder, top, object_name, label, fields):
-    """The object `obj` (named `label`) over the `(name, type)` fields, each read by a method of its name."""
+    """The object `object_name` (named `label`) over the `(name, type)` fields, each read by a method of its name."""
     top.append(builder.let(object_name, builder.define_object(builder.use("d"), label)))
     top.append(
         builder.object_implementation(

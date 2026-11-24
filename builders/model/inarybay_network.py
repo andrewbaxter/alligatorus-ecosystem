@@ -8,7 +8,7 @@ from .inarybay_formats import BIG, bits_u8, flag, length16_string, length_string
 
 
 def signed_int(mirror, scope, id_, byte_count):
-    """Big endian signed int from the next `nbytes` bytes."""
+    """Big endian signed int from the next `byte_count` bytes."""
     int_node = scope.int(id_, BIG, True)
     mirror.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), int_node.input())
     return int_node.output()
@@ -75,7 +75,7 @@ def _payload(mirror, scope, object_node, id_):
 
 
 def _sized_payload(mirror, scope, object_node, id_, length):
-    """The next `ln` bytes as the layer's payload: raw bytes for the next layer's parser."""
+    """The next `length` bytes as the layer's payload: raw bytes for the next layer's parser."""
     data, data_scope = scope.serial().sized(id_)
     mirror.connect(length, data.len())
     data_scope.rust_root(data_scope.serial().remaining_bytes(f"{id_}_bytes").output())
