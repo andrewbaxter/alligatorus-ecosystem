@@ -6,7 +6,7 @@ function making the models, schemas, graphs, codecs and the test's node function
 inarybay_llvm_functions.LlvmFunctions) and one app per case (`Suite`, binding what the setup yields and running the
 case: `finish_case`).
 
-Values on llvm move (a `let` of a binding moves it; inarybay-llvm.atz's `write` lends the value it writes). So a
+Values on llvm move (a `let` of a binding moves it; inarybay_llvm.atz's `write` lends the value it writes). So a
 case's value variables are recipes (how the value is made: read from bytes, built from a Python mirror value, or a
 copy of another variable modified), materialized into a fresh binding when first used and again when a modified copy
 has taken the live binding over. Byte variables (written output, input data) are owned byte vecs, only ever borrowed
@@ -92,7 +92,7 @@ def collect_types(mirror):
 
 
 def boxed_types(mirror):
-    """The mirror's named types themodel-llvm boxes (docs/themodel.md, llvm: recursion), by its rule: types
+    """The mirror's named types themodel_llvm boxes (docs/themodel.md, llvm: recursion), by its rule: types
     implemented in declaration order (records, then unions, as inarybay_mirror.Mirror declares them), each after the
     named types its fields or payloads reach (through lists and options); a type reached while it is being implemented
     is boxed, and every field, payload or element of that type is its box (an owned pointer to the value)."""
@@ -159,7 +159,7 @@ def setup_module(builder, qualifier, cases, node_functions):
         builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
         builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)),
-        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")),
         builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
@@ -218,7 +218,7 @@ def setup_module(builder, qualifier, cases, node_functions):
             for variant_name, _ in variants
         ]
         # one borrow type per union (types compare by identity: a match through a borrow made per use would not
-        # convert between uses), as inarybay-llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
+        # convert between uses), as inarybay_llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
         # (`_shared_`) and mutable (`_mutable_`) borrow of a union that drops, the union itself (a copy) otherwise
         for union in mirror.unions:
             union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.handle(union))
@@ -302,7 +302,7 @@ class Suite:
         top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
         top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
         top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
-        top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+        top.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
         top.append(builder.let("values", builder.import_local("values", values.FILE)))
         top.append(builder.let("test_setup", builder.import_local("test_setup", setup_file)))
         top.append(

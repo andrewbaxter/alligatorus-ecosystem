@@ -1,4 +1,4 @@
-"""themodel-llvm-test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
+"""themodel_llvm_test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
 `fail N` per failed check, exiting with their count (25 checks): a struct of floats made from a record literal (fields
 read and assigned), a struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a
 list of bytes and a map (its fields owned: the struct's drop frees them), union values made with the graph's

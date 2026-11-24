@@ -1,5 +1,5 @@
-"""model-json-dynamic-test.atz: the shapes model's values written as JSON and read back on the dynamic target
-(model-json-dynamic.atz), at compile time; tests/model/model-json-dynamic-test.att compares the log: the JSON of
+"""model_json_dynamic_test.atz: the shapes model's values written as JSON and read back on the dynamic target
+(model_json_dynamic.atz), at compile time; tests/model/model_json_dynamic_test.att compares the log: the JSON of
 each value, the JSON of the value read back from it (the same), and the codes of the errors malformed documents
 raise."""
 

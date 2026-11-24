@@ -1,18 +1,18 @@
-"""heap-leak-test-<route>.atz: the leaking controls of platform-linux-heapcheck.atz's heap balance check, one per route
+"""heap-leak-test-<route>.atz: the leaking controls of platform_linux_heap_check.atz's heap balance check, one per route
 a library allocates through (registry.py `HEAP_LEAK_ROUTES`). Each app makes one value of its route and loses it, so one
 or more of the library's blocks stay live past `main`, and the check must end the run with status 86 (tests/platform).
 Nothing reads a lost block: an optimizer that knows the heap functions deletes such an allocation, and the check would
 see nothing.
 
-- `vec`: an i32 vec (vec-llvm.atz) with an element pushed (its buffer), forgotten (destructor-sys's `forget`);
-- `box`: a box of an i32 (box-llvm.atz), forgotten;
-- `shared`: a shared i32 (shared-llvm.atz, the count beside the value), forgotten;
-- `record`: a heap record `{number: i32}` (record-llvm.atz), forgotten;
-- `option`: a zeroed static place of an option of a box (option-llvm.atz) given a value twice through values.atz's
+- `vec`: an i32 vec (vec_llvm.atz) with an element pushed (its buffer), forgotten (destructor_sys's `forget`);
+- `box`: a box of an i32 (box_llvm.atz), forgotten;
+- `shared`: a shared i32 (shared_llvm.atz, the count beside the value), forgotten;
+- `record`: a heap record `{number: i32}` (record_llvm.atz), forgotten;
+- `option`: a zeroed static place of an option of a box (option_llvm.atz) given a value twice through values.atz's
   `element_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
-- `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
+- `json`: a json writer into a byte vec (json_llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
   forgotten;
-- `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buffer_new`) and forgetting it, the executor
+- `executor`: a spawned coroutine task (executor_uv.atz) making a buffer (`buffer_new`) and forgetting it, the executor
   run to completion and torn down;
 - `libc`: a path resolved by glibc into a block it allocates (`realpath(".", NULL)`: a shared library's allocation,
   counted through the executable's `malloc`), never freed;
@@ -31,7 +31,7 @@ def module(builder, route):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     use = builder.use
 
@@ -48,9 +48,9 @@ def module(builder, route):
         top.append(builder.let(name, builder.call(builder.field(use(library), "type"), element)))
 
     if route in ["vec", "json"]:
-        import_("vec", "vec", "vec-llvm.atz")
+        import_("vec", "vec", "vec_llvm.atz")
     if route in ["box", "option"]:
-        import_("box", "box", "box-llvm.atz")
+        import_("box", "box", "box_llvm.atz")
         type_of("box_i32", "box", use("type_i32"))
     if route == "vec":
         type_of("ints", "vec", use("type_i32"))
@@ -62,11 +62,11 @@ def module(builder, route):
     elif route == "box":
         body = [builder.let("lost", kit.library_call("box_i32", "new", i32(5))), forget("lost")]
     elif route == "shared":
-        import_("shared", "shared", "shared-llvm.atz")
+        import_("shared", "shared", "shared_llvm.atz")
         type_of("shared_i32", "shared", use("type_i32"))
         body = [builder.let("lost", kit.library_call("shared_i32", "new", i32(5))), forget("lost")]
     elif route == "record":
-        import_("record", "record", "record-llvm.atz")
+        import_("record", "record", "record_llvm.atz")
         type_of(
             "record_i32", "record", builder.record(entry("fields", builder.record(entry("number", use("type_i32")))))
         )
@@ -75,7 +75,7 @@ def module(builder, route):
             forget("lost"),
         ]
     elif route == "option":
-        import_("option", "option", "option-llvm.atz")
+        import_("option", "option", "option_llvm.atz")
         import_("values", "values", "values.atz")
         type_of("option_box", "option", builder.field(use("box_i32"), "type"))
         top.append(builder.let("option_box_type", builder.field(use("option_box"), "type")))
@@ -95,7 +95,7 @@ def module(builder, route):
             builder.let("lost", kit.library_call("values", "element_take", kit.at(kit.global_pointer("cell")))),
         ]
     elif route == "json":
-        import_("json", "json", "json-llvm.atz")
+        import_("json", "json", "json_llvm.atz")
         type_of("bytes", "vec", use("type_u8"))
         for function_name in ["new", "null"]:
             top.append(
@@ -130,7 +130,7 @@ def module(builder, route):
             io.executor_call("teardown", builder.tuple()),
         ]
     elif route == "libc":
-        import_("libc", "libc", "libc-hosted.atz")
+        import_("libc", "libc", "libc_hosted.atz")
         kit.text(top, "dot_text", ".")
         body = [
             builder.let(

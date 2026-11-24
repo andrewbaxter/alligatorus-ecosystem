@@ -1,8 +1,8 @@
-"""json-echo.atz: an llvm app reading a json document from stdin and writing it back out compactly
-(built for Linux and WASI: json-echo-x86_64-unknown-linux-gnu.atz, json-echo-wasm32-unknown-wasi.atz).
+"""json_echo.atz: an llvm app reading a json document from stdin and writing it back out compactly
+(built for Linux and WASI: json_echo_x86_64_unknown_linux_gnu.atz, json_echo_wasm32_unknown_wasi.atz).
 
 The app is a reader of stdin and a sink to stdout as target functions (libc's getchar and putchar), a parser and a
-writer of json-llvm.atz over them, and a loop matching each event of the document into the writer. A malformed
+writer of json_llvm.atz over them, and a loop matching each event of the document into the writer. A malformed
 document prints `json error <code>` and `main` returns 1 (what it holds dropped).
 """
 
@@ -127,9 +127,9 @@ def _error_report(builder, null, write_byte, code):
 def module(builder, mode=APP):
     # The module, the reader and sink dependencies (typed by the library's contract) and the entry point's type.
     setup = []
-    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    setup.append(builder.let("json", builder.import_local("json", "json_llvm.atz")))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("type_i32", builder.field(builder.use("llvm"), "i32")))
     setup.append(
@@ -162,7 +162,7 @@ def module(builder, mode=APP):
         ),
     )
     top = setup
-    _json_bindings(builder, top, "json-llvm.atz", "stdin_read", "stdout_write")
+    _json_bindings(builder, top, "json_llvm.atz", "stdin_read", "stdout_write")
 
     def write_byte(byte):
         return builder.sequence(

@@ -853,7 +853,7 @@ for _text, _stamps in [
         _edge_walls,
     )
 
-# TZif zones: fat (zic -b fat) and slim (jiff-tzdb), the first and last transitions, past the last (the footer's
+# TZif zones: fat (zic -b fat) and slim (jiff_tzdb), the first and last transitions, past the last (the footer's
 # rule), a half-hour DST, a skipped day, a negative DST
 _zone_cases("fat_new_york", "America/New_York", _year_picks("fat_new_york", [2024], [0, -1]), [case_utc(2040, 7, 1)])
 _zone_cases("fat_london", "Europe/London", _year_picks("fat_london", [1996, 2024], [0, -1]), [case_utc(2040, 1, 1)])

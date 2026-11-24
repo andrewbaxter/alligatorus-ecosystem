@@ -1,4 +1,4 @@
-"""iface-test.atz: an llvm app exercising iface-llvm.atz: a `counter` interface (`increment(number)`, `get()`)
+"""interface_test.atz: an llvm app exercising interface_llvm.atz: a `counter` interface (`increment(number)`, `get()`)
 implemented by two owned types over a cell (one adds, one multiplies, with destroys counting 1 and 10 into a cell), both
 used through owned interface values whose drops run the right destroys, and by a plain pointer type (`plain`: the
 interface value owns nothing, its drop destroys nothing); each exits with its number of failed checks.

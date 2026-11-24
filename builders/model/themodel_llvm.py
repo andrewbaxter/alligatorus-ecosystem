@@ -1,29 +1,29 @@
-"""themodel-llvm.atz: a model's data structures on the llvm target (llvm-ir-22.atz), over the llvm collection
-libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz, box-llvm.atz).
+"""themodel_llvm.atz: a model's data structures on the llvm target (llvm_ir_22.atz), over the llvm collection
+libraries (vec_llvm.atz, option_llvm.atz, union_llvm.atz, map_llvm.atz, box_llvm.atz).
 
 `build(model)` is the constant function making a finished themodel.atz model's types (`model` a constant: lowered
 into the caller's code) and yielding a graph (an object, a constant the caller lowers into the code it makes). Its
 failing host function `build_host({xx, loc, model})` does the same where a model is a host value: in a constant
-function's body that makes the model (and what needs it, as inarybay-llvm.atz's codecs do). A
+function's body that makes the model (and what needs it, as inarybay_llvm.atz's codecs do). A
 struct is a declared llvm record (`record_declare`, then `record_implementation` with its fields by name: a value is
 made by casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a
 union a declared union (`union.declare` over its variant names, then `union.implement` with each variant's payload type,
 the target's unit for a variant carrying nothing). Every type is declared before any is implemented, then each is
 implemented after the types its fields and payloads hold by value. Refs map to: `i1` for bools; `i8`..`i64` and
 `u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for strings and bytes the owned byte vec
-(vec-llvm.atz's `type` over `u8`, text as its UTF-8 bytes); for lists the owned vec of the element; for options
-option-llvm.atz's option of the element; for maps map-llvm.atz's owned map (its key type must have values.atz's hash and
+(vec_llvm.atz's `type` over `u8`, text as its UTF-8 bytes); for lists the owned vec of the element; for options
+option_llvm.atz's option of the element; for maps map_llvm.atz's owned map (its key type must have values.atz's hash and
 eq aspects); for named refs the declared type, or its box. Collection types are made once per ref text.
 
 Recursion: a type reached again while it is being implemented (it holds itself by value: directly, or through other
 types, options, lists or maps) is boxed, and every named ref to it (`type_of`, so every field, payload, option, list and
-map element naming it) is then its box: box-llvm.atz's owned box of one value of the type (declared when the type is
+map element naming it) is then its box: box_llvm.atz's owned box of one value of the type (declared when the type is
 first reached busy, `host_declare`, and defined once it is implemented, `host_define`), whose drop drops the value and
 frees the block. Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
 implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`, `B{a:
 option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
 `graph.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `graph.boxed(handle)`
-says whether named refs to it are boxed, `graph.box(handle)` is the declared box of a boxed type (box-llvm.atz's
+says whether named refs to it are boxed, `graph.box(handle)` is the declared box of a boxed type (box_llvm.atz's
 `box_declaration`: `type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place
 (`box.get().value`), as the type's memory form: the record, or a union's declared view (an owned union's under).
 `box((graph, handle, value))` is the constant function moving `value` into a fresh box (owned); it is a compile error
@@ -47,10 +47,10 @@ On a graph `graph`:
   `type_of({xx, loc, graph, ref})`, `list_of(...)`, `option_of(...)` and `map_of(...)` (failing: eresults), which
   make a collection type the first time a ref needs it, in the caller's context (`xx`), and keep it in the graph.
 
-`make((graph, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `graph` and
+`make((graph, variant, payload))` is the constant function making a union value, as themodel_dynamic.atz's: `graph` and
 `variant` constants, `payload` the payload code value (`()` for a variant carrying nothing); the result is typed by
 the variant's union. `typeof(x)` is the constant function yielding the type of the value `x`, as
-themodel-dynamic.atz's (for naming the type of a value where no type expression names it).
+themodel_dynamic.atz's (for naming the type of a value where no type expression names it).
 
 A model this target cannot express (a map whose key has no hash or eq) is a compile error of the `build` call.
 
@@ -88,13 +88,13 @@ from ..target_builder import (
 )
 from . import gen, themodel
 
-FILE = "themodel-llvm.atz"
-LLVM_FILE = "llvm-ir-22.atz"
+FILE = "themodel_llvm.atz"
+LLVM_FILE = "llvm_ir_22.atz"
 LIBRARIES = [
-    ("vec", "vec-llvm.atz"),
-    ("option", "option-llvm.atz"),
-    ("union", "union-llvm.atz"),
-    ("map", "map-llvm.atz"),
+    ("vec", "vec_llvm.atz"),
+    ("option", "option_llvm.atz"),
+    ("union", "union_llvm.atz"),
+    ("map", "map_llvm.atz"),
 ]
 
 INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): "i64"}
@@ -138,7 +138,7 @@ COLLECTIONS = [
 ]
 
 # The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an information object, or
-# `box_declaration`: box-llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a
+# `box_declaration`: box_llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a
 # map to a constant one); `boxes` holds the boxed types' declared boxes, `box_constructors` their constructors once the
 # types are implemented.
 GRAPH_MAPS = [
@@ -254,11 +254,11 @@ def _information_new(builder, information, bind):
 
 def _collection_information_objects(builder, top):
     for object_name, parts in COLLECTION_INFORMATION_OBJECTS.items():
-        gen.parts_object(builder, top, object_name, "themodel-llvm " + object_name, parts)
+        gen.parts_object(builder, top, object_name, "themodel_llvm " + object_name, parts)
 
 
 def _graph_object(builder, top):
-    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel-llvm graph")))
+    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel_llvm graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
@@ -312,7 +312,7 @@ def _graph_object(builder, top):
             builder,
             _inner(builder, map_name),
             key,
-            builder.module_builder.panic(builder.string("themodel-llvm: " + what + " is not of this graph's model")),
+            builder.module_builder.panic(builder.string("themodel_llvm: " + what + " is not of this graph's model")),
         )
 
     for name, argument_type, map_name, result_type, what in [
@@ -354,7 +354,7 @@ def _graph_object(builder, top):
             builder.call_method_no_argument(builder.use("arg"), "id"),
             builder.module_builder.panic(
                 builder.concatenate(
-                    builder.string("themodel-llvm: the type "),
+                    builder.string("themodel_llvm: the type "),
                     builder.call_method_no_argument(builder.use("arg"), "name"),
                     builder.string(" is held by value (not boxed), or is not of this graph's model"),
                 )
@@ -398,7 +398,7 @@ def _graph_object(builder, top):
                     builder.not_(builder.call_method(_inner(builder, map_name), "has", builder.use("__text"))),
                     builder.module_builder.panic(
                         builder.concatenate(
-                            builder.string("themodel-llvm: "),
+                            builder.string("themodel_llvm: "),
                             builder.use("__text"),
                             builder.string(
                                 " is no ref of this graph's model (the host function " + name + "_of makes others)"
@@ -472,7 +472,7 @@ def _ref_functions(builder, top):
                 builder.call_method_no_argument(argument(builder, "ref"), "view"),
                 "__view",
                 builder.module_builder.panic(
-                    builder.concatenate(builder.string("themodel-llvm: not a " + name + " ref: "), text)
+                    builder.concatenate(builder.string("themodel_llvm: not a " + name + " ref: "), text)
                 ),
                 entry(
                     name,
@@ -506,7 +506,7 @@ def _ref_functions(builder, top):
                     ],
                     *_macro(
                         builder,
-                        "themodel-llvm",
+                        "themodel_llvm",
                         builder.field(builder.use(library), "type"),
                         lowered[0] if len(lowered) == 1 else builder.tuple(*lowered),
                         "collection",
@@ -521,7 +521,7 @@ def _ref_functions(builder, top):
         )
 
     # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
-    # value as the type itself (inarybay-llvm's slots: the value a pass makes, boxed only when a field, payload or
+    # value as the type itself (inarybay_llvm's slots: the value a pass makes, boxed only when a field, payload or
     # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
     option_types, option_values = _information_parts("option_information")
     set_function(
@@ -540,7 +540,7 @@ def _ref_functions(builder, top):
             builder.let("__element", argument(builder, "type")),
             *_macro(
                 builder,
-                "themodel-llvm",
+                "themodel_llvm",
                 builder.field(builder.use("option"), "type"),
                 builder.lower(builder.use("__element")),
                 "collection",
@@ -570,7 +570,7 @@ def _ref_functions(builder, top):
                 for (signed, bits), name in INT_TYPES.items()
             ],
             builder.module_builder.panic(
-                builder.string("themodel-llvm: an int ref of a width the model does not have")
+                builder.string("themodel_llvm: an int ref of a width the model does not have")
             ),
         )
 
@@ -683,7 +683,7 @@ def _handle_argument_type(builder):
 
 
 def _box_of(builder, top):
-    """`box_of({xx, loc, graph, handle})`: the declared box (box-llvm.atz's `host_declare`, made once) of the type
+    """`box_of({xx, loc, graph, handle})`: the declared box (box_llvm.atz's `host_declare`, made once) of the type
     `handle`'s memory form (the type as declared: a record, or a union's view); `implement` defines it once the type is
     implemented (`host_define`, over its final type)."""
     graph = argument(builder, "graph")
@@ -818,7 +818,7 @@ def _implement(builder, top):
         ),
         *_macro(
             builder,
-            "themodel-llvm",
+            "themodel_llvm",
             builder.field(builder.use("union"), "implement"),
             builder.record(
                 entry("union", builder.lower(builder.call_method(graph, "type", handle))),
@@ -836,7 +836,7 @@ def _implement(builder, top):
         ),
         *const_argument(
             builder,
-            "themodel-llvm",
+            "themodel_llvm",
             builder.use("__make"),
             ("keyed", "wrapper"),
             "union_implemented_make",
@@ -924,7 +924,7 @@ def _implement(builder, top):
                 entry(
                     "undefined",
                     builder.module_builder.panic(
-                        builder.string("themodel-llvm: an undefined type in a finished model")
+                        builder.string("themodel_llvm: an undefined type in a finished model")
                     ),
                 ),
             ),
@@ -957,13 +957,13 @@ def _build(builder, top):
         builder.sequence(
             builder.if_only(
                 builder.not_(builder.call_method_no_argument(argument(builder, "model"), "finished")),
-                builder.module_builder.panic(builder.string("themodel-llvm: the model is not finished")),
+                builder.module_builder.panic(builder.string("themodel_llvm: the model is not finished")),
             ),
             # the byte vec strings and bytes are
             builder.let("__u8", _llvm(builder, "u8")),
             *_macro(
                 builder,
-                "themodel-llvm",
+                "themodel_llvm",
                 builder.field(builder.use("vec"), "type"),
                 builder.lower(builder.use("__u8")),
                 "byte_vector",
@@ -1049,7 +1049,7 @@ def _build(builder, top):
                                 ),
                                 *_macro(
                                     builder,
-                                    "themodel-llvm",
+                                    "themodel_llvm",
                                     builder.field(builder.use("union"), "declare"),
                                     graft(builder, builder.use("__names_code_value")),
                                     "union_declared",
@@ -1066,7 +1066,7 @@ def _build(builder, top):
                             "undefined",
                             builder.module_builder.panic(
                                 builder.concatenate(
-                                    builder.string("themodel-llvm: type "),
+                                    builder.string("themodel_llvm: type "),
                                     builder.call_method_no_argument(builder.use("handle"), "name"),
                                     builder.string(" is not defined"),
                                 )
@@ -1136,7 +1136,7 @@ def _build(builder, top):
 
 
 def _box(builder, top):
-    """`box((graph, handle, value))`: `value` moved into a fresh box of the type (its box's `new`: box-llvm.atz), owned;
+    """`box((graph, handle, value))`: `value` moved into a fresh box of the type (its box's `new`: box_llvm.atz), owned;
     a type that is not boxed is a compile error."""
     label = "themodel_llvm.box"
     graph = builder.use("__graph")
@@ -1268,7 +1268,7 @@ def module(builder):
     top.append(builder.let("llvm", builder.import_local("llvm", LLVM_FILE)))
     for name, file_ in LIBRARIES:
         top.append(builder.let(name, builder.import_local(name, file_)))
-    # the boxes: box-llvm.atz's declared boxes (the failing host functions' results are unwrapped here as the module's
+    # the boxes: box_llvm.atz's declared boxes (the failing host functions' results are unwrapped here as the module's
     # own are)
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
     top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "box_declaration", "type")))

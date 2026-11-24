@@ -45,7 +45,7 @@ from . import spec
 def file_of(area):
     """The core module of the area `area` (spec.AREAS): its functions' const functions (a module per area: one
     definition set holding every function's would outgrow a generated class's source location table)."""
-    return "jiff-core-" + area + ".atz"
+    return "jiff_core_" + area + ".atz"
 
 
 # The label of a body's block: a body's value is the function's, and a return leaves it.

@@ -1,4 +1,4 @@
-"""editor-mem.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (llvm target;
+"""editor_memory.atz: raw memory for the editor protocol's buffers the ide hands over and takes back (llvm target;
 dependencies): `memory_allocate(size)` is a pointer to `size` zeroed bytes (libc's `calloc`; an allocation that fails
 traps), `memory_free(pointer)` frees one.
 
@@ -12,7 +12,7 @@ functions alone; scratch memory inside a module is an owned vec or box, never th
 from .. import target_builder
 from ..llvm.kit import Kit, library
 
-FILE = "editor-mem.atz"
+FILE = "editor_memory.atz"
 
 EXPORTS = ["memory_allocate", "memory_free"]
 
@@ -21,7 +21,7 @@ def module(builder):
     kit = Kit(builder)
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     kit.dependency(
         statements,
         "memory_allocate",

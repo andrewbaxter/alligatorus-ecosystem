@@ -1,4 +1,4 @@
-"""The oracle program for good-ormning-sqlite-test.atz (see oracle.py)."""
+"""The oracle program for good_ormning_sqlite_test.atz (see oracle.py)."""
 
 from . import sqlite_spec as spec
 from . import oracle_common

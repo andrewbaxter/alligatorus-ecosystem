@@ -1,4 +1,4 @@
-"""good-ormning-mariadb.atz, schema part: the SQL types and their relations (the crate's `mariadb::types`, plus the
+"""good_ormning_mariadb.atz, schema part: the SQL types and their relations (the crate's `mariadb::types`, plus the
 type relations of `mariadb::query::expr` that only look at types: `numeric_class`, `int_width`, `numeric_assignable`,
 `check_assignable`), the version builder (tables, fields, indices, constraints, custom types) and the migration
 graph nodes (`mariadb::schema`, `mariadb::graph`, the `Version` handles of `mariadb/mod.rs`)."""

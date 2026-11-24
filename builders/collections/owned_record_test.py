@@ -1,4 +1,4 @@
-"""orec-test.atz (an llvm app): composites, containers and functions over values that drop
+"""owned_record_test.atz (an llvm app): composites, containers and functions over values that drop
 (destructor.atz blocks over `ptr(void)`, a record `{block: block, number: i32}` holding one, a record holding two, a
 union over the record, a declared record, a vec and an option of records, an owned type over the record), each step
 bound in a sequence of its own and checked against the destroy count it must leave: the exit status is 0, else the
@@ -182,9 +182,9 @@ def _lower_use(builder, name):
 def module(builder, mode=APP):
     error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "usize", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -259,7 +259,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -305,16 +305,16 @@ def module(builder, mode=APP):
             builder.record(builder.entry("record", builder.use("declared_row_type")), builder.entry("fields", fields)),
         )
     )
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("rows", builder.call(builder.field(builder.use("vec"), "type"), builder.use("row_type"))))
     top.append(builder.let("rows_new", builder.field(builder.use("rows"), "new")))
     top.append(builder.let("rows_ref", builder.field(builder.use("rows"), "ref")))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(
         builder.let("row_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("row_type")))
     )
     top.append(builder.let("row_option_some", builder.field(builder.use("row_option"), "some")))
-    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union_llvm.atz")))
     top.append(
         builder.let(
             "row_union_declaration",
@@ -652,7 +652,7 @@ def module(builder, mode=APP):
         )
     )
     # lifetime functions (lifetimes.atz)
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(
         builder.let(
             "option_row_ref",

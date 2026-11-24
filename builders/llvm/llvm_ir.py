@@ -1,4 +1,4 @@
-"""llvm-ir-22.atz: the LLVM IR target (types, values, module rendering, global data factories).
+"""llvm_ir_22.atz: the LLVM IR target (types, values, module rendering, global data factories).
 
 Conversions: `as` only converts losslessly and never between pointer types or between pointers and integers; a
 pointer type casts from itself only. `i1` is the bool (what comparisons yield and `if` reads): it casts from itself
@@ -21,11 +21,11 @@ naming the symbol (`type_global` with its `ref`, `type_extern` with its name), a
 an llvm body. Internal symbols are minted per module from a hint; only externs and exported functions carry user names
 (the C entry point is a platform layer's export, registry.py `PLATFORMS`). An extern's type (`host_extern_type`) may
 carry further IR attributes of its declaration and metadata (`other`) the render adds to its meta once per used extern
-(an architecture extension's imports: llvm-wasm32.atz); `export_attributes_function` is `export_function` with further
+(an architecture extension's imports: llvm_wasm32.atz); `export_attributes_function` is `export_function` with further
 IR function attributes. Dependencies (`function_dependency`, `allocation_dependency`, `data_dependency`,
 `c_string_dependency`, `function_pointer_dependency_keys`: a constant table of function pointers, the vtables of
-iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name: two libraries naming a dependency
-alike define two items. The module's SipHash key block is reached through `module.siphash_key()`.
+interface_llvm.atz and closure_llvm.atz) are identified by the instance, never by name: two libraries naming a
+dependency alike define two items. The module's SipHash key block is reached through `module.siphash_key()`.
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
 (a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
@@ -33,7 +33,7 @@ ones of the architecture (llvm_arch.py, imported once: the pointer width; export
 that width. The render names neither the target triple nor the data layout (both the triple's): the platform layer
 building it does. Floats are `f32`
 and `f64`; a float type is made from its format, data (`float_format`: its bits, IR name, size, integer bound,
-strictness and hex literal layout; `host_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's
+strictness and hex literal layout; `host_float(fmt)`), so an architecture extension adds its own (llvm_x86_64.atz's
 `f80`). A strict function (`internal_strict_function`, `export_strict_function`, `function_dependency_strict`) is
 `strictfp`: its float operations and conversions are constrained intrinsics (dynamic rounding, strict exceptions; `fneg`
 stays) and its calls `strictfp`, and a strict format's arithmetic and conversions compile only there.
@@ -2272,7 +2272,7 @@ def _integer_type_of_specification(builder, specification):
     )
 
 
-# The host functions of the contiguous layout of union-llvm.atz and option-llvm.atz (`_union_impls`), exported under
+# The host functions of the contiguous layout of union_llvm.atz and option_llvm.atz (`_union_impls`), exported under
 # these names.
 UNION_EXPORTS = ["union_storage", "union_store", "union_view"]
 
@@ -2319,7 +2319,7 @@ def _union_definitions(builder, out):
 
 
 def _union_implementations(builder, out):
-    """A union laid out as C and Rust lay out a tagged union (union-llvm.atz; option-llvm.atz alike): the tag, then
+    """A union laid out as C and Rust lay out a tagged union (union_llvm.atz; option_llvm.atz alike): the tag, then
     one storage holding the active variant's payload whole, as a value of its own type at the storage's start (so a
     payload, a record, a tuple or a union, is a place of its own layout within a union that is one, and borrows in
     place).
@@ -7053,7 +7053,7 @@ def _function_method(builder, statements, is_coroutine):
 
 
 def _function_pointer_dependency_functions(builder, statements):
-    """Function references by identity, for libraries' host code (vtables: iface-llvm.atz, closure-llvm.atz).
+    """Function references by identity, for libraries' host code (vtables: interface_llvm.atz, closure_llvm.atz).
     `host_function_key{xx, loc, type}` is the key `function_key{type}` of the function of type `type` (what a lowering
     wrapper names in host code, or a body's function value's type): a function dependency or a declared function
     (`internal_function`, `export_function`); anything else is an error. `host_dependency_key{dep}` keys a function

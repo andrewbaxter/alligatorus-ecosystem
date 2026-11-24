@@ -1,4 +1,4 @@
-"""borrow-ref-test.atz: an llvm app checking that a borrow refers to the place it
+"""borrow_ref_test.atz: an llvm app checking that a borrow refers to the place it
 borrows (writes through a mutable borrow reach that place, whoever holds the borrow). The exit status is 0, else the
 number of the first check that failed:
 1. an owned local i32 (`destructor.local`: borrows come only from owned values) assigned through a local mutable
@@ -27,9 +27,9 @@ def _lower_use(builder, name):
 
 def module(builder):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("heap", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("heap", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -79,7 +79,7 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -108,7 +108,7 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
     for name, of in [("i32_owned_local", "type_i32"), ("record_owned_local", "record_type")]:
         top.append(

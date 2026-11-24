@@ -34,7 +34,7 @@ Declarations and rules record where they were written (the const functions take 
                                     `@counter-style`, ...), checked as the at-rule's descriptors; yields its node
     at_statement((parent, name, prelude)) a statement at-rule (`@import`, `@namespace`, `@layer a, b`)
     node.render({frames})           {css, map, frames}: the text, its source map v3 (naming the frame sidecar
-                                    `frames` its source, srcmap.atz's) and the sidecar itself
+                                    `frames` its source, source_map.atz's) and the sidecar itself
 
 `identifier_ok(s)` is whether `s` is a CSS identifier. `declaration_loc`, `rule_loc`, `at_loc`, `at_declarations_loc`,
 `at_statement_loc` are the const functions' implementations, their arguments a record with an explicit `loc` (a library
@@ -532,7 +532,7 @@ def _spec(builder, statements):
                     builder.use("unit_category"), "put", builder.tuple(builder.string(unit), builder.string(category))
                 )
             )
-    statements.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json-dynamic.atz")))
+    statements.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json_dynamic.atz")))
     statements.append(
         builder.let(
             "spec_file", builder.field(builder.import_git("webref", SPEC_REPOSITORY, SPEC_COMMIT), "ed", "css.json")

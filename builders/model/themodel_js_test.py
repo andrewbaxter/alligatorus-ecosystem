@@ -1,4 +1,4 @@
-"""themodel-js-test.atz: the shapes model's data structures on the js target, a js app (tests/model/themodel-js-test.att
+"""themodel_js_test.atz: the shapes model's data structures on the js target, a js app (tests/model/themodel_js_test.att
 runs it under node and compares its lines): structs as plain js objects (nested, `JSON.stringify` of one, self
 referential through options, mutually recursive), an option made with its constructors, a list, a map (`new Map`,
 `set`, `get`), bytes (a `Uint8Array`, indexed), 64-bit ints as bigints, and union values made with the graph's

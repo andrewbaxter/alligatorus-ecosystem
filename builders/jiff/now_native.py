@@ -1,7 +1,7 @@
 """jiff-now-<platform>.atz (now_linux.py, now_wasi.py): the now area's functions (now.py) on the llvm kit, over
-jiff-llvm.atz built for the platform's triple (kit_native.py: its `setup` types, the functions the area calls,
+jiff_llvm.atz built for the platform's triple (kit_native.py: its `setup` types, the functions the area calls,
 `functions`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every
-platform's libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `usize` and `isize`).
+platform's libc is reached through libc_hosted.atz (`size_t` and `ssize_t` its `usize` and `isize`).
 
 - every platform: `TZ` is `getenv`'s value, copied into an owned buffer; a file is `open(O_RDONLY | O_CLOEXEC)` then
   `read` to the end in chunks (retrying `EINTR`, as Rust's `read_to_end`), each chunk's bytes appended to the owned
@@ -9,7 +9,7 @@ platform's libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `
   the errno are the platform's libc's (`Libc`).
 - the cache cell (jiff's `CACHE`, one per process) is a static block holding an option of the entry (zeroed: none):
   values.atz's element operations take the option out of its place (`element_take`) and put one into it (`element_put`),
-  as box-llvm.atz does with its block's element; the first entry put in registers `jiff_cache_clear` with libc's
+  as box_llvm.atz does with its block's element; the first entry put in registers `jiff_cache_clear` with libc's
   `atexit`, which takes the entry out (dropping it) at the program's normal exit. The programs are single-threaded
   (jiff's lock guards threads).
 - the clocks, the platform's zone and links are the platform's (`Platform.bodies`)."""
@@ -77,7 +77,7 @@ def top(builder, statements):
             )
         )
 
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     statements.append(builder.let("vector_system", builder.import_local("vector_system", vec.FILE_SYS)))
     statements.append(builder.let("vector_data_key", builder.field(builder.use("vector_system"), "data_key")))
     dependency("jiff_c_string_tz", "c_string_dependency", entry("text", builder.string("TZ")))
@@ -434,7 +434,7 @@ def module(builder, platform):
         builder.let("jiff_llvm", builder.import_local("jiff_llvm", kit_native.FILE)),
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
-    # jiff-llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
+    # jiff_llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
     function_types = {
         "function_type_" + function.name
         for function in spec.functions_for(kit_native.KIT)

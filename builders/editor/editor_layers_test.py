@@ -1,7 +1,7 @@
-"""editor-layers-test.atz: an editor with a layer list (editor-layers.atz) of three layers (ids 1, 2, 3: A, B, C) and
+"""editor_layers_test.atz: an editor with a layer list (editor_layers.atz) of three layers (ids 1, 2, 3: A, B, C) and
 three buttons: one moves C first, one removes B, one adds and removes a layer CHURN times and logs how many WebIDL
 handles that left behind (the rooting check: 0). A row's visibility and opacity write the document as undo levels
-(tests/editor/editor-layers-test.att)."""
+(tests/editor/editor_layers_test.att)."""
 
 from ..source_builder import entry
 from . import editor_layers
@@ -15,9 +15,9 @@ CHURN = 50
 def module(builder):
     app = App(
         builder,
-        "editor-layers-test.json",
+        "editor_layers_test.json",
         "1",
-        [("layers", editor_layers.FILE), ("webidl", "webidl-llvm.atz")],
+        [("layers", editor_layers.FILE), ("webidl", "webidl_llvm.atz")],
         [
             ("move_button", "button_type"),
             ("remove_button", "button_type"),

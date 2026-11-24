@@ -1,4 +1,4 @@
-"""raster-color.atz: how ink mixes, in two swappable models behind one interface (llvm target; dependencies, typed with
+"""raster_color.atz: how ink mixes, in two swappable models behind one interface (llvm target; dependencies, typed with
 the ecosystem's libraries).
 
 Wet ink, on the paper or in a bristle, is an `ink_type`, a record of three channels `channel_0, channel_1, channel_2`
@@ -6,9 +6,9 @@ and an `amount` (f64) whose meaning is the model's: RGB
 premultiplied linear red, green, blue and coverage, mixing by painting over; Kubelka-Munk (three bands) the pigments'
 absorption (K, scattering taken as 1) of red, green and blue summed by concentration, and the amount, so mixed inks
 absorb what each absorbs (blue and yellow make green). Paper pixels are four f32 values of the same, in an `f32s`
-(editor-types.atz) at a pixel's index (its first value's).
+(editor_types.atz) at a pixel's index (its first value's).
 
-A model is a `color` interface value (iface-llvm.atz: `color_type` owned, `color_ref` borrowed): `color_new(model)`
+A model is a `color` interface value (interface_llvm.atz: `color_type` owned, `color_ref` borrowed): `color_new(model)`
 makes one (owned) for the model `model` (a `color_model`: `rgb` or `km`, Kubelka-Munk; both implementations are
 stateless). Its
 methods: `ink((linear_red, linear_green, linear_blue))` is one unit of ink of a linear RGB color; `deposit((data, i,
@@ -30,7 +30,7 @@ from .component import trap
 from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "raster-color.atz"
+FILE = "raster_color.atz"
 # The paper's reflectance (a little below white, so its absorption is finite).
 PAPER = 0.97
 # The sRGB encoder's table size (entries over 0..1).
@@ -76,7 +76,7 @@ def module(builder):
 
     def _types(statements):
         statements.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
-        statements.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+        statements.append(builder.let("enum", builder.import_local("enum", "enum_llvm.atz")))
         # the color model: RGB (paint over) or Kubelka-Munk (pigment)
         component.enum(builder, statements, "color_model", ["rgb", "km"])
         for name in [
@@ -102,7 +102,7 @@ def module(builder):
             )
         )
         statements.append(builder.let("rgb_type", builder.field(builder.use("types"), "rgb_type")))
-        statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+        statements.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
         component.vec(builder, statements, "rgbs", "rgb_type")
         statements.append(
             builder.let("deposit_arguments_type", kit.tuple_type(["f32s_mut", "type_usize", "ink_type", "type_f64"]))
@@ -160,7 +160,7 @@ def module(builder):
 
     def _methods(statements):
         statements.append(builder.let("math", builder.import_local("math", math_llvm.FILE)))
-        statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+        statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
         use = builder.use
         f64 = kit.f64
 

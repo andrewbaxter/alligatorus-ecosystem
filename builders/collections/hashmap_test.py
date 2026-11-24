@@ -1,7 +1,7 @@
-"""hashmap-test.atz: an llvm app exercising map and set (`map-llvm.atz`, `set-llvm.atz`) with i32 keys, then with owned
+"""hashmap_test.atz: an llvm app exercising map and set (`map_llvm.atz`, `set_llvm.atz`) with i32 keys, then with owned
 block keys (destructor.atz, a destroy counting into a cell; a key is a block's identity, its address): `add`/`put` move
 the key in, a present key drops the one passed, lookups take a borrow of the key type (a raw address converts to one
-unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
+unchecked, lifetimes_sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
 of failed checks (37)."""
 
 from .. import target_builder
@@ -24,7 +24,7 @@ def module(builder):
     top = app.top
     lower_use = app.lower_use
     library = builder.use(app.target)
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "int_map",
@@ -78,8 +78,8 @@ def module(builder):
     )
     for member in ["type", "ref", "own"]:
         top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
-    # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    # a raw address re-enters as a borrow only unchecked (lifetimes_sys's `unchecked`): the lookups' keys
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(
         builder.let(
             "block_ref_raw", target_builder.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref"))

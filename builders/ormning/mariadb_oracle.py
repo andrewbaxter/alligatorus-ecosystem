@@ -1,4 +1,4 @@
-"""The oracle program for good-ormning-mariadb-test.atz (see oracle.py): the crate's graph migration per version,
+"""The oracle program for good_ormning_mariadb_test.atz (see oracle.py): the crate's graph migration per version,
 preceded by the per-version checks of good-ormning's `generate` (copied verbatim from good-ormning 0.8.1
 `src/mariadb/mod.rs`, which the core crate doesn't have), and the statement hash `generate` stores."""
 

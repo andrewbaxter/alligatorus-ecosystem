@@ -1,4 +1,4 @@
-"""good-ormning-pg.atz, migration part: the node operations of `pg/graph/*.rs` and `migrate`, the migration half of
+"""good_ormning_pg.atz, migration part: the node operations of `pg/graph/*.rs` and `migrate`, the migration half of
 the crate's `generate` (good-ormning's `pg/mod.rs`)."""
 
 from ..source_builder import entry

@@ -1,11 +1,11 @@
-"""sqlite-rarray-3.51.atz: rusqlite's `rarray` virtual-table module (`rusqlite::vtab::array`, itself a port of
-SQLite's carray extension) for the llvm target, over sqlite-raw-3.51.atz and sqlite-3.51.atz: a query reads the
+"""sqlite_rarray_3_51.atz: rusqlite's `rarray` virtual-table module (`rusqlite::vtab::array`, itself a port of
+SQLite's carray extension) for the llvm target, over sqlite_raw_3_51.atz and sqlite_3_51.atz: a query reads the
 values of an array bound as a statement parameter as rows, `select value from rarray(?1)` or
 `x in rarray(?1)`.
 
-The array is rusqlite's `Rc<Vec<Value>>`, built in two phases: `values` (vec-llvm.atz's vec of elements, each a
+The array is rusqlite's `Rc<Vec<Value>>`, built in two phases: `values` (vec_llvm.atz's vec of elements, each a
 record `{kind, int, real, bytes}`: NULL, an integer (`i64`), a real (`f64`), a text or a blob (the bytes an owned
-byte vec, copied in)) is filled, then moved into `new`, which shares it (shared-llvm.atz): `array` is the shared
+byte vec, copied in)) is filled, then moved into `new`, which shares it (shared_llvm.atz): `array` is the shared
 owner, read-only from then on; it is freed (its elements with it) when its last owner drops. `array_ref`,
 `values_ref` and `values_mut` are the borrows. A bound array is one more owner, which SQLite drops when the
 statement is finalized, rebound or its bindings cleared, so an array and the statements it is bound to drop in any
@@ -14,7 +14,7 @@ order; a cursor reading one holds an owner of its own while it scans.
 The module record (no target module argument: these are dependencies, `function_dependency`):
 - `values_new(())`: no elements, as an owned `values`.
 - `push_null(elements)`, `push_int64(elements, value)` (`i64`), `push_double(elements, value)` (`f64`),
-  `push_text(elements, data)` and `push_blob(elements, data)` (sqlite-3.51.atz's `bytes`, copied) append an element to
+  `push_text(elements, data)` and `push_blob(elements, data)` (sqlite_3_51.atz's `bytes`, copied) append an element to
   `elements` (a `values_mut`); an empty text or blob is the empty text or blob, never NULL.
 - `new(elements)`: the elements `elements` (moved) as an owned `array`.
 - `len(array_view)` (`usize`): the number of elements; `reference_count(array_view)` (`i64`): the number of owners of
@@ -22,10 +22,10 @@ The module record (no target module argument: these are dependencies, `function_
   `Rc::strong_count`, shared's `count`).
 - `module(llvm_module)` (`llvm_module` the llvm module of the app) defines the virtual table's methods (C functions
   SQLite calls) and its `sqlite3_module` (a constant struct) in `llvm_module`, and yields `{register, bind_array}`,
-  functions of `llvm_module`: `register(db)` (`db` sqlite-3.51.atz's `db_ref`) registers the eponymous-only module
+  functions of `llvm_module`: `register(db)` (`db` sqlite_3_51.atz's `db_ref`) registers the eponymous-only module
   `rarray` on the connection (`sqlite3_create_module_v2`), and `bind_array(statement, index, array_view)` (`statement` a
   `stmt_mut`, `index` an `i32`, `array_view` an `array_ref`) binds the array to parameter `index`
-  (`sqlite3_bind_pointer` under the pointer type `rarray`: a clone given up to SQLite with destructor-sys.atz's
+  (`sqlite3_bind_pointer` under the pointer type `rarray`: a clone given up to SQLite with destructor_sys.atz's
   `forget`, its destructor adopting it back and dropping it); both throw the SQLite result code (an `i32`), `bind_array`
   `result_range` for an index out of range.
 
@@ -56,7 +56,7 @@ from ..target_builder import (
 )
 from . import sqlite, sqlite_raw
 
-FILE = "sqlite-rarray-3.51.atz"
+FILE = "sqlite_rarray_3_51.atz"
 
 _TARGET = TargetLlvm()
 
@@ -203,7 +203,7 @@ def _adopt(builder, pointer, depth):
 
 
 def _forget(builder, owner, depth):
-    """The owner binding `owner` given up (destructor-sys's `forget`): its block pointer, its count with it."""
+    """The owner binding `owner` given up (destructor_sys's `forget`): its block pointer, its count with it."""
     return sys_forget(
         builder, owner, lower_times(builder, builder.field(builder.use("destructor"), "forget_key"), depth)
     )

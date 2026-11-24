@@ -1,7 +1,7 @@
-"""platform-linux-heapcheck.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
-platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple and data layout
+"""platform_linux_heap_check.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
+platform of the x86_64-unknown-linux-gnu test apps): platform_linux.atz's entry point, triple and data layout
 (driver.py, glibc's C runtime calls `main`, a native executable that runs itself, with libm) with a heap balance
-check (heap_check.py). Production apps (registry.py `PRODUCTION`) run on platform-linux.atz, which has none.
+check (heap_check.py). Production apps (registry.py `PRODUCTION`) run on platform_linux.atz, which has none.
 
 The check counts the whole process's heap: the executable defines `malloc`, `calloc`, `realloc` and `free` (the
 layer's counting `heapcheck_<name>`, linked under the C names with `--defsym`), so the app's own references and
@@ -14,7 +14,7 @@ registers the exit handler and runs the app's `main`.
 At exit the handler first has glibc free what it keeps for the process life (`__libc_freeres`: stdio buffers, the
 resolver's and locales' state, the stacks of ended threads; what memory debuggers call at exit, after which glibc
 runs only the rest of `exit`), then the count must be zero. What any other library keeps until it is torn down is
-the app's to tear down before it exits (executor-uv.atz's `teardown`: the loop closed, libuv's thread pool joined):
+the app's to tear down before it exits (executor_uv.atz's `teardown`: the loop closed, libuv's thread pool joined):
 an app that does not is a leak the check reports, as a block the app loses is.
 
 What it does not check: a process ending through a trap, a signal or `_exit` runs no exit handler; the aligned

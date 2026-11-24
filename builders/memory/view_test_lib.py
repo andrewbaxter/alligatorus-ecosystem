@@ -1,8 +1,8 @@
-"""view-test-lib-llvm.atz: a test library (loans-test's): `view.of(b)`, for a constant borrow type `b`
+"""view_test_library_llvm.atz: a test library (loans_test's): `view.of(b)`, for a constant borrow type `b`
 (lifetimes.atz), is a handle type over `b` (target_builder's `handle_type`, made from its representation) whose one
 place `number` is the field `number` of the borrowed record: the shape of a library state handle over a record's mutable
-borrow (json-llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so
-the reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans-test
+borrow (json_llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so
+the reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans_test
 `view`)."""
 
 from ..core import values
@@ -25,7 +25,7 @@ from ..target_builder import (
     xx,
 )
 
-FILE = "view-test-lib-llvm.atz"
+FILE = "view_test_library_llvm.atz"
 
 
 def module(builder):

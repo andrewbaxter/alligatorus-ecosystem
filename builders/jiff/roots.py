@@ -464,7 +464,7 @@ class JsBody:
 
 def js(builder, area):
     module_statements = [
-        builder.let("js", builder.import_local("js", "js-es2020.atz")),
+        builder.let("js", builder.import_local("js", "js_es2020.atz")),
         builder.let("jiff", builder.import_local("jiff", kit_js.FILE)),
     ]
     module_statements.append(

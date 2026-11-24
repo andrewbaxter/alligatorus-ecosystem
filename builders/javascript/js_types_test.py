@@ -1,4 +1,4 @@
-"""js-types-test.atz: a js app dir pinning the typed js target's semantics (tests/javascript/js-types-test.att runs it
+"""js_types_test.atz: a js app dir pinning the typed js target's semantics (tests/javascript/js_types_test.att runs it
 under node and compares its lines): `number` and `bigint` with js's operators (float division, int32 bitwise ops,
 unbounded BigInts), their conversions, bool and string operators, a typed function, a valued `if`.
 """
@@ -49,7 +49,7 @@ def _function_type(builder, parameters, return_type):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
 
     def js_field(name):

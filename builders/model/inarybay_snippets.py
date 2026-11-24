@@ -1,4 +1,4 @@
-"""Snippet helpers shared by the inarybay generators (inarybay-dynamic.atz, inarybay-llvm.atz): their constant
+"""Snippet helpers shared by the inarybay generators (inarybay_dynamic.atz, inarybay_llvm.atz): their constant
 functions' host bodies make code as snippets (stages const-evaluated in the caller's context: `snippet`), reach
 module bindings two stages up (`up`, `constant_call`, `inarybay_call` one up) and host locals one up (`lower_use`),
 and pass graph values by their uid keys (`lower_key`)."""

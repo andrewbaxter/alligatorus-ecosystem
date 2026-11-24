@@ -1,6 +1,6 @@
-"""js-exc-test.atz: a js app dir exercising exceptions on the js target (tests/javascript/js-exc-test.att runs it under
-node and compares its lines and exit): a language `throw` out of a function declared to throw, caught by its caller; a
-`finally` on the normal and the exceptional path; a declared throwing host function (`JSON.parse` throws a
+"""js_exception_test.atz: a js app dir exercising exceptions on the js target (tests/javascript/js_exception_test.att
+runs it under node and compares its lines and exit): a language `throw` out of a function declared to throw, caught by
+its caller; a `finally` on the normal and the exceptional path; a declared throwing host function (`JSON.parse` throws a
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
 which no catch takes."""
 
@@ -39,8 +39,8 @@ def _try(builder, body, name, exception_type, catch_body, finally_=None):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     number, string, void = _js_field(builder, "number"), _js_field(builder, "string"), _js_field(builder, "void")
     top.append(

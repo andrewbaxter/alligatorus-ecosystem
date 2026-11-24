@@ -1,5 +1,5 @@
-"""hello-wasm32.atz: an llvm app for wasm32 (a WASI command) printing a message through WASI's `fd_write` and
-exiting through `proc_exit`, both imported from the host (llvm-wasm32.atz's `import_function`, typed by wasi-0.1.atz:
+"""hello_wasm32.atz: an llvm app for wasm32 (a WASI command) printing a message through WASI's `fd_write` and
+exiting through `proc_exit`, both imported from the host (llvm_wasm32.atz's `import_function`, typed by wasi_0_1.atz:
 `fd_write(fd, iovs, iovs_len, nwritten) -> errno`, `proc_exit(code)`) rather than reached through libc: the iovec
 is a zeroed global of an llvm struct (`{buf, buf_len}`, pointer-wide fields), the message a text dependency; the errno
 is the exit code."""
@@ -19,7 +19,7 @@ def module(builder):
     top.append(
         builder.let("iovec_type", kit.struct_type("iovec", [("buf", "type_pointer_u8"), ("buf_len", "type_usize")]))
     )
-    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
     top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     for name in ["fd_write", "proc_exit"]:

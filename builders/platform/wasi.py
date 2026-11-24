@@ -1,12 +1,12 @@
-"""platform-wasi.atz: the platform layer of a WASI command (driver.py, WASI preview 1) on wasm32: wasi-libc's `_start`
+"""platform_wasi.atz: the platform layer of a WASI command (driver.py, WASI preview 1) on wasm32: wasi-libc's `_start`
 calls `__main_void` (as clang names a `main(void)`); the wasi-sdk-style driver `wasm32-unknown-wasi-clang` (sysroot
-wasi-libc, runtime compiler-rt's wasm32 builtins) compiles and links it (`LINK_ARGS`, platform-wasi-heapcheck.atz's
+wasi-libc, runtime compiler-rt's wasm32 builtins) compiles and links it (`LINK_ARGS`, platform_wasi_heap_check.atz's
 too), and wasmtime runs it. The data layout is the triple's (clang's for wasm32-unknown-wasi).
 
 The shipped module carries no DWARF: the link strips it (`wasm-ld --strip-debug`; the name section stays, so a
 wasmtime trap's backtrace names the functions). The IR's debug info is the compile's (the `-ir` tests check it on the
-object: tests/tools/ir-lines.sh), and nothing reads it from a WASI module: a WASI app has no source map (the browser's
-srcmap-wasm.atz is the only reader of a module's line table, and it builds its map from the linked module and strips
+object: tests/tools/ir_lines.sh), and nothing reads it from a WASI module: a WASI app has no source map (the browser's
+source_map_wasm.atz is the only reader of a module's line table, and it builds its map from the linked module and strips
 it there). The driver is told `--no-wasm-opt`: it would otherwise run binaryen's `wasm-opt` over the linked module
 when it is on PATH, a second optimizer whose output would depend on the environment; the module is what the link
 made."""

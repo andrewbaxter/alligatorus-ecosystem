@@ -1,8 +1,8 @@
-"""image-png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
+"""image_png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
 row by row.
 
 `png_begin(out, width, height, dpi)` starts a PNG of `width` x `height` (i32, the format's fields; negative traps) RGB8
-pixels appended to the `bytes` `out` (editor-types.atz): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the
+pixels appended to the `bytes` `out` (editor_types.atz): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the
 resolution: `dpi` as pixels per meter), and yields the writer (owned: `writer_type`; it holds no reference to `out`:
 every call takes the buffer again). `png_row(writer, out, row)` adds the next row (a `str` of 3 `width` bytes, top row
 first): the rows go through a zlib stream of stored deflate blocks (each row after its filter byte 0, uncompressed),
@@ -16,7 +16,7 @@ from ..source_builder import entry
 from . import component, editor_types
 from ..llvm.kit import Kit, library
 
-FILE = "image-png.atz"
+FILE = "image_png.atz"
 STORED_MAX = 65535
 SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -50,7 +50,7 @@ def module(builder):
     statements = []
     kit.bind(statements)
     imports(
-        builder, statements, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-core.atz")
+        builder, statements, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc_core.atz")
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
     record(builder, statements, "writer", WRITER_FIELDS)

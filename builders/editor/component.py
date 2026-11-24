@@ -24,7 +24,7 @@ def import_names(builder, statements, module, names):
 
 
 def record(builder, statements, name, fields):
-    """A record type `name` over `fields` ((field, type binding) pairs; record-llvm.atz under `record`): binds
+    """A record type `name` over `fields` ((field, type binding) pairs; record_llvm.atz under `record`): binds
     `<name>_type` (owned), `_ref`, `_mut` and `_make` (the constructor, its result owned)."""
     statements.append(
         builder.let(
@@ -47,8 +47,8 @@ def record(builder, statements, name, fields):
 
 
 def shared_record(builder, statements, name, fields):
-    """A component's state `name` over `fields`: an owned record (record-llvm.atz) in a cell (cell-llvm.atz, under
-    `cell`) shared by reference count (shared-llvm.atz, under `shared`): `shared(cell(record))`, Rust's
+    """A component's state `name` over `fields`: an owned record (record_llvm.atz) in a cell (cell_llvm.atz, under
+    `cell`) shared by reference count (shared_llvm.atz, under `shared`): `shared(cell(record))`, Rust's
     `Rc<RefCell<T>>`. Binds `<name>_type` (an owner of the shared state), `<name>_shared_ref` (a borrow of an owner),
     `<name>_ref`/`<name>_mut` (the record's borrow types: what the operations over the state take), `<name>_shared_new`
     (over an owned record), `<name>_record_make` (the record from its fields), `<name>_clone` (another owner from a
@@ -296,12 +296,12 @@ def vec(builder, statements, name, element, library="vec"):
 
 
 def map_(builder, statements, name, key, value):
-    """A map type `name` from the type binding `key` to `value` (map-llvm.atz under `map`)."""
+    """A map type `name` from the type binding `key` to `value` (map_llvm.atz under `map`)."""
     _lib_type(builder, statements, name, "map", builder.tuple(builder.use(key), builder.use(value)))
 
 
 def enum(builder, statements, name, variants):
-    """An enumeration `name` (enum-llvm.atz under `enum`) of `variants`: binds `<name>_type`, a constructor
+    """An enumeration `name` (enum_llvm.atz under `enum`) of `variants`: binds `<name>_type`, a constructor
     `<name>_<variant>` per variant (`constant` calls one) and `<name>_of_index` (the variant at an index, an
     option)."""
     statements.append(
@@ -325,7 +325,7 @@ def enum(builder, statements, name, variants):
 
 
 def white(builder, kit, alpha):
-    """White at `alpha` as an `rgba_type` (editor-types), in a staged body."""
+    """White at `alpha` as an `rgba_type` (editor_types), in a staged body."""
     return builder.module_builder.as_(
         builder.tuple(builder.number(1), builder.number(1), builder.number(1), alpha), kit.lower_use("rgba_type")
     )

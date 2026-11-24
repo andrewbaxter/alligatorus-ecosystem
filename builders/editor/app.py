@@ -1,14 +1,14 @@
-"""The editor protocol around an editor's own code (merman-editor.atz): an `App` makes the llvm module (a browser
+"""The editor protocol around an editor's own code (merman_editor.atz): an `App` makes the llvm module (a browser
 app on wasm32, its entry `_start` the browser platform layer's `main_function`), imports merman's host functions and the
-component libraries, and defines the exports merman calls, wired to a document store (editor-state.atz).
+component libraries, and defines the exports merman calls, wired to a document store (editor_state.atz).
 
-The app's state is one owned record (record-llvm.atz): `store` (the store), `root` (the pane's element, owned), then
+The app's state is one owned record (record_llvm.atz): `store` (the store), `root` (the pane's element, owned), then
 the editor's own fields (`fields`: owned component records, widgets, plain values). The module's one global is a
 static block holding an option of that record (none before `_start` and after `stop`); every handler and export
 matches it for its run and sees the app as a mutable borrow (`app.field(name)` is a field's place through it).
-`_start(root)` sets up editor-ui.atz in the pane's element, makes the store, runs the editor's `start`
+`_start(root)` sets up editor_ui.atz in the pane's element, makes the store, runs the editor's `start`
 statements (seeing `root`, an owned `Element`, and `store`), makes the record from the editor's field values, opens the
-document, hands the frame handler to editor-ui's frame state and requests the first frame; `stop` clears the frame
+document, hands the frame handler to editor_ui's frame state and requests the first frame; `stop` clears the frame
 handler, runs the editor's `stop` code and drops the record by assigning the global `none` (every listener,
 element, closure and component with it, the store last); `on_doc` loads the document and
 `on_level` applies an undo level, then run the editor's `sync` code (which reads the store's changed lists);
@@ -22,9 +22,9 @@ listener comes before the element it is on (its drop removes it from the element
 borrows.
 
 Event handlers (`app.event(name, body)`) and the frame (`app.frame(body)`) are closures without captures
-(closure-llvm.atz; editor-ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
+(closure_llvm.atz; editor_ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
 is a fresh owned closure of the handler `name`, for a control or a component (each owns the callable it is given).
-A component taking a child interface (iface-llvm.atz; editor-canvas.atz's `cv_child`) gets
+A component taking a child interface (interface_llvm.atz; editor_canvas.atz's `cv_child`) gets
 the app's implementation: `app.implement(name, iface, methods)` defines one dependency per method over the
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
@@ -56,7 +56,7 @@ LIBRARIES = [
     ("state", editor_state.FILE),
     ("ui", editor_ui.FILE),
     ("types", editor_types.FILE),
-    ("option", "option-llvm.atz"),
+    ("option", "option_llvm.atz"),
 ]
 
 FUNCTION_TYPES = {
@@ -70,7 +70,7 @@ FUNCTION_TYPES = {
     "function_file_type": (["type_i32", "type_i32", "type_pointer_u8", "type_usize"], "type_void"),
 }
 
-# The editor-ui and editor-types names the app and its code bind by name.
+# The editor_ui and editor_types names the app and its code bind by name.
 UI_TYPES = editor_ui.TYPE_EXPORTS + ["type_pointer_u8"]
 TYPES_NAMES = [name for name in editor_types.EXPORTS if name not in UI_TYPES]
 # The record's own fields before the editor's: the root element and the document's copy for merman (`doc_ptr`);
@@ -83,7 +83,7 @@ STORE_FIELD = ("store", "state.store_type")
 class App:
     def __init__(self, builder, doc_name, doc_key, libraries, fields):
         """`libraries`: further (binding, file) imports; `fields`: the editor's record fields, a list of (name, type)
-        where the type is a binding name at the record's level (`type_i32`, `type_f64`, an editor-ui type, or a type an
+        where the type is a binding name at the record's level (`type_i32`, `type_f64`, an editor_ui type, or a type an
         imported library exports as `<lib>.<name>`, written `"lib.name"`)."""
         self.builder = builder
         self.kit = Kit(builder)
@@ -102,7 +102,7 @@ class App:
         # app record, then the exports.
         statements = []
         kit.bind(statements)
-        statements.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+        statements.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
         statements.append(platform_let(builder))
         statements.append(
             builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple()))
@@ -122,7 +122,7 @@ class App:
             statements.append(builder.let(type_name, builder.field(builder.use("ui"), type_name)))
         for type_name in TYPES_NAMES:
             statements.append(builder.let(type_name, builder.field(builder.use("types"), type_name)))
-        statements.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+        statements.append(builder.let("enum", builder.import_local("enum", "enum_llvm.atz")))
         statements.append(builder.let("interface", builder.import_local("interface", iface_lib.FILE)))
         # the file protocol's status (`on_fs`)
         component.enum(builder, statements, "file_status", ["ok", "failed"])
@@ -133,7 +133,7 @@ class App:
         self.text("app_document_key", doc_key)
 
     def _type(self, type_):
-        """A type by its binding name at the level it is used (`type_i32`, an editor-ui type, or `lib.name`)."""
+        """A type by its binding name at the level it is used (`type_i32`, an editor_ui type, or `lib.name`)."""
         builder = self.builder
         if "." in type_:
             library, name = type_.split(".", 1)
@@ -382,7 +382,7 @@ class App:
     def event(self, name, body_, callable_type="event_callable_type"):
         """A handler `name` a control or component calls with the owned event (released when the handler returns),
         which `body_` sees as `event` (its reference: a raw handle of the event's interface, an `Event` for
-        editor-ui's `event_callable_type`, a `KeyboardEvent` for `key_callable_type`, ...: `callable_type` the handler's
+        editor_ui's `event_callable_type`, a `KeyboardEvent` for `key_callable_type`, ...: `callable_type` the handler's
         callable); `handler(name)` makes its closures.
         """
         self.closure(name, callable_type, "event", body_, True)
@@ -393,7 +393,7 @@ class App:
         return builder.call(self.kit.lower_use(name + "_closure"), builder.record())
 
     def frame(self, body_):
-        """The handler `frame(time)` run on each animation frame editor-ui.atz was asked for (`invalidate`: every
+        """The handler `frame(time)` run on each animation frame editor_ui.atz was asked for (`invalidate`: every
         listener's event, every protocol entry, and a component working over frames ask), from `_start` until
         `stop`."""
         builder = self.builder
@@ -447,7 +447,7 @@ class App:
                 kit.call(
                     "doc_open", *self.text_arguments("app_document_name"), *self.text_arguments("app_document_key")
                 ),
-                # the frame handler, owned by editor-ui's frame state until `stop`
+                # the frame handler, owned by editor_ui's frame state until `stop`
                 self.ui_call("frame_set", kit.call_method(use("frame_closure_value"), "move", builder.tuple())),
                 self.ui_call("invalidate"),
             ),

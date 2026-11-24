@@ -1,4 +1,4 @@
-"""llvm-i128-test.atz: an app (built for Linux and WASI, a file per triple) checking llvm's `i128` at run time (every
+"""llvm_i128_test.atz: an app (built for Linux and WASI, a file per triple) checking llvm's `i128` at run time (every
 operand derives from `zero`, a 0 the optimizer cannot see: the address `getenv` returns for an unset variable, as the
 address-width integer, so nothing folds away and the 128-bit
 division and float conversions link against their runtime routines, `__divti3`, `__modti3`, `__floattidf`,

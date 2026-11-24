@@ -1,41 +1,41 @@
-"""http.atz: low-level HTTP/1.1 connections for the llvm target on executor-uv.atz: coroutines
+"""http.atz: low-level HTTP/1.1 connections for the llvm target on executor_uv.atz: coroutines
 (`llvm.coroutine_dependency`: awaited from an application's coroutines) reading and writing message heads through
-http-proto.atz's inarybay-llvm codec and streaming bodies by the framing the heads declare, for a server (over
+http_protocol.atz's inarybay_llvm codec and streaming bodies by the framing the heads declare, for a server (over
 connections `executor.accept` yields) and a client (`connect`). Nothing here schedules: the application spawns its own
 tasks (`executor.task`) and awaits these. No signature holds a raw pointer: texts are byte vecs (`bytes`) borrowed or
 taken, a body's bytes a range of one.
 
 The constant function `library(setup)` makes the library (its types, dependencies and coroutines) over the protocol
-`setup` (http-proto.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using it
+`setup` (http_protocol.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using it
 makes it at its top level, `http.library(http.setup(()))`. The protocol is the argument because a schema and its codec
 are host values lowered into the code using them, never exported (postgres.atz does the same). A second build,
-http-instrumented.atz (`FILE_INSTRUMENTED`), is the same library counting what parsing costs (`connection_stats`): what
+http_instrumented.atz (`FILE_INSTRUMENTED`), is the same library counting what parsing costs (`connection_stats`): what
 the tests import to check that cost; the library itself has no such counters.
 
 Types:
 - `connection` is a connection: a record `{stream, buffer, state}` of an owned executor stream, an owned read buffer
   (`executor.buffer`, the capacity `connection_new` was given: a head longer than it is refused) and the framing state
-  (a box-llvm.atz box of a record, owned: freed with the connection); dropping a connection closes its stream.
+  (a box_llvm.atz box of a record, owned: freed with the connection); dropping a connection closes its stream.
   `connection_new(tcp_stream, capacity)` makes one over a connected or accepted stream (`capacity` a usize; zero, a
   buffer no head fits, is `invalid`); `connection_ref`/`connection_mut` are lifetimes.atz's borrows of it, what the
   coroutines take.
 - `deadline` arguments (u64, always the last) are absolute executor times (`executor.now()` in milliseconds): every wait
   on the peer inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response
   has one deadline across its head and body.
-- the heads are the protocol's (http-proto.atz), as the application reads and writes them: `type_Request` is
+- the heads are the protocol's (http_protocol.atz), as the application reads and writes them: `type_Request` is
   `{method, target, version, headers}` and `type_Response` `{version, status, reason, headers}` (llvm records, owned
   through their fields; `status` a u16, 100..999 both ways, `reason` the text after it, empty when the status line has
   none). `bytes` is the owned byte vec text is (`bytes_ref`, `bytes_mut`; `bytes_new(())` an owned empty one: the
   vec's own `push`/`extend` fill it; an `executor.buffer` is the same vec), `headers` the owned vec of headers
   `type_Header` (`{name, value}`, two owned `bytes`; `headers_ref`, `headers_mut`, `headers_new`), in order, the
-  headers alone: the empty line ending a head on the wire is the codec's (http-proto.atz's presented header lines),
+  headers alone: the empty line ending a head on the wire is the codec's (http_protocol.atz's presented header lines),
   never in the vec. A header is read in place (`lines.at(i).name`). `request_ref`/`response_ref` are the heads'
   shared borrows (lifetimes.atz), what the write coroutines take: the codec's lent root types.
 - `error` is a union (an llvm exception; every coroutine throws it): `io {code}` (an executor status, i64:
   `uv.e_timedout` past the deadline, `uv.e_eof` when the peer ends the stream inside a head or a declared body,
   `uv.e_ai_*` when a name does not resolve, `uv.e_connrefused`, ...), `malformed {reason}` (what the peer sent is
   refused; `reason` a union, `malformed_reason`: `syntax {offset}` a head or chunk line the codec refuses (see
-  http-proto.atz: a method or header name not a token, a control byte in a target, value or reason, a status not
+  http_protocol.atz: a method or header name not a token, a control byte in a target, value or reason, a status not
   three digits or below 100, ...) or one it is short of bytes for once the terminator has arrived, `offset` (usize)
   where in it; `version` a request line whose version is well-formed, `HTTP/<digit>.<digit>`, with a major version
   other than 1 (what a server answers 505 to, RFC 9110 15.6.6: the codec refuses it as syntax, and the library then
@@ -190,7 +190,7 @@ STATE = [
     ("keep_alive", "type_i1"),
     ("expect", "type_i1"),
 ]
-# the enumerations (enum-llvm.atz; the first variant is a zeroed state's): how a body is read (none left), where a
+# the enumerations (enum_llvm.atz; the first variant is a zeroed state's): how a body is read (none left), where a
 # chunked body is, how a body is written, what a parsing loop's `more` asks of its next round (nothing, bytes (the
 # stream may not end), bytes or the end), and what overran the buffer (`too_large`)
 ENUMS = [
@@ -258,7 +258,7 @@ COROUTINES = [
     "connect",
 ]
 # the module of each build: the library, and the instrumented one the tests import (`connection_stats` besides)
-FILE_INSTRUMENTED = "http-instrumented.atz"
+FILE_INSTRUMENTED = "http_instrumented.atz"
 
 
 def lib_body(builder, instrumented):
@@ -2130,15 +2130,15 @@ def module(builder, instrumented=False):
     parsing cost counted, `connection_stats`)."""
     top = []
     _TARGET.imports(builder, top, libraries=("union", "option", "enum", "vec"))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
-    top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
-    top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor_uv.atz")))
 
     top.append(builder.let("proto", builder.import_local("proto", protocol.FILE)))
     label = "http_instrumented.library" if instrumented else "http.library"

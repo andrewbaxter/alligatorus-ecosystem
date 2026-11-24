@@ -1,4 +1,4 @@
-"""editor-state-test.atz: a WASI app checking editor-state.atz: commits, the serialized document and undo levels,
+"""editor_state_test.atz: a WASI app checking editor_state.atz: commits, the serialized document and undo levels,
 applying a level back, loading a document with a section no component registered, and the changed lists; its exit
 status is the index of the first failed check."""
 

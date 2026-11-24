@@ -1,0 +1,4 @@
+{
+  "module": "../../code/json/json_two_error_parser_escape.atz",
+  "mode": "build_fail"
+}

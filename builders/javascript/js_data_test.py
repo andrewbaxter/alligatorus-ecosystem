@@ -1,4 +1,4 @@
-"""js-data-test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js-data-test.att runs it
+"""js_data_test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js_data_test.att runs it
 under node and compares its lines): an array from a tuple literal (`push`, `length`, `foreach`, elements read and set),
 a declared object type referring to itself through a `Point | null` union field, record literals as objects, `match` on
 unions, js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`), a
@@ -49,7 +49,7 @@ def _to_string(builder, value):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     number, string = _js_field(builder, "number"), _js_field(builder, "string")
     top.append(builder.let("numbers", _js_define(builder, "array", builder.entry("element", number))))

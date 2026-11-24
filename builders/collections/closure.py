@@ -1,5 +1,5 @@
-"""closure-llvm.atz: closures, as sugar over an object and a method: a heap record of
-explicit captures (record-llvm.atz's machinery) behind a one-method interface (iface-llvm.atz).
+"""closure_llvm.atz: closures, as sugar over an object and a method: a heap record of
+explicit captures (record_llvm.atz's machinery) behind a one-method interface (interface_llvm.atz).
 
 `closure.callable({arg, ret})` declares the interface of callables taking `arg` and returning `ret` (one method,
 `call`): `iface.declare`'s `{type, ref, mut}`. A module declares it once per signature, so every closure of that
@@ -9,7 +9,7 @@ signature is a value of the same type.
 callable whose call `make({name: value, ...})` allocates the record (libc) holding the captures and yields
 the owned callable value over it (`callable` is the owned callable type). `body` is the `call` method's body: it sees
 `self`, the record as a handle whose fields are the captures (`self.name` reads and assigns the capture's place; a
-capture whose type drops is held through its type's element aspect (values.atz's `element_aspect`, as record-llvm.atz
+capture whose type drops is held through its type's element aspect (values.atz's `element_aspect`, as record_llvm.atz
 holds its fields): `make` moves it in (a temporary, or a binding: the default move), `self.name` is its in-place use (an
 owned type's is a mutable borrow) and the closure's destroy drops it), and `arg` (absent for a `void` argument). The
 body cannot see the enclosing function's locals: a capture is a value copied (or moved) into the record. Dropping the
@@ -23,7 +23,7 @@ null object pointer with a no-op destroy; its receiver parameter is the null poi
 `closure.callback_of(callable)`, for an owned callable value `callable` taken by move (a temporary: a binding is moved
 out, `callback_of(binding.move())`; a reference or a borrow is refused: a callback outlives the scope that lends), is
 the owned callback a WebIDL callback hook takes by move as its one argument (`hook(closure.callback_of(callable))`,
-webidl-llvm.atz): an owned value over the target tuple `(call, object, destroy)` of the reference to its `call` function
+webidl_llvm.atz): an owned value over the target tuple `(call, object, destroy)` of the reference to its `call` function
 (the vtable's first entry: the pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a table index on
 wasm32), its object pointer (`ptr(void)`) and the reference to its destroy (the vtable's last entry,
 `ptr(fn([ptr(void)], void))`). Dropping it unhooked destroys the closure; the hook moves it into the callback's handle,
@@ -67,7 +67,7 @@ from ..target_builder import (
 from . import interface, record
 from .record import BODY_MODULE, allocate
 
-FILE = "closure-llvm.atz"
+FILE = "closure_llvm.atz"
 
 
 def _closure_constructors(builder, statements, target):
@@ -352,7 +352,7 @@ def _destroy_dependency(builder, name, body_expression):
 
 def _layout_macro(builder, label, fields_expression, fail):
     """Host statements laying out the captures' record `fields_expression` (a staged record of types) as the struct
-    `llvm.record(fields)` through `record.over` (record-llvm.atz), its errors leaving by `fail`: bind `layout_raw` (the
+    `llvm.record(fields)` through `record.over` (record_llvm.atz), its errors leaving by `fail`: bind `layout_raw` (the
     handle type), `layout_store` (the store constructor) and `layout_destroy` (the record's staged destroy body)."""
     return [
         builder.let(

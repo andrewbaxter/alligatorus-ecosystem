@@ -1,4 +1,4 @@
-"""good-ormning-pg.atz, expression part: the crate's `pg/query/expr.rs` (the expression tree, its type checking and
+"""good_ormning_pg.atz, expression part: the crate's `pg/query/expr.rs` (the expression tree, its type checking and
 SQL text) and `pg/query/helpers.rs` (expression shortcuts and the function result-type rules).
 
 An expression is an `expr` object over the union `expr_view` (`view(())`), so trees nest through the object type. A

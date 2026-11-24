@@ -1,5 +1,5 @@
-"""raster-tiles.atz: a painted image (llvm target; dependencies, typed with the ecosystem's libraries): `width` x
-`height` pixels of wet ink (four f32 each, raster-color.atz's models; `color` a model value, borrowed) over a world
+"""raster_tiles.atz: a painted image (llvm target; dependencies, typed with the ecosystem's libraries): `width` x
+`height` pixels of wet ink (four f32 each, raster_color.atz's models; `color` a model value, borrowed) over a world
 rectangle, held as tiles of TILE x TILE pixels (edge tiles smaller) that are allocated when first painted on and redrawn
 when painted on; an absent tile is paper.
 
@@ -26,7 +26,7 @@ from ..source_builder import entry
 from . import component, editor_types, raster_color
 from ..llvm.kit import Kit, library
 
-FILE = "raster-tiles.atz"
+FILE = "raster_tiles.atz"
 TILE = 256
 
 
@@ -77,8 +77,8 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("option", "option-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("option", "option_llvm.atz"),
         ("types", editor_types.FILE),
         ("color", raster_color.FILE),
         ("lifetimes", "lifetimes.atz"),

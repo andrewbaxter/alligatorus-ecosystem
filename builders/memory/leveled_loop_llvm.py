@@ -1,4 +1,4 @@
-"""leveled-loop-test.atz: an llvm app binding a heap block (destructor.atz), a level 0 reference to it
+"""leveled_loop_test.atz: an llvm app binding a heap block (destructor.atz), a level 0 reference to it
 (lifetimes.atz) and, in each round of a loop a branch leaves, a record at level 1 holding the block as a level 0
 reference (destructor.leveled). The block's binding is a root in the borrow tracker and the record's binding holds
 the level; their forks at the branch must still be told apart (each binding merges its own forks). Its exit status
@@ -6,9 +6,9 @@ is 0. ERROR_STRUCT_FLOOR and ERROR_ARRAY_FLOOR own a named llvm struct value `{b
 and an llvm array value of `level_0` (loaded from heap memory: such values are not made from dynamic parts) as plain
 owned bindings, which must fail to compile (the type holds a level 0 reference: its binding must be leveled above it;
 the struct's and the array's parts answer for it, values.atz's `parts_aspect`). The app also reads a field of an owned
-record `{value}` through a level 0 reference to it; ERROR_SET (leveled-test-err-set.atz) assigns that field through the
-reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned through
-it)."""
+record `{value}` through a level 0 reference to it; ERROR_SET (leveled_test_error_set.atz) assigns that field through
+the reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned
+through it)."""
 
 from ..llvm.kit import Kit
 from ..source_builder import entry
@@ -28,9 +28,9 @@ def module(builder, mode=INLINE):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(
         builder.let(
             "lifetime_set",

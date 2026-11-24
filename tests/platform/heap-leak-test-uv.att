@@ -1,6 +1,0 @@
-{
-  "module": "../../code/platform/heap-leak-test-uv.atz",
-  "mode": "run",
-  "stdout": "",
-  "status": 86
-}

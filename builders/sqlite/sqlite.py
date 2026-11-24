@@ -1,4 +1,4 @@
-"""sqlite-3.51.atz: checked SQLite bindings for the llvm target, over sqlite-raw-3.51.atz (the C API as it is).
+"""sqlite_3_51.atz: checked SQLite bindings for the llvm target, over sqlite_raw_3_51.atz (the C API as it is).
 
 The module is a record (no target module argument: its functions are dependencies, `function_dependency`, which a module
 gets when its code first uses them, once):
@@ -60,7 +60,7 @@ from ..llvm import scratch
 from ..target_builder import TargetLlvm, convert, library_function_dependency
 from . import sqlite_raw
 
-FILE = "sqlite-3.51.atz"
+FILE = "sqlite_3_51.atz"
 
 # The raw layer's constants this module re-exports.
 CONSTANTS = [name for name, _ in sqlite_raw.CONSTANTS if name.split("_")[0] in ("result", "type", "open")]

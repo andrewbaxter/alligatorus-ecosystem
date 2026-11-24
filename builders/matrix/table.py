@@ -36,12 +36,12 @@ def check_assignments(kit, check):
 
 
 def root_file(target, case_id):
-    return "matrix-" + target + "-" + case_id + ".atz"
+    return "matrix_" + target + "_" + case_id + ".atz"
 
 
 def bad_file(target, case_id, check_name, assignment):
-    parts = [target, check_name.replace("_", "-")] + ([spec.assignment_name(assignment)] if assignment else [])
-    return "matrix-" + "-".join(parts) + ".atz"
+    parts = [target, check_name] + ([spec.assignment_name(assignment)] if assignment else [])
+    return "matrix_" + "_".join(parts) + ".atz"
 
 
 def cells():
@@ -99,12 +99,12 @@ def test_files(files_of):
                 out[file.removesuffix(".atz") + ".att"] = _test(file, "build_fail")
     for kit in KITS:
         for case_id, reason in sorted(kit.gaps.items()):
-            name = kit.target + "-" + case_id
-            out["gap-" + name + ".att"] = _test("matrix.atz", "build", check=["sh", "gap.sh", name, reason])
+            name = kit.target + "_" + case_id
+            out["gap_" + name + ".att"] = _test("matrix.atz", "build", check=["sh", "gap.sh", name, reason])
     excluded = [
-        f"{kit.target}-{case_id}  {reason}" for kit in KITS for case_id, reason in sorted(kit.exclusions.items())
+        f"{kit.target}_{case_id}  {reason}" for kit in KITS for case_id, reason in sorted(kit.exclusions.items())
     ] + [
-        f"{kit.target}-{check_name.replace('_', '-')}-{assignment_name}  {reason}"
+        f"{kit.target}_{check_name}_{assignment_name}  {reason}"
         for kit in KITS
         for (check_name, assignment_name), reason in sorted(kit.check_exclusions.items())
     ]

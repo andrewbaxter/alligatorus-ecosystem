@@ -1,9 +1,0 @@
-{
-  "module": "../../code/llvm/llvm-strict-ref-test-ir-wasm32-unknown-wasi.atz",
-  "mode": "build",
-  "log": "app.ll",
-  "check": [
-    "sh",
-    "llvm-strict-ref-test-ir.sh"
-  ]
-}

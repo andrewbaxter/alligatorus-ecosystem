@@ -1,18 +1,18 @@
-"""model-json-dynamic.atz: model-json.atz's layer for the dynamic target, over json-dynamic.atz's parser and writer
-and a model's dynamic graph (themodel-dynamic.atz): one function per declared type writes its values as JSON and
-one reads them back, their code composed by model-json.atz (the encoding, its options and its errors are its).
+"""model_json_dynamic.atz: model_json.atz's layer for the dynamic target, over json_dynamic.atz's parser and writer
+and a model's dynamic graph (themodel_dynamic.atz): one function per declared type writes its values as JSON and
+one reads them back, their code composed by model_json.atz (the encoding, its options and its errors are its).
 
-`build({graph, options})` (a host function) yields a codec (model-json.atz's): a definition set of generated
+`build({graph, options})` (a host function) yields a codec (model_json.atz's): a definition set of generated
 functions, finished before `build` returns. For every declared type `T` of the graph it holds `write_T((writer,
-value))`, writing `value` (a `T`) through the json-dynamic writer `writer`, and `read_T((parser, event))`, reading a `T`
-from the json-dynamic parser `parser` whose first event `event` has been taken already (so readers compose without
-lookahead); both throw `error.type` (`{code, detail}`). `options` and `defaults` are model-json.atz's; `write((codec,
+value))`, writing `value` (a `T`) through the json_dynamic writer `writer`, and `read_T((parser, event))`, reading a `T`
+from the json_dynamic parser `parser` whose first event `event` has been taken already (so readers compose without
+lookahead); both throw `error.type` (`{code, detail}`). `options` and `defaults` are model_json.atz's; `write((codec,
 handle, value))` -> string and `read((codec, handle, text))` -> value are its constant functions over this layer's
 codecs.
 
-The ops: text crosses json-dynamic's byte payloads as UTF-8 (`text` throws `utf8` for bytes that are not);
+The ops: text crosses json_dynamic's byte payloads as UTF-8 (`text` throws `utf8` for bytes that are not);
 numbers are parsed exactly (longs by `str_to_long`, unsigned by `str_to_ulong`, doubles by `str_to_double`), a value
-outside its integer type's range a `range` error; maps hold boxed primitives (themodel-dynamic's `boxed`), unboxed
+outside its integer type's range a `range` error; maps hold boxed primitives (themodel_dynamic's `boxed`), unboxed
 when read; bytes are a `list(ubyte)`.
 """
 
@@ -29,7 +29,7 @@ from ..target_builder import (
 )
 from . import model_json, themodel, themodel_dynamic
 
-FILE = "model-json-dynamic.atz"
+FILE = "model_json_dynamic.atz"
 
 # Integer refs by (signed, bits): the dynamic type name and the inclusive bounds a parsed long must lie in (none
 # for the 64-bit types: the parse itself bounds them).
@@ -221,7 +221,7 @@ def _part(builder, kind, field):
     return builder.match_of(
         _view(builder),
         "__view",
-        builder.module_builder.panic(builder.string("model-json-dynamic: the op's ref is not a " + kind)),
+        builder.module_builder.panic(builder.string("model_json_dynamic: the op's ref is not a " + kind)),
         entry(kind, builder.field(builder.use("__view"), field)),
     )
 
@@ -287,7 +287,7 @@ def _parse_float(builder, text, narrow):
 def _parse_number_body(builder):
     # the text is bound once in each snippet (its code value may carry code: grafted twice, it would run twice)
     text = builder.use("__text")
-    int_chain = builder.module_builder.panic(builder.string("model-json-dynamic: no integer type has that width"))
+    int_chain = builder.module_builder.panic(builder.string("model_json_dynamic: no integer type has that width"))
     for (signed, bits), (type_name, low, high) in reversed(list(INT_BOUNDS.items())):
         condition = builder.if_else(
             builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
@@ -337,7 +337,7 @@ def _parse_number_body(builder):
             ),
             int_chain,
         )
-    float_chain = builder.module_builder.panic(builder.string("model-json-dynamic: no float type has that width"))
+    float_chain = builder.module_builder.panic(builder.string("model_json_dynamic: no float type has that width"))
     for bits in [64, 32]:
         float_chain = builder.if_else(
             builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
@@ -356,7 +356,7 @@ def _parse_number_body(builder):
     return builder.match_of(
         _view(builder),
         "__view",
-        builder.module_builder.panic(builder.string("model-json-dynamic: parse_num of a ref that is not a number")),
+        builder.module_builder.panic(builder.string("model_json_dynamic: parse_num of a ref that is not a number")),
         entry("int", int_chain),
         entry("float", float_chain),
     )
@@ -504,7 +504,7 @@ def _build(builder, top):
                 "function_builder_type",
                 builder.call(
                     typeof,
-                    builder.call_method(builder.use("probe_definitions"), "func", builder.string("model-json probe")),
+                    builder.call_method(builder.use("probe_definitions"), "func", builder.string("model_json probe")),
                 ),
             ),
             builder.let("codec_definitions", builder.define()),
@@ -705,13 +705,13 @@ def module(builder):
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)))
-    top.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json-dynamic.atz")))
+    top.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json_dynamic.atz")))
     top.append(builder.let("model_json", builder.import_local("model_json", model_json.FILE)))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     top.append(
         builder.let(
-            "error_record", builder.call_method(builder.use("definer"), "record", builder.string("model-json error"))
+            "error_record", builder.call_method(builder.use("definer"), "record", builder.string("model_json error"))
         )
     )
     top.append(

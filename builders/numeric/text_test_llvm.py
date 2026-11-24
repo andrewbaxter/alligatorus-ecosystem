@@ -1,4 +1,4 @@
-"""text-test.atz: an llvm app (built for Linux and WASI, a file per triple) printing text-llvm.atz's
+"""text_test.atz: an llvm app (built for Linux and WASI, a file per triple) printing text_llvm.atz's
 results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_parse` of "42", "-9", "", "-", "1x",
 "007", "2147483648", "-2147483648" and "-2147483649" (the value's text, or `none`: out of range is none)."""
 
@@ -27,7 +27,7 @@ def app_main(builder, kit, top, imports, body, extra=()):
     calls) and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves
     it with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
     the built app."""
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     for binding, file, names in imports:
         top.append(builder.let(binding, builder.import_local(binding, file)))

@@ -1,4 +1,0 @@
-{
-  "module": "../../code/memory/box-test-err-borrow-elem.atz",
-  "mode": "build_fail"
-}

@@ -1,5 +1,5 @@
 """The crate's sqlite integration tests (good-ormning `source/integration_tests`: `build_sqlite.rs` and
-`tests/sqlite.rs`), ported for good-ormning-sqlite-db-test.atz, which runs them on a real database.
+`tests/sqlite.rs`), ported for the good_ormning_sqlite_db_<case>.atz modules, which runs them on a real database.
 
 A case is `{name, versions, steps}`:
 - `versions`: `[(number, ops), ...]` in migration order, `ops` as in sqlite_spec.py (the version builders).
@@ -20,7 +20,7 @@ Queries are what the crate's query macro makes of each test's SQL: field referen
 sqlite_db_test.py's `CaseDb`): `("null", "any_null")` (the macro's `null`), `("agg", call, cond or None, [(x, order)])`
 (a function call with `filter (where cond)` and an in-argument `order by`).
 Values: int (an integer column), float (a real), str (text), None (NULL), `("blob", text)` (a blob of the text's bytes),
-`("array", [values])` (an array parameter: sqlite-rarray-3.51.atz's array of the values, which the query reads with
+`("array", [values])` (an array parameter: sqlite_rarray_3_51.atz's array of the values, which the query reads with
 `rarray(?N)`, the crate's `Rc<Vec<Value>>`; the port renders an array parameter as `rarray(?N)`, and `x in ($1)` as
 `x in (select value from rarray(?N))`, like the crate).
 Time values are their stored form (`utctime_s` integer seconds, `utctime_ms` text), the crate's chrono/jiff variants
@@ -1898,7 +1898,7 @@ CASES = [
 
 def file_of(name):
     """The module file of the case `name`."""
-    return "good-ormning-sqlite-db-" + name.replace("_", "-") + ".atz"
+    return "good_ormning_sqlite_db_" + name + ".atz"
 
 
 def registry_entries():

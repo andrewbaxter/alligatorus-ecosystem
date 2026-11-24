@@ -1,9 +1,9 @@
 """The llvm matrix kit's program: an app module whose entry function runs the checks, with the types, function
 types and declared types made in a setup block one stage below the module (as the llvm app builders do) and the
 functions declared, then implemented, at the module's top. A struct is the target's struct (`library.record`), a union
-a union-llvm.atz union, an option an option-llvm.atz option (`Native.libraries`). An implementation is a named struct
+a union_llvm.atz union, an option an option_llvm.atz option (`Native.libraries`). An implementation is a named struct
 (`library.record_declare`) holding its `inner` value, with a constructor function (`A.new(v)`) and a function per
-method over the struct; an interface an iface-tagged-llvm.atz interface over its implementations (`S.m((x))` its
+method over the struct; an interface an interface_tagged_llvm.atz interface over its implementations (`S.m((x))` its
 method reference), declared at the top once the implementations' functions exist (so the setup block's function
 types can't name an interface). `Native` holds the kit's parts (kit_llvm.py)."""
 

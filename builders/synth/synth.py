@@ -1,4 +1,4 @@
-"""synth-midi-sine.atz / synth-midi-sine-ir.atz: PipeWire MIDI-driven sine synth (llvm app)."""
+"""synth_midi_sine.atz / synth_midi_sine_ir.atz: PipeWire MIDI-driven sine synth (llvm app)."""
 
 from .. import target_builder
 
@@ -249,13 +249,13 @@ def module(builder, mode):
     context = _Context()
     setup = context.setup
     top = context.top
-    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     setup.append(platform_let(builder))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     setup.append(
         builder.let(
-            "pipewire", builder.call(builder.import_local("pipewire", "pipewire-1.6.atz"), builder.use("llvm_module"))
+            "pipewire", builder.call(builder.import_local("pipewire", "pipewire_1_6.atz"), builder.use("llvm_module"))
         )
     )
     setup.append(
@@ -265,8 +265,8 @@ def module(builder, mode):
         )
     )
     setup.append(builder.let("type_events", _pipewire_type(builder, _references_top(builder), "pw_stream_events")))
-    setup.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
-    setup.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    setup.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
+    setup.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     setup.append(
         builder.let(
             "streams_record",

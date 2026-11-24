@@ -1,6 +1,6 @@
-"""web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
-a std140 uniform block (webgl-uniforms.atz: `llvm_block` lays the block out in memory, `glsl_block` declares it in the
-fragment shader). The frame callback is a closure (closure-llvm.atz) without captures, owned by its callback handle
+"""web_wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
+a std140 uniform block (webgl_uniforms.atz: `llvm_block` lays the block out in memory, `glsl_block` declares it in the
+fragment shader). The frame callback is a closure (closure_llvm.atz) without captures, owned by its callback handle
 (`callback_of` moves it in); the window, context and callback handles live in the one global, a static block holding
 an option of the owned state record (none until `_start` sets it; the page keeps it for its lifetime)."""
 
@@ -35,7 +35,7 @@ def block_fields(builder):
 
 def shader_setup(builder):
     setup = []
-    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")))
     setup.append(builder.let("vertex_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
     setup.append(
         builder.let("fragment_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple()))
@@ -359,10 +359,10 @@ def module(builder):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("closure", builder.import_local("closure", closure_library.FILE)))
     top.append(builder.let("record", builder.import_local("record", record_library.FILE)))
-    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
     top.append(platform_let(builder))
-    top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl-uniforms.atz")))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl_uniforms.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("start_function_type", kit.function_type([], "type_void")))
     top.append(
         builder.let(

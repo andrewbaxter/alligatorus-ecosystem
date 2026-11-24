@@ -1,4 +1,4 @@
-"""handle-llvm.atz: a newtype, a target value viewed as its own type.
+"""handle_llvm.atz: a newtype, a target value viewed as its own type.
 
 `handle.type(under)` yields `{type, of, raw}` for a constant target integer type `under`: the handle type (`type`),
 `of(x)`, a function value making the handle of an `under` value, and `raw(h)`, the `under` value of a handle. A
@@ -68,7 +68,7 @@ from ..target_builder import (
 )
 from .vec import const_type_argument
 
-FILE = "handle-llvm.atz"
+FILE = "handle_llvm.atz"
 
 # The conversions, by name: the types they convert from and to (`of`: the under value to the handle, `raw`: back).
 CONVERSIONS = {"of": ("under", "handle_type"), "raw": ("handle_type", "under")}

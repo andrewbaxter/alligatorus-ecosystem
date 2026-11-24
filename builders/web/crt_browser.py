@@ -1,11 +1,11 @@
-"""crt-browser.atz: the browser's C runtime, the libc-core.atz contract a browser module links (allocation, memory and
+"""crt_browser.atz: the browser's C runtime, the libc_core.atz contract a browser module links (allocation, memory and
 string functions, `strtod`, libm) with no import at all, as the files its objects are built from.
-platform-browser.atz builds them beside the app's IR. The module is composed (`Crt`): crt-browser-heapcheck.atz
+platform_browser.atz builds them beside the app's IR. The module is composed (`Crt`): crt_browser_heap_check.atz
 (crt_browser_heap_check.py) is the same runtime with the heap balance check's counting added.
 
-What LLVM lowers to wasm instructions is llvm code (the module `ir`, its own translation unit: libc-core.atz's
+What LLVM lowers to wasm instructions is llvm code (the module `ir`, its own translation unit: libc_core.atz's
 externs are declared in the app's): `memcpy`, `memmove` and `memset` (LLVM's memory intrinsics: wasm's bulk
-memory), `memcmp` and `strlen` (byte loops), `sqrt`, `floor`, `ceil`, `fabs` (f64 and the f32 ones libc-core
+memory), `memcmp` and `strlen` (byte loops), `sqrt`, `floor`, `ceil`, `fabs` (f64 and the f32 ones libc_core
 declares), `fmin` and `fmax` (`llvm.minimumnum`/`maximumnum`: the operand that is not a NaN, -0 below +0, as musl's;
 `llvm.minnum` would lower to a call of `fmin` itself), `sbrk` (over `memory.grow` in whole 64 KiB pages: the heap is
 the memory past its initial size, which `sbrk(0)` yields; it cannot shrink) and musl's `___errno_location`. Every
@@ -24,7 +24,7 @@ call (the browser has none); compiler-rt's sources include musl's freestanding h
 which (run as `sh crt/build.sh CC ABI TARGET...` in the build's directory after `ir`, under the triple, is written
 to `crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug info (its line table would name the
 app's frame sidecar) through `opt` and `llc`, the C files through `CC`. `ABI` is the wasm ABI the whole module is
-compiled under (platform-browser.atz `MULTIVALUE_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
+compiled under (platform_browser.atz `MULTIVALUE_ABI`, the multivalue one; the app's IR is compiled under it too): `llc`
 gets it as `-target-abi`, `CC` as the cc1 option `-target-abi` through `-Xclang`, so the runtime's objects and the
 app's are one ABI, and the link takes nothing from outside the build.
 
@@ -38,7 +38,7 @@ from ..llvm.extern import Extern
 from ..llvm.kit import Kit
 from . import compiler_rt
 
-FILE = "crt-browser.atz"
+FILE = "crt_browser.atz"
 
 MUSL_REPO = "https://git.musl-libc.org/git/musl"
 # v1.2.5
@@ -237,7 +237,7 @@ class Crt:
         kit = self.kit = Kit(builder)
         top = self.top = []
         kit.bind(top)
-        top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+        top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
         top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
         top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
         self.externs = []
@@ -274,7 +274,7 @@ class Crt:
         self.globals.append((name, type_))
 
     def function(self, name, parameters, statements):
-        """The exported function `name` of the libc-core.atz contract (`types`), its parameter names and its body's
+        """The exported function `name` of the libc_core.atz contract (`types`), its parameter names and its body's
         statements (`Kit.return_` returns)."""
         self.functions.append((name, parameters, statements))
 

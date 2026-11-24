@@ -1,4 +1,4 @@
-"""random-llvm.atz: a deterministic pseudo-random sequence for the llvm target. `random_next(state)` is the state after
+"""random_llvm.atz: a deterministic pseudo-random sequence for the llvm target. `random_next(state)` is the state after
 `state`, a 32-bit linear congruential step (`state * 1664525 + 1013904223`, wrapping); `random_unit(state)` reads a
 state as an f64 in [0, 1) (its top 24 bits over 2^24). The caller keeps the state (any i32 seeds it). Both are
 dependencies a module gets on first use.
@@ -7,7 +7,7 @@ dependencies a module gets on first use.
 from ..source_builder import entry
 from ..llvm.kit import Kit
 
-FILE = "random-llvm.atz"
+FILE = "random_llvm.atz"
 EXPORTS = ["random_next", "random_unit"]
 MULTIPLIER = 1664525
 INCREMENT = 1013904223

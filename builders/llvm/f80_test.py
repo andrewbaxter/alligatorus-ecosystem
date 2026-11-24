@@ -1,5 +1,5 @@
-"""f80-test.atz: an llvm app exercising x87 80-bit floats (`f80`), strict functions and inline asm; it prints one
-line per check. `f80` is the x86_64 extension's (llvm-x86_64.atz). f80 values print as their 10 value bytes, sign
+"""f80_test.atz: an llvm app exercising x87 80-bit floats (`f80`), strict functions and inline asm; it prints one
+line per check. `f80` is the x86_64 extension's (llvm_x86_64.atz). f80 values print as their 10 value bytes, sign
 and exponent first (the `0xK` digits), f32 values as their 4 bytes, ints in decimal.
 
 - constants: the `0xK` encoding of host doubles (zero, -0, a subnormal, the extremes, infinities, NaN), an f80
@@ -12,7 +12,7 @@ and exponent first (the `0xK` digits), f32 values as their 4 bytes, ints in deci
 - f32/f64 arithmetic in a strict function (constrained at every width).
 
 The expected output comes from a C reference using `long double` and the same inline asm (not from this app).
-`f80-test-err-plain.atz` adds two f80 in a plain function, which must fail to build; `f80-test-err-core.atz` takes
+`f80_test_error_plain.atz` adds two f80 in a plain function, which must fail to build; `f80_test_error_core.atz` takes
 `f80` from the target instead of the extension, which must fail to build too."""
 
 from ..core import values

@@ -1,5 +1,5 @@
-"""srcmap-wasm-test.atz: srcmap-wasm.atz on the dynamic target, checked as the module compiles (a failed check panics,
-failing the build). The expectations come from a reference implementation here in Python.
+"""source_map_wasm_test.atz: source_map_wasm.atz on the dynamic target, checked as the module compiles (a failed check
+panics, failing the build). The expectations come from a reference implementation here in Python.
 
 - A synthetic module (`synthetic()`): sections of every kind the library tells apart (standard, a kept custom one,
   `.debug_*` ones), and a `.debug_line` of two units: line_strp, string and data16 forms in the entry tables, special
@@ -7,7 +7,7 @@ failing the build). The expectations come from a reference implementation here i
   set_column (an operand skipped), const_add_pc, fixed_advance_pc, a row of line 0, and rows of the second unit at
   addresses before and equal to the first unit's (ordered, the last row at an address kept). `sections`,
   `line_rows`, `mappings`, `strip` and `build` are each checked against the reference.
-- A real one: hello-web's linked module (srcmap_wasm_fixture/linked.wasm, clang's DWARF 5): `build`'s map must
+- A real one: hello_web's linked module (srcmap_wasm_fixture/linked.wasm, clang's DWARF 5): `build`'s map must
   equal, byte for byte, the one the replaced shell pipeline (llvm tools) wrote (srcmap_wasm_fixture/main.wasm.map), and
   its module the reference's stripping.
 """
@@ -410,7 +410,7 @@ def module(builder):
     def check(what, got, want):
         return builder.if_only(
             builder.not_(builder.equal(got, want)),
-            module_builder.panic(builder.concatenate(builder.string("srcmap-wasm-test: " + what + ": "), got)),
+            module_builder.panic(builder.concatenate(builder.string("source_map_wasm_test: " + what + ": "), got)),
         )
 
     def check_bytes(what, got, want):
@@ -443,7 +443,7 @@ def module(builder):
                         ),
                         module_builder.panic(
                             builder.concatenate(
-                                builder.string("srcmap-wasm-test: " + what + " differs at "),
+                                builder.string("source_map_wasm_test: " + what + " differs at "),
                                 builder.to_string(builder.field(builder.use("__index"), "value")),
                             )
                         ),

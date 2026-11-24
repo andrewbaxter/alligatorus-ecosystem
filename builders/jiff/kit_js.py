@@ -1,4 +1,4 @@
-"""jiff-js.atz: the jiff port on the js target. Every int is a `bigint`, js's exact integer (its `/` truncates, as
+"""jiff_js.atz: the jiff port on the js target. Every int is a `bigint`, js's exact integer (its `/` truncates, as
 Rust's does; `wrap` between ints is the identity); the bool is js's. A struct is a `js.record` (declared, then given
 its fields; a record literal converts to it), a union a `js.tagged` with a `js.variant` constructor per variant (one
 without a payload takes `undefined`).
@@ -19,13 +19,13 @@ UTF-8 caught as the error. The kit's sink functions are not exported.
 
 The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
 (`js.data_dependency`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the
-TZif data's, and `index`, an `Int32Array` of four per name (jiff-tzdb.atz's flat lists: tzdb_module.flat_lets);
+TZif data's, and `index`, an `Int32Array` of four per name (jiff_tzdb.atz's flat lists: tzdb_module.flat_lets);
 `tzdb_bundled()` makes the record over them and a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..source_builder import entry
 from . import kit, now_js, spec, tzdb_module
 
-FILE = "jiff-js.atz"
+FILE = "jiff_js.atz"
 
 # the kit's name (spec.KITS)
 KIT = "js"
@@ -129,7 +129,7 @@ class TopBody:
 
 
 def _function_type(builder, parameters, return_type):
-    """js's function type (kit.function_type of js-es2020.atz's)."""
+    """js's function type (kit.function_type of js_es2020.atz's)."""
     return kit.function_type(builder, "js", parameters, return_type)
 
 
@@ -251,7 +251,7 @@ def _tzdb_declarations(builder, statements):
     )
 
 
-# The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
+# The bundled time zone database's data (jiff_tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
 # typed array).
 TZDB_DATA = [
     ("names", "tzdb_name_bytes", "uint8array"),
@@ -261,7 +261,7 @@ TZDB_DATA = [
 
 
 def _tzdb_data(builder, statements):
-    """The bundled database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dependency`
+    """The bundled database's data (jiff_tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dependency`
     (`<list>_dependency`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
     statements += tzdb_module.lists(builder)
     for _, values, array in TZDB_DATA:
@@ -601,7 +601,7 @@ def _public_body(builder, body, function):
 
 def module(builder):
     top = TopBody(builder)
-    statements = [*kit.core_imports(builder, KIT), builder.let("js", builder.import_local("js", "js-es2020.atz"))]
+    statements = [*kit.core_imports(builder, KIT), builder.let("js", builder.import_local("js", "js_es2020.atz"))]
     _text_declarations(builder, statements)
     _tzdb_declarations(builder, statements)
     _text_dependencies(builder, statements)

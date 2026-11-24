@@ -1,0 +1,34 @@
+{
+  "module": "../../code/web/web_wiggle.atz",
+  "mode": "build",
+  "files": {
+    "index.html": [
+      "index.html"
+    ],
+    "main.js": [
+      "main.js"
+    ],
+    "main.js.map": [
+      "main.js.map"
+    ],
+    "main.js.frames.json": [
+      "main.js.frames.json"
+    ],
+    "main.wasm": [
+      "main.wasm"
+    ],
+    "main.wasm.map": [
+      "main.wasm.map"
+    ],
+    "frames.json": [
+      "frames.json"
+    ]
+  },
+  "check": [
+    "sh",
+    "web_wiggle.sh"
+  ],
+  "exclusive": [
+    "chromium"
+  ]
+}

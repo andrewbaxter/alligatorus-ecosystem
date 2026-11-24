@@ -1,4 +1,4 @@
-"""Test cases for good-ormning-mariadb.atz, rendered into the test module (`mariadb_test.py`) and into a Rust program
+"""Test cases for good_ormning_mariadb.atz, rendered into the test module (`mariadb_test.py`) and into a Rust program
 over the original crate (`mariadb_oracle.py`, the `.expected` file).
 
 A schema version is a list of ops:

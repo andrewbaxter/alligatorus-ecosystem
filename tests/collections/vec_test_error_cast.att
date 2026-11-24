@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/vec_test_error_cast.atz",
+  "mode": "build_fail"
+}

@@ -1,16 +1,16 @@
-"""vec-usize-*.atz: vec-llvm.atz's and slice-llvm.atz's lengths and indices at the `usize` boundary (the triple's:
+"""vec-usize-*.atz: vec_llvm.atz's and slice_llvm.atz's lengths and indices at the `usize` boundary (the triple's:
 u64 on x86_64, u32 on wasm32). Rule: a length, index or size is a `usize`; an integer of another type passes only where
 it converts losslessly (`as`: an unsigned narrower one), so a signed index (an `i32`) is a compile error, and a
 number constant takes `usize` itself.
 
-- vec-usize-test.atz (mode `app`): an i32 vec of 3, indexed by a `usize` binding (a loop over `len`), `len`/`cap`
+- vec_usize_test.atz (mode `app`): an i32 vec of 3, indexed by a `usize` binding (a loop over `len`), `len`/`cap`
   bound and compared as `usize`, a `u8` index widening; exits with the failed checks' count.
-- vec-usize-trap-at.atz (`at_max`): `at(usize max)` on a vec of 3 traps (a 32-bit truncation or signed comparison
+- vec_usize_trap_at.atz (`at_max`): `at(usize max)` on a vec of 3 traps (a 32-bit truncation or signed comparison
   would take it for an index in range or a negative one).
-- vec-usize-trap-sub.atz (`sub_max`): `sub((1, usize max))` of the vec's slice traps.
-- vec-usize-trap-zeroed.atz (`zeroed_max`): `zeroed(usize max / 4 + 1)` on an i32 vec traps: its byte size passes
+- vec_usize_trap_sub.atz (`sub_max`): `sub((1, usize max))` of the vec's slice traps.
+- vec_usize_trap_zeroed.atz (`zeroed_max`): `zeroed(usize max / 4 + 1)` on an i32 vec traps: its byte size passes
   `usize` (the capacity check, before any allocation: a wrapped multiplication would allocate a small block).
-- vec-usize-err-i32.atz (`error_i32`) must fail to build: `at(i)` with `i` an `i32`."""
+- vec_usize_error_i32.atz (`error_i32`) must fail to build: `at(i)` with `i` an `i32`."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start
@@ -43,7 +43,7 @@ def module(builder, mode):
     )
     top = []
     printf = llvm_top_start(builder, top, setup)
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     top.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
     top.append(builder.let("loop", builder.field(builder.use("llvm"), "loop")))

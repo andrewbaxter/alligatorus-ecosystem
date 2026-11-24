@@ -1,10 +1,10 @@
-"""errs-test.atz / errs-test-err-throw.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
+"""errs_test.atz / errs_test_error_throw.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
 check panics, failing the build).
 
 - `add` gathers the errors of failures only: two failures and a success leave two errors in the collector; a
   result with several errors adds all of them; results kept in a list add the same way.
 
-The error-throwing module (errs-test-err-throw.atz) throws, from its top level, a collector holding a failure, which
+The error-throwing module (errs_test_error_throw.atz) throws, from its top level, a collector holding a failure, which
 must fail the build.
 """
 
@@ -26,7 +26,7 @@ def _add(builder, collector, result):
 def _expect_length(builder, collector, count):
     return builder.if_only(
         builder.not_(builder.equal(builder.field(builder.use(collector), "len"), builder.int_of(count))),
-        builder.module_builder.panic(builder.string("errs-test: expected " + str(count) + " errors in " + collector)),
+        builder.module_builder.panic(builder.string("errs_test: expected " + str(count) + " errors in " + collector)),
     )
 
 

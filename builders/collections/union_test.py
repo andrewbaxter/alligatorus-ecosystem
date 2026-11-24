@@ -1,4 +1,4 @@
-"""union-test.atz: an llvm app exercising union-llvm.atz over the target's tuple values: a union of a unit
+"""union_test.atz: an llvm app exercising union_llvm.atz over the target's tuple values: a union of a unit
 variant, an i32 variant and a pair variant made by its constructors, read with `match` (exhaustive and with a fallback),
 passed to and returned from a function, assigned through its binding; and a union over an owned block (destructor.atz, a
 destroy counting into a cell) beside a unit variant, declared and implemented with a type made dynamically: a consumed

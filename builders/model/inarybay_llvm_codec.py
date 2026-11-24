@@ -1,4 +1,4 @@
-"""inarybay-llvm.atz, part two: the codec, `build`, the scopes' states and the constant functions composing the code
+"""inarybay_llvm.atz, part two: the codec, `build`, the scopes' states and the constant functions composing the code
 of values (see inarybay_llvm.py for the module's description).
 
 Generated code keeps one state per scope run, a local record binding named by the scope's key (`codec.state_key`):
@@ -196,7 +196,7 @@ def codec_object(builder, top):
     literal's key: inarybay_llvm_nodes.literal_lets), the generated functions by prefix (readers, writers) and by
     procedure uid; the byte vec the graph's bytes are; `taken`, the nets whose value reading code has moved out of
     its slot so far (a later read of one is a generation error)."""
-    parts_object(builder, top, "net_information", "inarybay-llvm net", NET_PARTS)
+    parts_object(builder, top, "net_information", "inarybay_llvm net", NET_PARTS)
     constkey_type = builder.module_builder.types_constkey()
 
     def inarybay_type(name):
@@ -227,7 +227,7 @@ def codec_object(builder, top):
         ("taken", builder.map_type(constkey_type, builder.module_builder.types_int_box())),
         ("boxes", builder.map_type(constkey_type, builder.field(builder.use("themodel"), "handle", "type"))),
     ]
-    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "inarybay-llvm codec")))
+    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "inarybay_llvm codec")))
     top.append(
         builder.object_implementation(
             builder.use("codec"), builder.record(*[entry(name, type_) for name, type_ in fields])
@@ -260,7 +260,7 @@ def codec_object(builder, top):
             inner(map_name),
             lookup_key,
             builder.module_builder.panic(
-                builder.concatenate(builder.string("inarybay-llvm: "), what, builder.string(" is not of this codec"))
+                builder.concatenate(builder.string("inarybay_llvm: "), what, builder.string(" is not of this codec"))
             ),
         )
 
@@ -373,7 +373,7 @@ def slots_object(builder, top):
         ("ranges", builder.list_type(constkey_type)),
         ("segments", builder.list_type(constkey_type)),
     ]
-    top.append(builder.let("slots", builder.define_object(builder.use("definer"), "inarybay-llvm slots")))
+    top.append(builder.let("slots", builder.define_object(builder.use("definer"), "inarybay_llvm slots")))
     top.append(
         builder.object_implementation(
             builder.use("slots"), builder.record(*[entry(name, type_) for name, type_ in parts])
@@ -530,7 +530,7 @@ def collect(builder, top):
 
 
 def themodel_llvm_call(builder, name, *fields):
-    """A themodel-llvm failing host function's result in a constant function's body (its errors leave it)."""
+    """A themodel_llvm failing host function's result in a constant function's body (its errors leave it)."""
     return unwrap_method(
         builder,
         builder.call(builder.lower(builder.field(builder.use("themodel_llvm"), name)), builder.record(*fields)),
@@ -539,7 +539,7 @@ def themodel_llvm_call(builder, name, *fields):
 
 
 def _themodel_llvm_must_ok(builder, name, *fields):
-    """A themodel-llvm failing host function's result in a failing host function's body (its errors leave it)."""
+    """A themodel_llvm failing host function's result in a failing host function's body (its errors leave it)."""
     return must_ok(
         builder, builder.call(builder.lower(builder.field(builder.use("themodel_llvm"), name)), builder.record(*fields))
     )
@@ -584,7 +584,7 @@ def build(builder, top):
                 "__type_initial",
                 _themodel_llvm_must_ok(builder, "type_of", *xx_loc, entry("graph", graph), entry("ref", ref)),
             ),
-            # a net of a named type the graph boxes (themodel-llvm: a type holding itself) carries the type itself:
+            # a net of a named type the graph boxes (themodel_llvm: a type holding itself) carries the type itself:
             # `type_of` is the box, what a holder (a field, a payload, an element) stores; the holder boxes the value
             # it takes and reads its own through the box (inarybay_llvm_nodes `_box_*`, generate_value); its slot is an
             # option over the type itself (`option_of_type`)
@@ -791,7 +791,7 @@ def build(builder, top):
                                 builder.field(builder.use("__net_entry"), "key"), builder.use("__net_information")
                             ),
                         ),
-                        # a net of a named type the graph boxes (themodel-llvm: a type holding itself): its value is
+                        # a net of a named type the graph boxes (themodel_llvm: a type holding itself): its value is
                         # held as the box (`type_of` is the owned pointer); the handle, to box what the pass makes
                         builder.match_of(
                             builder.call_method_no_argument(builder.use("__reference"), "view"),
@@ -1104,7 +1104,7 @@ def build(builder, top):
                     builder.field(builder.use("schema_scope"), "configuration"),
                     "configuration",
                     builder.module_builder.panic(
-                        builder.string("inarybay-llvm: a top level scope without a configuration")
+                        builder.string("inarybay_llvm: a top level scope without a configuration")
                     ),
                     entry(
                         "some",
@@ -1683,7 +1683,7 @@ def is_byte_vec(builder, net):
 def lend_of(builder, ref_expr, type_expr, bytes_information, information_call):
     """Host: the type a value of the ref `ref_expr` (its type `type_expr`) is lent as, where code binds or passes it
     without taking it: bytes and text, lists, options and maps as their borrow types (`bytes_information` the graph's
-    byte vec information, `information_call(name, ref)` themodel-llvm's `list_of`/`option_of`/`map_of` information); a
+    byte vec information, `information_call(name, ref)` themodel_llvm's `list_of`/`option_of`/`map_of` information); a
     struct or union holding owned values (it drops) as lifetimes.atz's shared borrow of it (`lifetimes.ref`: fields and
     payloads read through it); any other value as itself (a copy)."""
 
@@ -2128,7 +2128,7 @@ def values(builder, top):
                     ),
                     fail_return(builder)(
                         builder.concatenate(
-                            builder.string("inarybay-llvm: the value of net "),
+                            builder.string("inarybay_llvm: the value of net "),
                             inarybay_call(builder, "net_describe", builder.use("net")),
                             builder.string(" is read after a structure took it"),
                         )
@@ -2289,7 +2289,7 @@ def values(builder, top):
                             fail_return(builder)(
                                 builder.concatenate(
                                     builder.string(
-                                        "inarybay-llvm: a procedure's parameter can't be taken into a structure (net "
+                                        "inarybay_llvm: a procedure's parameter can't be taken into a structure (net "
                                     ),
                                     inarybay_call(builder, "net_describe", builder.use("net")),
                                     builder.string(")"),
@@ -2593,7 +2593,7 @@ def values(builder, top):
                 "__ref_view",
                 fail_return(builder)(
                     builder.concatenate(
-                        builder.string("inarybay-llvm: values of "),
+                        builder.string("inarybay_llvm: values of "),
                         builder.call(
                             builder.lower(builder.field(builder.use("themodel"), "ref_text")), builder.use("ref")
                         ),
@@ -2800,7 +2800,7 @@ def tops(builder, top):
 
 
 def sugar(builder, top):
-    """`read((codec, prefix, input))`: the top level scope `prefix` read from the byte slice `input` (slice-llvm.atz's
+    """`read((codec, prefix, input))`: the top level scope `prefix` read from the byte slice `input` (slice_llvm.atz's
     slice of u8, a view: a byte vec's `slice()`, or `(ptr, len) as of` over any bytes) from its start: the result
     `{value, position}` (it throws the codec's error); `write((codec, prefix, written_value))`: the value
     `written_value` (taken) written: a new owned byte vec."""

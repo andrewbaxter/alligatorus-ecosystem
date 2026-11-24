@@ -1,5 +1,5 @@
-"""inarybay-test.atz: the crate's test schemas (inarybay_cases.py) built and validated at compile time, each
-described by `schema_text`; tests/model/inarybay-test.att compares the logged descriptions."""
+"""inarybay_test.atz: the crate's test schemas (inarybay_cases.py) built and validated at compile time, each
+described by `schema_text`; tests/model/inarybay_test.att compares the logged descriptions."""
 
 from . import inarybay_mirror, inarybay, inarybay_cases, themodel
 

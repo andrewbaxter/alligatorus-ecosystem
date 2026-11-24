@@ -1,4 +1,4 @@
-"""inarybay-network-test.atz: the crate's network protocol tests (crate_tests/src/network.rs) and its tests over real
+"""inarybay_network_test.atz: the crate's network protocol tests (crate_tests/src/network.rs) and its tests over real
 captured traffic (crate_tests/src/real.rs) over the schemas of inarybay_network.py on the dynamic target: vectors
 and captures read and written back byte for byte, the crate's assertions on the values read, its modified values
 written and read back, its write and read error cases. The custom nodes' code is the target functions defined here
@@ -11,7 +11,7 @@ bytes writes the same bytes again (`same`), which the round trips of the read va
 Skipped: the async test (no async here) and the crate's codegen variants (simple errors, unbuffered writes): their
 assertions are those of the plain schema, run here once. Error cases assert the code and node (never message text);
 where the crate asserts only `is_err`, the code, node and offset are the ones the crate's algorithm gives.
-tests/model/inarybay-network-test.att compares the log with the lines the crate's assertions call for
+tests/model/inarybay_network_test.att compares the log with the lines the crate's assertions call for
 (`expected_text`)."""
 
 import itertools

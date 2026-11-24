@@ -1,4 +1,4 @@
-"""inarybay-llvm.atz, part three: each node's code, `generate_node((codec, scope, node, pass))` (the pass reading,
+"""inarybay_llvm.atz, part three: each node's code, `generate_node((codec, scope, node, pass))` (the pass reading,
 writing's value phase or its stream phase), and the argument records of a node's function (`generate_arguments`) and the
 spreading of a writing function's result over the node's inputs (`generate_results`, `generate_spread`). See
 inarybay_llvm.py for the module's description.
@@ -213,7 +213,7 @@ def _lend_lets(builder, port_binding, bind):
 def _length_lets(builder, port_binding):
     """Host lets for a length port: its assignment `length_assign_mode`, its int's type `int_type`, `int_signed` and
     `int_bits`, and `int_value_bits`, the bits a value of it has (its width less the sign bit when signed)."""
-    panic = builder.module_builder.panic(builder.string("inarybay-llvm: a length that is not an integer"))
+    panic = builder.module_builder.panic(builder.string("inarybay_llvm: a length that is not an integer"))
     return [
         builder.let(
             "length_assign_mode",
@@ -302,7 +302,7 @@ def _count_lets(builder, count_binding, value, port_binding, write=False):
     checked = snippet(builder, _checked_count(builder, value, write))
     if port_binding is None:
         return [builder.let(count_binding, checked)]
-    panic = builder.module_builder.panic(builder.string("inarybay-llvm: a count that is not an integer"))
+    panic = builder.module_builder.panic(builder.string("inarybay_llvm: a count that is not an integer"))
     widens = and_bool(
         builder,
         builder.not_(builder.use("int_signed")),
@@ -417,7 +417,7 @@ def _box_has(builder, net_expr):
 
 
 def _boxed(builder, net_expr, value):
-    """Snippet: the value `value` of the net (the type itself) moved into a fresh box (themodel-llvm `box`), as its
+    """Snippet: the value `value` of the net (the type itself) moved into a fresh box (themodel_llvm `box`), as its
     holder stores it; the net's handle and the graph lowered in."""
     uid_key = key(builder, builder.field(net_expr, "uid"))
     return builder.call(
@@ -473,7 +473,7 @@ def _first_element(builder):
 
 
 def _information(builder, name, ref_expr, bind):
-    """Host let: themodel-llvm's `name` information (`list_of`, `option_of`) of `ref_expr` as `bind`."""
+    """Host let: themodel_llvm's `name` information (`list_of`, `option_of`) of `ref_expr` as `bind`."""
     return builder.let(
         bind,
         themodel_llvm_call(
@@ -488,7 +488,7 @@ def _information(builder, name, ref_expr, bind):
 
 
 def _make(builder, payload):
-    """In a snippet: the union value of the variant `variant_handle` over `payload` (themodel-llvm's `make`)."""
+    """In a snippet: the union value of the variant `variant_handle` over `payload` (themodel_llvm's `make`)."""
     return builder.call(
         up(builder, builder.field(builder.use("themodel_llvm"), "make")),
         builder.tuple(lower_use(builder, "codec_graph"), lower_use(builder, "variant_handle"), payload),
@@ -536,7 +536,7 @@ def literal_function(builder, top):
         return builder.match_of(
             constant_value,
             "__literal_constant",
-            builder.module_builder.panic(builder.string("inarybay-llvm: a literal that is not text or bytes")),
+            builder.module_builder.panic(builder.string("inarybay_llvm: a literal that is not text or bytes")),
             entry(
                 "str",
                 builder.foreach(
@@ -581,7 +581,7 @@ def literal_function(builder, top):
                 builder.match_of(
                     builder.field(builder.use("node"), "kind"),
                     "__literal_kind",
-                    builder.module_builder.panic(builder.string("inarybay-llvm: a node without a literal")),
+                    builder.module_builder.panic(builder.string("inarybay_llvm: a node without a literal")),
                     entry(
                         "delimited_bytes",
                         builder.module_builder.set(
@@ -2299,7 +2299,7 @@ def _int(builder, node_kind, write):
                 builder.int_of(0),
             ),
             "__int_type",
-            builder.module_builder.panic(builder.string("inarybay-llvm: an int's input must be bytes or bits")),
+            builder.module_builder.panic(builder.string("inarybay_llvm: an int's input must be bytes or bits")),
             entry(
                 "bytes",
                 builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "count")), code(True)),
@@ -2361,7 +2361,7 @@ def _float(builder, node_kind, write):
                 builder.int_of(0),
             ),
             "__float_type",
-            builder.module_builder.panic(builder.string("inarybay-llvm: a float's input must be 4 or 8 bytes")),
+            builder.module_builder.panic(builder.string("inarybay_llvm: a float's input must be 4 or 8 bytes")),
             entry(
                 "bytes",
                 builder.if_else(
@@ -3500,7 +3500,7 @@ def function_arguments(builder, top):
                 builder.match_of(
                     builder.field(builder.use("node"), "kind"),
                     "__call_kind",
-                    builder.module_builder.panic(builder.string("inarybay-llvm: not a call node")),
+                    builder.module_builder.panic(builder.string("inarybay_llvm: not a call node")),
                     entry("call", builder.field(builder.use("__call_kind"), "procedure")),
                 ),
             ),

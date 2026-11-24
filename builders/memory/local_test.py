@@ -1,4 +1,4 @@
-"""local-test.atz: an llvm app over the public memory surface checking that borrows come only from owned values: a
+"""local_test.atz: an llvm app over the public memory surface checking that borrows come only from owned values: a
 plain value lent by reference is made owned first (`destructor.local(T)`, an owned type whose destroy does nothing)
 and gets the owned binding's tracking. The exit status is the number of failed checks:
 - an owned local i32 assigned through a local mutable borrow of it, then in a function taking a mutable borrow of it

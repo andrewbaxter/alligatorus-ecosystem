@@ -1,4 +1,4 @@
-"""The shortest-digits formatting of text-llvm.atz: the big integers (`big_integers`) and `f64_text` (`f64_text`),
+"""The shortest-digits formatting of text_llvm.atz: the big integers (`big_integers`) and `f64_text` (`f64_text`),
 over the text kit `text_kit` (text_llvm.TextLlvm): its code kit `text_kit.kit` and source builder `text_kit.builder`,
 numbers (`i32`, `i64`, `u32`, `f64`, `wrap`), the big integers' storage and places (`storage`, `block`, `count_place`,
 `limb`, `big_integer_type`), the digit buffer and the double's bits (`digit_at`, `decimal_point`, `bits_f64`,

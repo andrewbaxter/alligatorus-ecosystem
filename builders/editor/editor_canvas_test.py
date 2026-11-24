@@ -1,8 +1,8 @@
-"""editor-canvas-test.atz: an editor showing editor-canvas.atz: a 2x2 texture over a world rectangle, a circle and a
+"""editor_canvas_test.atz: an editor showing editor_canvas.atz: a 2x2 texture over a world rectangle, a circle and a
 line on the vector layer, the grid; its pointer and wheel events reach the canvas, a press reaches the child as
 world coordinates, and the fit handler (an event body) takes the child itself and calls its `up`; the exports
 `tex_set_n`/`tex_sub_n` upload the texture from a byte count the host picks (a length mismatch traps)
-(tests/editor/editor-canvas-test.att). The app record owns the canvas, the texture and the four listeners on the canvas
+(tests/editor/editor_canvas_test.att). The app record owns the canvas, the texture and the four listeners on the canvas
 element."""
 
 from ..source_builder import entry
@@ -21,9 +21,9 @@ CHURN = 6
 def module(builder):
     app = App(
         builder,
-        "editor-canvas-test.json",
+        "editor_canvas_test.json",
         "1",
-        [("canvas", "editor-canvas.atz"), ("webidl", "webidl-llvm.atz")],
+        [("canvas", "editor_canvas.atz"), ("webidl", "webidl_llvm.atz")],
         [("canvas_component", "canvas.canvas_component_type"), ("texture", "canvas.texture_type")],
     )
     kit = app.kit

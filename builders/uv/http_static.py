@@ -1,4 +1,4 @@
-"""http-static-uv.atz: a static file web server (HTTP/1.1, over http.atz) on executor-uv.atz that also prints the time
+"""http_static_uv.atz: a static file web server (HTTP/1.1, over http.atz) on executor_uv.atz that also prints the time
 (UTC, `HH:MM:SS UTC`) to stdout every second.
 
 `main` ignores SIGPIPE (a peer closing early is a failed write, not a signal), reads `$PORT` (8080 without it; a value
@@ -40,7 +40,7 @@ the peer has the response.
 
 Deliberately not here: `Range`, `ETag`/conditional requests (`If-*`), directory listings, the `https` scheme in an
 absolute-form target (400: this server has no TLS) and TLS. The connection, the files and the buffers are owned
-(executor-uv.atz, http.atz): they close when the handler's bindings drop, whichever way it leaves. The texts the
+(executor_uv.atz, http.atz): they close when the handler's bindings drop, whichever way it leaves. The texts the
 server builds (the `Date`, a `Content-Length`, the time lines, the messages) are byte vecs filled by the vec's own
 operations (uv/tasks.py's `Http`): no formatting into scratch memory, no raw pointer.
 """
@@ -52,7 +52,7 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from ..http import http
 from . import tasks
 
-FILE = "http-static-uv.atz"
+FILE = "http_static_uv.atz"
 
 DEFAULT_PORT = 8080
 PORT_MAX = 65535
@@ -130,7 +130,7 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("http", builder.import_local("http", http.FILE)))
     top.append(
         builder.let(

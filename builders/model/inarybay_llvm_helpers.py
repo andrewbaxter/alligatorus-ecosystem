@@ -1,4 +1,4 @@
-"""inarybay-llvm.atz, part one: what generated code calls at run time (the crate's runtime crate) and the error the
+"""inarybay_llvm.atz, part one: what generated code calls at run time (the crate's runtime crate) and the error the
 codecs throw. See inarybay_llvm.py for the module's description.
 
 The helpers are module-level function dependencies (a module gets each when its code first uses one) over raw
@@ -25,7 +25,7 @@ from ..target_builder import (
 # negative or doesn't fit a usize: `bits` usize's width). Writing: `range` (`value` doesn't fit in `bits` bits),
 # `length` (a fixed byte field given `length` bytes, not `expected`), `count` (a fixed array of `length` elements, not
 # `expected`), `inconsistent` (two derived values differ), `region` (a region of `length` bytes with `room` for fewer).
-# `custom`: a custom node's function failed (`detail` its own text, a C string). As inarybay-dynamic.atz's.
+# `custom`: a custom node's function failed (`detail` its own text, a C string). As inarybay_dynamic.atz's.
 ERROR_KINDS = {
     "eof": [("needed", "type_usize")],
     "unterminated": [],
@@ -188,8 +188,8 @@ def types(builder, top):
     """Module-level type bindings: the llvm primitives as `type_<name>`, `type_pointer_u8`, `type_pointer_f32`,
     `type_pointer_f64`, `type_pointer_void`; `usize_bits`, the bit width of the triple's `usize` (a host number); the
     conversions `pointer_cast` and `pointer_to_integer`; `type_scratch`, the stack block a float's bytes go through (a
-    struct of one i64: 8 bytes, 8-byte aligned); `type_input`, the input a reader reads (slice-llvm.atz's slice of u8: a
-    borrowed view, never copied); `type_option_usize`, an option of a usize (option-llvm.atz: a position that may be
+    struct of one i64: 8 bytes, 8-byte aligned); `type_input`, the input a reader reads (slice_llvm.atz's slice of u8: a
+    borrowed view, never copied); `type_option_usize`, an option of a usize (option_llvm.atz: a position that may be
     absent), `option_usize_some`/`option_usize_none` its constructors.
     """
     for name in PRIMITIVES:

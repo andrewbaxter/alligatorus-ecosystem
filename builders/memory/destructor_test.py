@@ -1,4 +1,4 @@
-"""destructor-test.atz / destructor-test-err.atz: llvm apps exercising destructor.atz.
+"""destructor_test.atz / destructor_test_error.atz: llvm apps exercising destructor.atz.
 
 APP prints, via puts as the destroy function: A (read through two shared borrows, dropped at their block's end), A
 (reassignment destroys the old value), C (an owned parameter: the callee destroys it when it returns), D (an owned
@@ -76,7 +76,7 @@ def module(builder, mode):
         )
     )
 
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "owned_parts",

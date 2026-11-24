@@ -1,4 +1,4 @@
-"""good-ormning-sqlite.atz, expression part: the crate's `sqlite/query/expr.rs` (the expression tree, its type
+"""good_ormning_sqlite.atz, expression part: the crate's `sqlite/query/expr.rs` (the expression tree, its type
 checking and SQL text) and `sqlite/query/helpers.rs` (expression shortcuts and the function result-type rules).
 
 An expression is an `expr` object over the union `expr_view` (`view(())`), so trees nest through the object type. A

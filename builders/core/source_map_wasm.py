@@ -1,5 +1,5 @@
-"""srcmap-wasm.atz: a linked wasm module's DWARF line table as a source map, and the module without its DWARF, on the
-dynamic target (a build step's code). Bytes are `list(byte)` (signed; read as their unsigned values).
+"""source_map_wasm.atz: a linked wasm module's DWARF line table as a source map, and the module without its DWARF, on
+the dynamic target (a build step's code). Bytes are `list(byte)` (signed; read as their unsigned values).
 
     sections(bytes) -> list(section)
                             the module's sections in order: {id, name (a custom section's, else ""), start (the
@@ -31,7 +31,7 @@ from ..source_builder import entry
 from ..ormning.common import Library
 from . import source_map
 
-FILE = "srcmap-wasm.atz"
+FILE = "source_map_wasm.atz"
 
 SECTION_CODE = 10
 DEBUG_PREFIX = ".debug"

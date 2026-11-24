@@ -1,5 +1,5 @@
-"""heap-balance-test.atz and its variants: the heap balance check of the test platform layers
-(platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz; built for both). The balanced app (`BALANCED`) goes
+"""heap_balance_test.atz and its variants: the heap balance check of the test platform layers
+(platform_linux_heap_check.atz, platform_wasi_heap_check.atz; built for both). The balanced app (`BALANCED`) goes
 through every counting rule (`malloc`, `calloc`, `realloc(NULL, n)`, a moving `realloc`, `realloc(p, 0)` (its result
 freed: NULL on glibc, a block on wasi-libc), `free` of each block, `free(NULL)`), frees a block the C library
 allocated for it (`realpath(".", NULL)`: glibc's, a shared library's, through the executable's `malloc`; wasi-libc's
@@ -23,7 +23,7 @@ def module(builder, variant):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
 
     def size(byte_count):

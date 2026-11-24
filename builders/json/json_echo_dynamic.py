@@ -1,6 +1,6 @@
-"""json-echo-dynamic.atz: json-echo-dynamic.json parsed and rewritten compactly on the dynamic target.
+"""json_echo_dynamic.atz: json_echo_dynamic.json parsed and rewritten compactly on the dynamic target.
 
-The document is read and echoed on the host at compile time, through json-dynamic.atz's parser and writer; the
+The document is read and echoed on the host at compile time, through json_dynamic.atz's parser and writer; the
 result then becomes the message an llvm app prints (libc's `printf`), only so `at run` has something to print: the
 json work is all done by the time that app is built. A malformed document makes the message `json error <code>`
 and the app exit with status 1.
@@ -11,7 +11,7 @@ from ..llvm.app import function_types, llvm_setup, main_function
 from ..root_mode import APP, root_mode_finish
 from . import json_dynamic
 
-DOC = "json-echo-dynamic.json"
+DOC = "json_echo_dynamic.json"
 
 
 def _host(builder):

@@ -1,4 +1,4 @@
-"""postgres-test.atz: an llvm app checking postgres.atz against a server (tests/postgres/postgres-test.sh makes one:
+"""postgres_test.atz: an llvm app checking postgres.atz against a server (tests/postgres/postgres_test.sh makes one:
 the socket file `sock/.s.PGSQL.5432` under the working directory, the superuser `at` trusted, `pwuser` with the
 password `secret`), exiting with the number of failed checks: a trusted connection; a query with three columns (a
 number, a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag,

@@ -1,4 +1,4 @@
-"""closure-test.atz: an llvm app exercising closure-llvm.atz: one
+"""closure_test.atz: an llvm app exercising closure_llvm.atz: one
 `callable(i32) -> i32` signature; an accumulator closure whose captures are read and written across calls, a
 closure over an owned capture (destroyed with the closure, counted into a cell), `closure.of` a plain function, and
 `closure.callback_of` of a closure moved in (its owned callback destroys the closure when it drops); each exits with its

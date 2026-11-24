@@ -1,4 +1,4 @@
-"""enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without payloads.
+"""enum_llvm.atz: an enumeration, a value that is one of a fixed set of named variants without payloads.
 
 `enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant keys (a tuple of constant keys: strings,
 integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time, names
@@ -76,7 +76,7 @@ from ..target_builder import (
 )
 from . import option as option_lib
 
-FILE = "enum-llvm.atz"
+FILE = "enum_llvm.atz"
 
 # What an enumeration type carries: its identity, the variant names, i32 (its representation) and the target's unit
 # (every variant's payload type).

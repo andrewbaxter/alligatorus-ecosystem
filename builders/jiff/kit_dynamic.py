@@ -1,4 +1,4 @@
-"""jiff-dynamic.atz: the jiff port on the dynamic target (the one `builtins.define` builds for), so datetimes are
+"""jiff_dynamic.atz: the jiff port on the dynamic target (the one `builtins.define` builds for), so datetimes are
 computed on the host at compile time.
 
 Exports, by the spec's names (spec.py):
@@ -23,10 +23,10 @@ kit's sink functions are not."""
 
 from . import kit, spec, tzdb_module
 
-FILE = "jiff-dynamic.atz"
+FILE = "jiff_dynamic.atz"
 # The kit of the functions building the bundled time zone database (`BUILD_ROOTS` and their callees) alone, which
-# jiff-tzdb.atz builds with: the database is the full kit's (`tzdb_bundled`), so the full kit can't build it.
-FILE_BUILD = "jiff-dynamic-build.atz"
+# jiff_tzdb.atz builds with: the database is the full kit's (`tzdb_bundled`), so the full kit can't build it.
+FILE_BUILD = "jiff_dynamic_build.atz"
 BUILD_ROOTS = ["tzdb_bundle_compile"]
 
 # the kit's name (spec.KITS)
@@ -484,7 +484,7 @@ def _functions_build():
 
 
 def _tzdb_data(builder, statements):
-    """The bundled database's data: jiff-tzdb.atz's flat lists (tzdb_module.lists) bound as the module's `list(int)`s
+    """The bundled database's data: jiff_tzdb.atz's flat lists (tzdb_module.lists) bound as the module's `list(int)`s
     `tzdb_name_bytes`, `tzdb_data_bytes` and `tzdb_index`, which the kit functions read as constants: a constant
     list of primitives read (`len`, `get`) is never copied, where a converted one is copied each evaluation."""
     statements += tzdb_module.lists(builder)

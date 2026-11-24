@@ -1165,7 +1165,7 @@ def raw_set_implementation(builder, shape, statements):
 
 def element_implementation(builder, shape, statements):
     """values.atz's element aspect of the union type (its dispatch routes it here when a payload drops): used in
-    its container's storage, the element is its view (elem-view.atz: `match` on it borrows the payload in place); put,
+    its container's storage, the element is its view (elem_view.atz: `match` on it borrows the payload in place); put,
     the value (cast to the union: a binding's use moves) is put as its tuple; taken, the place is read as the union
     value."""
     statements.append(

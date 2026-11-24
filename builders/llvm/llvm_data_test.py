@@ -1,4 +1,4 @@
-"""llvm-data-test.atz: an app checking the llvm target's data globals (`constant_definition`,
+"""llvm_data_test.atz: an app checking the llvm target's data globals (`constant_definition`,
 `global_variable_definition`, `const_list`, `global_list`) with every initializer form: an integer and a float scalar
 read and written in memory, byte, unsigned byte, integer, float and pointer lists, a struct mixing an integer and a
 pointer, an array zeroed, a null pointer; a constant's declaration is a pointer to its data, a global's the data in

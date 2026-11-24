@@ -1,7 +1,7 @@
-"""values-test.atz: `values.hash` checked, in the program itself, against the published SipHash-1-3 test vector
+"""values_test.atz: `values.hash` checked, in the program itself, against the published SipHash-1-3 test vector
 (Rust's library/coretests/tests/hash/sip.rs: key 00..0f, message 00..07 -> 0x369095118d299a8e). The llvm app seeds the
 module's SipHash key block (`module.siphash_key()`) with that key, hashes the message as an i64 and exits with 0 when
-the hash equals the vector's low 32 bits, else 1 (values-test-ir.atz logs the rendered IR instead).
+the hash equals the vector's low 32 bits, else 1 (values_test_ir.atz logs the rendered IR instead).
 """
 
 from .. import target_builder
@@ -58,7 +58,7 @@ def _seed_and_hash(builder, hash_function):
 
 def module(builder, mode=APP):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     llvm = builder.use("llvm")
     for type_name in ["i32", "i64"]:

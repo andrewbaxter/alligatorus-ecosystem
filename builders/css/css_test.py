@@ -1,5 +1,5 @@
-"""css-test.atz: a stylesheet through css.atz and css-classes.atz, written as a dir: style.css, its source map and
-the frame sidecar (tests/css/css-test.att compares the text and checks the map).
+"""css_test.atz: a stylesheet through css.atz and css_classes.atz, written as a dir: style.css, its source map and
+the frame sidecar (tests/css/css_test.att compares the text and checks the map).
 
 Variants (`kind`): `app` the stylesheet; `error_*` one misuse each, every one a build failure: `error_value` a value
 its property's syntax refuses, `error_range` a negative padding (its syntax's range is `[0,∞]`), `error_property` an
@@ -132,7 +132,7 @@ def _app(builder):
             ),
         )
     )
-    out.append(builder.let("css_classes", builder.import_local("css_classes", "css-classes.atz")))
+    out.append(builder.let("css_classes", builder.import_local("css_classes", "css_classes.atz")))
     out.append(
         builder.let(
             "maker",

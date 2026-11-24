@@ -1,8 +1,8 @@
-"""inarybay-dynamic-test.atz: the crate's basic test cases (crate_tests/src/lib.rs over inarybay_cases.py)
+"""inarybay_dynamic_test.atz: the crate's basic test cases (crate_tests/src/lib.rs over inarybay_cases.py)
 round-tripped on the dynamic target: each case's value written (its bytes logged as hex; the crate's expected bytes,
 where it states them, are in the expected log), read back and written again; and the crate's error cases (an
 overflowing length or int, a read ending early, an unknown tag) logged with the failing node and offset.
-tests/model/inarybay-dynamic-test.att compares the log."""
+tests/model/inarybay_dynamic_test.att compares the log."""
 
 from ..source_builder import entry
 from . import inarybay_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic

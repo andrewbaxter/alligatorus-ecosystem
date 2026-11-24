@@ -1,4 +1,4 @@
-"""union-llvm.atz: a tagged union, a value that is one of a fixed set of named variants each with a payload.
+"""union_llvm.atz: a tagged union, a value that is one of a fixed set of named variants each with a payload.
 
 `union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of constant
 keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a
@@ -109,7 +109,7 @@ from ..target_builder import (
 )
 from . import tagged
 
-FILE = "union-llvm.atz"
+FILE = "union_llvm.atz"
 
 TARGET = "union"
 

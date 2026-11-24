@@ -1,4 +1,4 @@
-"""editor-canvas.atz: the drawing area of an editor (llvm target; dependencies over webidl-llvm.atz's hooks, typed
+"""editor_canvas.atz: the drawing area of an editor (llvm target; dependencies over webidl_llvm.atz's hooks, typed
 with the ecosystem's libraries).
 
 A canvas is three stacked canvas elements filling a container: a grid (2D), the raster layers (WebGL2) and the
@@ -17,14 +17,14 @@ yields) holds its listeners, toolbar buttons and the `ResizeObserver` on its are
 (`state`): every closure the canvas registers owns another, so the state lives while any of them does and none holds
 a bare pointer; dropping the component removes the listeners, disconnects the observer, drops the state's last
 owner (releasing the elements) and frees both records. The toolbar: recentering and toggling the grid are handled
-by closures the canvas owns, fitting by the editor's callable `fit` (editor-ui.atz `event_callable`, owned: the editor
+by closures the canvas owns, fitting by the editor's callable `fit` (editor_ui.atz `event_callable`, owned: the editor
 knows the extent, and calls `canvas_fit`). The canvas listens
 on its top element: panning (the middle or right button) and zooming (the wheel) are its own, the context menu is
-suppressed, and every other pointer event goes to the `child` (an owned `canvas_child` interface value, iface-llvm.atz:
-`down(p)`, `move(p)`, `up(p)`, `dblclick(p)`, each with the pointer record the canvas reads from the event, editor-types
-`pointer_type`; a double click's is a `MouseEvent`'s, without pen readings; a move's coalesced events each give one).
-The listeners are typed (editor-ui's `listen_<event>`): each closure takes its event's interface, so no event is
-cast, but for a move's coalesced events (any handles: borrowed as the `PointerEvent`s they are).
+suppressed, and every other pointer event goes to the `child` (an owned `canvas_child` interface value,
+interface_llvm.atz: `down(p)`, `move(p)`, `up(p)`, `dblclick(p)`, each with the pointer record the canvas reads from the
+event, editor_types `pointer_type`; a double click's is a `MouseEvent`'s, without pen readings; a move's coalesced
+events each give one). The listeners are typed (editor_ui's `listen_<event>`): each closure takes its event's interface,
+so no event is cast, but for a move's coalesced events (any handles: borrowed as the `PointerEvent`s they are).
 
 The area's size follows its element through the observer (the device pixel ratio is read each frame). Each frame:
 `canvas_begin(canvas)` sizes the canvases to the area, clears, draws the grid and the origin, and sets the vector canvas
@@ -54,8 +54,8 @@ from . import component, editor_memory, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import library
 
-FILE = "editor-canvas.atz"
-SHADERS_FILE = "editor-canvas-shaders.atz"
+FILE = "editor_canvas.atz"
+SHADERS_FILE = "editor_canvas_shaders.atz"
 
 # The default options: a neutral grey, millimetres (a CSS pixel is 1/96 inch), the layers blended by difference.
 MILLIMETERS_PER_PIXEL = 25.4 / 96
@@ -127,7 +127,7 @@ HOOKS = [
     ("host_as_context_2d", "cast", "CanvasRenderingContext2D", ""),
     ("host_as_gl", "cast", "WebGL2RenderingContext", ""),
     # the borrow cast of a coalesced event (any handle, a sequence's element) to the `PointerEvent` it is: a borrow of
-    # the same handle (none when the object is not one); the listeners' events are typed (editor-ui's `listen_*`)
+    # the same handle (none when the object is not one); the listeners' events are typed (editor_ui's `listen_*`)
     ("host_ref_pointer_event", "cast_ref", "PointerEvent", ""),
     ("host_set_width", "set", "HTMLCanvasElement", "width"),
     ("host_set_height", "set", "HTMLCanvasElement", "height"),
@@ -296,7 +296,7 @@ UI_TYPES = [
     "listener_type",
 ]
 VEC_TYPES = [("listeners", "listener_type")]
-# The event each pointer closure (`<name>_make`) listens for on the top canvas (editor-ui's `listen_<event>`).
+# The event each pointer closure (`<name>_make`) listens for on the top canvas (editor_ui's `listen_<event>`).
 LISTENED = {
     "down": "pointerdown",
     "move": "pointermove",
@@ -306,7 +306,7 @@ LISTENED = {
     "wheel": "wheel",
     "context_menu": "contextmenu",
 }
-# The callable of each closure the canvas registers (editor-ui's): the interface of the event it listens for.
+# The callable of each closure the canvas registers (editor_ui's): the interface of the event it listens for.
 CLOSURE_CALLABLES = {
     "recenter_make": "event_callable_type",
     "grid_make": "event_callable_type",
@@ -318,7 +318,7 @@ CLOSURE_CALLABLES = {
     "wheel_make": "wheel_callable_type",
     "context_menu_make": "pointer_event_callable_type",
 }
-# The child interface's methods, each taking the pointer record (editor-types `pointer_type`) the canvas read from
+# The child interface's methods, each taking the pointer record (editor_types `pointer_type`) the canvas read from
 # the event: a child never sees the DOM.
 CHILD_METHODS = ["down", "move", "up", "dblclick"]
 TYPE_EXPORTS = [
@@ -359,12 +359,12 @@ EXPORTS = [
 
 def module(builder):
     kit = component.StateKit(builder, "canvas", [name for name in EXPORTS if name != "canvas_new"])
-    # Level one: the handle types, the editor-ui types, the WebGL constants.
+    # Level one: the handle types, the editor_ui types, the WebGL constants.
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    statements.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
-    statements.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
+    statements.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
+    statements.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     statements.append(builder.let("ui", builder.import_local("ui", editor_ui.FILE)))
     for type_name in UI_TYPES:
         statements.append(builder.let(type_name, builder.field(builder.use("ui"), type_name)))
@@ -408,7 +408,7 @@ def module(builder):
         )
     )
     # the listeners' vec (made before the closures capture the state)
-    statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    statements.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     for name, element in VEC_TYPES:
         statements.append(
             builder.let(
@@ -492,7 +492,7 @@ def module(builder):
             )
         )
 
-    # The resize callback's callable (closure-llvm.atz) over the argument tuple.
+    # The resize callback's callable (closure_llvm.atz) over the argument tuple.
     statements.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
     statements.append(
         builder.let(
@@ -624,8 +624,8 @@ def module(builder):
                 ),
             )
         )
-    statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
-    statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    statements.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell_llvm.atz")))
     statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "canvas", FIELDS)
     # the child, shared apart from the state: a pointer closure computes the pointer record under the state's guard,
@@ -1725,7 +1725,7 @@ def module(builder):
         "type_void",
         kit.set(state_field("grid_on"), kit.not_(state_field("grid_on"))),
     )
-    # The canvas's closures (editor-ui's `event_callable`), each owning a share of its state (the pointer ones a share
+    # The canvas's closures (editor_ui's `event_callable`), each owning a share of its state (the pointer ones a share
     # of the child too): the toolbar's change its view; the listeners' pan (`canvas_pointer`, else the child gets the
     # event), zoom, suppress the context menu and pass double clicks on. Each holds the state's writer for its own work
     # only: the child is called with it released. The event is released after.

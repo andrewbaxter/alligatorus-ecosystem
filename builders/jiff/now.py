@@ -685,7 +685,7 @@ REPORT_SECONDS = [0, 1_700_000_000, 1_720_000_000]
     ],
 )
 def system_report(context):
-    """What the platform gives (the check apps' output, tests/jiff/jiff-now.py), one line each:
+    """What the platform gives (the check apps' output, tests/jiff/jiff_now.py), one line each:
     `try_system ok <zone> <offset at each of REPORT_SECONDS>` or `try_system err <error>`, `system <zone>`,
     `monotonic some|none`, `now <timestamp>` and `zoned <zoned>` (or `err`); a zone is printed as jiff's
     `print_time_zone` (an unnamed one as `!unnamed`)."""
@@ -769,14 +769,14 @@ def system_report(context):
 CASES = []
 
 
-# The check apps' runs (tests/jiff/jiff-now.py): each set `TZ` value (`{dir}` is the scratch directory the check
+# The check apps' runs (tests/jiff/jiff_now.py): each set `TZ` value (`{dir}` is the scratch directory the check
 # makes, holding NOW_FILES), its expected report per target (`NOW_TARGETS`: the llvm kit's triples and js) from jiff
 # itself (the second oracle, `oracle_python`: a Rust program of the real crate run under each value on this Unix
 # machine) by the target's rule: Linux reads as jiff on Unix does (its own run); `("as", value)`: the target reads
 # the value as jiff on Unix reads `value` (WASI has no links: it reads the link's file); `("lossy",)`: js decodes
 # the environment's bytes lossily as node does; `("err", variant)`: jiff's error on that target, the system zone
 # then unknown (js has no file system); `("skip",)`: no run (wasmtime passes text only). An unset `TZ` reads the
-# machine's own zone, which the check computes where it runs (jiff-now.py `unset_expect`) from the oracle's report
+# machine's own zone, which the check computes where it runs (jiff_now.py `unset_expect`) from the oracle's report
 # of every database zone (`_now_zones`).
 ENVIRONMENT_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
 NOW_TZ = [
@@ -802,7 +802,7 @@ NOW_TZ = [
 NOW_FILES = {"unnamed": "fat_new_york", "zoneinfo/Asia/Tokyo": "fat_new_york"}
 NOW_LINKS = {"link": "zoneinfo/Asia/Tokyo", "link_unnamed": "unnamed"}
 NOW_TARGETS = [TRIPLE_LINUX, TRIPLE_WASI, "js"]
-NOW_EXPECTED = "tests/jiff/jiff-now-expected.json"
+NOW_EXPECTED = "tests/jiff/jiff_now_expected.json"
 # jiff's error texts (error/tz/system.rs; the context `FailedEnvTz` wraps the first two), by variant
 _ERROR_TEXTS = [
     ("tz_system_failed_env_tz_as_tzif", "as a TZif file after attempting (and failing) a tzdb lookup"),

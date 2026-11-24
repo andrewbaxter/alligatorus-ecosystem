@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/leveled_struct_test_error_struct_floor.atz",
+  "mode": "build_fail"
+}

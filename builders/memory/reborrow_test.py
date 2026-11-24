@@ -1,4 +1,4 @@
-"""reborrow-test.atz: an llvm app checking that a borrow passed to a coroutine awaited in place (its `call`, llvm
+"""reborrow_test.atz: an llvm app checking that a borrow passed to a coroutine awaited in place (its `call`, llvm
 coroutine.py) is lent for the await: the caller uses its borrow again after it. The exit status is the number of failed
 checks:
 - `bump(borrow)` (a mutable borrow of an i32) suspends once, then adds 1 through the borrow; `twice(borrow)` awaits
@@ -78,8 +78,8 @@ def module(builder, mode=APP):
     error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "i32_mutable", builder.call(builder.field(builder.use("lifetimes"), "mut_type"), builder.use("type_i32"))

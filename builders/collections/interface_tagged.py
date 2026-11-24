@@ -1,4 +1,4 @@
-"""iface-tagged-llvm.atz: an interface over a closed set of implementations, called through the interface
+"""interface_tagged_llvm.atz: an interface over a closed set of implementations, called through the interface
 (`S.m((x))`), its value holding the implementation's value itself.
 
 `iface.declare({methods: {m: ret, ...}, implementations: {A: {self, methods: {m: f, ...}}, ...}})` declares the
@@ -9,7 +9,7 @@ implementations' types must differ) and one function per method (a function depe
 methods}`: `type` the interface type, and `methods` a map from each name to its method reference,
 `methods.get("m")((x))` calling `m` on `payload` (the flat method-reference shape: the receiver alone in a tuple).
 
-An interface value is a union (union-llvm.atz) whose variants are the implementations in the declared order,
+An interface value is a union (union_llvm.atz) whose variants are the implementations in the declared order,
 each holding its value, viewed as the interface type: it binds, is assigned, passed, returned and dropped exactly
 like that union (one whose implementation drops is an owned union: dropping it drops the implementation's value),
 but exposes no components. A value of an implementation's type converts to the interface (`a as S`, or where an
@@ -94,7 +94,7 @@ from ..target_builder import (
     xx,
 )
 
-FILE = "iface-tagged-llvm.atz"
+FILE = "interface_tagged_llvm.atz"
 
 # What an interface type carries: its identity, the implementations' names and types (in the declared order), the
 # union over them (`union_type` its type, `raw` its view, `dispatch_type` what a dispatch takes: `raw`, or the shared

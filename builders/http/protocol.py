@@ -1,11 +1,11 @@
-"""http-proto.atz: the HTTP/1.1 message framing (RFC 9112) that is structured text, as an inarybay.atz schema over a
-themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
-model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them as constants,
+"""http_protocol.atz: the HTTP/1.1 message framing (RFC 9112) that is structured text, as an inarybay.atz schema over a
+themodel.atz model, generated for the llvm target (inarybay_llvm.atz): the constant function `setup(())` builds the
+model, the schema, the graph (themodel_llvm) and the codec (inarybay_llvm) in its body and yields them as constants,
 `{graph, codec, types, handles, lists}` (`types` the llvm type of each model type by name, `handles` each model
 type's handle by name, `lists` the vector information `headers` of `list(Header)`). Bodies are not here: a message body
 is bytes framed by what the head says (http.atz streams it); the chunk framing's size line is.
 
-Scopes (each reads and writes; strings are byte vecs, as themodel-llvm has them):
+Scopes (each reads and writes; strings are byte vecs, as themodel_llvm has them):
 - `request`: `Request{method, target, version, headers: list(Header)}`: the request line (three fields separated
   by one space, ended by CRLF) and the header lines up to and including the empty line that ends them, presented as
   the headers alone;
@@ -23,7 +23,7 @@ node functions `http_headers_read`, moving each line's header out of the lines, 
 end line, and `http_headers_write`, the lines of the headers lent to it, copied, then the end line), so a head never
 holds the terminator and an application never writes one. Those two functions make the model's values (the header
 and line vecs, `Header` records, `HeaderLine` union values) through the constructors their argument record holds
-(inarybay-llvm's `types`, `constructors`, `lists`): the model and its graph live in the setup body, which a node
+(inarybay_llvm's `types`, `constructors`, `lists`): the model and its graph live in the setup body, which a node
 function's staged body cannot lower from.
 
 Reading and writing refuse what RFC 9112 does not allow (the node functions' failures are the codec's `custom`
@@ -33,7 +33,7 @@ delimiters, not empty), a request target holding anything but visible ASCII (or 
 a space, a reason or a header value holding a
 control byte other than a tab (CR, LF and NUL among them: header injection; obs-text, bytes from 0x80, is allowed as
 RFC 9112 allows it), a chunk size with no digits, more than 16, or anything but whitespace and an extension after
-them. The functions making text make it with the codec's byte vec constructor (inarybay-llvm's argument record).
+them. The functions making text make it with the codec's byte vec constructor (inarybay_llvm's argument record).
 """
 
 from ..core import values
@@ -47,7 +47,7 @@ from ..model.inarybay_llvm_functions import DERIVE, READ, WRITE, LlvmFunctions
 from ..model.inarybay_mirror import Mirror
 from ..target_builder import body, const_eval_in, loc, ok_code_value, return_method, unwrap_code_value_method, xx
 
-FILE = "http-proto.atz"
+FILE = "http_protocol.atz"
 QUALIFIER = "http_proto"
 NAME = "http"
 

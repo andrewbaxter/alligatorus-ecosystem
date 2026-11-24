@@ -1,5 +1,5 @@
-"""platform-browser.atz: the browser's platform layer, over the llvm target built for wasm32 and its wasm32 extension
-(llvm-wasm32.atz). `main_function({module, parameters, type, body})` is the app's entry point, `_start`, exported to the
+"""platform_browser.atz: the browser's platform layer, over the llvm target built for wasm32 and its wasm32 extension
+(llvm_wasm32.atz). `main_function({module, parameters, type, body})` is the app's entry point, `_start`, exported to the
 host (the loader calls it once the module is instantiated). `build` packages an llvm module rendered for the browser
 (the render, `{ir, libraries, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
 (main.js.map over main.js.frames.json, main.wasm.map over frames.json, the module's frames). `module_build` packages it
@@ -7,7 +7,7 @@ as an ES module instead (no index.html): main.js exports `start({root, host, was
 wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls `host.attach(instance)`
 and then `_start(root)` with an owned handle of the element `root`.
 
-The build builds the browser's C runtime (crt-browser.atz: the C library's core, libc-core.atz, with no import; its
+The build builds the browser's C runtime (crt_browser.atz: the C library's core, libc_core.atz, with no import; its
 `crt/build.sh`) and compiles the llvm module's IR, both under the triple and its data layout, with the host's `clang`
 for `wasm32-unknown-unknown` (`CC`: the C runtime's files are freestanding, `-nostdinc`, so the wrapper's host
 headers are never searched), and links them with `wasm-ld` itself (the host clang's wrapper would hand the link the
@@ -15,8 +15,8 @@ host's dynamic linker). The link takes nothing from outside the build: the C run
 builtins (musl's `strtod` scans in `long double`, which wasm32's is f128, whose arithmetic is theirs; `i128`
 arithmetic too), compiled from pinned sources (compiler_rt.py) rather than linked from the toolchain's archive, so
 the shipped module depends on no library path of the environment. The layer is composed (`layer`: the C runtime
-linked and the compile of the app's IR are its arguments): the heap check's layer (platform-browser-heapcheck.atz,
-platform_browser_heap_check.py) links crt-browser-heapcheck.atz instead and compiles the IR through `opt` and `llc`.
+linked and the compile of the app's IR are its arguments): the heap check's layer (platform_browser_heap_check.atz,
+platform_browser_heap_check.py) links crt_browser_heap_check.atz instead and compiles the IR through `opt` and `llc`.
 The module has no entry (the loader calls `__wasm_call_ctors`, the static constructors wasm-ld gathers, then
 `_start`); its imports are the host's alone (the `webidl` ones), the function table exported
 (`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libraries`) reaches
@@ -31,7 +31,7 @@ a pointer. The ABI reaches 128-bit scalars too: an `i128` or `f128` result (the 
 call) is a pair of `i64` results under it, written through a pointer under the default ABI, which is why the
 toolchain's compiler-rt archive (compiled under the default one) is not linked and the builtins are compiled here
 with the rest. The module keeps its DWARF line
-table, whose lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row
+table, whose lines are frame indices plus one; source_map_wasm.atz then turns that table into the map (a segment per row
 at the row's offset in the module: the code section's payload offset plus the row's address; a row of another file,
 of line 0 or ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL`
 section, in the build step itself.
@@ -260,7 +260,7 @@ def _run_link(builder, body, triple, app_compile):
 
 def _assemble(builder, body, triple, app_compile):
     """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`: the linked module read back and handed
-    to srcmap-wasm.atz."""
+    to source_map_wasm.atz."""
     _run_link(builder, body, triple, app_compile)
     body.append(
         builder.let(
@@ -350,7 +350,7 @@ def _set_key(builder, object, key, value):
 
 def _glue(builder, body):
     """The module variable `imports` holding the glue of every `webidl` import the wasm module's meta names
-    (llvm-wasm32.atz `host_imports`), each a function `define` makes, stored under the import's name."""
+    (llvm_wasm32.atz `host_imports`), each a function `define` makes, stored under the import's name."""
     body.append(
         builder.let(
             "imports_name",
@@ -514,13 +514,13 @@ def _argument_type(builder, *extra):
 
 
 def layer(builder, triple, crt_file, app_compile):
-    """The layer linking the C runtime `crt_file` (crt-browser.atz or the heap check's), the app's IR compiled by
+    """The layer linking the C runtime `crt_file` (crt_browser.atz or the heap check's), the app's IR compiled by
     the build.sh line `app_compile` (`APP_COMPILE`)."""
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("target", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
-    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-js.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
+    top.append(builder.let("target", builder.import_local("llvm", "llvm_ir_22.atz")))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_js.atz")))
     top.append(builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", source_map_wasm.FILE)))
     top.append(builder.let("crt", builder.import_local("crt", crt_file)))
     top.append(builder.let("definer", builder.define()))

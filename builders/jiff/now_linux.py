@@ -1,4 +1,4 @@
-"""jiff-now-linux.atz: the now area on Linux (now_native.py), through glibc: the clocks are `clock_gettime`
+"""jiff_now_linux.atz: the now area on Linux (now_native.py), through glibc: the clocks are `clock_gettime`
 (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`) into a heap `timespec` (an owned 16-byte vec: the target's structs have no zero
 to bind one on the stack); the platform's zone is the file `/etc/localtime`; a link is `readlink` into a buffer
 doubling from 256 bytes until the target fits (Rust's `fs::read_link`), its first bytes copied out."""

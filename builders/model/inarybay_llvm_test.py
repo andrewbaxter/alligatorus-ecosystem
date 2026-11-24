@@ -1,9 +1,9 @@
-"""inarybay-llvm-test.atz: the crate's basic test cases (inarybay_cases.py, as inarybay-dynamic-test.atz runs them)
+"""inarybay_llvm_test.atz: the crate's basic test cases (inarybay_cases.py, as inarybay_dynamic_test.atz runs them)
 on the llvm target, an llvm app exiting with the number of failed checks: each round trip's value written (its bytes
 compared with the bytes the dynamic target writes), read back and written again (the same bytes); the writes the
 crate expects to fail failing with a `range` error, the others writing their bytes; the reads it expects to fail
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
-themodel-llvm)."""
+themodel_llvm)."""
 
 from ..llvm.app import AppTest
 from ..core import values
@@ -15,7 +15,7 @@ from .inarybay_mirror import Record, Variant, data_of
 
 CASES = inarybay_cases.CASES
 
-# (case, value, the bytes written: inarybay-dynamic-test.expected)
+# (case, value, the bytes written: inarybay_dynamic_test.expected)
 ROUND_TRIPS = [
     ("fixed_bytes", Record("T1", f=bytes([1, 12, 0, 3])), "010c0003"),
     ("int_singlebyte", Record("T1", f=29), "1d"),
@@ -163,7 +163,7 @@ def list_types(mirror):
 
 
 QUALIFIER = "inarybay_llvm_test"
-SETUP_FILE = "inarybay-llvm-test-setup.atz"
+SETUP_FILE = "inarybay_llvm_test_setup.atz"
 
 
 def _cases():

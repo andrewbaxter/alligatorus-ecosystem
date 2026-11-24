@@ -1,4 +1,4 @@
-"""coverage-json.atz: json-llvm.atz's coverage app (apps.py `coverage_app`): a parser and a writer over a plain
+"""coverage_json.atz: json_llvm.atz's coverage app (apps.py `coverage_app`): a parser and a writer over a plain
 pointer argument (`ptr(void)`: a reader yielding the end of input, a sink dropping its byte), then
 `llvm.dependencies_check(())`, so a dependency they make whose body does not compile fails the build although nothing
 calls it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
@@ -11,7 +11,7 @@ def module(builder):
     library = builder.use("llvm")
     return coverage_app(
         builder,
-        [("json", "json-llvm.atz")],
+        [("json", "json_llvm.atz")],
         [
             ("read_type", builder.field(builder.use("json"), "read_type")),
             ("write_type", builder.field(builder.use("json"), "write_type")),

@@ -1,5 +1,5 @@
-"""webidl-events-test-closure.atz: a web app on the llvm target (wasm32, browser) exercising typed WebIDL
-callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owning its captures: the pointer listener
+"""webidl_events_test_closure.atz: a web app on the llvm target (wasm32, browser) exercising typed WebIDL
+callbacks and the intrinsics. Each listener is a closure (closure_llvm.atz) owning its captures: the pointer listener
 the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
 moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
 `pointerdown` and `keydown` on the body; the two handles are kept for the page's lifetime in the one global, a static
@@ -10,12 +10,12 @@ canvas, the number input and the body's duplicates are cast likewise, and the ca
 must fail: `data-cast` is "none"); the pointer listener writes the text of
 `pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
 its `valueAsNumber` is set: a number's text without a C formatter: a browser's C runtime has its core alone,
-libc-core.atz, no stdio), reads `data-p` back (`getAttribute`, `string_length`, `string_copy`, libc's `strtod`)
+libc_core.atz, no stdio), reads `data-p` back (`getAttribute`, `string_length`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
 body's `data-key` attribute. A third listener (`click`, setting `data-click`) is registered and its handle released
 before `_start` returns: the body still holds the JS function, whose call must throw a JS Error and never reach the
-destroyed closure (tests/web/webidl-events-test-closure.att)."""
+destroyed closure (tests/web/webidl_events_test_closure.att)."""
 
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -106,10 +106,10 @@ def module(builder, error_variant=None):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
     top.append(platform_let(builder))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("closure", builder.import_local("closure", closure_library.FILE)))
     top.append(builder.let("record", builder.import_local("record", record_library.FILE)))
     # the options of the hooks' optional arguments: a text, any handle (a callback interface's is one)

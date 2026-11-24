@@ -1,4 +1,4 @@
-"""record-test.atz: an llvm app exercising record-llvm.atz: a record
+"""record_test.atz: an llvm app exercising record_llvm.atz: a record
 of an i32, an f64, an owned block (destroyed with the record, counted into a cell), an (i32, i32) pair and an
 (f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys, and the
 consuming field take (`take((record_value, key))`) of a record of two owned blocks and an i32: an owned field taken out
@@ -6,7 +6,7 @@ of a bound record (the other block dropped at the take, once; the taken one wher
 of one (both blocks dropped) and out of a temporary; it exits with its number of failed checks (the platform checks the
 heap balance: every record freed).
 
-`error_step="take_use"` (record-test-err-take-use.atz) uses the record after a take moved it: it must fail to build.
+`error_step="take_use"` (record_test_error_take_use.atz) uses the record after a take moved it: it must fail to build.
 """
 
 from .. import target_builder
@@ -88,7 +88,7 @@ def module(builder, error_step=None):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block_destructor",

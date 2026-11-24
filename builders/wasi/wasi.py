@@ -1,5 +1,5 @@
-"""wasi-0.1.atz: WASI preview1 function types, derived from the upstream witx spec, in the llvm target's types (an llvm
-app for wasm32 imports WASI's functions with them, llvm-wasm32.atz's `import_function`).
+"""wasi_0_1.atz: WASI preview1 function types, derived from the upstream witx spec, in the llvm target's types (an llvm
+app for wasm32 imports WASI's functions with them, llvm_wasm32.atz's `import_function`).
 
 Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its function type
 in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_function` directly). The spec is parsed
@@ -48,9 +48,9 @@ SPEC_REPO = "https://github.com/WebAssembly/WASI"
 
 SPEC_COMMIT = "fae981bae14809d91f9bc2d63852d461f331d161"
 
-FILE = "wasi-0.1.atz"
+FILE = "wasi_0_1.atz"
 # The target module whose types the function types are made of.
-TARGET = "llvm-ir-22.atz"
+TARGET = "llvm_ir_22.atz"
 
 
 def _function_definition(builder, out, name, argument_type, result_type):

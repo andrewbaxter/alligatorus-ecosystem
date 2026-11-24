@@ -1,11 +1,11 @@
-"""good-ormning-sqlite-db-<case>.atz: one of the crate's sqlite integration tests (sqlite_db_spec.py, `case_name`) on a
-real database, an llvm app over sqlite-3.51.atz (tests/ormning/good-ormning-sqlite-db-<case>.att runs it). At compile
-time good-ormning-sqlite.atz builds each case's versions and queries; the migration statements (one text per version,
+"""good_ormning_sqlite_db_<case>.atz: one of the crate's sqlite integration tests (sqlite_db_spec.py, `case_name`) on a
+real database, an llvm app over sqlite_3_51.atz (tests/ormning/good_ormning_sqlite_db_<case>.att runs it). At compile
+time good_ormning_sqlite.atz builds each case's versions and queries; the migration statements (one text per version,
 run with `exec`) and the query texts become constant texts of the app, and each parameter is bound by its placeholder
 name (`?N`, from the built query's parameters). At run time every case runs on a fresh in-memory database; a failed
 check prints `fail <case>: <check>` and counts, an SQLite failure prints `fail <case>: threw` and counts (a query
 expected to fail is run in its own catch). The exit status is the number of failures.
-Each case's connection has sqlite-rarray-3.51.atz's `rarray` module registered, and an array parameter value is an
+Each case's connection has sqlite_rarray_3_51.atz's `rarray` module registered, and an array parameter value is an
 array of its elements (built as a `values`, then shared with `new`) bound with `bind_array`, as the crate binds its
 `Rc<Vec<Value>>` arrays.
 """

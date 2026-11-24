@@ -1,4 +1,4 @@
-"""libuv-1.52.atz: libuv externs, the C structs its API passes by layout and its constants.
+"""libuv_1_52.atz: libuv externs, the C structs its API passes by layout and its constants.
 
 Handles and requests are opaque here: their sizes come from `uv_handle_size`/`uv_req_size` at runtime and their user
 data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents
@@ -7,7 +7,7 @@ as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`u
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
 `ptr(void)` parameters (a function through `llvm.function_to_pointer`). Constants are ints: the handle and request
 kinds, the run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal
-numbers (Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over
+numbers (Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor_uv.atz is the typed layer over
 it.
 """
 
@@ -192,7 +192,7 @@ CONSTANTS = [
 
 def module(builder):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, top, llvm)
     for name, fields in STRUCTS:

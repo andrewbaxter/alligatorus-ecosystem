@@ -1,12 +1,12 @@
-"""editor-hello-test.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
-merman-editor.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
+"""editor_hello_test.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
+merman_editor.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
 paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
 after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
-hands bytes in at what `alloc` returns (editor-mem.atz's `memory_allocate`: the protocol's raw-buffer boundary, the one
-declared sys layer for it), each buffer the module's to free (`memory_free`): a level's at once (its bytes are not
-read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
+hands bytes in at what `alloc` returns (editor_memory.atz's `memory_allocate`: the protocol's raw-buffer boundary, the
+one declared sys layer for it), each buffer the module's to free (`memory_free`): a level's at once (its bytes are not
+read), the document's when the text changes or at `stop` (tests/merman/editor_hello_test.att)."""
 
 from .. import target_builder
 from ..collections import record as record_lib
@@ -36,12 +36,12 @@ def module(builder):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
     top.append(platform_let(builder))
     top.append(builder.let("editor", builder.import_local("editor", EDITOR_FILE)))
-    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
     top.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument
     top.append(

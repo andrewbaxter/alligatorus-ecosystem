@@ -1,4 +1,4 @@
-"""What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns, the
+"""What an llvm app on executor_uv.atz builds the same way: the imports, coroutines with their checked spawns, the
 awaits, buffers of constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
@@ -20,16 +20,16 @@ REFUSALS = {
 def bind_libraries(builder, kit, top):
     """libc as `libc` and glibc's own part as `libc_linux` (signals, pipes), libuv as `uv`, the executor as `executor`,
     the byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc-linux.atz")))
-    top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
-    top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc_linux.atz")))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor_uv.atz")))
     bind_text(builder, top)
 
 
 def bind_text(builder, top):
     """The byte slice's constructing type as `byte_slice_of`, which `Io.text_buffer` reads (after `Kit.bind`)."""
-    top.append(builder.let("slice_module", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(builder.let("slice_module", builder.import_local("slice", "slice_llvm.atz")))
     top.append(
         builder.let(
             "byte_slice_of",

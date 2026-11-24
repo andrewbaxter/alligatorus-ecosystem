@@ -1,14 +1,14 @@
-llvm-d8  recursive data types need heap allocation; the llvm target expresses by-value data
-llvm-d9  recursive data types need heap allocation; the llvm target expresses by-value data
-glsl-d10  GLSL has no option type
-glsl-d6  GLSL has no tagged unions
-glsl-d7  GLSL has no option type
-glsl-d8  GLSL has no recursive data types: no heap, no recursion
-glsl-d9  GLSL has no recursive data types: no heap, no recursion
-glsl-f3  GLSL ES forbids recursion
-glsl-f4  GLSL ES forbids recursion
-glsl-k6  GLSL has no tagged unions
-glsl-o1  GLSL has no interfaces or function values
-glsl-x10  GLSL has no tagged unions
-glsl-x11  GLSL has no tagged unions
-js-i3-ushr-bigint  js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)
+llvm_d8  recursive data types need heap allocation; the llvm target expresses by-value data
+llvm_d9  recursive data types need heap allocation; the llvm target expresses by-value data
+glsl_d10  GLSL has no option type
+glsl_d6  GLSL has no tagged unions
+glsl_d7  GLSL has no option type
+glsl_d8  GLSL has no recursive data types: no heap, no recursion
+glsl_d9  GLSL has no recursive data types: no heap, no recursion
+glsl_f3  GLSL ES forbids recursion
+glsl_f4  GLSL ES forbids recursion
+glsl_k6  GLSL has no tagged unions
+glsl_o1  GLSL has no interfaces or function values
+glsl_x10  GLSL has no tagged unions
+glsl_x11  GLSL has no tagged unions
+js_i3_ushr_bigint  js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)

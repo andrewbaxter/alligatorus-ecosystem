@@ -1,0 +1,5 @@
+{
+  "module": "../../code/llvm/struct_test_x86_64_unknown_linux_gnu.atz",
+  "mode": "run",
+  "stdout": ""
+}

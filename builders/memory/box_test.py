@@ -1,4 +1,4 @@
-"""box-test.atz: an llvm app over box-, shared- and cell-llvm.atz. The element is a
+"""box_test.atz: an llvm app over box-, shared- and cell_llvm.atz. The element is a
 record `{resource: block, number: i32}` whose `block` is a destructor.atz type over `ptr(void)` counting its destroys
 into a zeroed global. The app exits with 0, else the number of the first check that failed:
 - a box of the record: `number` read through `get()` (5), assigned in place and read again (7), the block assigned in
@@ -36,9 +36,9 @@ def _lower_use(builder, name):
 
 def module(builder, error=None):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("heap", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("heap", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -88,7 +88,7 @@ def module(builder, error=None):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -118,7 +118,7 @@ def module(builder, error=None):
             ),
         )
     )
-    top.append(builder.let("box", builder.import_local("box", "box-llvm.atz")))
+    top.append(builder.let("box", builder.import_local("box", "box_llvm.atz")))
     top.append(
         builder.let("box_record", builder.call(builder.field(builder.use("box"), "type"), builder.use("record_type")))
     )
@@ -129,13 +129,13 @@ def module(builder, error=None):
             builder.call(builder.field(builder.use("box"), "type"), builder.field(builder.use("box_record"), "type")),
         )
     )
-    top.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
+    top.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
     top.append(
         builder.let(
             "shared_record", builder.call(builder.field(builder.use("shared"), "type"), builder.use("record_type"))
         )
     )
-    top.append(builder.let("cell_module", builder.import_local("cell", "cell-llvm.atz")))
+    top.append(builder.let("cell_module", builder.import_local("cell", "cell_llvm.atz")))
     top.append(
         builder.let(
             "cell_record", builder.call(builder.field(builder.use("cell_module"), "type"), builder.use("record_type"))

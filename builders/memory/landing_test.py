@@ -1,4 +1,4 @@
-"""landing-test.atz: an llvm app checking that a block landing fed by references of two roots (an `if` whose arms are
+"""landing_test.atz: an llvm app checking that a block landing fed by references of two roots (an `if` whose arms are
 converted to the first arm's type; a labeled block's two arrivals) borrows both roots for as long as the landing
 value lives, and that a landing reached twice from one root keeps its borrow. The exit status is the number of
 failed checks; `first_block` and `second_block` are owned blocks (destructor.atz, freed when they drop) marked 1 and 2,
@@ -13,7 +13,7 @@ through `landing`: `pick(1)` is 1, `pick(2)`
   landing's borrow of `record` joins the paths (`record` itself), and the value read is 1 or 2;
 - `same(selector)`: `if selector == 1 { record.value as ref } else { record.mark as ref }`, read: 1 or 2;
 - `declared(selector)` and `declared_mutable(selector)`: a landing whose first arm borrows nothing (`first_block`'s raw
-pointer as lifetimes-sys's
+pointer as lifetimes_sys's
   `unchecked` borrow type: a declared borrow, no root, no loans) and whose second arm borrows `second_block`
   (`second_block as ref`, or `second_block as mut` arriving at the shared landing: the join is the lesser kind, so its
   borrow is shared): the landing's join takes the rooted arm's provenance (the borrow type's `merge`), the mark read
@@ -81,8 +81,8 @@ def module(builder, mode=APP):
     error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "type_pointer_void",
@@ -114,7 +114,7 @@ def module(builder, mode=APP):
     )
     for field in ["type", "own", "ref", "mut"]:
         top.append(builder.let("block_" + field, builder.field(builder.use("block"), field)))
-    # `first_block`'s raw pointer re-enters as a borrow of no root (lifetimes-sys's `unchecked`: the sys surface)
+    # `first_block`'s raw pointer re-enters as a borrow of no root (lifetimes_sys's `unchecked`: the sys surface)
     top.append(
         builder.let(
             "block_reference_unchecked",

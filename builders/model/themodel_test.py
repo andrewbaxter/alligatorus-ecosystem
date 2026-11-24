@@ -1,5 +1,5 @@
-"""themodel-test.atz: the shapes model (fixture.py) built and described at compile time;
-tests/model/themodel-test.att compares the logged description."""
+"""themodel_test.atz: the shapes model (fixture.py) built and described at compile time;
+tests/model/themodel_test.att compares the logged description."""
 
 from . import fixture, themodel
 

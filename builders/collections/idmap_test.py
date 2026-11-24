@@ -1,4 +1,4 @@
-"""idmap-test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising idmap-llvm.atz (`fail N`
+"""idmap_test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising idmap_llvm.atz (`fail N`
 printed per failed check) with i32 values and with owned values (vec(i32)), through owners, borrows and a record field
 (an idmap stored in a record's layout); its exit status is the number of failed checks."""
 
@@ -27,7 +27,7 @@ def module(builder):
         )
     )
     # the owned value type, a constant for the idmap over it
-    setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    setup.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     setup.append(builder.let("ints_type", builder.field(builder.use("ints"), "type")))
     setup.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
@@ -46,7 +46,7 @@ def module(builder):
     top.append(builder.let("vector_map_ref", builder.field(builder.use("vector_map"), "ref")))
     top.append(builder.let("vector_map_mut", builder.field(builder.use("vector_map"), "mut")))
     # a record holding an idmap of owned values
-    top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
     top.append(
         builder.let(
             "holder_record",

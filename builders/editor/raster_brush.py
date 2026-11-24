@@ -1,4 +1,4 @@
-"""raster-brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (llvm target;
+"""raster_brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (llvm target;
 dependencies, typed with the ecosystem's libraries).
 
 The brush is an owned record (`brush_type`; `brush_make({...})` makes one, owned, from every
@@ -9,15 +9,15 @@ ink a bristle takes per dab), `reload` (how far a bristle's ink moves toward fre
 and the i32 fields `bristles` (count, up to 1024) and `seed` (the bristles' layout).
 
 A job is an owned record (`job_type`; `job_mut` its mutable borrow type, which the `brush_*` take):
-`brush_new(color, brush, stops)` makes one (owned) in the color model `color` (raster-color.atz, owned: the job takes
-it) with the brush `brush` and the ink colors of the gradient `stops` (an `rgbs_type`, raster-color.atz's
+`brush_new(color, brush, stops)` makes one (owned) in the color model `color` (raster_color.atz, owned: the job takes
+it) with the brush `brush` and the ink colors of the gradient `stops` (an `rgbs_type`, raster_color.atz's
 `color_gradient`), both borrowed and copied: the job holds its own brush and stops, so it refers to nothing of the
 caller's. `brush_stroke(job, dabs)` adds a stroke: a `dabs` vec (owned: the job takes it) of `dab_type` records, one per
 dab, spaced `brush_spacing(brush, millimeters_per_pixel)` apart: the position (mm), the direction (a unit vector), the
 pressure (0..1), the speed (mm/ms), the tilts (degrees) and the time (ms); the caller maps its channels to them.
 `brush_reach(brush)` is how far (mm) a dab paints around its position. `brush_start(job)` lays the bristles out and
 loads them with the gradient's first color; then `brush_step(job, image, dabs)` paints up to `dabs` dabs on the image
-`image` (raster-tiles.atz, borrowed for the call) and is the number painted (fewer than asked: every stroke is painted;
+`image` (raster_tiles.atz, borrowed for the call) and is the number painted (fewer than asked: every stroke is painted;
 both `usize`). The run position of a dab is the time painted before it over the strokes' total time (each stroke's own
 span, gaps not counted).
 """
@@ -29,7 +29,7 @@ from . import component, editor_types, raster_color, raster_tiles
 from ..numeric import math_llvm, random
 from ..llvm.kit import Kit, library
 
-FILE = "raster-brush.atz"
+FILE = "raster_brush.atz"
 
 BRUSH_FIELDS = [
     "radius",
@@ -89,8 +89,8 @@ def module(builder):
         statements,
         ("record", component.RECORD_FILE),
         ("random", random.FILE),
-        ("libc", "libc-core.atz"),
-        ("vec", "vec-llvm.atz"),
+        ("libc", "libc_core.atz"),
+        ("vec", "vec_llvm.atz"),
         ("types", editor_types.FILE),
         ("color", raster_color.FILE),
         ("tiles", raster_tiles.FILE),
@@ -294,7 +294,7 @@ def module(builder):
     )
 
     def next_random():
-        """The next value of the layout's generator in [0, 1) (random-llvm.atz over the i32 `state`)."""
+        """The next value of the layout's generator in [0, 1) (random_llvm.atz over the i32 `state`)."""
         return builder.sequence(
             assign("state", kit.library_call("random", "random_next", use("state"))),
             builder.return_(kit.library_call("random", "random_unit", use("state"))),
@@ -557,7 +557,7 @@ def module(builder):
                 # the bristle's ink, a tuple updated through the dab
                 builder.let("held_ink", builder.field(use("current_bristle"), "ink")),
                 # the bristle's box tile by tile: each tile's pixels are borrowed once, and a pixel's offset in them
-                # is computed in place (raster-tiles' `image_local_index` per pixel would look the tile up again)
+                # is computed in place (raster_tiles' `image_local_index` per pixel would look the tile up again)
                 kit.for_(
                     "tile_y",
                     kit.divide(use("y0"), builder.number(TILE)),

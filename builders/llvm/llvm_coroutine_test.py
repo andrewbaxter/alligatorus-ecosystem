@@ -1,6 +1,6 @@
-"""llvm-coro-test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1 one
-step per resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result` from
-`main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame pointer
+"""llvm_coroutine_test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1
+one step per resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result`
+from `main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame pointer
 register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the desugared loop's
 cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz) destroyed mid-way (`destroy`
 drops the value once; the frame is then finished, a resume returns true at once, a destroy of a finished frame does
@@ -218,7 +218,7 @@ def module(builder, mode=APP):
     def drops():
         return target_builder.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
 
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "token_types",

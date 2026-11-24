@@ -1,0 +1,5 @@
+{
+  "module": "../../code/memory/leveled_loop_test_wasm32_unknown_wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

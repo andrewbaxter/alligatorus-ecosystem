@@ -1,4 +1,4 @@
-"""editor-layers.atz: an editor's list of layers (llvm target; dependencies over editor-ui.atz, typed with the
+"""editor_layers.atz: an editor's list of layers (llvm target; dependencies over editor_ui.atz, typed with the
 ecosystem's libraries).
 
 Each layer has an id (the editor's, not 0) and a row: a visibility checkbox, its name, an opacity slider; clicking a
@@ -11,7 +11,7 @@ count; the operations reach its record under its guard) holds its elements, the 
 selection; the editor's callable is shared apart (`change`), called by a row's closure with the state released (the
 editor then reads the list again). The component (`layers_component_type`, what `layers_new(store, key, parent,
 changed)` makes in `parent` (a node;
-the properties under it), its section under `key`, taking the editor's callable `changed` (editor-ui.atz
+the properties under it), its section under `key`, taking the editor's callable `changed` (editor_ui.atz
 `event_callable`, owned), called with the event after a row changes the document (the editor commits)) holds the rows'
 listeners and one owner of the state: every row listener's closure owns another, so the state lives while any does and
 none holds a bare pointer; dropping the component removes the listeners first, then drops the state's last owner. The
@@ -30,7 +30,7 @@ from .component import imports, record, trap, import_names, vec
 from .editor_json import expect, read_object, written
 from ..llvm.kit import Kit, library
 
-FILE = "editor-layers.atz"
+FILE = "editor_layers.atz"
 
 CSS = """
 .ed_layer { display: flex; flex-direction: row; align-items: center; gap: var(--merman-spacing-inline_gap);
@@ -54,7 +54,7 @@ TEXTS = {
     "key_visible": "v",
     "key_opacity": "o",
 }
-# The editor-ui names the module binds.
+# The editor_ui names the module binds.
 UI_TYPES = [
     "element_type",
     "element_raw",
@@ -119,7 +119,7 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
@@ -133,8 +133,8 @@ def module(builder):
     vec(builder, statements, "rows", "row_type")
     record(builder, statements, "listener_row", LISTENER_ROW_FIELDS)
     vec(builder, statements, "listener_rows", "listener_row_type")
-    statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
-    statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    statements.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell_llvm.atz")))
     statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "layers", STATE_FIELDS)
     component.shared_cell(builder, statements, "change", "event_callable_type")
@@ -348,7 +348,7 @@ def module(builder):
             kit.call("layers_show", use("layers")),
         ),
     )
-    # The rows' closures (editor-ui's `event_callable`): each captures the list, its layer's id and the editor's
+    # The rows' closures (editor_ui's `event_callable`): each captures the list, its layer's id and the editor's
     # callable, runs the handler (the state's writer held) and, after a change of the document, the editor's `changed`
     # with the event (the state released: the editor reads the list again).
     for name, handler, notifies in [

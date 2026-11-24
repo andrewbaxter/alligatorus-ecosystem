@@ -1,4 +1,4 @@
-"""tracker-body-test.atz: an llvm app whose `main` loops over owned heap blocks (destructor.atz), borrowing one
+"""tracker_body_test.atz: an llvm app whose `main` loops over owned heap blocks (destructor.atz), borrowing one
 and branching, and calls `make_blocks`, a function with owned blocks and a branch of its own, compiled at that first
 call, inside main's body. The borrow tracker's state is each root binding's own: `make_blocks`'s bindings and branches
 leave main's bindings as they were, so main's next fresh binding and its branch are checked against main's own.
@@ -21,7 +21,7 @@ def module(builder, mode=LOOP):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(
         builder.let(

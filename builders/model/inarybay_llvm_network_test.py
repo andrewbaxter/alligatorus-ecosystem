@@ -1,5 +1,5 @@
 """inarybay-llvm-network-<case>.atz (one app per case, inarybay_llvm_cases.NETWORK; tests/model's .att files from
-`python3 -m builders.model`) and the setup module inarybay-llvm-network-test-setup.atz: the crate's network
+`python3 -m builders.model`) and the setup module inarybay_llvm_network_test_setup.atz: the crate's network
 protocol tests (crate_tests/src/network.rs) and its tests over real captured traffic (crate_tests/src/real.rs) over
 the schemas of inarybay_network.py on the llvm target: the dynamic target's case scripts
 (inarybay_network_test.network_cases, real_cases: the same vectors, captures, values and assertions) over llvm cases
@@ -14,7 +14,7 @@ the labels checked in place, a pointer's offset checked and the name at that off
 own reader (the `dns_name` schema). Error cases check the error's kind, node id and offset (a write error's offset
 is -1).
 
-Cases depending on themodel-llvm features still being added: `dns_response` (recursive types: a label holding the
+Cases depending on themodel_llvm features still being added: `dns_response` (recursive types: a label holding the
 next name; the `dns_full` and `dns_name` schemas).
 
 Not ported: `http_request` and `http_response` (their node functions are text processing over UTF-8 strings:

@@ -1,7 +1,7 @@
 """The node functions of the inarybay crate's ported format and network tests on the llvm target
 (inarybay_llvm_formats_test.py, inarybay_llvm_network_test.py): the crate's `quote!` closures as staged bodies
 (constant `types.expr` values the test's setup module binds as `fn_<name>`: the schema's `value`-typed function
-fields hold them where the dynamic layer holds function values), in inarybay-llvm.atz's calling convention (a
+fields hold them where the dynamic layer holds function values), in inarybay_llvm.atz's calling convention (a
 node's function takes one record of code values, `{node_context, inputs, context}` reading, `{node_context, value,
 context}` writing, `{node_context, context}` deriving or computing, `{node_context, inputs}` checking, and yields the
 code of its result: inarybay_llvm.py).

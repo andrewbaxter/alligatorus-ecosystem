@@ -1,4 +1,4 @@
-"""executor-uv-cancel-test.atz (and its failing variant): an llvm app checking cancellation, deadlines and the
+"""executor_uv_cancel_test.atz (and its failing variant): an llvm app checking cancellation, deadlines and the
 executor's teardown, over pipes. Four runs:
 
 - `holder` writes a byte into a pipe and waits on an event nobody sets: `run` returns 1 (one task left, nothing to
@@ -32,7 +32,7 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))

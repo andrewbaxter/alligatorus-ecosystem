@@ -210,7 +210,7 @@ def program(builder, matrix_file, declarations, functions, statements):
 
     top = []
     top.append(builder.let("matrix", builder.import_local("matrix", matrix_file)))
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     top.append(
         builder.let(

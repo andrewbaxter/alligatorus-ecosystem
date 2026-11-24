@@ -73,20 +73,20 @@ def keys_joined(builder, keys, separator):
 
 
 def sys_raw(builder, value, key):
-    """`value.[raw_key]()`: the plain under of a reference to an owned thing (destructor-sys.atz's `raw` field, by
-    its key `key`, an expression for destructor-sys's `raw_key` at the use's level): sys layers only."""
+    """`value.[raw_key]()`: the plain under of a reference to an owned thing (destructor_sys.atz's `raw` field, by
+    its key `key`, an expression for destructor_sys's `raw_key` at the use's level): sys layers only."""
     return builder.call(builder.module_builder.field(value, key), builder.tuple())
 
 
 def sys_forget(builder, value, key):
-    """`value.[forget_key]()`: an owned binding's plain under value, the binding marked moved (destructor-sys.atz's
-    `forget` field, by its key `key`, an expression for destructor-sys's `forget_key`): sys layers only."""
+    """`value.[forget_key]()`: an owned binding's plain under value, the binding marked moved (destructor_sys.atz's
+    `forget` field, by its key `key`, an expression for destructor_sys's `forget_key`): sys layers only."""
     return builder.call(builder.module_builder.field(value, key), builder.tuple())
 
 
 def sys_unchecked(builder, lifetimes, borrow_type):
-    """Host expression: the unchecked type over the borrow type `borrow_type` (lifetimes-sys.atz's `unchecked_borrow`,
-    `lifetimes` an expression for the imported lifetimes-sys module): casting a plain value of the borrow's under type
+    """Host expression: the unchecked type over the borrow type `borrow_type` (lifetimes_sys.atz's `unchecked_borrow`,
+    `lifetimes` an expression for the imported lifetimes_sys module): casting a plain value of the borrow's under type
     (one that does not drop) to it yields the borrow as a fresh root. Sys layers only: a pointer a foreign library hands
     out."""
     return builder.module_builder.as_(
@@ -898,7 +898,7 @@ def push(builder, list_, element):
 
 
 def unsigned_string(builder, unsigned_bytes_list, what):
-    """The string of json-dynamic.atz's unsigned bytes `unsigned_bytes_list` (a key's or a string's), each byte wrapped
+    """The string of json_dynamic.atz's unsigned bytes `unsigned_bytes_list` (a key's or a string's), each byte wrapped
     back; not UTF-8 panics (`what`: the module's name)."""
     return builder.sequence(
         builder.let("__string_bytes", builder.list_new(builder.module_builder.types_byte())),
@@ -7498,11 +7498,11 @@ class TargetLlvm:
     def imports(self, builder, out, heap=False, libraries=()):
         """The target module as `lib` (with the C library's core, its allocator, as `heap` when `heap`) and each of
         `libraries` (a binding name) from `<name>-llvm.atz`."""
-        out.append(builder.let("lib", builder.import_local("llvm", "llvm-ir-22.atz")))
+        out.append(builder.let("lib", builder.import_local("llvm", "llvm_ir_22.atz")))
         if heap:
-            out.append(builder.let("heap", builder.import_local("libc", "libc-core.atz")))
+            out.append(builder.let("heap", builder.import_local("libc", "libc_core.atz")))
         for name in libraries:
-            out.append(builder.let(name, builder.import_local(name, name + "-llvm.atz")))
+            out.append(builder.let(name, builder.import_local(name, name + "_llvm.atz")))
 
     def null(self, builder, depth, variable_name="null_pointer"):
         """The null pointer in target code: the reference bound as `variable_name` (`depth` up)."""
@@ -8142,7 +8142,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
 
 
 def element_view(builder, out):
-    """The element view type `element_view{under}` (elem-view.atz, whose docs give its behaviour) over a composite type
+    """The element view type `element_view{under}` (elem_view.atz, whose docs give its behaviour) over a composite type
     `under` whose components drop. The module binds `values` and the value aspects first."""
     define_interface(builder, out, "element_view_interface", entry("under", eval_type(builder)))
     define_object(builder, out, "element_view", "element view", builder.record(entry("under", eval_type(builder))))
@@ -8569,7 +8569,7 @@ def composite_store_whole(builder, module):
 
 def composite_element(builder, out, object_name):
     """values.atz's element aspect of the composite type `object_name` (answered when a component drops): used in its
-    container's storage, the element is its view (elem-view.atz, imported as `elem_view`); put, each part goes into
+    container's storage, the element is its view (elem_view.atz, imported as `elem_view`); put, each part goes into
     its component's place (the record aspect's `take_fields` on the place: the component places in place) through
     the part type's own `put` (assigning would drop what the storage holds); taken, the place is read as the
     composite value (its components the caller's to drop)."""

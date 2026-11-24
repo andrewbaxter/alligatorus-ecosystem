@@ -1,4 +1,4 @@
-"""Helpers shared by the js test apps (js-loop-test, js-reference-test)."""
+"""Helpers shared by the js test apps (js_loop_test, js_reference_test)."""
 
 
 def log_number(builder, label, number):

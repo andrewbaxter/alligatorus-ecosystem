@@ -1,4 +1,4 @@
-"""json-dynamic.atz: json.atz over the dynamic target, the one `builtins.define` builds for, so json is parsed
+"""json_dynamic.atz: json.atz over the dynamic target, the one `builtins.define` builds for, so json is parsed
 and written on the host at compile time.
 
 - `event`: the union of parse events and its constructors: `end`, `error` (an int code), `null`, `bool` (a bool),
@@ -22,7 +22,7 @@ snapshot). The parser's `next` and the writer's pieces stage json.atz's logic on
 from ..target_builder import set_function, object_type
 from . import json
 
-FILE = "json-dynamic.atz"
+FILE = "json_dynamic.atz"
 
 EVENTS = json.EVENTS
 LIST_EVENTS = ["number", "string", "key"]

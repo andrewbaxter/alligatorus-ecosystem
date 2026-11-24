@@ -1,4 +1,4 @@
-"""map-llvm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
+"""map_llvm.atz / set_llvm.atz: open-addressing hash tables, from one builder.
 
 `map.type((key, value))` and `set.type(key)` yield `{type, ref, mut, new}` for constant key (and value) types
 (`new()` is an owned empty table, destructor.atz: the only way a table is made). The key type
@@ -75,7 +75,7 @@ from ..target_builder import (
 )
 from .vec import const_type_argument, size_of
 
-FILES = {True: "map-llvm.atz", False: "set-llvm.atz"}
+FILES = {True: "map_llvm.atz", False: "set_llvm.atz"}
 
 MINIMUM_CAPACITY = 8
 EMPTY = 0

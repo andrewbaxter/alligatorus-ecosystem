@@ -1,4 +1,4 @@
-"""inarybay-dynamic.atz, part three: the code of scopes and nodes (the crate's generate_scope and each node's
+"""inarybay_dynamic.atz, part three: the code of scopes and nodes (the crate's generate_scope and each node's
 generate_read / generate_write / generate_write_stream). See inarybay_dynamic.py for the module's description.
 
 Writing runs in two phases, as in the crate: every node's value code in dependency order (a fixed range's bytes are

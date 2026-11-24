@@ -1,6 +1,6 @@
-"""themodel-dynamic-test.atz: the shapes model's data structures on the dynamic target: records (nested, self
+"""themodel_dynamic_test.atz: the shapes model's data structures on the dynamic target: records (nested, self
 referential through options, mutually recursive), containers and union values made with `make`, built and read at
-compile time; tests/model/themodel-dynamic-test.att compares the log."""
+compile time; tests/model/themodel_dynamic_test.att compares the log."""
 
 from ..source_builder import entry
 from . import fixture, themodel, themodel_dynamic

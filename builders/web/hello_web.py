@@ -1,4 +1,4 @@
-"""hello-web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
+"""hello_web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
 a browser app on wasm32. Its handles (window, document, the h1, the body
 matched out of its option) are owned and released when `_start` returns.
 """
@@ -50,9 +50,9 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
     top.append(platform_let(builder))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     # the option of a hook's optional text argument
     top.append(
         builder.let(

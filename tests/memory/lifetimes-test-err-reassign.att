@@ -1,4 +1,0 @@
-{
-  "module": "../../code/memory/lifetimes-test-err-reassign.atz",
-  "mode": "build_fail"
-}

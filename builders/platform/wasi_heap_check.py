@@ -1,7 +1,7 @@
-"""platform-wasi-heapcheck.atz: the test platform layer of a WASI command (registry.py `PLATFORMS_TEST`, the platform
-of the wasm32-unknown-wasi test apps): platform-wasi.atz's entry point, triple, data layout, compiler driver and
+"""platform_wasi_heap_check.atz: the test platform layer of a WASI command (registry.py `PLATFORMS_TEST`, the platform
+of the wasm32-unknown-wasi test apps): platform_wasi.atz's entry point, triple, data layout, compiler driver and
 runner (driver.py: wasi-libc's `_start` calls `__main_void`, wasmtime runs the module) with a heap balance check
-(heap_check.py). Production apps (registry.py `PRODUCTION`) run on platform-wasi.atz, which has none.
+(heap_check.py). Production apps (registry.py `PRODUCTION`) run on platform_wasi.atz, which has none.
 
 wasi-libc is a static library, linked into the module: the link wraps `malloc`, `calloc`, `realloc`, `free` and
 `__main_void` (`wasm-ld --wrap`), so every reference to them from any object of the link, the app's and wasi-libc's

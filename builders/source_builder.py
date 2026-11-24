@@ -407,15 +407,15 @@ def sys_gate_check():
     module by its registered name and by a relative path to its file alike (`source_local` raises), and a sys layer is
     admitted either way. The builders named here are registry.py's: a test outside the memory project and the memory
     surface itself."""
-    outsider = SourceBuilder("net", ARCH_X86_64, "socket_test", "socket-test.atz")
+    outsider = SourceBuilder("net", ARCH_X86_64, "socket_test", "socket_test.atz")
     insider = SourceBuilder("memory", ARCH_X86_64, "lifetimes", "lifetimes.atz")
     for path in [
-        "lifetimes-sys.atz",
-        "../memory/lifetimes-sys.atz",
-        "destructor-sys.atz",
-        "../memory/destructor-sys.atz",
-        "vec-llvm-sys.atz",
-        "../collections/vec-llvm-sys.atz",
+        "lifetimes_sys.atz",
+        "../memory/lifetimes_sys.atz",
+        "destructor_sys.atz",
+        "../memory/destructor_sys.atz",
+        "vec_llvm_sys.atz",
+        "../collections/vec_llvm_sys.atz",
     ]:
         try:
             outsider.source_local(path)

@@ -1,11 +1,11 @@
-"""lifetimes-test.atz / lifetimes-test-err*.atz: llvm apps exercising lifetimes.atz. The app binds two owners, gives the
-earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; before
+"""lifetimes_test.atz / lifetimes_test_error*.atz: llvm apps exercising lifetimes.atz. The app binds two owners, gives
+the earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; before
 that it takes a level reference to the first owner in a block, uses it there and reassigns the owner after the block
 (the reference, a borrow of the owner binding, has dropped), and passes a level reference through a plain function
-returning its level parameter. ERROR assigns the levels the other way round, so the
-level-0 owner is dropped while the level-1 owner is alive; ERROR_REASSIGN reassigns an owner while a level reference
-derived from it is bound; ERROR_RETURN returns a level reference to a function-local owner from a plain function: each
-must fail to compile (the ERROR modes log the rendered IR instead of building)."""
+returning its level parameter. ERROR assigns the levels the other way round, so the level-0 owner is dropped while the
+level-1 owner is alive; ERROR_REASSIGN reassigns an owner while a level reference derived from it is bound; ERROR_RETURN
+returns a level reference to a function-local owner from a plain function: each must fail to compile (the ERROR modes
+log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, typed_function_dependency
@@ -23,7 +23,7 @@ def _lower_use(builder, name):
 def module(builder, mode):
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(
         builder.let(
             "type_pointer_void",

@@ -1,4 +1,4 @@
-"""good-ormning-mariadb.atz, migration part: the node operations of `mariadb/graph/*.rs` and `migrate`, the migration
+"""good_ormning_mariadb.atz, migration part: the node operations of `mariadb/graph/*.rs` and `migrate`, the migration
 half of the crate's `generate` (good-ormning's `mariadb/mod.rs`: the per-version field/key checks, the graph
 migration, the statement hash that lets an interrupted migration resume, the version table SQL)."""
 

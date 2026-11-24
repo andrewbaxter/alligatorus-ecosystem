@@ -1,7 +1,7 @@
 """Shared shape of the editor project's WASI test apps: llvm apps for wasm32 on WASI (commands run by
 wasmtime), whose `main` runs the checks the builder gives; when one fails it prints the 1-based index of the first
-that did (a line on stdout) and exits with 1, else with 0 (tests/editor); editor-types.atz's `str` and `bytes` (and
-its other exports) are bound for the checks, libc as `libc` and text-llvm.atz as `text`."""
+that did (a line on stdout) and exits with 1, else with 0 (tests/editor); editor_types.atz's `str` and `bytes` (and
+its other exports) are bound for the checks, libc as `libc` and text_llvm.atz as `text`."""
 
 from . import editor_types
 from ..llvm.kit import Kit

@@ -1,5 +1,5 @@
 """inarybay-llvm-formats-<case>.atz (one app per case, inarybay_llvm_cases.FORMATS; tests/model's .att files from
-`python3 -m builders.model`) and the setup module inarybay-llvm-formats-test-setup.atz: the crate's real-world
+`python3 -m builders.model`) and the setup module inarybay_llvm_formats_test_setup.atz: the crate's real-world
 format tests (crate_tests/src/formats.rs) over the schemas of inarybay_formats.py on the llvm target: the dynamic
 target's case scripts (inarybay_formats_test.scripts, the same vectors, values and assertions) over llvm cases
 (inarybay_llvm_check.Case mirrors inarybay_check.Case), each case an llvm app silent when it passes
@@ -9,7 +9,7 @@ target's case scripts (inarybay_formats_test.scripts, the same vectors, values a
 Error cases check the error's kind, node id and offset (a write error's offset is `none`); where the crate asserts only
 `is_err`, they are the ones the crate's algorithm gives (the dynamic test's).
 
-Cases depending on themodel-llvm features still being added: `tree`, `dns` (recursive types: a node holding a list of
+Cases depending on themodel_llvm features still being added: `tree`, `dns` (recursive types: a node holding a list of
 nodes, a label holding the next label) and `websocket` (the zero-field structs `ExtSmall`, `ExtU64`).
 
 Not ported (as the dynamic test): the crate's async tests and its `*_unbuffered` and `simple_errors` variants."""

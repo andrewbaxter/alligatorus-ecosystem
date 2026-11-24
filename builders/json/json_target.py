@@ -1,13 +1,13 @@
-"""json-llvm.atz: json parsers and writers as ordinary llvm target functions. The parsing and serializing logic comes
+"""json_llvm.atz: json parsers and writers as ordinary llvm target functions. The parsing and serializing logic comes
 from json.atz; this module gives it a representation.
 
-Memory comes from libc (record-llvm.atz and vec-llvm.atz); an allocation that fails traps.
+Memory comes from libc (record_llvm.atz and vec_llvm.atz); an allocation that fails traps.
 
 `parser({name, read, context})` yields `{type, ref, mut, new, next, event}` for a constant reader `read`, a target
 function `(context) -> i32` (a dependency, a `internal_function` result or an import) returning the next byte of input
 or a negative int at its end, `context` the type of the value passed to it, and a constant string `name` naming the
 reader in the dependencies below:
-- a parser is an owned record (record-llvm.atz): the reader's argument (`context`), the byte vecs (vec.atz) of the
+- a parser is an owned record (record_llvm.atz): the reader's argument (`context`), the byte vecs (vec.atz) of the
   current token and of the container stack, and the state machine's registers; dropping it drops them all;
 - `new(context)` yields a parser reading through `read`, the value `context` moved into it (`read` gets the record's
   `context` field: a `context` that drops is passed as its in-place use, a mutable borrow);
@@ -122,7 +122,7 @@ from ..target_builder import (
 )
 from . import json
 
-FILE = "json-llvm.atz"
+FILE = "json_llvm.atz"
 
 EVENTS = json.EVENTS
 SLICE_EVENTS = ["number", "string", "key"]
@@ -913,7 +913,7 @@ def _callback_fields(builder, label, callback):
 
 
 def _record_of(builder, label, bind, fields):
-    """Host statements binding `bind_<type|ref|mut|new|take>` to record-llvm.atz's owned record over `fields` (pairs
+    """Host statements binding `bind_<type|ref|mut|new|take>` to record_llvm.atz's owned record over `fields` (pairs
     of a field name and a host expression of its type), made in the caller's context."""
     return target_builder.macro_types(
         builder,
@@ -1230,7 +1230,7 @@ def _writer_const_function(builder, statements, target):
         ["context"],
         _writer_new_body(builder),
     )
-    # the sink's argument back out of the writer, consuming it (record-llvm.atz's `take`)
+    # the sink's argument back out of the writer, consuming it (record_llvm.atz's `take`)
     _dependency(
         builder,
         parts,

@@ -1,4 +1,4 @@
-"""owned-test.atz (an llvm app): a vec and a map holding values with a destructor
+"""owned_test.atz (an llvm app): a vec and a map holding values with a destructor
 (destructor.atz owned blocks over `ptr(void)`); the exit status is the number of destroy calls, expected 12:
 vec: pop (1, the popped binding drops), assigning through `at(0)` (1, the old element), clear (2), the owned vec's
 drop (2); map: an overwriting put (1), remove (1), clear (2), the owned map's drop (1); a labeled block yielding an
@@ -8,7 +8,7 @@ returns, the assigned one with the binding; nothing at the assignment). ERROR_AL
 holds a shared borrow of an element across a `push` of the vec, which must fail to compile; ERROR_TEMPORARY does the
 same with an unbound element reference: the first element of a tuple whose second element pushes to the vec;
 ERROR_RECEIVER calls a method on an owned temporary (a fresh vec), which would never be destroyed. IR
-(owned-test-ir.atz) logs the app's llvm IR instead of building it.
+(owned_test_ir.atz) logs the app's llvm IR instead of building it.
 """
 
 from .. import target_builder
@@ -26,9 +26,9 @@ def _lower_use(builder, name):
 
 def module(builder, mode=APP):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -116,7 +116,7 @@ def module(builder, mode=APP):
     # The owned block type, one stage above the top: a const function's result is a value of the context
     # it ran in, so `destructor.type` takes the lifted destroy dependency, and the collections (below) take the
     # lifted owned type as their constant element type.
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -148,8 +148,8 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("map", builder.import_local("map", "map-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
+    top.append(builder.let("map", builder.import_local("map", "map_llvm.atz")))
     top.append(
         builder.let("blocks", builder.call(builder.field(builder.use("vec"), "type"), builder.use("block_type")))
     )

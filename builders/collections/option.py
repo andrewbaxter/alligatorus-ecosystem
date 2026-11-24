@@ -1,8 +1,8 @@
-"""option-llvm.atz: a value that is either `some(v)` or `none`.
+"""option_llvm.atz: a value that is either `some(v)` or `none`.
 
 `option.type(element)` yields `{type, ref, mut, some, none, of}` for a constant element type `element` with a zero
 (values.atz's `zero_aspect`); `option.types({xx, loc, element})` is the host-function face of the same (for a library
-making options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
+making options in its own host body, as webidl_llvm.atz does for nullable results), yielding the types `{type, ref, mut,
 some_t, none_t, of_t}` (`types_record_type`). An option is laid out as union.atz lays out a union of `some` and `none`:
 the target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the element's parts; a unit element has none)
 viewed as its own type (`type`): it binds, is assigned, passed and returned exactly like that tuple, but exposes no
@@ -106,7 +106,7 @@ from ..target_builder import (
 )
 from .vec import const_type_argument
 
-FILE = "option-llvm.atz"
+FILE = "option_llvm.atz"
 
 KINDS = ["some", "none", "of"]
 # What an option type carries: the element type, i32 (the tag), the target's unit (the payload type of `none`), the

@@ -1,4 +1,4 @@
-"""owned-returns-test.atz: a function returning an owned heap block (destructor.atz) from two returns, the
+"""owned_returns_test.atz: a function returning an owned heap block (destructor.atz) from two returns, the
 caller binding the result of a call through each and letting both drop; both returns convert to the one declared
 type. The block's destroy counts into a global; the app exits with the count less the two expected destroys (0)."""
 
@@ -16,7 +16,7 @@ def module(builder):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     kit.global_zeroed(top, "destroys", "type_i32")
 

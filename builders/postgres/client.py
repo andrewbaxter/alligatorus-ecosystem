@@ -1,28 +1,28 @@
 """postgres.atz: a blocking PostgreSQL client for the llvm target (Linux) over socket.atz, speaking the protocol
-of postgres-proto.atz (inarybay-llvm.atz readers and writers over themodel-llvm.atz values): simple queries over a
+of postgres_protocol.atz (inarybay_llvm.atz readers and writers over themodel_llvm.atz values): simple queries over a
 Unix domain socket, trust or cleartext password authentication.
 
 The constant function `client(setup)` makes the client (the types, the function dependencies) over the protocol
-`setup` (postgres-proto.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using
+`setup` (postgres_protocol.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using
 the client makes it at its top level, `postgres.client(postgres.setup(()))`. The protocol is the function's argument
 so that it is set up at the call: a constant function's body is evaluated at its definition as far as it does not
 depend on its argument, and a schema and its codec are host values lowered into the code using them, never
-exported (as inarybay-llvm.atz's are).
+exported (as inarybay_llvm.atz's are).
 
 Types:
 - `connection` is the connection: socket.atz's owned `socket` (dropping a connection closes its socket without a
   Terminate message; only `connect` makes one: the socket layer adopts the descriptor), `connection_ref` the borrow
   the functions take (an owned connection passes as one). The backend key data (process id, cancellation key) is
   read and dropped.
-- `bytes` is socket.atz's byte slice: what text is passed as. `buffer` is the owned byte vec (themodel-llvm's
+- `bytes` is socket.atz's byte slice: what text is passed as. `buffer` is the owned byte vec (themodel_llvm's
   `bytes` vector information) text and column values come back as (`buffer_new`, `buffer_ref` its parts).
 - `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
   RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
   vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
   `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vector information
   objects of those vecs (`fields_ref`, `fields_new` and the `rows_*` their parts).
-- The model's types are `t_<Type>` and the union variants `variant_<Union>_<variant>` (postgres-proto.atz), `graph` its
-  themodel-llvm graph (for `make`), `codec` its inarybay-llvm codec.
+- The model's types are `t_<Type>` and the union variants `variant_<Union>_<variant>` (postgres_protocol.atz), `graph`
+  its themodel_llvm graph (for `make`), `codec` its inarybay_llvm codec.
 
 Functions (each throws `error`):
 - `connect((path, user, database, password))` -> owned `connection`: connects to the socket file `path` (bytes, as
@@ -48,7 +48,7 @@ Functions (each throws `error`):
   wherever that goes (caught and dropped, or unwinding). `error_fields` is that vec's vector information
   (`error_fields_ref`, `error_fields_new` its parts).
 
-Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
+Received messages are dispatched by name over postgres_protocol.atz's `BACKEND` table (name -> type byte); a message
 with a length under the header's own 4 bytes is a `protocol` error, as is sending a body too long for the Int32
 length field (lengths are `usize`, converted at the length field).
 

@@ -1,8 +1,8 @@
-"""llvm-strict-ref-test.atz / llvm-strict-ref-test-ir.atz: a function dependency taken as a value
+"""llvm_strict_ref_test.atz / llvm_strict_ref_test_ir.atz: a function dependency taken as a value
 (`function_to_pointer`, then called through `pointer_to_function`) is defined with its own strictness: `strict_half`
 (`function_dependency_strict`) carries `strictfp` and constrains its division, `plain_half` (`function_dependency`) does
 neither. The app exits with the number of failed checks; its `-ir` variant logs the IR
-(tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
+(tests/llvm/llvm_strict_ref_test_ir.sh checks each definition).
 """
 
 from .app import fails_check, llvm_setup

@@ -1,8 +1,8 @@
-"""handle-test.atz: an llvm app exercising handle-llvm.atz: a handle made with `of`, read back with `raw`, compared
+"""handle_test.atz: an llvm app exercising handle_llvm.atz: a handle made with `of`, read back with `raw`, compared
 with `==` and `!=`, bound and assigned, passed to and returned from a function, and stored in a vec. It prints
 `fail N` per failed check and exits with the number of failed checks.
 
-handle-test-err.atz (mode `error`) must fail to build: an integer literal cast to a handle type.
+handle_test_error.atz (mode `error`) must fail to build: an integer literal cast to a handle type.
 """
 
 from ..llvm.app import AppTest
@@ -61,7 +61,7 @@ def _error_body(builder, lower_use):
 
 def module(builder, mode=APP):
     app = AppTest(builder)
-    app.setup.append(builder.let("handle", builder.import_local("handle", "handle-llvm.atz")))
+    app.setup.append(builder.let("handle", builder.import_local("handle", "handle_llvm.atz")))
     app.setup.append(
         builder.let("seconds", builder.call(builder.field(builder.use("handle"), "type"), builder.use("type_i32")))
     )

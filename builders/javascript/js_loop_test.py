@@ -1,6 +1,6 @@
-"""js-loop-test.atz: a js app dir exercising `loop` and block returns on the js target: a loop left by a return to its
+"""js_loop_test.atz: a js app dir exercising `loop` and block returns on the js target: a loop left by a return to its
 enclosing block, a valued return out of a loop, two returns of one block sharing its slot, a nested loop leaving
-the outer block, and a function returning from inside a loop (tests/javascript/js-loop-test.att runs it under node). The
+the outer block, and a function returning from inside a loop (tests/javascript/js_loop_test.att runs it under node). The
 loops count in the module variables `counter` and `outer_count`."""
 
 from .. import target_builder
@@ -37,7 +37,7 @@ def _is(builder, variable, number):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     number = builder.field(builder.use("js"), "number")
     string = builder.field(builder.use("js"), "string")

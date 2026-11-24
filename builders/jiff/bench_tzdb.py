@@ -4,9 +4,9 @@ per-lookup cost of the bundled database (tzdb.py) being the build time over `n`;
 A manual benchmark, outside the test suite (no assertion but the lookups'): from the ecosystem root, time the builds
 of the registered sizes (1, 2001, 20001) and compare (cache kept, the first build of each warms it):
 
-    python3 -m builders jiff-dynamic-bench-tzdb-1.atz jiff-dynamic-bench-tzdb-20001.atz
-    time at build code/jiff/jiff-dynamic-bench-tzdb-1.atz
-    time at build code/jiff/jiff-dynamic-bench-tzdb-20001.atz"""
+    python3 -m builders jiff_dynamic_bench_tzdb_1.atz jiff_dynamic_bench_tzdb_20001.atz
+    time at build code/jiff/jiff_dynamic_bench_tzdb_1.atz
+    time at build code/jiff/jiff_dynamic_bench_tzdb_20001.atz"""
 
 from . import kit_dynamic
 

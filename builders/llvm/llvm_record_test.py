@@ -1,4 +1,4 @@
-"""llvm-record-test.atz: an app checking the llvm target's composites: a record literal whose fields are llvm values
+"""llvm_record_test.atz: an app checking the llvm target's composites: a record literal whose fields are llvm values
 is an `llvm.record` value (a named aggregate: bound, projected by name, passed and returned whole), a literal mixing
 llvm values and constants holds the constants in its type, a constant record casts to a record type, and a tuple
 literal of llvm values is an `llvm.tuple` value without a cast; the exit status is the number of failed checks.

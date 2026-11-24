@@ -78,7 +78,7 @@ class SetupBody:
 
 def program(builder, matrix_file, declarations, functions, statements):
     setup = [
-        builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")),
+        builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")),
         builder.let("fragment_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())),
     ]
     for primitive_name in _PRIMITIVES:
@@ -134,7 +134,7 @@ def program(builder, matrix_file, declarations, functions, statements):
 
     top = [
         builder.let("matrix", builder.import_local("matrix", matrix_file)),
-        builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")),
+        builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")),
     ]
     top.append(builder.let("setup", builder.lower(builder.module_builder.sequence(setup))))
     for name in exported:

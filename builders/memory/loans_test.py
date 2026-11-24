@@ -1,4 +1,4 @@
-"""loans-test.atz (an llvm app): owned results of lifetime functions (lifetimes.atz's
+"""loans_test.atz (an llvm app): owned results of lifetime functions (lifetimes.atz's
 `call_of`) holding loans on their borrowed arguments (an owned value whose type holds loans, destructor.atz). A
 block (destructor.atz, a destroy counting into a cell) is passed to `hold_shared`, a lifetime function taking a shared
 borrow of it and returning an owned record holding its plain pointer, or to `hold_mutable`, the same over a mutable
@@ -77,9 +77,9 @@ def _lower_use(builder, name):
 def module(builder, mode=APP):
     error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -141,7 +141,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -197,7 +197,7 @@ def module(builder, mode=APP):
         top.append(builder.let(name, builder.field(builder.use("result_record"), field)))
     top.append(function_dependency("block_sink", ["sunk"], ["block_type"], "type_void", builder.sequence()))
     top.append(function_dependency("keep", ["sunk"], ["result_record_type"], "type_void", builder.sequence()))
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
 
     def result(block_borrow):
         return builder.sequence(
@@ -286,7 +286,7 @@ def module(builder, mode=APP):
     top.append(function_dependency("mutable_sink", ["sunk"], ["block_mutable"], "type_void", builder.sequence()))
     # a record of a plain field and an owned one, and lifetime functions returning their borrow of it (references
     # without a root: what is reached through them is wrapped at the borrow's kind)
-    top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
     top.append(
         builder.let(
             "holding_record",
@@ -310,8 +310,8 @@ def module(builder, mode=APP):
         ("holding_record_mutable", "mut"),
     ]:
         top.append(builder.let(name, builder.field(builder.use("holding_record"), field)))
-    # a library's handle type over the record's mutable borrow (view-test-lib-llvm.atz)
-    top.append(builder.let("view", builder.import_local("view", "view-test-lib-llvm.atz")))
+    # a library's handle type over the record's mutable borrow (view_test_library_llvm.atz)
+    top.append(builder.let("view", builder.import_local("view", "view_test_library_llvm.atz")))
     top.append(
         builder.let(
             "holding_record_view",
@@ -345,7 +345,7 @@ def module(builder, mode=APP):
 
     # an option of blocks and a lifetime function returning its mutable borrow (a reference without a root: a match on
     # the result reaches the payload through it)
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(
         builder.let(
             "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))

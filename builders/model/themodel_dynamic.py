@@ -1,4 +1,4 @@
-"""themodel-dynamic.atz: a model's data structures on the dynamic target, the one `builtins.define` builds for, so
+"""themodel_dynamic.atz: a model's data structures on the dynamic target, the one `builtins.define` builds for, so
 the model's data exists on the host at compile time.
 
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a target type per
@@ -49,7 +49,7 @@ from ..target_builder import (
 )
 from . import gen, themodel
 
-FILE = "themodel-dynamic.atz"
+FILE = "themodel_dynamic.atz"
 
 INT_TYPES = {(True, 8): "byte", (True, 16): "short", (True, 32): "int", (True, 64): "long"}
 INT_TYPES.update({(False, 8): "ubyte", (False, 16): "ushort", (False, 32): "uint", (False, 64): "ulong"})
@@ -70,7 +70,7 @@ def _key(builder, unique):
 
 
 def _panic(builder, *parts):
-    return builder.module_builder.panic(builder.concatenate(builder.string("themodel-dynamic: "), *parts))
+    return builder.module_builder.panic(builder.concatenate(builder.string("themodel_dynamic: "), *parts))
 
 
 def _method(builder, out, object_name, name, argument_type, result_type, body_):
@@ -317,7 +317,7 @@ def _build(builder, top):
                 builder.call(
                     typeof_value,
                     builder.call_method(
-                        builder.use("probe_definitions"), "record", builder.string("themodel-dynamic probe")
+                        builder.use("probe_definitions"), "record", builder.string("themodel_dynamic probe")
                     ),
                 ),
             ),
@@ -542,7 +542,7 @@ def union_statements(builder, graph, variant, payload, bind):
         ),
         builder.if_only(
             builder.not_(builder.field(builder.use(bind + "_function_aspect"), "is_some")),
-            builder.module_builder.panic(builder.string("themodel-dynamic: a variant constructor is not callable")),
+            builder.module_builder.panic(builder.string("themodel_dynamic: a variant constructor is not callable")),
         ),
         builder.let(
             bind + "_result",

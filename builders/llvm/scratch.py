@@ -2,8 +2,8 @@
 without raw allocation: a fixed-size out-parameter block is a zeroed stack local (a struct holding an `llvm.array` of
 i64, so any slot in it is 8-byte aligned; a struct has a zero, an array alone does not) whose address `llvm.address_of`
 gives, gone when the function returns; a NUL-terminated copy of
-bytes is an owned byte vec (vec-llvm.atz), freed when its binding drops, whichever way the function leaves; its
-storage is read through vec-llvm-sys's `data_key` (the modules built over this prelude are sys layers:
+bytes is an owned byte vec (vec_llvm.atz), freed when its binding drops, whichever way the function leaves; its
+storage is read through vec_llvm_sys's `data_key` (the modules built over this prelude are sys layers:
 registry.py `SYS_IMPORTERS`).
 
 `prelude(e, out, raw_name, raw_file, sizes)` is the module-level start of a typed layer over a C library's raw

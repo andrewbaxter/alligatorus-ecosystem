@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix_dynamic_x4_range_byte.atz",
+  "mode": "build_fail"
+}

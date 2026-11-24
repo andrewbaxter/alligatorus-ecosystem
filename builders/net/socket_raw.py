@@ -1,4 +1,4 @@
-"""socket-raw.atz: the POSIX socket calls for the llvm target as glibc has them (Linux): a record of extern
+"""socket_raw.atz: the POSIX socket calls for the llvm target as glibc has them (Linux): a record of extern
 declarations under their C names and the constants of the address families, socket types and errors the checked
 layer (socket.atz) uses. Nothing here is checked: calls return -1 and set errno (`__errno_location`), descriptors are
 `i32`s the caller closes, addresses are byte blocks the caller lays out (`sockaddr_un`: a `u16` family then the path;
@@ -7,7 +7,7 @@ layer (socket.atz) uses. Nothing here is checked: calls return -1 and set errno 
 
 from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
-FILE = "socket-raw.atz"
+FILE = "socket_raw.atz"
 
 EXTERNS = [
     Extern("socket", ["i32", "i32", "i32"], "i32", False),
@@ -42,7 +42,7 @@ CONSTS = [
 
 def module(builder):
     statements = []
-    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
     fields = []

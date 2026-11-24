@@ -1,9 +1,9 @@
-"""editor-types.atz: the value types the editor modules share, and the operations on them they all need (llvm
+"""editor_types.atz: the value types the editor modules share, and the operations on them they all need (llvm
 target).
 
-`str` (`string_type`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`string_of` makes one
+`str` (`string_type`) is slice_llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`string_of` makes one
 from the pair; `string_equal(left, b)` compares two; `Kit.string_constant`/`Kit.string_of`); `bytes` (`bytes_type`,
-`bytes_new`, `bytes_ref`, `bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned);
+`bytes_new`, `bytes_ref`, `bytes_mut`) is vec_llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned);
 `type_pointer_u8` is `ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the
 Kit views a buffer's contents as a `str`.
 
@@ -25,9 +25,9 @@ from ..source_builder import entry
 from . import component
 from ..llvm.kit import Kit, library
 
-FILE = "editor-types.atz"
+FILE = "editor_types.atz"
 
-# The fields of a rectangle record (`rectangle_type` world rectangles, raster-tiles' pixel `pixel_rectangle_type`).
+# The fields of a rectangle record (`rectangle_type` world rectangles, raster_tiles' pixel `pixel_rectangle_type`).
 RECTANGLE_FIELDS = ["x0", "y0", "x1", "y1"]
 
 EXPORTS = [
@@ -60,7 +60,7 @@ EXPORTS = [
     for part in ["type", "new", "ref", "mut"]
 ]
 FUNCTION_EXPORTS = ["integers_lower_bound", "integers_add", "string_equal"]
-# A pointer event's record: the stylus channels are the recorder's columns (editor-record.atz).
+# A pointer event's record: the stylus channels are the recorder's columns (editor_record.atz).
 # The stylus fields (and the contact size): what the device may not give, options decided where the DOM is read.
 STYLUS_FIELDS = [
     "pressure",
@@ -96,10 +96,10 @@ def module(builder):
     kit = Kit(builder)
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
-    statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    statements.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    statements.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+    statements.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
+    statements.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
+    statements.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    statements.append(builder.let("enum", builder.import_local("enum", "enum_llvm.atz")))
     # a pointer event's kind
     component.enum(builder, statements, "pointer_kind", ["down", "move", "up", "cancel"])
     # a colour (linear or sRGB by use: three or four f64 in 0..1) and the canvas's blend modes

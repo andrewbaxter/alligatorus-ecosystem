@@ -15,7 +15,7 @@ class Suite:
 
     def case_file(self, label):
         """The module file of the case `label`."""
-        return self.prefix + label.replace("_", "-") + ".atz"
+        return self.prefix + label + ".atz"
 
     def entries(self):
         """The registry entries: the setup module, then one app per case (the builder's `part` is the label)."""
@@ -25,8 +25,8 @@ class Suite:
 
 
 FORMATS = Suite(
-    "inarybay-llvm-formats-test-setup.atz",
-    "inarybay-llvm-formats-",
+    "inarybay_llvm_formats_test_setup.atz",
+    "inarybay_llvm_formats_",
     "inarybay_llvm_formats_test",
     (
         "bench_msg",
@@ -63,8 +63,8 @@ FORMATS = Suite(
     ),
 )
 NETWORK = Suite(
-    "inarybay-llvm-network-test-setup.atz",
-    "inarybay-llvm-network-",
+    "inarybay_llvm_network_test_setup.atz",
+    "inarybay_llvm_network_",
     "inarybay_llvm_network_test",
     (
         "dhcp",

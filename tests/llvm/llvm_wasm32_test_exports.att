@@ -1,0 +1,11 @@
+{
+  "module": "../../code/llvm/llvm_wasm32_test.atz",
+  "mode": "build",
+  "files": {
+    "app.wasm": []
+  },
+  "check": [
+    "sh",
+    "llvm_wasm32_test_exports.sh"
+  ]
+}

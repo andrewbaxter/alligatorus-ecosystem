@@ -1,4 +1,4 @@
-"""box-llvm.atz / shared-llvm.atz / cell-llvm.atz: one value of any type on the heap, owned (`box`), counted
+"""box_llvm.atz / shared_llvm.atz / cell_llvm.atz: one value of any type on the heap, owned (`box`), counted
 (`shared`) or borrow-checked dynamically (`cell`), from this builder.
 
 `box.type(element)` yields `{type, ref, mut, new}` for a constant element type `element` (which must have
@@ -18,13 +18,13 @@ before the element, at the element's alignment; `new(value)` is as a box's with 
 a borrow of a shared value, counts one more and yields another owner; `count(reference)` is the number of owners (an
 i32, rusqlite's `Rc::strong_count`); `get()` is the element's shared in-place use whatever the receiver (owners share
 it); dropping an owner counts one less and, at zero, drops the element and frees the block. A sys layer handing an owner
-to C gives it up with destructor-sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting
+to C gives it up with destructor_sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting
 the pointer as `destructor.owner_parts(type).own` (its drop releases that count).
 The functions (`box_<element>_new`, `_element`, `_free`; shared's `shared_<element>_new`, `_element`, `_release`,
 `_clone`, `_count`) are dependencies (`function_dependency`): a module gets each when its code first uses it, once.
 Memory comes from libc.
 
-A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
+A type held through its own box (themodel_llvm's recursive types) is boxed before it is complete: the failing host
 functions `host_declare({xx, loc, element})` and `host_define({xx, loc, declaration, element})` split `type(element)` in
 two. `host_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it
 yields a `box_declaration` (exported as `box_declaration.type`) whose `type()`, `ref()`, `mut()` (and shared's
@@ -93,7 +93,7 @@ SHARED = "shared"
 CELL = "cell"
 VARIANTS = [BOX, SHARED, CELL]
 
-FILES = {variant: f"{variant}-llvm.atz" for variant in VARIANTS}
+FILES = {variant: f"{variant}_llvm.atz" for variant in VARIANTS}
 
 # Stage depths, as in vec.py: the dependencies' bodies are staged in the const function's host body.
 BODY_MODULE = 2
@@ -826,7 +826,7 @@ def module(builder, variant=BOX):
     target.imports(builder, out, heap=True)
     out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
-    out.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    out.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     bind_value_aspects(builder, out)
     out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())

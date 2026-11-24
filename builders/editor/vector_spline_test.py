@@ -1,4 +1,4 @@
-"""vector-spline-test.atz: a WASI app checking vector-spline.atz: every geometry through (or, B-spline, near) its
+"""vector_spline_test.atz: a WASI app checking vector_spline.atz: every geometry through (or, B-spline, near) its
 nodes, the natural and Hobby splines smooth across nodes (Hobby's handles against reference values), arc lengths,
 even sampling with channel interpolation, node insertion and removal; it
 prints the index of the first failed check (exit status 1)."""

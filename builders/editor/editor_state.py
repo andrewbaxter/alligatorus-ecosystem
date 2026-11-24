@@ -1,5 +1,5 @@
-"""editor-state.atz: an editor's document, kept in the ide's undo history (llvm target; dependencies; the ecosystem's
-records, vecs, maps and editor-types.atz's `str` and `bytes`).
+"""editor_state.atz: an editor's document, kept in the ide's undo history (llvm target; dependencies; the ecosystem's
+records, vecs, maps and editor_types.atz's `str` and `bytes`).
 
 The document is one JSON object of sections, each an object of entries keyed by an entry id (a positive i32 as
 text), each entry any JSON value: `{"<section>": {"<id>": <entry>, ...}, ...}`. Each component of an editor owns a
@@ -11,10 +11,10 @@ count; `store_type` an owner, `store_shared_ref` a borrow of one; every operatio
 the store's reader or writer for the call, so an operation never runs inside another): `store_new()` makes one (owned)
 and `store_share(store)` another owner of the same store (a component keeps one: the store lives while any owner does,
 so no drop order is relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A
-section holds its entries in an idmap from id to text (idmap-llvm.atz, which owns the texts and keeps the ids in
+section holds its entries in an idmap from id to text (idmap_llvm.atz, which owns the texts and keeps the ids in
 ascending order, the iteration order), the changed ids (sorted) and an index from id to its change since the last commit
 (`pending`). `store_section(store, key)` registers a section (a constant `str` key) and is its handle (`section_type`:
-handle-llvm.atz over its `usize` index, which nothing but `store_section` makes). `store_put(store, section, id, text)`
+handle_llvm.atz over its `usize` index, which nothing but `store_section` makes). `store_put(store, section, id, text)`
 sets entry `id` to the bytes of the `bytes` buffer `text` (copied) and `store_delete(store, section, id)` removes it;
 `store_get(store, section, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `store_count(store,
 section)` (a `usize`), `store_id_at(store, section, i)` and `store_text_at(store, section, i)` (a copy; `i` a `usize`
@@ -40,7 +40,7 @@ from . import component, editor_json, editor_types
 from .editor_json import next_event
 from ..llvm.kit import library
 
-FILE = "editor-state.atz"
+FILE = "editor_state.atz"
 
 # The exported operations over the store (StateKit: each defined as `<op>_inner` over the record).
 LOCKED = [
@@ -97,13 +97,13 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("map", "map-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
-        ("option", "option-llvm.atz"),
-        ("handle", "handle-llvm.atz"),
-        ("shared", "shared-llvm.atz"),
-        ("cell", "cell-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("map", "map_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
+        ("option", "option_llvm.atz"),
+        ("handle", "handle_llvm.atz"),
+        ("shared", "shared_llvm.atz"),
+        ("cell", "cell_llvm.atz"),
         ("types", editor_types.FILE),
         ("json", editor_json.FILE),
     )

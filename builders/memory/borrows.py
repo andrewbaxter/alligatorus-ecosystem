@@ -13,7 +13,7 @@ holds a reservation of its place while it is a value (`host_wrap`, `host_use`). 
 at its parameter's kind until the call has all its arguments (values.atz's `argument_aspect`): a call's argument borrows
 coexist, so two overlapping ones of which one is mutable are refused. A reference to an owned thing refuses to convert
 to its plain under (the plain value could outlive the borrow); only a host import's argument gets it, through
-values.atz's `plain_aspect`, and the sys surface's `raw` field (`borrow_raw`, named by destructor-sys.atz's `raw_key`
+values.atz's `plain_aspect`, and the sys surface's `raw` field (`borrow_raw`, named by destructor_sys.atz's `raw_key`
 alone: a plain `.raw()` call is refused). The hooks `host_use`, `host_wrap`, `host_concatenate` and the helpers here
 that build calls to them are shared with destructor.atz, which binds the same names from this module's exports for its
 owned root references."""
@@ -891,12 +891,12 @@ def borrow_type_field(builder, type_, field):
 
 
 def _view_interface(builder):
-    """elem-view.atz's view interface (the module binds the imported `elem_view`), in a body one level down."""
+    """elem_view.atz's view interface (the module binds the imported `elem_view`), in a body one level down."""
     return builder.lower(builder.field(builder.use("elem_view"), "element_view_interface"))
 
 
 def is_view_of(builder, type_, under_):
-    """Whether `type_` is an element view (elem-view.atz) over `under_`, or over an owner type (`owner_interface`)
+    """Whether `type_` is an element view (elem_view.atz) over `under_`, or over an owner type (`owner_interface`)
     reading as `under_` (an element that is an owned union, viewed as its tuple): the place of an element its container
     holds, which a borrow of `under_` borrows as it is."""
     return and_bool(
@@ -1583,7 +1583,7 @@ def _borrow_raw(builder, out):
 
 
 def _borrow_unchecked(builder, out):
-    """`unchecked_borrow`: the sys-only unchecked borrow type over the borrow type `borrow_type` (lifetimes-sys.atz's
+    """`unchecked_borrow`: the sys-only unchecked borrow type over the borrow type `borrow_type` (lifetimes_sys.atz's
     `unchecked(B)`): casting a plain value of `borrow_type`'s under type (one that does not drop: nothing would destroy
     it) to it yields the borrow, a fresh root nothing checks against (a pointer a foreign library hands out, a raw
     handle a sys layer keeps). Nothing else converts a plain value into a borrow, so above the sys layers every borrow
@@ -1783,7 +1783,7 @@ def _payload_in_place(builder, wrapped):
     """The payload reference `wrapped` (host_wrap's result, a variable) of a `match` on a reference, read in place: a
     borrow is marked a payload (`borrow_type`'s `payload`), so the case binds it as a reborrow of the matched place
     (Rust's `match &slot { Some(h) => .. }` binding `h: &P`, `&mut P` through a mutable place: no root of its own,
-    `borrow_binding`'s `alias`), which the arm can yield; a reference to an element view (elem-view.atz: a payload whose
+    `borrow_binding`'s `alias`), which the arm can yield; a reference to an element view (elem_view.atz: a payload whose
     parts drop, read in place in the matched union's storage) is declared too, so the case binds it as the borrow it is:
     a view is never copied out. Any other payload is `wrapped` as it is."""
     wrapped_type = code_value_value_type(builder, wrapped)
@@ -3479,7 +3479,7 @@ def _borrow_type_implementation(builder, out):
         # value of its under type that is a dropping composite (a record with owned parts: the payload of a union read
         # in place) as its view (values.atz's `view_aspect`: the parts read as owner-typed values, nothing moved, so no
         # later materialization moves a part out of its owner; `host_wrap` gives the reference its provenance where it
-        # is derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
+        # is derived), or an element view of it (the element's place, elem_view.atz). A plain value (one that does not
         # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values (make
         # the value owned first: destructor.local), and a raw pointer or host handle re-enters as a borrow only through
         # the sys layers' `unchecked_borrow`.

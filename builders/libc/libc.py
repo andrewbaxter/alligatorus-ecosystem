@@ -1,8 +1,8 @@
-"""libc-hosted.atz: the hosted C library, the C contract glibc and wasi-libc both implement beyond the core every C
-runtime has (libc-core.atz, re-exported here): stdio, files, the environment, clocks, process exit and exit handlers,
+"""libc_hosted.atz: the hosted C library, the C contract glibc and wasi-libc both implement beyond the core every C
+runtime has (libc_core.atz, re-exported here): stdio, files, the environment, clocks, process exit and exit handlers,
 errno and strings beyond `strlen` (built for Linux and WASI, registry.py; a browser has no hosted C library). `size_t`
 is the llvm target's `usize` and `ssize_t` its `isize` (the architecture's). What one libc has beyond it is its own
-module's (libc-linux.atz: glibc's)."""
+module's (libc_linux.atz: glibc's)."""
 
 from ..llvm.extern import Extern
 from . import libc_core
@@ -36,6 +36,6 @@ EXTERNS = [
 
 def module(builder):
     return [
-        builder.let("core", builder.import_local("core", "libc-core.atz")),
+        builder.let("core", builder.import_local("core", "libc_core.atz")),
         *externs_module(builder, [(extern, []) for extern in EXTERNS], [extern.name for extern in libc_core.EXTERNS]),
     ]

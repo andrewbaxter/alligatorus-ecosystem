@@ -1,4 +1,5 @@
-"""const-big-lib.atz / const-big-test.atz (dynamic): big compile-time constant containers crossing a module boundary.
+"""const_big_library.atz / const_big_test.atz (dynamic): big compile-time constant containers crossing a module
+boundary.
 
 The lib computes, as it compiles, a `list(byte)` of `BYTES` bytes (`i % 100` at index `i`) and a `list(list(byte))` of
 `ROWS` rows of `COLUMNS` bytes (`(row + column) % 100`), and exports them in a record: each becomes a constant on export
@@ -13,7 +14,7 @@ BYTES = 600000
 ROWS = 1000
 COLUMNS = 600
 
-LIB = "const-big-lib.atz"
+LIB = "const_big_library.atz"
 
 
 def _byte_of(builder, value):
@@ -169,7 +170,7 @@ def _test(builder):
     return top
 
 
-KINDS_LIB = "const-kinds-lib.atz"
+KINDS_LIB = "const_kinds_library.atz"
 KIND_LENGTH = 3000
 
 

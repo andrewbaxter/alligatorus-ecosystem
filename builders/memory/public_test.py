@@ -1,4 +1,4 @@
-"""public-test.atz: an llvm app over the public memory surface alone (destructor.atz, lifetimes.atz, a container
+"""public_test.atz: an llvm app over the public memory surface alone (destructor.atz, lifetimes.atz, a container
 library's owning constructor): an owned vec made by its constructor, filled, read through its shared and mutable
 borrow types (the vec type's `ref`/`mut`) and dropped at the end; the exit status is the number of failed
 checks. Its builder is not one of registry.py's `SYS_IMPORTERS`: it could not import the sys files.
@@ -41,7 +41,7 @@ def module(builder, mode=APP):
     )
     setup.append(builder.let("destructor", builder.import_local("destructor", "destructor.atz")))
     setup.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
-    setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    setup.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     for name, field in [("ints_type", "type"), ("ints_new", "new"), ("ints_reference", "ref"), ("ints_mutable", "mut")]:
         setup.append(builder.let(name, builder.field(builder.use("ints"), field)))

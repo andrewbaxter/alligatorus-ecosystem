@@ -1,7 +1,7 @@
-"""editor-smooth.atz: smoothing recorded strokes into splines (llvm target; dependencies over vector-spline.atz,
+"""editor_smooth.atz: smoothing recorded strokes into splines (llvm target; dependencies over vector_spline.atz,
 typed with the ecosystem's libraries).
 
-Each recorded stroke (editor-record.atz) is fitted (editor-fit.atz `fit_spline`) with a smoothing amount (mm): the
+Each recorded stroke (editor_record.atz) is fitted (editor_fit.atz `fit_spline`) with a smoothing amount (mm): the
 stroke's own when it has one, else the layer's. The amounts are entries `{"a": amount}` of two sections of the
 document the layer registers: the layer's own amount is the one entry (id 0) of `layer_key`'s, a stroke's own is
 entry `id` of `key`'s (1 mm when neither). A stroke's fit changes
@@ -19,7 +19,7 @@ after a control changed the document) holds the controls' listeners and button a
 control's closure owns another, so the state lives while any does and none holds a bare pointer; dropping the
 component removes the listeners first, then drops the state's last owner. `map` is a vec (`channel_selectors_type`,
 owned: the layer takes it) of
-selectors (`channel_selector_type`: `speed`, or a recorded stroke's field by its editor-record.atz `point_channel` name)
+selectors (`channel_selector_type`: `speed`, or a recorded stroke's field by its editor_record.atz `point_channel` name)
 for the fit's channels, and the controls go into `parent`: the layer's amount, the selected stroke's amount and a button
 giving the selected stroke the layer's amount again, each handled by a closure sharing the state, which writes the
 document and then calls `changed`. `smooth_select(smooth, id)` is the stroke those controls are for (0: none).
@@ -64,7 +64,7 @@ from ..llvm.kit import library
 # The selectors of a fit's channels: the speed, or a recorded field.
 SELECTORS = ["speed"] + [editor_record.CHANNEL_VARIANTS[channel] for channel in editor_record.CHANNELS]
 
-FILE = "editor-smooth.atz"
+FILE = "editor_smooth.atz"
 DEFAULT_AMOUNT = 1.0
 
 TEXTS = {
@@ -148,10 +148,10 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
-        ("option", "option-llvm.atz"),
-        ("enum", "enum-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
+        ("option", "option_llvm.atz"),
+        ("enum", "enum_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
@@ -192,8 +192,8 @@ def module(builder):
         ],
     )
     vec(builder, statements, "fits", "fit_type", library="idmap")
-    statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
-    statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
+    statements.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell_llvm.atz")))
     statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "smooth", STATE_FIELDS)
     component.shared_cell(builder, statements, "change", "event_callable_type")
@@ -448,7 +448,7 @@ def module(builder):
             entry("none", builder.sequence()),
         ),
     )
-    # The controls' closures (editor-ui's `event_callable`): each captures the layer and the editor's callable, runs its
+    # The controls' closures (editor_ui's `event_callable`): each captures the layer and the editor's callable, runs its
     # handler (the state's writer held), then the editor's `changed` with the event (the state released: the editor
     # reads the layer again).
     for name, handler in [

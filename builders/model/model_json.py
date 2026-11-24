@@ -1,4 +1,4 @@
-"""model-json.atz: the target-neutral core of model-json, JSON serializers and deserializers generated from a
+"""model_json.atz: the target-neutral core of model_json, JSON serializers and deserializers generated from a
 themodel.atz model. A target layer (model-json-<target>.atz) makes the codec: the generated functions, one writer
 and one reader per declared type, whose bodies call this module's constant functions; those compose the code at
 the body's compile time, for the body's target, over the layer's ops.
@@ -82,7 +82,7 @@ from ..json import json
 from . import gen, themodel
 from .gen import constant_function_implementation
 
-FILE = "model-json.atz"
+FILE = "model_json.atz"
 
 # The module's constant functions and the depth a snippet made in one of their bodies sits at below the module.
 SNIPPET = 2
@@ -227,7 +227,7 @@ def _getters(builder, out, object_name, fields):
 
 
 def _panic(builder, *parts):
-    return builder.module_builder.panic(builder.concatenate(builder.string("model-json: "), *parts))
+    return builder.module_builder.panic(builder.concatenate(builder.string("model_json: "), *parts))
 
 
 # --- generated code pieces (expressions inside snippets, SNIPPET levels below the module) ---
@@ -2030,7 +2030,7 @@ def constant_operators(builder, top, layer, graph_type, bodies):
 
 
 def operators_record(builder, top, dynamic_operator):
-    """The layer's ops record `ops`, the functions model-json.atz's constant functions take by name: its dynamic
+    """The layer's ops record `ops`, the functions model_json.atz's constant functions take by name: its dynamic
     ops (`dynamic_operator(name)`, a module binding) and its constant ops."""
     operators = [entry(name, dynamic_operator(name)) for name in DYNAMIC_OPERATORS]
     operators += [entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in CONSTANT_OPERATORS]
@@ -2121,7 +2121,7 @@ def _options(builder, top):
     top.append(
         builder.let(
             "options_record",
-            builder.call_method(builder.use("definer"), "record", builder.string("model-json options")),
+            builder.call_method(builder.use("definer"), "record", builder.string("model_json options")),
         )
     )
     top.append(builder.call_method(builder.use("options_record"), "impl", builder.record(*fields)))
@@ -2210,7 +2210,7 @@ def codec_fields(builder):
 
 
 def _codec_object(builder, top):
-    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "model-json codec")))
+    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "model_json codec")))
     top.append(
         builder.object_implementation(
             builder.use("codec"), builder.record(*[entry(name, type_) for name, type_ in codec_fields(builder)])

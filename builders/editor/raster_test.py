@@ -1,4 +1,4 @@
-"""raster-test.atz: a WASI app checking raster-color.atz, raster-tiles.atz, raster-brush.atz and image-png.atz: a
+"""raster_test.atz: a WASI app checking raster_color.atz, raster_tiles.atz, raster_brush.atz and image_png.atz: a
 blue stroke then a yellow one crossing it make green where they cross in the Kubelka-Munk model, and yellow over blue
 in the RGB model; the image encodes as a PNG with the right chunks; it prints the index of the first
 failed check (exit status 1)."""

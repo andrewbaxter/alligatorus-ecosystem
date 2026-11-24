@@ -1,4 +1,4 @@
-"""good-ormning-mariadb.atz, expression part: the crate's `mariadb/query/expr.rs` (the expression tree, its type
+"""good_ormning_mariadb.atz, expression part: the crate's `mariadb/query/expr.rs` (the expression tree, its type
 checking and SQL text), `mariadb/query/helpers.rs` (expression shortcuts and the function result-type rules) and the
 expression-level parts of `mariadb/query/utils.rs` (the query context, `check_limit_arg`/`check_limit_type`), plus
 `SerialExpr` equality and a field default's SQL (`column_definition`'s default in `mariadb/graph/field.rs`).

@@ -1,12 +1,12 @@
 """The compiler's reference aspect (`eval.aspect_reference`) as the llvm target implements it (the pointer model,
 docs/borrows-per-target-2026-11-20.md).
 
-reference-test-lib.atz (target-blind): const functions over any argument whose type answers the aspect, calling it as
-the borrow library will: `shared_read(place)` makes a shared reference to the place `place`, keeps it (`materialize`)
+reference_test_library.atz (target-blind): const functions over any argument whose type answers the aspect, calling it
+as the borrow library will: `shared_read(place)` makes a shared reference to the place `place`, keeps it (`materialize`)
 and reads it; `keep_mutable(place)` the same with a mutable reference; `assign_through(place)` makes a mutable
 reference, writes the constant 7 through it while it is still the place and reads the place back.
 
-reference-test.atz: an llvm test app (llvm.app.AppTest) exiting with the count of failed checks: the shared read of an
+reference_test.atz: an llvm test app (llvm.app.AppTest) exiting with the count of failed checks: the shared read of an
 i32 binding is its value; the assignment through a reference lands in the binding; a kept mutable reference to the i32
 binding is the binding itself (`keep_mutable(integer) = 9` lands); a kept mutable reference to a pointer reaches the
 pointee (a store through `keep_mutable(pointer).at(0)` is seen through `pointer`).
@@ -75,7 +75,7 @@ def _reference_function(builder, top, name, *statements):
         builder,
         top,
         name + "_definition",
-        "reference-test." + name,
+        "reference_test." + name,
         body(
             builder,
             builder.let("argument_value", argument(builder, "argument")),
@@ -83,7 +83,7 @@ def _reference_function(builder, top, name, *statements):
                 builder.not_(target_builder.code_value_has_value(builder, builder.use("argument_value"))),
                 target_builder.return_method(
                     builder,
-                    error_code_value(builder, loc(builder), "reference-test." + name + ": argument has no value"),
+                    error_code_value(builder, loc(builder), "reference_test." + name + ": argument has no value"),
                 ),
             ),
             builder.let(
@@ -103,7 +103,7 @@ def _reference_function(builder, top, name, *statements):
                         builder,
                         loc(builder),
                         builder.concatenate(
-                            builder.string("reference-test." + name + ": "),
+                            builder.string("reference_test." + name + ": "),
                             target_builder.type_description(
                                 builder, code_value_value_type(builder, builder.use("argument_value"))
                             ),
@@ -246,7 +246,7 @@ def module(builder, kind):
         return _library(builder)
     assert kind == APP, kind
     app = AppTest(builder)
-    app.let("lib", builder.import_local("lib", "reference-test-lib.atz"))
+    app.let("lib", builder.import_local("lib", "reference_test_library.atz"))
     app.pointer_type("type_pointer_i32", "type_i32")
     app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
     # A memory block to point into: the module's SipHash key block (an alloc dependency of its own).

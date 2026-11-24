@@ -1,6 +1,7 @@
-"""js-decls-test.atz (`declarations`) and js-decls-app-test.atz: a declarations module exporting a js object type that
-refers to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it
-under node), so a cyclic declaration crosses a module boundary."""
+"""js_declarations_test.atz (`declarations`) and js_declarations_app_test.atz: a declarations module exporting a js
+object type that refers to itself (`Node.parent: Node | null`), and an app importing it
+(tests/javascript/js_declarations_app_test.att runs it under node), so a cyclic declaration crosses a module
+boundary."""
 
 from .. import target_builder
 
@@ -24,7 +25,7 @@ def _function_type(builder, parameters, return_type):
 
 def module(builder, part):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     if part == "declarations":
         top.append(builder.let("node", _js_define(builder, "object", builder.entry("name", builder.string("Node")))))
         top.append(
@@ -55,7 +56,7 @@ def module(builder, part):
         )
         top.append(builder.return_(builder.record(builder.entry("node", builder.use("node")))))
         return top
-    top.append(builder.let("declarations", builder.import_local("declarations", "js-decls-test.atz")))
+    top.append(builder.let("declarations", builder.import_local("declarations", "js_declarations_test.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     string = _js_field(builder, "string")
     top.append(

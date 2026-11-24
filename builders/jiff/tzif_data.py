@@ -1,4 +1,4 @@
-"""Real TZif data for the tzif tests (tzif.py): jiff-tzdb 0.1.9's bundled data (`concatenated-zoneinfo.dat`, tzdb
+"""Real TZif data for the tzif tests (tzif.py): jiff_tzdb 0.1.9's bundled data (`concatenated-zoneinfo.dat`, tzdb
 2026e, slim, rearguard), each zone's bytes (`TZNAME_TO_OFFSET`'s range) as hex. Generated, not edited."""
 
 # (fixture name, zone name, data range in concatenated-zoneinfo.dat, hex lines)

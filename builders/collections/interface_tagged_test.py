@@ -1,4 +1,4 @@
-"""iface-tagged-test.atz: an llvm app exercising iface-tagged-llvm.atz: a `shape` interface
+"""interface_tagged_test.atz: an llvm app exercising interface_tagged_llvm.atz: a `shape` interface
 (`area() -> i32`) over two plain records (`square {side}`, `rectangle {width, height}`) and an owned block
 (destructor.atz, a destroy counting into a cell; its method takes a shared borrow), each value's area read through the
 interface: a plain record's by value; an owned block's through a borrow of the interface value, which a bound block
@@ -22,8 +22,8 @@ def module(builder):
     top = app.top
     lower_use = app.lower_use
     library = builder.use(app.target)
-    top.append(builder.let("iface", builder.import_local("iface", "iface-tagged-llvm.atz")))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("iface", builder.import_local("iface", "interface_tagged_llvm.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
 
     def function_dependency(name, parameters, parameter_types, result, body):
         return typed_function_dependency(builder, library, name, parameters, parameter_types, result, body)

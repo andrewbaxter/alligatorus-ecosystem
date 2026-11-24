@@ -1,8 +1,8 @@
-"""js-reference-test.atz: the compiler's reference aspect on the js target (the value model,
-docs/borrows-per-target-2026-11-20.md), through reference-test-lib.atz's const functions
+"""js_reference_test.atz: the compiler's reference aspect on the js target (the value model,
+docs/borrows-per-target-2026-11-20.md), through reference_test_library.atz's const functions
 (builders/core/reference_test.py): the shared read of a number binding is its value (`shared 5`); the assignment through
 a mutable reference lands in the binding (`assign 7`); a kept mutable reference to an object is the object, a field
-written through it is seen through the binding (`field 11`). js-fail-reference.atz: a kept mutable reference to a number
+written through it is seen through the binding (`field 11`). js_fail_reference.atz: a kept mutable reference to a number
 binding is refused (build_fail).
 """
 
@@ -40,8 +40,8 @@ def _utf8(builder, text):
 
 def module(builder, kind):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("library", builder.import_local("library", "reference-test-lib.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
+    top.append(builder.let("library", builder.import_local("library", "reference_test_library.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     number, string = _js_field(builder, "number"), _js_field(builder, "string")
     top.append(builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))))

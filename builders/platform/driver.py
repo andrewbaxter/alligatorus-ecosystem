@@ -1,4 +1,4 @@
-"""The platform layer of a C runtime's command (platform-linux.atz, platform-wasi.atz): an app imports its platform's
+"""The platform layer of a C runtime's command (platform_linux.atz, platform_wasi.atz): an app imports its platform's
 layer beside the llvm target, and the layer owns what the platform decides about the program, the rest being the
 target's (the architecture's):
 
@@ -10,7 +10,7 @@ target's (the architecture's):
   the next step's input), then compiled and linked by the platform's compiler driver `compiler` (its arguments
   `compiler_arguments`, the last file, `-o app`, then `-l` each library the render names, then `-l` each of
   `c_runtime_libraries`, the libraries of the platform's C runtime that hold part of the C library's core,
-  libc-core.atz) into the app `executor` runs (none: the app runs itself). Each step runs in a directory of its own
+  libc_core.atz) into the app `executor` runs (none: the app runs itself). Each step runs in a directory of its own
   holding only its input file.
 
 A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
@@ -44,7 +44,7 @@ def module(
 ):
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
     inner_statements = [
-        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")),
         builder.let("definer", builder.define()),
         builder.option_type_let(),
         *definitions,

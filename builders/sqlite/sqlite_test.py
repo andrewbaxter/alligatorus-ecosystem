@@ -1,4 +1,4 @@
-"""sqlite-test.atz: an llvm app checking sqlite-3.51.atz against an in-memory database: a schema made by `exec` (several
+"""sqlite_test.atz: an llvm app checking sqlite_3_51.atz against an in-memory database: a schema made by `exec` (several
 statements in one text), rows inserted through one prepared statement with text, real, blob, NULL, empty text and
 empty blob parameters, read back through a query with a numbered parameter (values, types, the column name, a rerun
 after `reset`), a named parameter, `changes` and `last_insert_rowid`, and the failures a caller catches as the thrown

@@ -1,11 +1,11 @@
-"""webidl-llvm.atz: WebIDL binding hooks for the llvm target compiled for wasm32 (wasm imports from the `webidl`
+"""webidl_llvm.atz: WebIDL binding hooks for the llvm target compiled for wasm32 (wasm imports from the `webidl`
 module).
 
 Handles are typed by interface: `handle(name)` yields `{raw, type, ...}` for an interface name (`handle_any()` for any
 handle: unions, mixins, callbacks and strings JS hands over as handles). `raw` is the handle as a plain value, an i32 by
 representation that converts only to its ancestors in the spec's inheritance (`Element` passes where a `Node` is
 expected, never the reverse) and to i32, and is made from nothing: no value (an i32, an ancestor's handle) converts into
-it. `type` is destructor.atz's owned type over it, whose destroy function is the `webidl.release` import (webidl-js.atz
+it. `type` is destructor.atz's owned type over it, whose destroy function is the `webidl.release` import (webidl_js.atz
 frees the table slot); its adopting type stays in this module, so a handle exists only as a hook made it. A hook's
 parameters take the raw handle of their interface (a borrowed use: an owned handle's binding converts through its
 reference); a hook returning a handle yields an owned one of the returned interface, released when the binding holding
@@ -18,18 +18,18 @@ the argument's provenance (lifetimes.atz: binding the payload borrows the argume
 handle), one JS test and no new table slot; bound, it borrows the argument's root for the binding's life (borrows.py's
 `payload_borrow_bind`), and it never leaves its function or a call past the argument's borrow. A string or buffer
 argument is two parameters, `(ptr(u8), usize)` (its pointer and byte length, the address-sized integer: an i32 on
-wasm32, what webidl-js.atz's glue reads as a number); `bytes_type` is that pair as one tuple type. An optional or
-nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_type` for a string or buffer; an option
+wasm32, what webidl_js.atz's glue reads as a number); `bytes_type` is that pair as one tuple type. An optional or
+nullable argument is an option (option_llvm.atz) of the argument's type (`bytes_type` for a string or buffer; an option
 of an option when both), the import taking the option's pair: `handle(name)` yields `opt` (the option of the raw
 handle), `some` (a const function making one from an owned handle or a borrow of one: the handle as the plain value it
 is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or bytes' option is
-option-llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
+option_llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
 over an owned handle or string handle, an option of the scalar otherwise), the import returning the option's pair; it is
-read with `match`. A callback hook takes the owned callback by move (closure-llvm.atz's `callback_of`: an owned callable
+read with `match`. A callback hook takes the owned callback by move (closure_llvm.atz's `callback_of`: an owned callable
 as the triple of its call function's pointer, its object pointer and its destroy's pointer), whose call function type
 must be the callback's signature behind the object pointer (its optional or nullable arguments options likewise), and
 yields the owned handle of the callback's name, which owns the closure: the JS side holds the destroy with the handle's
-slot and calls it when the handle is released (webidl-js.atz). A listener for one event type (`callback` with the
+slot and calls it when the handle is released (webidl_js.atz). A listener for one event type (`callback` with the
 type as `member`, "" for any event) takes a callback over the event's static interface (webidl.atz
 `host_event_interface`): a handler of another interface does not convert.
 """
@@ -146,8 +146,8 @@ def _target_imports(builder):
     """The target module as `target` (the llvm target built for wasm32) and its wasm32 extension as `wasm32` (the
     imports)."""
     return [
-        builder.let("target", builder.import_local("llvm", "llvm-ir-22.atz")),
-        builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")),
+        builder.let("target", builder.import_local("llvm", "llvm_ir_22.atz")),
+        builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")),
     ]
 
 
@@ -161,7 +161,7 @@ def _target_of(builder):
     return lambda name: builder.field(builder.use("target"), name)
 
 
-# The hook kinds webidl-llvm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `hook_kind` variants but
+# The hook kinds webidl_llvm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `hook_kind` variants but
 # `global` (the global object is `webidl.global`'s own import, by name).
 HOOK_KINDS = [kind for kind in HOOK_KINDS_ALL if kind != "global"]
 
@@ -212,7 +212,7 @@ def _string_option_type(builder):
 
 
 def _option_types(builder, element, fail):
-    """In a hook's host code: option-llvm.atz's types record over the element type `element` (option.types); its errors
+    """In a hook's host code: option_llvm.atz's types record over the element type `element` (option.types); its errors
     leave by `fail`."""
     return target_builder.unwrap_or(
         builder,
@@ -340,7 +340,7 @@ def _handle_result(builder):
 def _some_type(builder, out):
     """`handle_some{element, some}`: the constructor of an option over the raw handle type `element` from a hook
     argument: its argument converted as a hook's argument of the handle type is (an owned handle or a borrow of one as
-    the plain handle: `boundary_argument`), then option-llvm.atz's `some`."""
+    the plain handle: `boundary_argument`), then option_llvm.atz's `some`."""
     define_interface(builder, out, "aspect_handle_some")
     define_object(
         builder,
@@ -1237,7 +1237,7 @@ def module(builder):
     _adopt_type(builder, out)
     _some_type(builder, out)
     out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    out.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    out.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     # The borrow machinery (lifetimes.atz) under the names borrows.py's builders use: the borrow cast's payload.
     out.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
     borrows.bind_exports(builder, out, builder.use("lifetimes"))

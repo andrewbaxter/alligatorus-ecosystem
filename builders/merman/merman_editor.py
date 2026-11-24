@@ -1,9 +1,9 @@
-"""merman-editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
-editor on the llvm target (a browser app on wasm32, platform-browser.atz).
+"""merman_editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
+editor on the llvm target (a browser app on wasm32, platform_browser.atz).
 
 A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
 ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
-(platform-browser.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
+(platform_browser.atz's `module_build`, so the wasm reaches the DOM through webidl_llvm.atz's hooks). The pane imports
 `main.js` and starts it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds
 the editor inside it; before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after
 which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames,
@@ -29,7 +29,7 @@ the file from outside arrives as another `on_doc`.
 from .. import target_builder
 from ..llvm.kit import Kit
 
-FILE = "merman-editor.atz"
+FILE = "merman_editor.atz"
 
 MODULE = "merman"
 

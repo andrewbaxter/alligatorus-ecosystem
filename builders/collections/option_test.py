@@ -1,4 +1,4 @@
-"""option-test.atz: an llvm app exercising option-llvm.atz over the target's tuple values: options made
+"""option_test.atz: an llvm app exercising option_llvm.atz over the target's tuple values: options made
 by `some`, `none` and `of`, read with `match` (with and without a fallback), passed to and returned from a function,
 assigned through their binding and returned through a labeled block; an option over a tuple element (its `none`
 holds the tuple's zero); an option over an option (`none`, `some(none)` and `some(some(payload))` are distinct); and an
@@ -356,7 +356,7 @@ def _destroy_lets(builder, top, library, count_argument):
 
 def _block_type_lets(builder, top):
     """Statements one stage above the top: the owned block type over the lifted destroy dependency."""
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "block",
@@ -525,7 +525,7 @@ def _owned_lets(builder, top, library):
 def app_module(builder, library, lets, owned_lets, function, checks, owned):
     """The app module over the library `library` (its binding name; its file is `<library>-llvm.atz`): `llvm_app` over
     the rest."""
-    return llvm_app(builder, (library, library + "-llvm.atz"), lets, owned_lets, function, checks, owned)
+    return llvm_app(builder, (library, library + "_llvm.atz"), lets, owned_lets, function, checks, owned)
 
 
 def module(builder):

@@ -1,4 +1,4 @@
-"""json-js.atz: json.atz over the js target (js-es2020.atz): a pull parser and a writer as js code, every function a
+"""json_js.atz: json.atz over the js target (js_es2020.atz): a pull parser and a writer as js code, every function a
 js function dependency (defined in a module where it is first used).
 
 - `event`: `{type, end, error, null, bool, number, string, key, object_begin, object_end, array_begin, array_end}`,
@@ -24,8 +24,8 @@ are called on them.
 
 from . import json
 
-FILE = "json-js.atz"
-JS_FILE = "js-es2020.atz"
+FILE = "json_js.atz"
+JS_FILE = "js_es2020.atz"
 
 EVENTS = json.EVENTS
 TEXT_EVENTS = ["number", "string", "key"]

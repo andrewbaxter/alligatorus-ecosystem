@@ -1,14 +1,14 @@
-"""vec-llvm.atz: growable arrays on a heap.
+"""vec_llvm.atz: growable arrays on a heap.
 
 `vec.type(element)` yields `{type, ref, mut, new}` for a constant element type `element` (which must have values.atz's
 `size` aspect):
 - a vec is a pointer to a header of three pointer-sized cells: the data pointer, the length and the capacity (both
-  `usize`, the triple's: llvm-arch.atz);
+  `usize`, the triple's: llvm_arch.atz);
 - `new()` yields an empty owned vec (destructor.atz) whose drop frees the data and the header: the only way a vec
   is made (the adopting type and the unowned handle type are not exported, so no pointer becomes a vec);
 - on a vec value: `len`, `cap` are read-only places (readonly.atz: assigning one is a compile error, so the header
   cannot be desynchronized from the heap), and so is the raw storage (ptr(element), whose places are plain places of
-  the element type), reached by the sys-only key `data_key` the implementation module vec-llvm-sys.atz exports
+  the element type), reached by the sys-only key `data_key` the implementation module vec_llvm_sys.atz exports
   (`v.[data_key]`: the sys layers alone, registry.py `SYS_IMPORTERS`; a plain `.data` is no field); `at(i)` is the
   element's in-place use (bounds-checked through slice.atz's `slice_index`: an index out of range traps); `push(x)`,
   `clear()` are methods; `pop()` is `some` of the last element taken off the vec, or `none` when the vec is empty
@@ -82,10 +82,10 @@ from ..target_builder import (
     xx,
 )
 
-FILE = "vec-llvm.atz"
+FILE = "vec_llvm.atz"
 # The implementation, whose record adds the sys-only `data_key` to the public one (`type` alone): imported only by the
 # sys layers (registry.py `SYS_IMPORTERS`).
-FILE_SYS = "vec-llvm-sys.atz"
+FILE_SYS = "vec_llvm_sys.atz"
 
 # The header's cells (each as wide as a pointer: the data pointer, then `usize` cells).
 HEADER_CELLS = 3

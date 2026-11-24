@@ -1,4 +1,4 @@
-"""good-ormning-pg.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
+"""good_ormning_pg.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
 custom types) and the migration graph nodes (the crate's `pg::types`, `pg::schema`, `pg::graph` and the `Version`
 handles of `pg/mod.rs`)."""
 

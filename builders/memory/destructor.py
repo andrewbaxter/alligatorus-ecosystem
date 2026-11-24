@@ -12,8 +12,8 @@ by passing where an owned value is expected. Binding an owned value tracks a mov
 binding yields a reference that acts as `under` everywhere. Moving is the default: where the owned value itself is
 taken (binding the reference, an owned parameter, a return, a store into an owned place) the reference converts to
 the owned value and marks the binding moved, as `.move()` does explicitly; a use after that is a compile error.
-The sys surface's `forget` field (destructor-sys.atz's `forget_key`, a unique the sys layers alone name: a plain
-`.forget()` call is refused, public-test-err-forget) yields the plain `under` value and marks the binding moved
+The sys surface's `forget` field (destructor_sys.atz's `forget_key`, a unique the sys layers alone name: a plain
+`.forget()` call is refused, public_test_error_forget) yields the plain `under` value and marks the binding moved
 (ownership leaves the tracked bindings, as for a value parked in a global). Assigning an owned value to a binding
 destroys the previous one first. When the binding is dropped unmoved, `destroy(value)` is emitted. A binding moved
 in some branches but not others is a compile error.
@@ -22,7 +22,7 @@ Through lifetimes.atz, an owned binding is a root: loading it yields a reference
 element accessors, methods and `match` carry the root (lifetimes' `host_wrap`), that casts to the borrow types over the
 under (`ref`/`mut`, the ones `destructor.type` returns beside the owned type) but not to the under itself (a plain value
 could outlive the binding; a host import's argument gets it through values.atz's `plain_aspect`, and the sys surface's
-`raw` field does (destructor-sys.atz's `raw_key`: a plain `.raw()` call is refused, public-test-err-raw), for a
+`raw` field does (destructor_sys.atz's `raw_key`: a plain `.raw()` call is refused, public_test_error_raw), for a
 field, capture or global typed as the raw pointer whose holder keeps the binding alive),
 and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
@@ -203,7 +203,7 @@ from .borrows import (
 FILE = "destructor.atz"
 # The implementation, whose record adds the sys-only surface (`SYS_EXPORTS`) to the public one: imported only by the
 # sys layers (registry.py `SYS_IMPORTERS`).
-FILE_SYS = "destructor-sys.atz"
+FILE_SYS = "destructor_sys.atz"
 # The sys-only surface: making owned types over a raw under (`type`, `owning`, their host forms, `owned_of`,
 # `owning_of`, each with the adopting type `own`), adopting (`adopt`), an owned type's adopting and under types
 # (`owner_parts`: what a library's owned type keeps to itself, for the sys layer holding its values), and the keys of a

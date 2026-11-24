@@ -1,7 +1,7 @@
-"""float-test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising text-llvm.atz's doubles: each of
+"""float_test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising text_llvm.atz's doubles: each of
 `FLOATS` printed by `f64_text` (the shortest round-trip text in ECMAScript's layout), then parsed back by `f64_parse`
 and printed again; then each text of `FLOAT_PARSES` parsed and printed, or `none` (a refused text: not a JSON number, or
-past the f64 range). A module of its own beside text-test: one module-level body per group keeps each within what the
+past the f64 range). A module of its own beside text_test: one module-level body per group keeps each within what the
 JVM root method holds."""
 
 from ..source_builder import entry

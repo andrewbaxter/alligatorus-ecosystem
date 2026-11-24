@@ -1,4 +1,4 @@
-"""vec-trap.atz: an llvm app that indexes an empty vec, which must trap (the process ends with a non-zero status). It
+"""vec_trap.atz: an llvm app that indexes an empty vec, which must trap (the process ends with a non-zero status). It
 prints nothing, since buffered stdout is lost in the trap."""
 
 from ..root_mode import APP, root_mode_finish
@@ -22,7 +22,7 @@ def module(builder):
 
     top = []
     llvm_top_start(builder, top, setup)
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     for member in ["type", "new"]:
         top.append(builder.let("ints_" + member, builder.field(builder.use("ints"), member)))

@@ -1,5 +1,5 @@
-"""inarybay-dynamic.atz: readers and writers generated from an inarybay.atz schema for the dynamic target, over the
-model's dynamic data structures (themodel-dynamic.atz).
+"""inarybay_dynamic.atz: readers and writers generated from an inarybay.atz schema for the dynamic target, over the
+model's dynamic data structures (themodel_dynamic.atz).
 
 `build({schema, graph})` (a host function; `graph` the dynamic graph of the model the schema's objects and enums
 name) validates the schema and yields a codec: a definition set of generated functions, finished before `build`
@@ -57,11 +57,11 @@ from . import (
 from . import themodel, themodel_dynamic
 from .inarybay_shorthands import Library
 
-FILE = "inarybay-dynamic.atz"
+FILE = "inarybay_dynamic.atz"
 
 
 def module(builder):
-    library = Library(builder, "inarybay_dynamic", "inarybay-dynamic")
+    library = Library(builder, "inarybay_dynamic", "inarybay_dynamic")
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)))

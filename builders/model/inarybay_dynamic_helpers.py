@@ -1,4 +1,4 @@
-"""inarybay-dynamic.atz, part one: what generated code calls dynamically: the reader and writer objects and the byte,
+"""inarybay_dynamic.atz, part one: what generated code calls dynamically: the reader and writer objects and the byte,
 integer, bit field, float, text and varint helpers (the crate's runtime crate). See inarybay_dynamic.py."""
 
 from ..source_builder import entry

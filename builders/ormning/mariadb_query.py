@@ -1,4 +1,4 @@
-"""good-ormning-mariadb.atz, query part: the statements of `mariadb/query/{select,select_body,insert,update,delete,
+"""good_ormning_mariadb.atz, query part: the statements of `mariadb/query/{select,select_body,insert,update,delete,
 utils}.rs`, their builders (`mariadb/mod.rs`) and `build_query`, the query half of the crate's `generate`: a query
 built against a version yields its SQL (text pieces between the parameter markers' arguments), the parameters (the
 crate's `rust_args`) and the result columns."""

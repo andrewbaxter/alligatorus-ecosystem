@@ -1,4 +1,4 @@
-"""glsl-es-3.00.atz: GLSL ES 3.00 shader target.
+"""glsl_es_3_00.atz: GLSL ES 3.00 shader target.
 
 Casts between scalar kinds are strict: `as` converts constants (and bound values to their base type) only. Lossy
 conversions are methods on scalar values: `wrap(T)` between `int` and `uint`, `trunc(T)` from `float` to an integer

@@ -1,11 +1,11 @@
-"""record-target-test.atz (an llvm app): target_builder's `record_target`, the record of dynamic values the model
-generators make (inarybay's procedure arguments and scope states, model-json's partial and assembled structs, the
+"""record_target_test.atz (an llvm app): target_builder's `record_target`, the record of dynamic values the model
+generators make (inarybay's procedure arguments and scope states, model_json's partial and assembled structs, the
 object nodes of gen.py), is the record literal's path, so its parts bind and drop as a literal's. A constant function
 `record_value(value)` makes `{element: value}` through `record_target`; beside each literal, the same record through
 `record_value`: an owned box
 element drops with the record's binding (the heap balance check of the test platform fails a leaked box), and a
 shared borrow element ends with the record, so the borrowed owner drops after it (a live borrow would refuse the
-drop). The app exits 0 (tests/model/record-target-test.att)."""
+drop). The app exits 0 (tests/model/record_target_test_<triple>.att)."""
 
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_builder import argument, body, const_function, ok_code_value, record_target, return_method
@@ -17,7 +17,7 @@ def _lower_use(builder, name):
 
 def module(builder):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("type_i32", builder.field(builder.use("llvm"), "i32")))
     top.append(
@@ -31,7 +31,7 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("box", builder.import_local("box", "box-llvm.atz")))
+    top.append(builder.let("box", builder.import_local("box", "box_llvm.atz")))
     top.append(builder.let("box_i32", builder.call(builder.field(builder.use("box"), "type"), builder.use("type_i32"))))
     top.append(builder.let("box_i32_ref", builder.field(builder.use("box_i32"), "ref")))
     top.append(builder.let("box_i32_new", builder.field(builder.use("box_i32"), "new")))

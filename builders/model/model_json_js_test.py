@@ -1,7 +1,7 @@
-"""model-json-js-test.atz: the shapes model's values written as JSON and read back on the js target
-(model-json-js.atz), a js app (tests/model/model-json-js-test.att runs it under node and compares its lines): the
+"""model_json_js_test.atz: the shapes model's values written as JSON and read back on the js target
+(model_json_js.atz), a js app (tests/model/model_json_js_test.att runs it under node and compares its lines): the
 JSON of each value, the JSON of the value read back from it (the same), and the codes of the errors malformed
-documents raise; the same cases as model-json-dynamic-test, plus 64-bit integers beyond a double's exact range."""
+documents raise; the same cases as model_json_dynamic_test, plus 64-bit integers beyond a double's exact range."""
 
 from .. import target_builder
 from ..source_builder import entry

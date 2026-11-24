@@ -1,4 +1,4 @@
-"""llvm-exc-test.atz: an app checking exceptions on the llvm target (exception.py): a function declared to throw
+"""llvm_exception_test.atz: an app checking exceptions on the llvm target (exception.py): a function declared to throw
 (`llvm.function_throws`) throwing with `llvm.throw`, caught by its caller in a valued `try`; a `finally` on the normal
 and the exceptional path; an owned value (destructor.atz) dropped while the exception unwinds through a frame that does
 not catch; a callee's exception converted to the caller's wider exception type on its way up; a void throwing function
@@ -106,7 +106,7 @@ def module(builder, mode=APP):
             builder, builder.call(lower_use("finally_runs"), builder.tuple()), builder.number(0)
         )
 
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "token_types",
@@ -179,13 +179,13 @@ def module(builder, mode=APP):
     top.append(builder.let("own_block", builder.field(builder.use("block_types"), "own")))
     # A union whose `Part` payload is an owned byte vec, a vec of it, and an owned record holding the vec and a block
     # (the element place borrowed shared and matched through the borrow, inside a throwing function taking the record).
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(
         builder.let("byte_vector", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i8")))
     )
     for field_name in ["type", "new"]:
         top.append(builder.let("byte_vector_" + field_name, builder.field(builder.use("byte_vector"), field_name)))
-    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union_llvm.atz")))
     top.append(
         builder.let(
             "union_declaration",

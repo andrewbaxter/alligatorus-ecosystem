@@ -1,12 +1,12 @@
-"""editor-ui.atz: the DOM controls of the editor components (llvm target; dependencies over webidl-llvm.atz's hooks,
+"""editor_ui.atz: the DOM controls of the editor components (llvm target; dependencies over webidl_llvm.atz's hooks,
 typed with the ecosystem's libraries).
 
-Types (exported): `str` and `bytes` are editor-types.atz's (a text dependency's `str` is `Kit.string_constant`);
-elements are webidl-llvm.atz handles, owned (`element_type`, released when the binding holding them drops) or raw
+Types (exported): `str` and `bytes` are editor_types.atz's (a text dependency's `str` is `Kit.string_constant`);
+elements are webidl_llvm.atz handles, owned (`element_type`, released when the binding holding them drops) or raw
 (`element_raw`, a borrowed use), for `Element`, `HTMLInputElement` (`input_*`), `HTMLSelectElement` (`select_*`),
 `Event` (`event_*`), `KeyboardEvent` (`key_*`), `MouseEvent` (`mouse_*`), `PointerEvent` (`pev_*`), `WheelEvent`
 (`wheel_*`), `Node` (`node_raw`) and `EventTarget` (`target_raw`); `ev_cb`, `key_cb`, `mouse_cb`, `pev_cb` and
-`wheel_cb` are the callables (closure-llvm.atz) of event handlers, `callable(event_type)` (`key_type`, ...): the `call`
+`wheel_cb` are the callables (closure_llvm.atz) of event handlers, `callable(event_type)` (`key_type`, ...): the `call`
 takes the owned event of the handler's interface, released when the handler returns unless moved; `frame_cb` is
 `callable(f64)` (the frame's time).
 
@@ -59,7 +59,7 @@ from .component import record
 from ..numeric import text_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "editor-ui.atz"
+FILE = "editor_ui.atz"
 
 CSS = """
 .ed_app [hidden] { display: none !important; }
@@ -170,7 +170,7 @@ TEXTS = {
     "class_input": "ed_input",
 }
 
-# The callables (closure-llvm.atz): (name, argument type). An event handler's takes the owned event of its listener's
+# The callables (closure_llvm.atz): (name, argument type). An event handler's takes the owned event of its listener's
 # interface (`ev_cb` an `Event`, `key_cb` a `KeyboardEvent`, ...); `frame_cb` the frame's time.
 CALLABLES = [
     ("event_callable", "event_type"),
@@ -284,13 +284,13 @@ def hook_options(builder, statements):
 def shared_types(builder, kit, statements):
     """The types every editor module shares, made here: the handles, the callables, the byte vec and the string."""
     kit.bind(statements)
-    statements.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
+    statements.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
     # the hooks' string copy fills vec storage from the host: the sys-only key (registry.py SYS_IMPORTERS)
     statements.append(builder.let("vec_system", builder.import_local("vec_system", vec.FILE_SYS)))
     statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_system"), "data_key")))
-    statements.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    statements.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     statements.append(builder.let("text_library", builder.import_local("text_library", text_llvm.FILE)))
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     statements.append(builder.let("closure", builder.import_local("closure", closure_lib.FILE)))
     statements.append(builder.let("types", builder.import_local("types", editor_types.FILE)))
     for export_name in editor_types.EXPORTS:
@@ -629,7 +629,7 @@ def module(builder):
             ),
         ]
 
-    # a number attribute: the shortest text of the double (text-llvm.atz)
+    # a number attribute: the shortest text of the double (text_llvm.atz)
     dep(
         "attribute_number",
         ["element", "name", "number"],

@@ -1,4 +1,4 @@
-"""editor-fit-test.atz: a WASI app checking editor-fit.atz: fitting a recorded quarter circle gives few nodes, ends
+"""editor_fit_test.atz: a WASI app checking editor_fit.atz: fitting a recorded quarter circle gives few nodes, ends
 near the ends, a curve near the circle, the pressure channel kept and the speed computed into the track; it prints
 the index of the first failed check (exit status 1)."""
 

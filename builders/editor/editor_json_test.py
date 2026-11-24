@@ -1,4 +1,4 @@
-"""editor-json-test.atz: a WASI app checking editor-json.atz's writer (an object of an integer key, a string with
+"""editor_json_test.atz: a WASI app checking editor_json.atz's writer (an object of an integer key, a string with
 escapes, a nested array and a text copied in) and its reader over the bytes written: the events in order, the
 numbers read back, a value skipped, a value copied out, null or a value, a boolean document read and a document
 copied back in (the number text conversions need the browser's intrinsics

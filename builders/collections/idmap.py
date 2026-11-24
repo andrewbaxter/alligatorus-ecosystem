@@ -1,8 +1,8 @@
-"""idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map-llvm.atz, vec-llvm.atz,
-record-llvm.atz and option-llvm.atz).
+"""idmap_llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map_llvm.atz, vec_llvm.atz,
+record_llvm.atz and option_llvm.atz).
 
-`idmap.type(value)` yields `{type, ref, mut, new}` for a constant value type `value` (one map-llvm.atz takes): `new()`
-yields an owned empty map (destructor.atz). An idmap is a record (record-llvm.atz's `over`, the struct
+`idmap.type(value)` yields `{type, ref, mut, new}` for a constant value type `value` (one map_llvm.atz takes): `new()`
+yields an owned empty map (destructor.atz). An idmap is a record (record_llvm.atz's `over`, the struct
 `{map, order}`) holding the owned map and the owned vec of its ids in ascending order: `new` allocates it and moves a
 new map and a new order into its fields, the methods reach them as the fields' in-place uses (mutable borrows), and
 dropping an owned idmap is the record's destroy (the map, destroying the values, and the order dropped, then the
@@ -58,7 +58,7 @@ from ..target_builder import (
 )
 from .vec import const_type_argument
 
-FILE = "idmap-llvm.atz"
+FILE = "idmap_llvm.atz"
 
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
 BODY_MODULE = 2

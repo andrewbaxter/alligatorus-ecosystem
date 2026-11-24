@@ -1,9 +1,9 @@
-"""jiff-llvm.atz: the jiff port on the llvm target (a file per architecture, jiff-llvm-x86_64.atz and
-jiff-llvm-wasm32.atz, registry.py), but for the now area, whose platform functions are the platform's: its functions are
+"""jiff_llvm.atz: the jiff port on the llvm target (a file per architecture, jiff_llvm_x86_64.atz and
+jiff_llvm_wasm32.atz, registry.py), but for the now area, whose platform functions are the platform's: its functions are
 jiff-now-<platform>.atz's (now_native.py), built on this module's `setup` (its types), `functions` (the functions the
 now area calls) and `texts` (the text constants it uses). Data is by value: a struct is the
 target's named record (`library.record_declare`, given its fields by `library.record_implementation`; a record literal
-cast to it constructs one), a union a union-llvm.atz union.
+cast to it constructs one), a union a union_llvm.atz union.
 
 Exports, by the spec's names (spec.py):
 - every function, a function dependency (declared, then implemented, so bodies call each
@@ -16,8 +16,8 @@ Exports, by the spec's names (spec.py):
 - `function_type_<name>`, every function's type;
 - `text_to_string` (and its type `function_type_text_to_string`): a text as a string (a `str` too) in the result union
   `result_text`, after checking its bytes are UTF-8 (the core's `tzif_utf8_valid`), else the error `text_invalid_utf8`;
-- `type_string`, `string_of` (slice-llvm.atz's `slice(u8)`: the text), `type_byte_vector`,
-  `type_byte_vector_mutable`, `byte_vector_new` (vec-llvm.atz's `vec(u8)`: the buffer a printer appends to,
+- `type_string`, `string_of` (slice_llvm.atz's `slice(u8)`: the text), `type_byte_vector`,
+  `type_byte_vector_mutable`, `byte_vector_new` (vec_llvm.atz's `vec(u8)`: the buffer a printer appends to,
   borrowed mutably), `type_u8`.
 
 The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`. The core's
@@ -26,7 +26,7 @@ kit functions convert to and from (wrapping, the core's positions being within t
 
 Text (spec.KIT_TYPES): a `text` is a `str`, read directly (binary data, `bytes`, is a `str` too, taken as itself
 by the exported functions), and a `sink` is a `type_byte_vector_mutable`, the caller's buffer
-(text-llvm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
+(text_llvm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
 appended (it points into the buffer: read it before the buffer grows again; a printer writes UTF-8 only); the kit's
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
@@ -38,13 +38,13 @@ from . import core, kit, spec, table, tzdb_module
 KIT = "llvm"
 # the area whose functions are the platform's module's (now_native.py)
 NOW = "now"
-FILE = "jiff-llvm.atz"
-LIB = "llvm-ir-22.atz"
-UNION = "union-llvm.atz"
-OPTION = "option-llvm.atz"
-SLICE = "slice-llvm.atz"
-VEC = "vec-llvm.atz"
-SHARED = "shared-llvm.atz"
+FILE = "jiff_llvm.atz"
+LIB = "llvm_ir_22.atz"
+UNION = "union_llvm.atz"
+OPTION = "option_llvm.atz"
+SLICE = "slice_llvm.atz"
+VEC = "vec_llvm.atz"
+SHARED = "shared_llvm.atz"
 LIFETIMES = "lifetimes.atz"
 
 # The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
@@ -346,7 +346,7 @@ def _tzdb_setup(builder, out):
     )
 
 
-# The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
+# The bundled time zone database's data (jiff_tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
 # element, view constructor).
 TZDB_DATA = [
     ("names", "tzdb_name_bytes", "u8", "string_of"),
@@ -356,7 +356,7 @@ TZDB_DATA = [
 
 
 def _tzdb_data(builder, statements):
-    """The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a
+    """The bundled time zone database's data (jiff_tzdb.atz's flat lists, tzdb_module.lists), each list a
     `data_dependency` (`<list>_dependency`, its length `<list>_length`), the kit function `tzdb_bundled`'s
     (`_kit_body`).
     """
@@ -491,7 +491,7 @@ def _kit_body(builder, body, function):
 
 
 def _handle_bodies(builder, body, handle):
-    """{kit function: body} of the handle `handle` (spec.handle): shared-llvm.atz's counted block of the owned struct,
+    """{kit function: body} of the handle `handle` (spec.handle): shared_llvm.atz's counted block of the owned struct,
     `new` moving it in, `clone` counting a borrow once more, `view` the view struct of the element (each buffer's
     slice, an option of one matched in place) or its field `handle.field`."""
     use = builder.use

@@ -1,8 +1,8 @@
-"""inarybay-formats-test.atz: the crate's real-world format tests (crate_tests/src/formats.rs) over the schemas of
+"""inarybay_formats_test.atz: the crate's real-world format tests (crate_tests/src/formats.rs) over the schemas of
 inarybay_formats.py on the dynamic target: vectors read and written back byte for byte, the crate's assertions on
 the values read, its write and read error cases. The custom nodes' code is the target functions defined here (the
 crate's `quote!` closures, as the generator's calling convention takes them: inarybay_dynamic.py).
-tests/model/inarybay-formats-test.att compares the log with the lines the crate's assertions call for
+tests/model/inarybay_formats_test.att compares the log with the lines the crate's assertions call for
 (`EXPECTED`, written by `expected_text`).
 
 Not ported: the crate's async tests (no async here) and its `*_unbuffered` and `simple_errors` (lowheap) variants,

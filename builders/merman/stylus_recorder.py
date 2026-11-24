@@ -1,8 +1,8 @@
-"""stylus-recorder.atz: an editor pane recording stylus strokes (editor-record.atz) on a drawing area
-(editor-canvas.atz): every pointer sample with all its fields, a stroke per undo level, the strokes kept in
-`stylus-recorder.json` next to this module; the middle and right buttons pan, the wheel zooms, and a button removes
+"""stylus_recorder.atz: an editor pane recording stylus strokes (editor_record.atz) on a drawing area
+(editor_canvas.atz): every pointer sample with all its fields, a stroke per undo level, the strokes kept in
+`stylus_recorder.json` next to this module; the middle and right buttons pan, the wheel zooms, and a button removes
 every stroke. The app record owns the canvas, the recorder, the button and the listeners on the canvas element
-(tests/merman/stylus-recorder.att)."""
+(tests/merman/stylus_recorder.att)."""
 
 from ..editor.app import App
 from ..editor import editor_canvas, editor_record
@@ -19,7 +19,7 @@ TEXTS = {
 def module(builder):
     app = App(
         builder,
-        "stylus-recorder.json",
+        "stylus_recorder.json",
         "2",
         [("canvas", editor_canvas.FILE), ("recorder", editor_record.FILE)],
         [

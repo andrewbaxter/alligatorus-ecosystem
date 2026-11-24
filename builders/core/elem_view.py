@@ -1,4 +1,4 @@
-"""elem-view.atz: the element view, what values.atz's element aspect (`element_aspect`) of a composite whose components
+"""elem_view.atz: the element view, what values.atz's element aspect (`element_aspect`) of a composite whose components
 drop gives for an element used where its container's storage holds it (`v.at(i)`, a map's value place).
 
 `of(under)` is the view type over the composite type `under` (a host function); `element_view_interface` is the views'
@@ -22,7 +22,7 @@ from ..target_builder import (
     eval_type,
 )
 
-FILE = "elem-view.atz"
+FILE = "elem_view.atz"
 
 
 def module(builder):

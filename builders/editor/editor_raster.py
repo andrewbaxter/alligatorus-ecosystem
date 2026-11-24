@@ -1,11 +1,11 @@
-"""editor-raster.atz: painting the edited splines with a bristle brush into an image, and the PNG of it (llvm target;
-dependencies over raster-brush.atz, typed with the ecosystem's libraries).
+"""editor_raster.atz: painting the edited splines with a bristle brush into an image, and the PNG of it (llvm target;
+dependencies over raster_brush.atz, typed with the ecosystem's libraries).
 
 The settings are entry 0 of the document's section the layer registers: `{"dpi": d, "model": "rgb"|"km", "c": [[r, g,
 b], [r, g, b], [r, g, b]], "b": [radius, bristles, bristle, deposit, pickup, reload, dry_from, dry_to, tilt, seed],
 "out":
-"path"}`: the resolution, the color model (raster-color.atz: RGB or Kubelka-Munk), three inks the brush runs
-through over the strokes, the brush (raster-brush.atz's fields) and the PNG's path (from the ide's directory).
+"path"}`: the resolution, the color model (raster_color.atz: RGB or Kubelka-Munk), three inks the brush runs
+through over the strokes, the brush (raster_brush.atz's fields) and the PNG's path (from the ide's directory).
 
 Every change upstream or of the settings starts the painting over at full resolution once nothing has changed for
 DEBOUNCE_MILLISECONDS: the image covers the strokes and the brush's reach; the painting runs a few milliseconds each
@@ -21,9 +21,9 @@ its controls in `parent` and yields; `channel_pressure`, `channel_speed`, `chann
 splines' pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each
 control's closure owns another share of the state, so none holds a bare pointer, and the component's drop removes the
 controls before the state's last owner goes. A change writes the settings and then calls the editor's callable `changed`
-(editor-ui.atz `event_callable`, owned; shared apart from the state, called with it released) with the event.
+(editor_ui.atz `event_callable`, owned; shared apart from the state, called with it released) with the event.
 `raster_sync(raster)` follows the document. Each
-frame `raster_frame(raster, spline_editor, canvas_state)` paints (editor-spline.atz's splines; the tiles shown on the
+frame `raster_frame(raster, spline_editor, canvas_state)` paints (editor_spline.atz's splines; the tiles shown on the
 canvas `canvas_state`) and is true when a PNG is ready: `raster_png(raster)` and `raster_path(raster)` (`str` views; the
 editor writes it, then calls `raster_written(raster, status)`). `raster_draw(raster, canvas_state, alpha)` shows the
 image."""
@@ -53,7 +53,7 @@ from .raster_brush import BRUSH_FIELDS, BRUSH_INTEGERS
 from .raster_tiles import TILE
 from .vector_spline import CONTROL_COLUMNS, sample_channel_at
 
-FILE = "editor-raster.atz"
+FILE = "editor_raster.atz"
 DEBOUNCE_MILLISECONDS = 300.0
 SLICE_MILLISECONDS = 10.0
 # Dabs per brush step within a slice.
@@ -91,7 +91,7 @@ BRUSH_CONTROLS = [
     ("dry_from", "Dries from (mm/s)", 10, 2000, 10),
     ("dry_to", "Dry at (mm/s)", 10, 4000, 10),
 ]
-# The colour models (raster-color.atz's `color_model`), in the select's order; `text_<model>` names each,
+# The colour models (raster_color.atz's `color_model`), in the select's order; `text_<model>` names each,
 # `value_<model>` is its document name.
 MODELS = ["rgb", "km"]
 # The painting's phases (the union `painting`).
@@ -209,14 +209,14 @@ def module(builder):
     kit = component.StateKit(builder, "raster", [item for item in EXPORTS if item != "raster_new"])
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     imports(
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("option", "option-llvm.atz"),
-        ("enum", "enum-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("option", "option_llvm.atz"),
+        ("enum", "enum_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
@@ -230,11 +230,11 @@ def module(builder):
         ("png", image_png.FILE),
         ("text", text_llvm.FILE),
         ("closure", closure_lib.FILE),
-        ("shared", "shared-llvm.atz"),
-        ("cell", "cell-llvm.atz"),
+        ("shared", "shared_llvm.atz"),
+        ("cell", "cell_llvm.atz"),
         ("memory", editor_memory.FILE),
-        ("webidl", "webidl-llvm.atz"),
-        ("union", "union-llvm.atz"),
+        ("webidl", "webidl_llvm.atz"),
+        ("union", "union_llvm.atz"),
     )
     # the checked downcast to an input (a new handle; none when the object is not one)
     statements.append(
@@ -668,7 +668,7 @@ def module(builder):
             ),
         ),
     )
-    # The controls' closure (editor-ui's `event_callable`): owns a share of the layer's state and of the editor's
+    # The controls' closure (editor_ui's `event_callable`): owns a share of the layer's state and of the editor's
     # callable, writes the settings (the state's writer held), then the editor's `changed` with the event (the state
     # released: the editor reads the layer again).
     captured_state = builder.field(builder.use("self"), "raster")
@@ -1298,7 +1298,7 @@ def module(builder):
         ),
     )
     # The painted tiles to their textures (each dirty tile's painted rectangle only; a tile not yet uploaded, or
-    # painted all over, whole), until `deadline` (editor-ui's `now`): whether every tile is uploaded.
+    # painted all over, whole), until `deadline` (editor_ui's `now`): whether every tile is uploaded.
     kit.dependency(
         statements,
         "raster_upload",
@@ -1511,7 +1511,7 @@ def module(builder):
             builder.let("png", kit.mut(state_field("png"), "bytes")),
             kit.if_(
                 kit.not_(use("finished")),
-                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buffer`): the dab
+                # the percentage's digits (text_llvm.atz; `status` builds its text in the state's `buffer`): the dab
                 # counts are `usize`s, the percentage below 100 a number for the text (`wrap` to i32: it fits)
                 builder.let("percent_buffer", kit.call("bytes_new", builder.tuple())),
                 builder.let(

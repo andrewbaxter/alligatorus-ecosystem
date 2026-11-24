@@ -1,5 +1,5 @@
-"""llvm-wasm32.atz: the llvm target's wasm32 extension, what LLVM IR offers on wasm32 only, over the target built for
-wasm32 (llvm-ir-22-wasm32.atz). A module using it imports it beside the target; registry.py builds it for wasm32
+"""llvm_wasm32.atz: the llvm target's wasm32 extension, what LLVM IR offers on wasm32 only, over the target built for
+wasm32 (llvm_ir_22_wasm32.atz). A module using it imports it beside the target; registry.py builds it for wasm32
 only, so a module built for another triple cannot import it.
 
 - `import_function({module, name, type})`: a function the host provides (a wasm import: `name` of the host module
@@ -9,7 +9,7 @@ only, so a module built for another triple cannot import it.
   `import_type` is the type its empty value is (a const function, for a library building imports in host code;
   `host_import_type` the host function under it).
 - `export_host_function`: the target's `export_function` also exported to the host under its name (`wasm-export-name`).
-  An aggregate parameter or result passes as the module's ABI has it (platform-browser.atz compiles the whole module
+  An aggregate parameter or result passes as the module's ABI has it (platform_browser.atz compiles the whole module
   under the multivalue ABI: an aggregate result is several wasm results).
 - `host_imports(meta)`: the `{module, name}` of each import a render's metadata names, in the render's order, each
   once as the render has it (it dedupes nothing).
@@ -23,7 +23,7 @@ from ..source_builder import entry
 from .. import target_builder
 from ..target_builder import argument, string_type, eval_type
 
-FILE = "llvm-wasm32.atz"
+FILE = "llvm_wasm32.atz"
 # the `other` metadata type of an import
 IMPORT_METADATA_TYPE = "wasm-import"
 
@@ -43,7 +43,7 @@ def module(builder):
         return builder.lower(builder.field(builder.use(path[0]), *path[1:]))
 
     statements = [
-        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")),
         builder.let("meta", builder.import_local("meta", meta.FILE)),
         builder.let("definer", builder.define()),
         builder.option_type_let(),

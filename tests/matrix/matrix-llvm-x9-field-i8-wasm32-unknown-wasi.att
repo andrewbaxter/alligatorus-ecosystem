@@ -1,4 +1,0 @@
-{
-  "module": "../../code/matrix/matrix-llvm-x9-field-i8-wasm32-unknown-wasi.atz",
-  "mode": "build_fail"
-}

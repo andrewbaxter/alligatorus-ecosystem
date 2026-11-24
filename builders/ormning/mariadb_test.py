@@ -1,5 +1,5 @@
-"""good-ormning-mariadb-test.atz: the mariadb_spec.py cases on good-ormning-mariadb.atz at compile time, logged in the
-oracle's format; tests/ormning/good-ormning-mariadb-test.att compares the log with the crate's output."""
+"""good_ormning_mariadb_test.atz: the mariadb_spec.py cases on good_ormning_mariadb.atz at compile time, logged in the
+oracle's format; tests/ormning/good_ormning_mariadb_test.att compares the log with the crate's output."""
 
 from . import mariadb
 from . import mariadb_spec as spec

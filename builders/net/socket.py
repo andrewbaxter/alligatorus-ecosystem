@@ -1,9 +1,9 @@
-"""socket.atz: blocking stream sockets for the llvm target (Linux), over socket-raw.atz.
+"""socket.atz: blocking stream sockets for the llvm target (Linux), over socket_raw.atz.
 
 - `socket` is a destructor.atz type over the descriptor (`i32`) whose destroy closes it: a binding holding one
   closes it when dropped; `socket_ref` the borrow the functions take (an owned socket passes as one). Sockets are
   made by the constructors below only (the adopting type stays here: no descriptor becomes a socket elsewhere).
-- `socket_pair` is the owned record (record-llvm.atz) `{a, b}` of two sockets, `socket_pair_ref` its borrow.
+- `socket_pair` is the owned record (record_llvm.atz) `{a, b}` of two sockets, `socket_pair_ref` its borrow.
 - `bytes` is the byte slice type (slice.atz) data is written from; reads fill a caller's buffer (`ptr(u8)`, length).
 - Failures throw an `i32`: errno (positive) for a failed call, `getaddrinfo`'s code (negative) when a host name does
   not resolve, 0 when the peer ended the stream before a `read_exact` was satisfied. Calls interrupted by a signal
@@ -22,7 +22,7 @@ Functions:
   the stream ends first); a range past the vec's length traps.
 - `write_all((stream, data))`: all of `data`.
 - `shutdown_write(stream)`: the end of what is sent (the peer reads the end of the stream; reading continues).
-- Constants: socket-raw's `eintr`, `enametoolong`.
+- Constants: socket_raw's `eintr`, `enametoolong`.
 
 The NUL-terminated copy of a host name and the address blocks are heap blocks owned by the call; an allocation that
 fails traps.
@@ -547,7 +547,7 @@ def module(builder):
             )
         )
     scratch.owned(builder, statements, "socket", "type_i32", lambda: _raw_call(builder, "close", builder.use("self")))
-    statements.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
+    statements.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
     statements.append(
         builder.let(
             "socket_pair_record",

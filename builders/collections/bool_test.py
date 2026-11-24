@@ -1,4 +1,4 @@
-"""bool-test.atz: an llvm app exercising the target's boolean (the 1-bit integer comparisons yield
+"""bool_test.atz: an llvm app exercising the target's boolean (the 1-bit integer comparisons yield
 and `if` reads): `and` and `or` short-circuit (the right operand, a call counting into a cell, runs only when the
 left one does not decide), `not`, and a boolean bound, assigned and returned from a function. The app exits with the
 number of failed checks."""

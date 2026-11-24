@@ -1,5 +1,0 @@
-{
-  "module": "../../code/collections/owned-tree-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

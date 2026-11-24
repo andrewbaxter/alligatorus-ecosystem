@@ -1,4 +1,4 @@
-"""pipewire-1.6.atz: PipeWire externs, constants, struct types, format pods and owned handle types.
+"""pipewire_1_6.atz: PipeWire externs, constants, struct types, format pods and owned handle types.
 
 `main_loop`, `stream` and `properties` are destructor.atz types over `pointer_void` whose destroy functions are
 `pw_main_loop_destroy`, `pw_stream_destroy` and `pw_properties_free`: a binding holding one destroys it when dropped.
@@ -295,8 +295,8 @@ _PARAMETER_GLOBALS = [
 
 def module(builder):
     expressions = []
-    expressions.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    expressions.append(builder.let("spa", builder.import_local("spa", "spa-pod-1.6.atz")))
+    expressions.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    expressions.append(builder.let("spa", builder.import_local("spa", "spa_pod_1_6.atz")))
     expressions.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, expressions, llvm)

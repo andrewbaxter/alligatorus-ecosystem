@@ -1,4 +1,4 @@
-"""inarybay-dynamic.atz, part two: the codec, the per-scope states and the constant functions composing the code of
+"""inarybay_dynamic.atz, part two: the codec, the per-scope states and the constant functions composing the code of
 values and their assignment (see inarybay_dynamic.py for the module's description).
 
 Generated code keeps one state per scope run: a declared record of the codec's set with an `offset` (reading: the
@@ -83,7 +83,7 @@ def host_staged(builder, expr):
         const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)),
         "__staged",
         builder.use("__staged"),
-        builder.module_builder.panic(builder.string("inarybay-dynamic: reading the generated state layout failed")),
+        builder.module_builder.panic(builder.string("inarybay_dynamic: reading the generated state layout failed")),
     )
 
 
@@ -825,7 +825,7 @@ def values(builder, library, top):
                 "__ref_view",
                 fail_return(builder)(
                     builder.concatenate(
-                        builder.string("inarybay-dynamic: values of "),
+                        builder.string("inarybay_dynamic: values of "),
                         builder.call(
                             builder.lower(builder.field(builder.use("themodel"), "ref_text")), builder.use("ref")
                         ),

@@ -1,4 +1,4 @@
-"""good-ormning-sqlite.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
+"""good_ormning_sqlite.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
 custom types) and the migration graph nodes (the crate's `sqlite::types`, `sqlite::schema`, `sqlite::graph` and the
 `Version` handles of `sqlite/mod.rs`)."""
 

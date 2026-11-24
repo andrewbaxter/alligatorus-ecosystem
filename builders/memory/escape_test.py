@@ -1,4 +1,4 @@
-"""escape-test.atz: an llvm app checking that a borrow never outlives the binding it is rooted at, whatever its type
+"""escape_test.atz: an llvm app checking that a borrow never outlives the binding it is rooted at, whatever its type
 is spelled as. The exit status is the number of failed checks; the controls:
 - `make_block(mark)` returns an owned block (destructor.atz, freed when it drops) it marks `mark`: the value moves out
 to the
@@ -54,8 +54,8 @@ def module(builder, mode=APP):
     error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "type_pointer_void",

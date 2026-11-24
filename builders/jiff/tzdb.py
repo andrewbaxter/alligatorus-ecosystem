@@ -1,10 +1,10 @@
-"""The time zone database (jiff tz/db/mod.rs `TimeZoneDatabase`, its bundled database tz/db/bundled and jiff-tzdb
-0.1.9's lookup), over the database the compiler builds: tz 2026e compiled by `zic_compile` as jiff-tzdb.atz
+"""The time zone database (jiff tz/db/mod.rs `TimeZoneDatabase`, its bundled database tz/db/bundled and jiff_tzdb
+0.1.9's lookup), over the database the compiler builds: tz 2026e compiled by `zic_compile` as jiff_tzdb.atz
 compiles (tzdb_compile.py, tzdb_module.py), embedded into every kit as constant data.
 
 A database is the enum `time_zone_database`: `none` (jiff's `TimeZoneDatabase::none()`, where every lookup fails)
 or `bundled(tzdb)`, the embedded database, a kit type (spec.KIT_TYPES): its names in jiff's order (ASCII
-case-insensitive, as jiff-tzdb's table) and each name's TZif data (identical data stored once, so a link shares its
+case-insensitive, as jiff_tzdb's table) and each name's TZif data (identical data stored once, so a link shares its
 target's), read by the kit functions `tzdb_length`, `tzdb_name` and `tzdb_tzif` (the data itself, never copied: a
 view on llvm and js; on dynamic a copy of the one name or data read). The kit function `tzdb_bundled()` makes
 the bundled database (the dynamic kit: a fieldless record, the kit functions reading the module's constant lists in
@@ -14,15 +14,15 @@ is the default database, `bundled` of it, which `time_zone_get` (`TimeZone::get`
 
 `time_zone_database_get` is jiff's `get`: on `none` the error `tz_db_no_database_configured`; else `UTC` and
 `Etc/Unknown` (any ASCII case) are jiff's special zones (`TimeZone::UTC`, `TimeZone::unknown()`), any other name is
-looked up ASCII case-insensitively (jiff-tzdb's binary search) and is the TZif zone of the database's own spelling of
+looked up ASCII case-insensitively (jiff_tzdb's binary search) and is the TZif zone of the database's own spelling of
 the name (its `iana_name`), or the error `tz_db_failed_time_zone`. `available` (jiff's iterator, in its order) is
 `time_zone_database_available_length` and `time_zone_database_available_get` (the `index`th name, none past the end);
 `is_definitively_empty` is true for `none` alone. jiff's `reset` clears a cache of parsed zones (an optimization
 with no observable effect): not ported. `time_zone_database_to_offset` is `db.get(name)?.to_offset(timestamp)`.
 
-Tests: the oracle is jiff with jiff-tzdb 0.1.9 (`tzdb-bundle-always`) for the lookup and the names, the zone made by
+Tests: the oracle is jiff with jiff_tzdb 0.1.9 (`tzdb-bundle-always`) for the lookup and the names, the zone made by
 `TimeZone::tzif(name, data)` over zic's `-b fat` output of the same sources (zic_db_expected.json, the zic oracle's)
-for the data (jiff-tzdb's own data is slim)."""
+for the data (jiff_tzdb's own data is slim)."""
 
 import json
 
@@ -52,7 +52,7 @@ error("tz_db_no_database_configured")
 kit_function("tzdb_length", [("database", TZDB)], "i64")
 kit_function("tzdb_name", [("database", TZDB), ("index", "i64")], TEXT)
 kit_function("tzdb_tzif", [("database", TZDB), ("index", "i64")], BYTES)
-# the bundled database (the kit's data: jiff-tzdb.atz's)
+# the bundled database (the kit's data: jiff_tzdb.atz's)
 kit_function("tzdb_bundled", [], TZDB)
 
 
@@ -79,7 +79,7 @@ zicc_function(
 zicc_function(
     "tzdb_find(db: tzdb, name: text) -> option_i64",
     r"""
-    // jiff-tzdb's `binary_search_by(cmp_ignore_ascii_case(entry, query))` (the names are distinct ignoring ASCII
+    // jiff_tzdb's `binary_search_by(cmp_ignore_ascii_case(entry, query))` (the names are distinct ignoring ASCII
     // case, so a found index is the one name matching)
     let low = 0;
     let high = tzdb_length(db);
@@ -461,7 +461,7 @@ def _fat_rs():
 
 
 # `tzdb_get` (jiff's lookup, the found zone remade from the fat data of its name, `tz_tzif_out`), `tzdb_nth` (the
-# `i`th name `available()` yields), `tzdb_cmp` (jiff-tzdb's comparison), `DbOut` (a database as its JSON)
+# `i`th name `available()` yields), `tzdb_cmp` (jiff_tzdb's comparison), `DbOut` (a database as its JSON)
 ORACLE_OUT = _fat_rs() + r"""
 fn tzdb_get(db: &jiff::tz::TimeZoneDatabase, name: &str) -> Result<TzOut, jiff::Error> {
     let tz = db.get(name)?;

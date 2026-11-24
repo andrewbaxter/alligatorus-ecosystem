@@ -1,4 +1,4 @@
-"""platform-linux.atz: the platform layer of a Linux command (driver.py) on x86_64: glibc's C runtime calls `main`;
+"""platform_linux.atz: the platform layer of a Linux command (driver.py) on x86_64: glibc's C runtime calls `main`;
 clang compiles and links it into a native executable, which runs itself; glibc keeps libm, the C core's math, in a
 library of its own (`m`). The data layout is the triple's (ELF's symbol mangling, `m:e`)."""
 

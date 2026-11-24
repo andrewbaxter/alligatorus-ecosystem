@@ -1,14 +1,14 @@
 """jiff-<kit>-test-now.atz (table.NOW_ROOTS: llvm, js): the now area's check apps. Each prints `system_report`'s
-lines (now.py: the platform's system time zone, clocks and `now`) to stdout and exits 0; tests/jiff/jiff-now.py runs
+lines (now.py: the platform's system time zone, clocks and `now`) to stdout and exits 0; tests/jiff/jiff_now.py runs
 the built app under each `TZ` case and compares the lines with the oracle's (now.py `oracle_python`; the unset `TZ`
 case's computed by the check on the machine it runs on).
 
 The module giving `system_report` is the platform's now area:
 
 - llvm: an app whose `main` writes the report with libc's `write`, built for Linux and for WASI (registry.py: a file
-  per triple, each importing the kit's build for it) over the triple's now area (`NOW_FILES`: jiff-now-linux.atz,
-  jiff-now-wasi.atz; the WASI one a command run by wasmtime);
-- js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
+  per triple, each importing the kit's build for it) over the triple's now area (`NOW_FILES`: jiff_now_linux.atz,
+  jiff_now_wasi.atz; the WASI one a command run by wasmtime);
+- js: a node app (jiff_js.atz) writing it with `process.stdout.write`."""
 
 from .. import target_builder
 from ..source_builder import entry
@@ -17,7 +17,7 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native
 
 # The now area of each hosted triple.
-NOW_FILES = {TRIPLE_LINUX: "jiff-now-linux.atz", TRIPLE_WASI: "jiff-now-wasi.atz"}
+NOW_FILES = {TRIPLE_LINUX: "jiff_now_linux.atz", TRIPLE_WASI: "jiff_now_wasi.atz"}
 
 
 def _native(builder, now_file):
@@ -71,7 +71,7 @@ def _native(builder, now_file):
         ),
     ]
     data = builder.field(builder.call_method(use("out"), "slice", builder.tuple()), "data")
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     written = builder.call(
         builder.lower(builder.field(use("libc"), "write")),
         builder.tuple(
@@ -117,7 +117,7 @@ def _js(builder, now_file):
         return builder.field(use("js"), name)
 
     statements = [
-        builder.let("js", builder.import_local("js", "js-es2020.atz")),
+        builder.let("js", builder.import_local("js", "js_es2020.atz")),
         builder.let("jiff", builder.import_local("jiff", now_file)),
     ]
     statements.append(builder.let("target_module", builder.call(js_field("new"), builder.tuple())))
@@ -174,5 +174,5 @@ def _js(builder, now_file):
 
 def module(builder, kit):
     if kit == "js":
-        return _js(builder, "jiff-js.atz")
+        return _js(builder, "jiff_js.atz")
     return _native(builder, NOW_FILES[builder.triple])

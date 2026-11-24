@@ -146,7 +146,7 @@ CASES = [
             expression("n4_ge_gt", NUMERIC),
             expression("n4_neg_lt", SIGNED),
             expression("n4_neg_gt", SIGNED),
-            block("n4_cond", NUMERIC, ["type"]),
+            block("n4_condition", NUMERIC, ["type"]),
         ],
     ),
     Case(
@@ -397,7 +397,7 @@ CASES = [
             Declaration("incrementing", IMPLEMENTATION, [("value", None)], interface="valued", inner="type"),
         ],
     ),
-    Case("x1", "non-integral const to an integer type", [expression("x1_frac", INTEGER, bad=True)], negative=True),
+    Case("x1", "non-integral const to an integer type", [expression("x1_fraction", INTEGER, bad=True)], negative=True),
     Case("x2", "negative const to an unsigned type", [expression("x2_neg", UINT, bad=True)], negative=True),
     Case(
         "x3",
@@ -405,7 +405,7 @@ CASES = [
         [
             expression("x3_bool", NUMERIC, bad=True),
             expression("x3_str", NUMERIC, bad=True),
-            expression("x3_num_bool", ONCE, bad=True),
+            expression("x3_number_bool", ONCE, bad=True),
         ],
         negative=True,
     ),
@@ -417,7 +417,7 @@ CASES = [
             expression("x4_eq", PAIRS_MISMATCH, ["source", "destination"], bad=True),
             expression("x4_lt", PAIRS_MISMATCH, ["source", "destination"], bad=True),
             expression("x4_bool", FIRST, ["type"], bad=True),
-            expression("x4_frac", INTEGER, bad=True),
+            expression("x4_fraction", INTEGER, bad=True),
             expression("x4_range", BOUNDED, ["type", "constant"], bad=True),
         ],
         negative=True,
@@ -435,7 +435,7 @@ CASES = [
     Case(
         "x7",
         "return value of the wrong type",
-        [expression("x7_ret", FIRST, ["type", "result"])],
+        [expression("x7_return", FIRST, ["type", "result"])],
         [Function("result", [], "type", [], False, bad=True)],
         negative=True,
     ),
@@ -471,7 +471,7 @@ CASES = [
         negative=True,
         declarations=[_CHOICE],
     ),
-    Case("x12", "non-bool if condition", [block("x12_cond", FIRST, ["type"], bad=True)], negative=True),
+    Case("x12", "non-bool if condition", [block("x12_condition", FIRST, ["type"], bad=True)], negative=True),
     Case("x13", "valued if without else", [block("x13_no_else", FIRST, ["type"], bad=True)], negative=True),
     Case(
         "x14",
@@ -605,4 +605,4 @@ def _holds(kit, destination, source):
 
 
 def assignment_name(assignment):
-    return "-".join(value for _, value in assignment if isinstance(value, str))
+    return "_".join(value for _, value in assignment if isinstance(value, str))

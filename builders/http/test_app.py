@@ -1,12 +1,12 @@
-"""http-test.atz / http-test-instrumented.atz: llvm apps checking http.atz with a server and a client in one process
-(tests/http/http-test.py drives them over real sockets and against a Python peer server), awaiting the library's
-coroutines as plain calls of their `call`. http-test.atz imports the library itself (http.atz) and has the server and
-the client; http-test-instrumented.atz imports the instrumented build (http-instrumented.atz) for `connection_stats` and
+"""http_test.atz / http_test_instrumented.atz: llvm apps checking http.atz with a server and a client in one process
+(tests/http/http_test.py drives them over real sockets and against a Python peer server), awaiting the library's
+coroutines as plain calls of their `call`. http_test.atz imports the library itself (http.atz) and has the server and
+the client; http_test_instrumented.atz imports the instrumented build (http_instrumented.atz) for `connection_stats` and
 has the server alone, with `/cost` (what the counting check of a slow sender reads). `main` reads `$PORT` (0, a free
 port, without it), `$PEER_PORT` (a server to fetch from, 0 without it), `$DEAD_PORT`
 (one nobody listens at) and `$HTTP_TIMEOUT_MS` (10000 without it; a value out of range is a message and exit status 1,
 `Http.env_u64`), listens on 127.0.0.1 at the port, spawns the acceptor (which prints `listening on <port>`), the
-client (http-test.atz) and a stopper per SIGTERM and SIGINT, then runs the executor and tears it down. Every text
+client (http_test.atz) and a stopper per SIGTERM and SIGINT, then runs the executor and tears it down. Every text
 printed or echoed is a byte vec built by the vec's operations: no formatting into scratch memory.
 
 The server (`serve`, one task per connection, each request under the timeout) answers
@@ -15,7 +15,7 @@ a body a client expects to send does: the client's `Expect` gets this instead of
 connection; otherwise it reads the request body up to 64 KiB and discards the rest (`body_discard`), then answers by
 target: `/hello` is `hello\\n` with a `Content-Length`; `/echo` is a chunked body holding the request line (method
 and target), each header as `name: value` on a line, then the request body; `/nobody` is 204; in
-http-test-instrumented.atz `/cost` is 200 with no body and `x-cost: <parses> <scanned>`, what parsing has cost on the
+http_test_instrumented.atz `/cost` is 200 with no body and `x-cost: <parses> <scanned>`, what parsing has cost on the
 connection so far (`connection_stats`); anything else 404 with a `Content-Length` body. A HEAD request gets the head
 alone. A head or body framing the library refuses is answered by its error (uv/tasks.py's `Http.error_arm`: 505 for a
 well-formed version other than 1.x, 400 for anything else malformed, 431 for a head over the buffer, 400 for a chunk
@@ -37,7 +37,7 @@ kept) and `/te-gzip` (a coding without a final `chunked`: the body runs until th
 `/sink` in one `body_write`, chunked and by length: the peer, its receive buffer small, reads nothing until the app
 prints `sink pending`, which `sink_signal` does once the client's write has suspended (the socket took part, the
 gather write copied the rest; checked by the task) and the buffer is overwritten with zeros through its raw storage
-(vec-llvm-sys.atz's `data_key`: the one raw pointer here, what no borrow allows while the write holds the buffer; the
+(vec_llvm_sys.atz's `data_key`: the one raw pointer here, what no borrow allows while the write holds the buffer; the
 app is a declared sys importer for it), so the peer's 200 (every byte the pattern) means the rest went out of the
 copy. Then the failures, each checked by its error kind: connecting
 to the dead port, to an unresolvable name and to a name holding a NUL (`io`: the executor's refusal), a connection of
@@ -53,7 +53,7 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
 from . import http
 
-FILE = "http-test.atz"
+FILE = "http_test.atz"
 
 DEFAULT_TIMEOUT_MS = 10000
 TIMEOUT_MAX_MS = 86400000
@@ -166,7 +166,7 @@ ERROR_KINDS = ["io", "malformed", "unsupported", "too_large", "invalid"]
 
 
 def module(builder, mode=APP, instrumented=False):
-    """http-test.atz, or with `instrumented` http-test-instrumented.atz (`FILE_INSTRUMENTED`)."""
+    """http_test.atz, or with `instrumented` http_test_instrumented.atz (`FILE_INSTRUMENTED`)."""
     kit = Kit(builder)
     top = []
     kit.bind(top)
@@ -267,7 +267,7 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     def raw_data(bytes_):
-        """The raw storage of the byte vec `bytes_` (a `ptr(u8)`; vec-llvm-sys.atz's `data_key`)."""
+        """The raw storage of the byte vec `bytes_` (a `ptr(u8)`; vec_llvm_sys.atz's `data_key`)."""
         return kit.cast(builder.module_builder.field(bytes_, kit.lower_use("vec_data_key")), "type_pointer_u8")
 
     def header_at(resp, i):

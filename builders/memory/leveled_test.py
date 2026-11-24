@@ -1,23 +1,23 @@
-"""leveled-test.atz: an llvm app owning a heap block (libc's malloc, destructor.atz; its destroy counts into a cell and
-frees it) and keeping a level reference to it in a record (record-llvm.atz) bound as a leveled type
+"""leveled_test.atz: an llvm app owning a heap block (libc's malloc, destructor.atz; its destroy counts into a cell and
+frees it) and keeping a level reference to it in a record (record_llvm.atz) bound as a leveled type
 (`destructor.leveled`); its exit status is the number of destroy calls, expected 1. APP binds the block `owner`, a
 record `holder` at level 1 holding `owner as level_0` (the binding `owner` takes level 0) and a copy of that reference,
-and lets them drop in order. ERROR_DROP (leveled-test-err-drop.atz) moves `owner` out while `holder` is alive, which
+and lets them drop in order. ERROR_DROP (leveled_test_error_drop.atz) moves `owner` out while `holder` is alive, which
 must fail to compile (an owner of level 0 dropped while a value of level 1 is alive). ERROR_LEVEL
-(leveled-test-err-level.atz) declares the record at level 0, not above its field's level, which must fail to compile. A
-level reference carries its root's provenance (its view, a borrow): ERROR_RETURN returns a block-local owner
+(leveled_test_error_level.atz) declares the record at level 0, not above its field's level, which must fail to compile.
+A level reference carries its root's provenance (its view, a borrow): ERROR_RETURN returns a block-local owner
 `level_0_owner` as `level_0` from a plain function, ERROR_CARRY carries `level_0_owner as level_0` out of the labeled
 block that drops `level_0_owner`, ERROR_FRAME passes `level_0_owner as level_0` to a coroutine's `new` (the frame keeps
-it past the call); each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one
+it past the call); each must fail to compile. LAND (leveled_test_land.atz) lands level references of two levels at one
 `if` (the level type's `merge`): two more blocks `level_0_owner` (level 0) and `level_1_owner` (level 1, both assigned
 before the `if`: a level is assigned in every branch or none), `landing_0 = if c { level_0_owner as level_0 } else {
 level_1_owner as level_1 }` and `landing_1 = if c { level_1_owner as level_1 } else { level_0_owner as level_0 }`, each
 bound as `level_1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status
 is 3. ERROR_LAND binds `landing_0` as the landing yields it and keeps it where level 1 is too short (a record whose
-field is `level_0`), which must fail to compile. READONLY (leveled-test-ro.atz) adds a block `level_0_owner` at level 0
-of a second set `second_lifetime_set` (`second_level_0`/`second_level_1`) and a level 1 view of it (`level_0_owner as
-second_level_0 as second_level_1`: a level reference converts to a higher level) bound as a read-only type over
-`second_level_1` (readonly.atz: a wrapper binding over the level binding, the only holder of a level of
+field is `level_0`), which must fail to compile. READONLY (leveled_test_readonly.atz) adds a block `level_0_owner` at
+level 0 of a second set `second_lifetime_set` (`second_level_0`/`second_level_1`) and a level 1 view of it
+(`level_0_owner as second_level_0 as second_level_1`: a level reference converts to a higher level) bound as a read-only
+type over `second_level_1` (readonly.atz: a wrapper binding over the level binding, the only holder of a level of
 `second_lifetime_set`) and runs as APP does (exit status 2); ERROR_READONLY_DROP moves `level_0_owner` out while that
 wrapped level 1 reference is alive, which must fail to compile (the wrapper forwards the levels its inner holds).
 ERROR_PART_DROP binds the level 1 view as a part of a tuple (the target's composite binding, its parts bound part by
@@ -47,9 +47,9 @@ def _lower_use(builder, name):
 
 def module(builder, mode):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
@@ -83,7 +83,7 @@ def module(builder, mode):
             ),
         )
     )
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(
         builder.let(
             "lifetime_set",
@@ -150,7 +150,7 @@ def module(builder, mode):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
         builder.let(
             "owned_parts",
@@ -167,7 +167,7 @@ def module(builder, mode):
         )
     )
     top.append(builder.let("owned_block", builder.field(builder.use("owned_parts"), "own")))
-    top.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
     top.append(
         builder.let(
             "record_parts",

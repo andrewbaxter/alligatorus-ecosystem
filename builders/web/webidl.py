@@ -12,7 +12,7 @@ a listener for that event: its event argument is typed as the event's static int
 (`ed/events`, every spec at `SPEC_COMMIT`) declares for the type, a declaration naming no interface or one outside the
 table meeting at `Event`; an event type the data lacks, or one whose declarations meet nowhere, is an error. The JS side
 checks the argument (a synthetic `dispatchEvent` of another interface under the type throws a TypeError before reaching
-wasm: webidl-js.atz)."""
+wasm: webidl_js.atz)."""
 
 from .. import target_builder
 from ..core import values
@@ -106,7 +106,7 @@ TYPE_KINDS = [
     "buf",
     "handle",
 ]
-# The hook kinds (`hook_kind`, a closed union in webidl.atz): what a webidl import does (webidl-llvm.atz's hooks).
+# The hook kinds (`hook_kind`, a closed union in webidl.atz): what a webidl import does (webidl_llvm.atz's hooks).
 HOOK_KINDS_ALL = ["op", "get", "set", "ctor", "const", "callback", "cast", "cast_ref", "global", "intrinsic"]
 # The variant constructors webidl.atz exports: `type_kind_<kind>` and `hook_kind_<kind>`, each called with `()`.
 KIND_VARIANTS = ["type_kind_" + name for name in TYPE_KINDS] + ["hook_kind_" + name for name in HOOK_KINDS_ALL]
@@ -167,9 +167,9 @@ INTRINSICS = {
     "pow": (["f64", "f64"], "f64"),
 }
 
-# A callback hook's boundary parameters: the owned callback's `(call, object, destroy)` triple (closure-llvm.atz's
-# `callback_of`), three i32s (webidl-llvm.atz types them as the call's function pointer, the object pointer and the
-# destroy's function pointer; webidl-js.atz calls the destroy when the callback's handle is released).
+# A callback hook's boundary parameters: the owned callback's `(call, object, destroy)` triple (closure_llvm.atz's
+# `callback_of`), three i32s (webidl_llvm.atz types them as the call's function pointer, the object pointer and the
+# destroy's function pointer; webidl_js.atz calls the destroy when the callback's handle is released).
 CALLBACK_BOUNDARY = ["i32", "i32", "i32"]
 
 SPEC_REPO = "https://github.com/w3c/webref"
@@ -607,7 +607,7 @@ def _event_reads(builder):
 
 def _events_body(builder):
     """`host_events(files)`: every event type of the spec's event data (`files`, each file's bytes, parsed with
-    json-dynamic.atz's parser) -> the interface of each of its declarations, in file order ("" for one naming
+    json_dynamic.atz's parser) -> the interface of each of its declarations, in file order ("" for one naming
     none). A compiled function, like `host_parse`: evaluated at the module's level the walk was most of the module's
     compile. The walk: depth 1 a file's document, 2 its `events` array, 3 an event (its `type` and `interface`
     strings)."""
@@ -872,7 +872,7 @@ def module(builder):
                 )
             )
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
-    out.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json-dynamic.atz")))
+    out.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json_dynamic.atz")))
     out.append(builder.option_type_let())
     define_object(
         builder,
@@ -3486,7 +3486,7 @@ def module(builder):
                 for cast_kind in ["cast", "cast_ref"]
             ],
             # A callback: `interface` names a callback function or a single-operation callback interface; the hook takes
-            # an owned callback (closure-llvm.atz: the reference to its `call` function, its object pointer and the
+            # an owned callback (closure_llvm.atz: the reference to its `call` function, its object pointer and the
             # reference to its destroy, three i32s at the boundary) and returns the function's handle, typed as the
             # callback; the function's parameters after the object and its result are the callback's
             # (`callback_arguments`, `callback_return`).

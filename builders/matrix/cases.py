@@ -977,7 +977,7 @@ GENERATORS = {
     "n4_ge_gt": lambda builder: _compare_constants(builder, "ge", 3, 2),
     "n4_neg_lt": lambda builder: _compare_constants(builder, "lt", -2, 1),
     "n4_neg_gt": lambda builder: _compare_constants(builder, "gt", -1, -2),
-    "n4_cond": _n4_cond,
+    "n4_condition": _n4_cond,
     "n5_wrap": _convert("wrap"),
     "n5_to_float": _convert("to_float"),
     "n5_trunc": _convert("trunc"),
@@ -1201,8 +1201,8 @@ GENERATORS = {
     "o1_incrementing_value_body": lambda builder: builder.module_builder.operator_add(
         operand(builder, "inner"), typed_constant(builder, 1)
     ),
-    "x1_frac": _same,
-    "x1_frac_bad": lambda builder: builder.equal(typed_constant(builder, 1.5), typed_constant(builder, 1)),
+    "x1_fraction": _same,
+    "x1_fraction_bad": lambda builder: builder.equal(typed_constant(builder, 1.5), typed_constant(builder, 1)),
     "x2_neg": _same,
     "x2_neg_bad": lambda builder: builder.equal(typed_constant(builder, -1), typed_constant(builder, 1)),
     "x3_bool": _same,
@@ -1213,8 +1213,8 @@ GENERATORS = {
     "x3_str_bad": lambda builder: builder.equal(
         builder.module_builder.as_(builder.string("1"), operand(builder, "type")), typed_constant(builder, 1)
     ),
-    "x3_num_bool": lambda builder: boolean_constant(builder, True),
-    "x3_num_bool_bad": lambda builder: builder.module_builder.as_(builder.number(1), operand(builder, "boolean")),
+    "x3_number_bool": lambda builder: boolean_constant(builder, True),
+    "x3_number_bool_bad": lambda builder: builder.module_builder.as_(builder.number(1), operand(builder, "boolean")),
     "x4_add": lambda builder: builder.equal(
         builder.module_builder.operator_add(typed_constant(builder, 1, "source"), typed_constant(builder, 1, "source")),
         typed_constant(builder, 2, "source"),
@@ -1243,8 +1243,8 @@ GENERATORS = {
         builder.module_builder.operator_add(_comparison(builder), typed_constant(builder, 1)),
         typed_constant(builder, 2),
     ),
-    "x4_frac": _x4_plus_one,
-    "x4_frac_bad": _x4_plus(lambda builder: builder.number(1.5)),
+    "x4_fraction": _x4_plus_one,
+    "x4_fraction_bad": _x4_plus(lambda builder: builder.number(1.5)),
     "x4_range": _x4_plus_one,
     "x4_range_bad": _x4_plus(lambda builder: operand(builder, "constant")),
     "x5_arg": lambda builder: builder.equal(
@@ -1259,7 +1259,7 @@ GENERATORS = {
         call(builder, "one", typed_constant(builder, 1), typed_constant(builder, 2)), typed_constant(builder, 2)
     ),
     "x6_one_body": _one,
-    "x7_ret": lambda builder: builder.equal(call(builder, "result"), typed_constant(builder, 1)),
+    "x7_return": lambda builder: builder.equal(call(builder, "result"), typed_constant(builder, 1)),
     "x7_result_body": lambda builder: typed_constant(builder, 1),
     "x7_result_body_bad": _comparison,
     "x8_missing": lambda builder: builder.equal(
@@ -1308,10 +1308,10 @@ GENERATORS = {
     "x10_variant_bad": _x10("bogus"),
     "x11_match": _x11(True),
     "x11_match_bad": _x11(False),
-    "x12_cond": _x12(
+    "x12_condition": _x12(
         lambda builder: builder.module_builder.operator_lt(typed_constant(builder, 2), typed_constant(builder, 3))
     ),
-    "x12_cond_bad": _x12(lambda builder: typed_constant(builder, 1)),
+    "x12_condition_bad": _x12(lambda builder: typed_constant(builder, 1)),
     "x13_no_else": _x13(True),
     "x13_no_else_bad": _x13(False),
     "x14_int": _x14("wrap"),

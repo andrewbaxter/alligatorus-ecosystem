@@ -123,10 +123,10 @@ def fails_check(builder):
 def llvm_setup(builder, setup):
     """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module
     `llvm_module`, `libc` and `type_i32`."""
-    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     setup.append(platform_let(builder))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     setup.append(builder.let("type_i32", builder.field(builder.use("llvm"), "i32")))
 
 
@@ -203,7 +203,7 @@ def coverage_app(builder, imports, instances):
     (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
     and with one that drops) made, then `llvm.dependencies_check(())`: a dependency any of them made whose body did not
     compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`,
-    `llvm_module`, `libc`, `type_i32`, `type_void`, `type_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and
+    `llvm_module`, `libc`, `type_i32`, `type_void`, `type_pointer_void` (ptr(void)), `vec` (vec_llvm.atz) and
     `owned_vector_type`, the owned vec of `i32` (an element that drops)."""
     top = []
     llvm_setup(builder, top)
@@ -213,7 +213,7 @@ def coverage_app(builder, imports, instances):
             "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
         )
     )
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(
         builder.let(
             "owned_vector_type",
@@ -379,7 +379,7 @@ class AppTest:
 
     def sibling(self, name):
         """The llvm library `name` (`<name>-llvm.atz`), imported in `top`."""
-        self.top.append(self.builder.let(name, self.builder.import_local(name, name + "-llvm.atz")))
+        self.top.append(self.builder.let(name, self.builder.import_local(name, name + "_llvm.atz")))
 
     def top_start(self):
         """Continues the setup in `top`; the check."""

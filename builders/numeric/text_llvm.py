@@ -1,7 +1,7 @@
-"""text-llvm.atz: number text for the llvm target (every configuration: native, wasm32 WASI, wasm32 browser).
+"""text_llvm.atz: number text for the llvm target (every configuration: native, wasm32 WASI, wasm32 browser).
 
 `int_text(out, value)` appends the decimal text of the i32 `value` to the byte buffer `out` (a `bytes_mut`:
-vec-llvm.atz's `vec(u8)` borrowed mutably) and yields it as a `str` (slice-llvm.atz's `slice(u8)` over the bytes
+vec_llvm.atz's `vec(u8)` borrowed mutably) and yields it as a `str` (slice_llvm.atz's `slice(u8)` over the bytes
 appended; it points into the buffer, so it is read before the buffer grows again). `int_parse(text)` reads an i32 from
 the text `text` (an optional `-` and one or more digits, nothing else) as an `option(i32)`: `none` for any other text or
 a value past the i32 range.
@@ -12,7 +12,7 @@ zero is `0`. C has no shortest round-trip formatter (printf's `%g` takes a preci
 the shortest digits), so the digits are the module's own, the same on every platform: text_digits.py's: Steele & White's
 free-format generation as Burger & Dybvig state it, over big integers of u32 limbs in zeroed globals (`LIMBS` limbs
 after a count). `f64_parse(text)` reads an f64 from a JSON number's text (`-?digits(.digits)?([eE][+-]?digits)?`) as an
-`option(f64)`: the grammar checked here, the value libc's `strtod`'s (libc-core.atz's: correctly rounded) over a
+`option(f64)`: the grammar checked here, the value libc's `strtod`'s (libc_core.atz's: correctly rounded) over a
 NUL-terminated copy; `none` for any other text, and for a magnitude past the f64 range (a JSON number cannot be an
 infinity).
 
@@ -27,7 +27,7 @@ from ..llvm.kit import Kit
 from . import text_digits
 from .text_digits import LIMBS
 
-FILE = "text-llvm.atz"
+FILE = "text_llvm.atz"
 TYPE_EXPORTS = [
     "string_type",
     "string_of",
@@ -79,10 +79,10 @@ def module(builder):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(
         builder.let("string_types", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8")))
     )

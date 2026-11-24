@@ -1,5 +1,5 @@
-"""editor-fit.atz: fitting a recorded track into a spline (llvm target; dependencies over vector-spline.atz), for
-editor-smooth.atz.
+"""editor_fit.atz: fitting a recorded track into a spline (llvm target; dependencies over vector_spline.atz), for
+editor_smooth.atz.
 
 A recorded track is a vec (`track_type`; `track_new()`) of `track_sample` records (`track_sample_make`): the time `t`
 (ms), `x`, `y` (mm) and the channel values `channels` (an `f64s`; `track_channel_at`). `fit_speeds(track, out)` gives
@@ -15,7 +15,7 @@ from .vector_spline import channel_at, interpolation_at, node_at, sample_channel
 from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "editor-fit.atz"
+FILE = "editor_fit.atz"
 
 TYPE_EXPORTS = ["track_" + part for part in ["type", "ref", "mut"]] + ["track_sample_make"]
 EXPORTS = ["track_new", "fit_speeds", "fit_spline"]
@@ -31,10 +31,10 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
         ("types", editor_types.FILE),
         ("math", math_llvm.FILE),
-        ("libc", "libc-core.atz"),
+        ("libc", "libc_core.atz"),
         ("spline", vector_spline.FILE),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)

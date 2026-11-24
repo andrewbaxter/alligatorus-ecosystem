@@ -1,4 +1,4 @@
-"""good-ormning-sqlite.atz, migration part: the node operations of `sqlite/graph/*.rs` and `migrate`, the
+"""good_ormning_sqlite.atz, migration part: the node operations of `sqlite/graph/*.rs` and `migrate`, the
 migration half of the crate's `generate` (good-ormning's `sqlite/mod.rs`)."""
 
 from ..source_builder import entry

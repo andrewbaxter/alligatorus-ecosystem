@@ -1,4 +1,4 @@
-"""srcmap.atz: the frame table a target writes beside its code, the compile-time traceback of every emitted line.
+"""source_map.atz: the frame table a target writes beside its code, the compile-time traceback of every emitted line.
 
 A location (`types.qexpr_id`) is a chain: the expression itself, then the site of each expansion that produced it,
 outermost last. The table interns every link of every chain it is given as a frame `{source, expr, parent}` (the
@@ -24,7 +24,7 @@ Frame indices are stable once handed out, so a target may intern as it emits and
 from ..source_builder import entry
 from ..target_builder import argument, define_object, inner_field, method, construct, push
 
-FILE = "srcmap.atz"
+FILE = "source_map.atz"
 
 VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

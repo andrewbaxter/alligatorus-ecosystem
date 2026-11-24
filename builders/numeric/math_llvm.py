@@ -1,4 +1,4 @@
-"""math-llvm.atz: elementary math for the llvm target, with its exports: libm's (libc-core.atz: every platform's C
+"""math_llvm.atz: elementary math for the llvm target, with its exports: libm's (libc_core.atz: every platform's C
 runtime has it, a browser's included) `math_sin`, `math_cos`, `math_exp`, `math_log` (f64 -> f64), `math_atan2(y, x)`,
 `math_pow(x, y)` and `math_hypot(x, y)` (libm's `sin`, ..., `hypot`: correctly scaled, so it neither overflows nor
 underflows in between), and the dependencies `math_clamp(value, low, high)` (libm's `fmax` then `fmin`) and
@@ -7,7 +7,7 @@ underflows in between), and the dependencies `math_clamp(value, low, high)` (lib
 from ..source_builder import entry
 from ..llvm.kit import Kit
 
-FILE = "math-llvm.atz"
+FILE = "math_llvm.atz"
 
 EXPORTS = [
     "math_sin",
@@ -37,7 +37,7 @@ def module(builder):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     for name, libm_name in LIBM.items():
         top.append(builder.let(name, builder.field(builder.use("libc"), libm_name)))
     use = builder.use

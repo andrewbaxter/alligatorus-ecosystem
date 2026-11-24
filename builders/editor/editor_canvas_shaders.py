@@ -1,5 +1,5 @@
-"""editor-canvas-shaders.atz: editor-canvas.atz's tile shaders as GLSL ES 3.00 text (`vertex_shader_text`,
-`fragment_shader_text`, and their UTF-8 lengths), made at compile time (glsl-es-3.00.atz needs its declarations at a
+"""editor_canvas_shaders.atz: editor_canvas.atz's tile shaders as GLSL ES 3.00 text (`vertex_shader_text`,
+`fragment_shader_text`, and their UTF-8 lengths), made at compile time (glsl_es_3_00.atz needs its declarations at a
 module's top level).
 """
 
@@ -20,10 +20,10 @@ def module(builder):
             arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    statements.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    statements.append(builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")))
     # The shader modules and the entry point's type are constants made in a lowered setup.
     setup = []
-    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    setup.append(builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")))
     setup.append(builder.let("vertex_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple())))
     setup.append(
         builder.let("fragment_shader", builder.call(builder.field(builder.use("glsl"), "new"), builder.tuple()))

@@ -1,4 +1,4 @@
-"""slice-llvm.atz: bounds-checked views over a run of elements.
+"""slice_llvm.atz: bounds-checked views over a run of elements.
 
 `slice.type(element)` yields `{type, index, of}` for a constant element type `element` (which must have values.atz's
 `size` aspect). A slice is the target's tuple `(ptr(element), usize)` (the data pointer and the length: `usize`, the
@@ -58,7 +58,7 @@ from ..target_builder import (
 )
 from .vec import size_of
 
-FILE = "slice-llvm.atz"
+FILE = "slice_llvm.atz"
 
 METHODS = ["at", "sub"]
 # What a slice type carries: the element, pointer, usize and tuple types, the two checking dependencies (callable

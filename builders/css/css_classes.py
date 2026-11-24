@@ -1,4 +1,4 @@
-"""css-classes.atz: unique class names over css.atz's stylesheets.
+"""css_classes.atz: unique class names over css.atz's stylesheets.
 
     classes((sheet, prefix))  a class maker writing into `sheet` (css.atz's `sheet(())`), its names `<prefix>-<n>`
                               (`prefix` an identifier no generated name can collide with: the maker's own)
@@ -32,14 +32,14 @@ from ..target_builder import (
     xx,
 )
 
-FILE = "css-classes.atz"
+FILE = "css_classes.atz"
 
 
 def _fail(builder, loc_, message):
     return builder.match_eresult(
         builder.eresult_error(string_type(builder), loc_, message),
         "__errors",
-        builder.module_builder.panic(builder.string("css-classes: an error result held no error")),
+        builder.module_builder.panic(builder.string("css_classes: an error result held no error")),
         builder.module_builder.throw_(builder.use("__errors")),
     )
 
@@ -112,7 +112,7 @@ def _upper(builder):
                             builder,
                             argument(builder, "loc"),
                             builder.concatenate(
-                                builder.string("css-classes: a class prefix must be a CSS identifier: "),
+                                builder.string("css_classes: a class prefix must be a CSS identifier: "),
                                 argument(builder, "prefix"),
                             ),
                         ),

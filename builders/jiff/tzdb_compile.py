@@ -1,11 +1,11 @@
 """The bundled time zone database's build (tzdb.py): the IANA sources compiled by zic_compiler.py's `zic_compile` and
-arranged as jiff-tzdb arranges its table. Dynamic-only (`KITS`): it runs as jiff-tzdb.atz compiles, once (over
-jiff-dynamic-build.atz, kit_dynamic.FILE_BUILD); jiff-tzdb.atz flattens the result into the three
+arranged as jiff_tzdb arranges its table. Dynamic-only (`KITS`): it runs as jiff_tzdb.atz compiles, once (over
+jiff_dynamic_build.atz, kit_dynamic.FILE_BUILD); jiff_tzdb.atz flattens the result into the three
 primitive lists every kit reads (tzdb_module.flat_lets): the dynamic kit as constants, the others as data.
 
-`tzdb_bundle_compile(files)`: the outputs of `zic_compile(files)` sorted by name ASCII case-insensitively (jiff-tzdb's
+`tzdb_bundle_compile(files)`: the outputs of `zic_compile(files)` sorted by name ASCII case-insensitively (jiff_tzdb's
 order, which its binary search needs; zic's is by bytes), each name's TZif data stored once per distinct content (a
-link's data is its target's, so links share it; jiff-tzdb dedups its data the same way): `names` and `index` (the
+link's data is its target's, so links share it; jiff_tzdb dedups its data the same way): `names` and `index` (the
 `tzifs` entry of each name) in that order, `tzifs` in the order of their first name."""
 
 from .spec import list_, struct

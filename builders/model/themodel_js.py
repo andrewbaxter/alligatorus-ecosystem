@@ -1,4 +1,4 @@
-"""themodel-js.atz: a model's data structures on the js target (js-es2020.atz).
+"""themodel_js.atz: a model's data structures on the js target (js_es2020.atz).
 
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a js type per
 declared type, made with js.atz's host type forms: a struct is a declared js object type (`js.object` named as the
@@ -21,7 +21,7 @@ other and themselves. On a graph `graph`:
   callable over the payload, `()` for a variant without one), `graph.variant_type(variant)` its callable type,
   `graph.union_of(variant)` the variant's union type.
 
-`make((graph, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `graph` and
+`make((graph, variant, payload))` is the constant function making a union value, as themodel_dynamic.atz's: `graph` and
 `variant` constants, `payload` the payload code value; the result is typed by the variant's union.
 
 A model this target cannot express (a map keyed by anything but a bool, int, float or string) panics in `build`, as
@@ -49,8 +49,8 @@ from ..target_builder import (
 )
 from . import gen, themodel
 
-FILE = "themodel-js.atz"
-JS_FILE = "js-es2020.atz"
+FILE = "themodel_js.atz"
+JS_FILE = "js_es2020.atz"
 
 
 def _inner(builder, *fields):
@@ -62,7 +62,7 @@ def _key(builder, unique):
 
 
 def _panic(builder, *parts):
-    return builder.module_builder.panic(builder.concatenate(builder.string("themodel-js: "), *parts))
+    return builder.module_builder.panic(builder.concatenate(builder.string("themodel_js: "), *parts))
 
 
 def _js(builder, name):
@@ -134,7 +134,7 @@ MAP_PARTS = [("type", "eval_type"), ("entry", "eval_type"), ("new", "eval_value"
 def _map_object(builder, top):
     """The map information: an object (so it lifts into the code a generator makes), its parts read by accessor
     methods."""
-    gen.parts_object(builder, top, "map_information", "themodel-js map", MAP_PARTS)
+    gen.parts_object(builder, top, "map_information", "themodel_js map", MAP_PARTS)
 
 
 def _new_map(builder, key_type, value_type):
@@ -731,7 +731,7 @@ def _make(builder, top):
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use("__function_aspect"), "is_some")),
-                builder.module_builder.panic(builder.string("themodel-js: a variant constructor is not callable")),
+                builder.module_builder.panic(builder.string("themodel_js: a variant constructor is not callable")),
             ),
             return_method(
                 builder,

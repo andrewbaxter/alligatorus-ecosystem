@@ -1,4 +1,4 @@
-"""struct-test.atz: an llvm app exercising a composite as a struct in memory through a pointer to it:
+"""struct_test.atz: an llvm app exercising a composite as a struct in memory through a pointer to it:
 `p.name` on a `ptr(record)` is the field's place (load/store with the field type's own instruction, an `i1`
 a byte), fields sit at C offsets (by alignment, in canonical key order), a nested record and a tuple field are
 places too, and a tuple field assigns whole. The app exits with the number of failed checks (19)."""

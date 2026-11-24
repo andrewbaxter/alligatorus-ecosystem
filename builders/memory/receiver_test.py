@@ -1,11 +1,10 @@
-"""recv-test.atz: an llvm app over recv-test-lib-llvm.atz (a kinded owned handle whose `mut`-self method `add` takes
-a shared borrow of its own type): `first = new(); second = new(); first.add(second as ref)` over two roots, then
-`first.get()` is 2; exits with the number of failed checks (`fail N` each).
-recv-test-err.atz (mode `error`) must fail to build: `first.add(first as ref)`, the receiver's own root held shared by
-the argument while the receiver is promoted to mutable for the call (lifetimes.atz `activation_check`).
-recv-test-err-borrow.atz (mode `error_borrow`) must fail to build: `first.make()`, a borrow-result method whose body
-yields a new owned cell by value (not a place of the receiver: lifetimes.atz `host_wrap` reports it, instead of
-panicking)."""
+"""receiver_test.atz: an llvm app over receiver_test_library_llvm.atz (a kinded owned handle whose `mut`-self method
+`add` takes a shared borrow of its own type): `first = new(); second = new(); first.add(second as ref)` over two roots,
+then `first.get()` is 2; exits with the number of failed checks (`fail N` each). receiver_test_error.atz (mode `error`)
+must fail to build: `first.add(first as ref)`, the receiver's own root held shared by the argument while the receiver is
+promoted to mutable for the call (lifetimes.atz `activation_check`). receiver_test_error_borrow.atz (mode
+`error_borrow`) must fail to build: `first.make()`, a borrow-result method whose body yields a new owned cell by value
+(not a place of the receiver: lifetimes.atz `host_wrap` reports it, instead of panicking)."""
 
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start
 from ..root_mode import APP, root_mode_finish
@@ -34,7 +33,7 @@ def module(builder, mode):
     )
     top = []
     printf = llvm_top_start(builder, top, setup)
-    top.append(builder.let("recv", builder.import_local("recv", "recv-test-lib-llvm.atz")))
+    top.append(builder.let("recv", builder.import_local("recv", "receiver_test_library_llvm.atz")))
     top.append(builder.let("cell_parts", builder.call(builder.field(builder.use("recv"), "cell"), builder.tuple())))
     for field in ["new", "ref"]:
         top.append(builder.let("cell_" + field, builder.field(builder.use("cell_parts"), field)))

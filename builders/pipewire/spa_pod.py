@@ -1,4 +1,4 @@
-"""spa-pod-1.6.atz: SPA pod builder and the SPA constants it uses."""
+"""spa_pod_1_6.atz: SPA pod builder and the SPA constants it uses."""
 
 from collections import namedtuple
 

@@ -1,6 +1,6 @@
-"""readonly-test.atz / readonly-test-err-ro.atz / readonly-test-err-sealed.atz: llvm apps exercising readonly.atz.
-The app reads a read-only value and a sealed value (assigned, then sealed) and prints `ok`; the error modules assign a
-read-only value, and a sealed value after sealing, which must fail to compile."""
+"""readonly_test.atz / readonly_test_error_readonly.atz / readonly_test_error_sealed.atz: llvm apps exercising
+readonly.atz. The app reads a read-only value and a sealed value (assigned, then sealed) and prints `ok`; the error
+modules assign a read-only value, and a sealed value after sealing, which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, llvm_top_start

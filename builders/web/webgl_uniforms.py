@@ -1,4 +1,4 @@
-"""webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `allocation_dependency` block of
+"""webgl_uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `allocation_dependency` block of
 u32 cells) and declared in glsl.
 
 `llvm_block {module, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target
@@ -162,8 +162,8 @@ def _place(builder, self_code_value, kind, byte_offset):
 
 def module(builder):
     out = []
-    out.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    out.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
+    out.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    out.append(builder.let("glsl", builder.import_local("glsl", "glsl_es_3_00.atz")))
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     for type_name in ["f32", "i32", "u32", "void"]:
         out.append(builder.let("type_" + type_name, builder.field(builder.use("llvm"), type_name)))

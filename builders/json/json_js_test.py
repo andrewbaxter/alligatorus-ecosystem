@@ -1,4 +1,4 @@
-"""json-js-test.atz: json-js.atz under node (tests/json-js/json-js-test.att compares its lines): documents parsed and
+"""json_js_test.atz: json_js.atz under node (tests/json_js/json_js_test.att compares its lines): documents parsed and
 echoed compactly through the parser and writer (nesting, escapes both ways, a surrogate pair, UTF-8 text, numbers
 kept as their text), malformed documents (their error codes), and the writer's own number pieces (`int`, and a
 bigint beyond a double's exact range)."""

@@ -1,4 +1,4 @@
-"""jiff-dynamic-test-zic_compiler-db.atz: the whole IANA time zone database (tz 2026e, read at compile time from
+"""jiff_dynamic_test_zic_compiler_db.atz: the whole IANA time zone database (tz 2026e, read at compile time from
 eggert/tz at `TZ_COMMIT`) compiled by `zic_compile` as the module compiles, every output file (name, link target,
 TZif bytes) compared with what IANA's zic made of the same files (`zic -b fat`, in `TZ_FILES` order: the order of
 tz's Makefile TDATA), recorded in zic_db_expected.json by the oracle (zic_compiler.oracle_python). A difference

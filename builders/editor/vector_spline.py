@@ -1,4 +1,4 @@
-"""vector-spline.atz: splines with per-node parameters, shared by the spline editor and the rasterizer so both get the
+"""vector_spline.atz: splines with per-node parameters, shared by the spline editor and the rasterizer so both get the
 same curve (llvm target; dependencies, typed with the ecosystem's libraries).
 
 A spline is an owned record (`spline_type`; `spline_new(channel_count)` makes an empty one with `channel_count`
@@ -6,12 +6,12 @@ channels, owned; `spline_ref`/`spline_mut` its borrow types, which every `spline
 `channel_count` and its `nodes`, a vec of node records (`node_type`; `spline.nodes.at(i)` is node `i`'s place, a borrow
 of the record): the position `x`, `y`; the Bézier handles relative to the node, in (`handle_in_x`, `handle_in_y`) and
 out (`handle_out_x`, `handle_out_y`); the time `t` (ms); `geometry`, the geometry of the segment to the next node (the
-enumeration `geometry`, enum-llvm.atz: `geometry_type`, constants `geometry.line`...); and per channel the channel's
+enumeration `geometry`, enum_llvm.atz: `geometry_type`, constants `geometry.line`...); and per channel the channel's
 value (`channels`, an `f64s` of `channel_count`) and the interpolation of the channel over the segment to the next node
 (`interpolations`, a vec of the enumeration `interpolation`, `interpolation_type`; `channel_at`, `interpolation_at` in
 the builders). `geometry_of_index(i)`/`spline_geometry_index(geometry)` and
 `interpolation_of_index(i)`/`spline_interpolation_index(interpolation)` convert between the enumerations and their
-indices (a dropdown's; `*_of_index` an option, enum-llvm.atz's);
+indices (a dropdown's; `*_of_index` an option, enum_llvm.atz's);
 `spline_geometry_name(geometry)`/`spline_geometry_of_name(name)` and
 `spline_interpolation_name(interpolation)`/`spline_interpolation_of_name(name)` between them and their names (a
 document's). Counts, node, segment and channel indices are `usize`s. `spline_count(spline)` is the node count;
@@ -57,7 +57,7 @@ from . import component, editor_types
 from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "vector-spline.atz"
+FILE = "vector_spline.atz"
 
 # The fields of a point on a spline (`point_type`): the position and the unit tangent.
 POINT_FIELDS = ["x", "y", "tangent_x", "tangent_y"]
@@ -68,7 +68,7 @@ NODE_COLUMNS = ["x", "y", "handle_in_x", "handle_in_y", "handle_out_x", "handle_
 CONTROL_COLUMNS = ["x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"]
 SAMPLE_COLUMNS = ["x", "y", "tangent_x", "tangent_y", "s", "u", "t"]
 
-# The geometries of a segment (enum-llvm.atz `geometry`) and the interpolations of a channel over one (`interpolation`),
+# The geometries of a segment (enum_llvm.atz `geometry`) and the interpolations of a channel over one (`interpolation`),
 # in the order their indices (the document's, the editor's dropdowns') count.
 GEOMETRIES = ["line", "catmull", "bezier", "bspline", "natural", "hobby"]
 # Newton steps refining the nearest point of a segment (spline_nearest_segment) from the nearest of its SUBDIVISIONS + 1
@@ -138,7 +138,7 @@ def interpolation_at(kit, builder, spline, i, channel):
 
 
 def sample_channel_at(kit, builder, samples, j, channel):
-    """Builders: the place of channel `channel` of sample `j` of the samples vec `samples` (and of editor-fit's
+    """Builders: the place of channel `channel` of sample `j` of the samples vec `samples` (and of editor_fit's
     track)."""
     return kit.call_method(builder.field(kit.call_method(samples, "at", j), "channels"), "at", channel)
 
@@ -184,12 +184,12 @@ def module(builder):
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("enum", "enum-llvm.atz"),
-        ("option", "option-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("enum", "enum_llvm.atz"),
+        ("option", "option_llvm.atz"),
         ("types", editor_types.FILE),
         ("math", math_llvm.FILE),
-        ("libc", "libc-core.atz"),
+        ("libc", "libc_core.atz"),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
     statements.append(

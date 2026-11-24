@@ -1,5 +1,5 @@
-"""good-ormning-pg-test.atz: the pg_spec.py cases on good-ormning-pg.atz at compile time, logged in the oracle's
-format; tests/ormning/good-ormning-pg-test.att compares the log with the crate's output."""
+"""good_ormning_pg_test.atz: the pg_spec.py cases on good_ormning_pg.atz at compile time, logged in the oracle's
+format; tests/ormning/good_ormning_pg_test.att compares the log with the crate's output."""
 
 from ..source_builder import entry
 from . import pg

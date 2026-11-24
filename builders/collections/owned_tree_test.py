@@ -1,4 +1,4 @@
-"""owned-tree-test.atz: an llvm app exercising a recursive owned structure on record-llvm.atz: a node record
+"""owned_tree_test.atz: an llvm app exercising a recursive owned structure on record_llvm.atz: a node record
 `{value: i32, next: ptr(void)}` (the raw node type is the struct's pointer: a next link converts to and from it with
 `pointer_cast`) whose drop dependency is declared (`llvm.function_declare`, at the level that lowers it:
 a declaration does not cross a level) before `record.owning` makes the owned node type over it, and given its body

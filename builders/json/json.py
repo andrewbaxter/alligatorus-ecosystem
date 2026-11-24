@@ -2,7 +2,7 @@
 
 Every export is a const function: called from inside a target function body with a record of ops, values of the
 caller's target, it stages the json code over those ops in the caller's context, so the code it produces belongs
-to whatever target the caller builds for. json-llvm.atz calls them once per module, inside the
+to whatever target the caller builds for. json_llvm.atz calls them once per module, inside the
 functions they define, so an app gets one parser and one writer function per reader or sink; nothing here is
 staged per use.
 

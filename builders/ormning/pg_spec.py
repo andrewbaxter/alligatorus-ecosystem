@@ -1,4 +1,4 @@
-"""Test cases for good-ormning-pg.atz, written once and rendered twice: into the test module (`pg_test.py`, logging
+"""Test cases for good_ormning_pg.atz, written once and rendered twice: into the test module (`pg_test.py`, logging
 what the port produces) and into a Rust program over the original crate (`pg_oracle.py`, printing what the crate
 produces: the `.expected` file of tests/ormning/).
 

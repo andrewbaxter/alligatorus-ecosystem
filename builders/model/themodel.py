@@ -1,7 +1,7 @@
 """themodel.atz: abstract data models, pure metadata on the dynamic target: no target type is made here. A model is
 a graph of named datatypes (structs and unions) whose fields and variants have descriptions and refer to each
 other by handle, so types may be mutually recursive; a target producer (themodel-<target>.atz) makes the data
-structures of a model on its target, and format generators (model-json.atz, inarybay) make serializers over those.
+structures of a model on its target, and format generators (model_json.atz, inarybay) make serializers over those.
 
 `model.new(())` yields a model `m`:
 - `m.declare({name, description})` -> handle: a named type, declared before it is defined, so any field may refer

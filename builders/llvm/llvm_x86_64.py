@@ -1,5 +1,5 @@
-"""llvm-x86_64.atz: the llvm target's x86_64 extension, what LLVM IR offers on x86_64 only, over the target built for
-x86_64 (llvm-ir-22-x86_64.atz). A module using it imports it beside the target; a module built for another triple cannot
+"""llvm_x86_64.atz: the llvm target's x86_64 extension, what LLVM IR offers on x86_64 only, over the target built for
+x86_64 (llvm_ir_22_x86_64.atz). A module using it imports it beside the target; a module built for another triple cannot
 (registry.py builds it for x86_64 only), so a use there is an unknown module, not a link error.
 
 - `f80`: x87 `x86_fp80`, stored as x86-64's long double (16 bytes aligned to 16, its 10 value bytes first); its
@@ -12,13 +12,13 @@ x86_64 (llvm-ir-22-x86_64.atz). A module using it imports it beside the target; 
 
 from .llvm_ir import float_format
 
-FILE = "llvm-x86_64.atz"
+FILE = "llvm_x86_64.atz"
 
 
 def module(builder):
     llvm = builder.use("llvm")
     f80 = float_format(builder, 80, "x86_fp80", 16, 2.0**64, True, ("K", 15, True, 63))
     return [
-        builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
+        builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")),
         builder.return_(builder.record(builder.entry("f80", builder.call(builder.field(llvm, "host_float"), f80)))),
     ]

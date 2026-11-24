@@ -1,5 +1,6 @@
-"""js-srcmap-test.atz: a js app dir whose statements come through a const function's expansion, so its frame sidecar
-must chain each expanded statement to the call that produced it (tests/javascript/js-srcmap-test.att checks the map).
+"""js_source_map_test.atz: a js app dir whose statements come through a const function's expansion, so its frame sidecar
+must chain each expanded statement to the call that produced it (tests/javascript/js_source_map_test.att checks the
+map).
 """
 
 from .. import target_builder
@@ -17,7 +18,7 @@ def _utf8(builder, text):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     # `twice(())` expands to two calls of the caller's `callee`: both statements' frames have the call as their parent.

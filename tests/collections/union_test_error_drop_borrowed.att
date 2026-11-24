@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/union_test_error_drop_borrowed.atz",
+  "mode": "build_fail"
+}

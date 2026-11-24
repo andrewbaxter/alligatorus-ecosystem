@@ -1,8 +1,8 @@
-"""js-const-test.atz (`library`) and js-const-app-test.atz (`app`): constant data as js dependencies
+"""js_const_test.atz (`library`) and js_const_app_test.atz (`app`): constant data as js dependencies
 (`js.data_dependency`). The library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and
 three function dependencies reading them, two over the same bytes; the app imports the library, calls the functions and
-reads the `Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that
-each array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
+reads the `Int32Array` in its own body too (tests/javascript/js_const_app_test.att runs it under node and checks that
+each array is one module constant: defined once whatever uses it, every use that array). js_fail_data.atz
 (js_fail_test.py) is a value out of its element type's range."""
 
 from .. import target_builder
@@ -64,7 +64,7 @@ def _data_dependency(builder, top, bind, array, values):
 
 
 def module(builder, part):
-    top = [builder.let("js", builder.import_local("js", "js-es2020.atz"))]
+    top = [builder.let("js", builder.import_local("js", "js_es2020.atz"))]
     number = lambda: _js_field(builder, "number")  # noqa: E731
     lowered_number = lambda: builder.lower(_js_field(builder, "number"))  # noqa: E731
     if part == "library":
@@ -101,7 +101,7 @@ def module(builder, part):
         exports = [builder.entry(name, builder.use(name)) for name in ["ints", "byte_at", "bytes_length", "int_at"]]
         top.append(builder.return_(builder.record(*exports)))
         return top
-    top.append(builder.let("library", builder.import_local("library", "js-const-test.atz")))
+    top.append(builder.let("library", builder.import_local("library", "js_const_test.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     string = _js_field(builder, "string")
     for name, js_name, type_ in [

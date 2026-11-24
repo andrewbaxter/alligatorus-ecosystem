@@ -1,8 +1,8 @@
-"""libc-core.atz: the core of the C library, what every platform's C runtime provides (built per architecture;
-glibc on Linux, wasi-libc on WASI, crt-browser.atz in a browser: upstream dlmalloc and musl, the rest llvm code):
+"""libc_core.atz: the core of the C library, what every platform's C runtime provides (built per architecture;
+glibc on Linux, wasi-libc on WASI, crt_browser.atz in a browser: upstream dlmalloc and musl, the rest llvm code):
 allocation (`malloc`, `calloc`, `realloc`, `free`), memory (`memset`, `memcpy`, `memmove`, `memcmp`), `strlen`,
 `strtod` and libm. None of it reaches a host: a portable llvm library takes what it needs of the C library
-from here alone (registry.py `LIBS`), and the hosted C library (libc-hosted.atz: stdio, files, the environment, clocks)
+from here alone (registry.py `LIBS`), and the hosted C library (libc_hosted.atz: stdio, files, the environment, clocks)
 re-exports it. The externs name no library: which ones hold the core is the platform's C runtime's
 (its platform layer links them: glibc's libm is a library of its own). `size_t` is the llvm target's `usize`
 (the architecture's)."""
@@ -54,7 +54,7 @@ def externs_module(builder, externs, reexport=()):
     """The module exporting `externs` (pairs of an `Extern` and the libraries it links) and the fields `reexport` of
     the module bound as `core`."""
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, top, llvm)
     for extern, _ in externs:

@@ -1,4 +1,4 @@
-"""good-ormning-pg.atz, query part: the statements of `pg/query/{select,select_body,insert,update,delete,utils}.rs`,
+"""good_ormning_pg.atz, query part: the statements of `pg/query/{select,select_body,insert,update,delete,utils}.rs`,
 their builders (`pg/mod.rs`) and `build_query`, the query half of the crate's `generate`: a query built against a
 version yields its SQL text with `$N` parameters, the parameters (name and type, in placeholder order) and the result
 columns. Also the field migration default (`pg/graph/field.rs` create)."""

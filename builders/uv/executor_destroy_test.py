@@ -1,4 +1,4 @@
-"""executor-uv-destroy-test.atz: an llvm app checking that destroying a task drops what the coroutines it awaits in
+"""executor_uv_destroy_test.atz: an llvm app checking that destroying a task drops what the coroutines it awaits in
 place (their `call`) hold. `outer` holds a buffer and awaits `middle` in place, which holds one and awaits `inner` in
 place, which holds one and waits on an event: nobody sets it, so `run` returns 1 after destroying the task, which
 destroys the three frames, each dropping its buffer. Then the same chain completes (the event set by `setter`): `run`

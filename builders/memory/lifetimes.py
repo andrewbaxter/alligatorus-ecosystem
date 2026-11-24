@@ -53,13 +53,13 @@ Borrows come only from owned values: a plain `under` value (a plain local, param
 does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
 value lent by reference is made owned first (destructor.atz's `local(T)`, an owned type with a destroy that does
 nothing); one that is only read is passed by value. A raw pointer or a host handle re-enters as a borrow only in the
-sys layers (registry.py `SYS_IMPORTERS`), through lifetimes-sys.atz's `unchecked(B)` (borrows.py's `unchecked_borrow`):
+sys layers (registry.py `SYS_IMPORTERS`), through lifetimes_sys.atz's `unchecked(B)` (borrows.py's `unchecked_borrow`):
 a fresh root nothing checks against. The other direction is refused: a borrow of an owned binding never becomes a plain
 `under` value (as one it could be stored and outlive the borrow), so a parameter, field or element that wants the value
 takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the plain value: a host
 import's argument (values.atz's `plain_aspect`, asked by the targets' import and extern calls: tracking ends at the
 foreign boundary) and the sys surface's `raw` field of the reference (borrows.py's `borrow_raw`, named by
-destructor-sys.atz's `raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture or
+destructor_sys.atz's `raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture or
 global typed as the raw pointer whose holder keeps the owner alive while it is used; the word `raw` finds every such
 place. A borrow type is refused as a field or element type: a reference kept in an aggregate is a level reference `L<i>`
 of a set, and the aggregate is bound as a leveled owned type above i (destructor.leveled: its bindings are live at their
@@ -157,7 +157,7 @@ from ..target_builder import (
 FILE = "lifetimes.atz"
 # The implementation and its sys-only surface (`SYS_EXPORTS`): imported only by the sys layers (registry.py
 # `SYS_IMPORTERS`).
-FILE_SYS = "lifetimes-sys.atz"
+FILE_SYS = "lifetimes_sys.atz"
 # What the public module re-exports of the implementation: the lifetime sets and levels, the borrow types and the
 # lifetime functions, and the interfaces and ids for recognizing them.
 PUBLIC_EXPORTS = [

@@ -1,4 +1,4 @@
-"""inarybay-dynamic.atz, part four: each node's code: `generate_read_node`, `generate_write_node` (the value phase),
+"""inarybay_dynamic.atz, part four: each node's code: `generate_read_node`, `generate_write_node` (the value phase),
 `generate_stream_node` (the stream phase), all `((codec, scope, node, io, state))`; `generate_arguments` and
 `generate_results` compose a target function's argument record and spread its result over a node's inputs. See
 inarybay_dynamic.py."""
@@ -72,7 +72,7 @@ def _net_type(builder, library, port_variable, bind):
 
 
 def _make(builder, payload):
-    """In a snippet: the union value of the variant `variant_handle` over `payload` (themodel-dynamic's `make`)."""
+    """In a snippet: the union value of the variant `variant_handle` over `payload` (themodel_dynamic's `make`)."""
     return builder.call(
         up(builder, builder.field(builder.use("themodel_dynamic"), "make")),
         builder.tuple(lower_use(builder, "codec_graph"), lower_use(builder, "variant_handle"), payload),
@@ -1188,7 +1188,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
                     None,
                     entry("some", builder.use("__yielded_value")),
                     entry(
-                        "none", builder.module_builder.panic(builder.string("inarybay-dynamic: scan without a value"))
+                        "none", builder.module_builder.panic(builder.string("inarybay_dynamic: scan without a value"))
                     ),
                 ),
             ),
@@ -1948,7 +1948,7 @@ def _write_enum(builder, library, generator, kind_payload):
                 builder.module_builder.types_code_value(),
                 snippet(
                     builder,
-                    builder.module_builder.panic(builder.string("inarybay-dynamic: an enum value of no variant")),
+                    builder.module_builder.panic(builder.string("inarybay_dynamic: an enum value of no variant")),
                 ),
             ),
         ),

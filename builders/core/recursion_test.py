@@ -1,4 +1,4 @@
-"""recursion-test.atz: an llvm app whose dependencies recurse: `fact` calls itself
+"""recursion_test.atz: an llvm app whose dependencies recurse: `fact` calls itself
 and `even`/`odd` call each other, declared (`function_declare`) before their bodies are given
 (`function_implementation`); the exit status is `fact(4) + 100 * even(10)` = 124."""
 

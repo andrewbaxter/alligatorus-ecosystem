@@ -1,8 +1,8 @@
-"""llvm-wasm32-test.atz: an llvm app for wasm32 (a WASI command) exercising the wasm32 extension's own surface
-(llvm-wasm32.atz) beside the target's: `memory_size` and `memory_grow` (the linear memory grows by one 64 KiB page:
+"""llvm_wasm32_test.atz: an llvm app for wasm32 (a WASI command) exercising the wasm32 extension's own surface
+(llvm_wasm32.atz) beside the target's: `memory_size` and `memory_grow` (the linear memory grows by one 64 KiB page:
 the growth yields the size before, the size after is one more, and the new page holds a store), `export_host_function`
 with an aggregate result (a record of two i32s, called from `main`; the module exports it to the host under its name,
-which tests/llvm/llvm-wasm32-test-exports.sh checks on the built module beside the indirect call's `call_indirect`), and
+which tests/llvm/llvm_wasm32_test_exports.sh checks on the built module beside the indirect call's `call_indirect`), and
 an indirect call through the function table (a function's pointer stored in a global, read back and called under its
 function type: wasm's `call_indirect`). The app exits with the number of failed checks (7)."""
 
@@ -20,7 +20,7 @@ def module(builder):
     kit = Kit(builder)
     use = builder.use
     lower_use = app.lower_use
-    app.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz"))
+    app.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz"))
     for primitive in ["void", "isize"]:
         app.primitive(primitive)
     app.pointer_type("type_pointer_void", "type_void")

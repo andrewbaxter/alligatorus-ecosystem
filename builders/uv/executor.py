@@ -1,5 +1,5 @@
-"""executor-uv.atz: a single-threaded executor for llvm coroutines (`llvm.coroutine_function`), the typed layer over
-libuv-1.52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
+"""executor_uv.atz: a single-threaded executor for llvm coroutines (`llvm.coroutine_function`), the typed layer over
+libuv_1_52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
 
 Tasks: `task(co)` checks the coroutine `co` (a `coroutine_function` result) can run detached, neither throwing nor
 returning a value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
@@ -13,7 +13,7 @@ again. `teardown()` ends the executor's use in the process: libuv's default loop
 own state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
 executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a stream
 or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it exits: what
-libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it). Before the loop's
+libuv keeps until it is torn down is the app's to release (platform_linux_heap_check.atz counts it). Before the loop's
 first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null opened the other way (fd
 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no descriptor libuv opens takes
 its number (libuv refuses to close a standard descriptor: the loop's own would trap `teardown`).
@@ -34,7 +34,7 @@ with `operation_ready`/`operation_take`):
 - `write(stream, buffer, at, length)` (`length` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
   once), `write_own(stream, buffer, length)` (the owned buffer moves into the write, which drops it once libuv is done:
   nothing is copied), `write_gather(stream, spans)` (the byte ranges of `spans`, in order, as one write: `spans`
-  is a `spans` slice (slice-llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as
+  is a `spans` slice (slice_llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as
   span_of`), views of bytes the caller holds; what the stream takes at once is written straight from them, only the
   rest copied, so they are free once the call returns), `shutdown(stream)` (the write side, once the pending writes
   are out); closing the stream
@@ -84,11 +84,11 @@ backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port`
 descriptor)`, each a libuv status; dropping one closes it, its memory freed once libuv has
 closed the handle; `tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file`
 (dropping one closes the descriptor, after the last fs operation still using it, so a descriptor is never reused
-under one), `buffer` (vec-llvm.atz's byte vec, `vec(u8)`: `buffer_new(length)` is one of `length` zero bytes; its own
+under one), `buffer` (vec_llvm.atz's byte vec, `vec(u8)`: `buffer_new(length)` is one of `length` zero bytes; its own
 `len`, `at(i)`, `data` and growth are the vec's) and `addresses` (what `resolve` yields, an `addrinfo` list freed when
 dropped; `addresses_length(addresses)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`,
 `buffer_ref` (`buffer_mut` for the pending ones filling it), `addresses_ref`); `file_descriptor(file)` is a file's
-descriptor. An `event` (shared-llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the
+descriptor. An `event` (shared_llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the
 same event for another task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the
 pending `event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
 (another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is the
@@ -104,7 +104,7 @@ from .libuv import SOCKADDR_STORAGE
 from .. import target_builder
 from ..target_builder import errors_type, loc_type, module_fail
 
-FILE = "executor-uv.atz"
+FILE = "executor_uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
 SERVICE_LENGTH = 6
 # fcntl's F_GETFD and open's flags (Linux)
@@ -341,13 +341,13 @@ def module(builder):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc-linux.atz")))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc_linux.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("vec", builder.import_local("vec", vec.FILE_SYS)))
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec"), "data_key")))
-    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
     top.append(builder.let("shared", builder.import_local("shared", box.FILES[box.SHARED])))
     top.append(builder.let("type_uv_buf", builder.field(builder.use("uv"), "uv_buf")))
     top.append(builder.let("type_pointer_uv_buf", builder.field(builder.use("uv"), "pointer_uv_buf")))
@@ -402,7 +402,7 @@ def module(builder):
             builder.call(builder.field(builder.use("destructor"), "owner_parts"), builder.use("buffer_type")),
         )
     )
-    # a gather write's ranges: byte slices (slice-llvm.atz views) and a slice of them
+    # a gather write's ranges: byte slices (slice_llvm.atz views) and a slice of them
     for name, elem in [("span", "type_u8"), ("spans", "span_type")]:
         top.append(
             builder.let(name + "_slice", builder.call(builder.field(builder.use("slice"), "type"), builder.use(elem)))
@@ -411,7 +411,7 @@ def module(builder):
         top.append(builder.let(name + "_of", builder.field(builder.use(name + "_slice"), "of")))
     top.append(builder.let("buffer_raw", builder.field(builder.use("buffer_parts"), "raw")))
     top.append(builder.let("buffer_own", builder.field(builder.use("buffer_parts"), "own")))
-    # events: shared records (shared-llvm.atz's element: values.atz's size and alignment)
+    # events: shared records (shared_llvm.atz's element: values.atz's size and alignment)
     top.append(builder.let("type_event", kit.record_type(_EVENT)))
     top.append(
         builder.let(
@@ -838,7 +838,7 @@ def module(builder):
     def own_op(operation):
         return builder.module_builder.as_(operation, kit.lower_use("own_operation"))
 
-    # A buffer is vec-llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
+    # A buffer is vec_llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
     # its bytes through the vec's handle (a borrow's under value, `raw`), never past the call that borrows it but for
     # a pending value, whose loan keeps the buffer in place.
     kit.dependency(
@@ -1037,7 +1037,7 @@ def module(builder):
         ),
     )
 
-    # --- events: one flag, as many owners as tasks share it (shared-llvm.atz: the last owner frees it); a pending
+    # --- events: one flag, as many owners as tasks share it (shared_llvm.atz: the last owner frees it); a pending
     # wait holds its waiter's owner at level 0, so the last owner never drops under a wait. The flag and the waiting
     # operation change through any owner: the executor writes the shared element in place (single-threaded). ---
     def event_field(handle, name):
@@ -2051,7 +2051,7 @@ def module(builder):
         "type_i32",
         kit.return_(kit.field(raw(use("borrowed_file")), "descriptor")),
     )
-    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union_llvm.atz")))
 
     def taken(name, union_name, variant, payload, pointer_type, adopt, release_untaken):
         """The operation `name` whose result waits in the operation (`operation.context`, a pointer) until taken: the
@@ -2659,7 +2659,7 @@ def module(builder):
     # Each constructor is a lifetime function (lifetimes.call_of): a resource is an input borrow of the function (a
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
-    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     underlying = {
         "stream": "type_pointer_stream",
         "buffer": "buffer_raw",
@@ -2830,12 +2830,12 @@ def module(builder):
                 builder.sequence(
                     builder.if_only(
                         argument_field("throws"),
-                        module_fail(builder, argument_field("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        module_fail(builder, argument_field("loc"), "executor_uv: a spawned coroutine must not throw"),
                     ),
                     builder.if_only(
                         argument_field("returns"),
                         module_fail(
-                            builder, argument_field("loc"), "executor-uv: a spawned coroutine must not return a value"
+                            builder, argument_field("loc"), "executor_uv: a spawned coroutine must not return a value"
                         ),
                     ),
                     builder.let("resume", argument_field("resume")),

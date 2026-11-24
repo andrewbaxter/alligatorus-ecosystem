@@ -1,10 +1,10 @@
-"""borrow-ref-test-dynamic.atz: lifetimes.atz borrows on the dynamic target (the value model of
+"""borrow_ref_test_dynamic.atz: lifetimes.atz borrows on the dynamic target (the value model of
 docs/borrows-per-target-2026-11-20.md: a reference to an object place is the object, to a slot value the value). The
-module's top level runs in the compiler; tests/memory/borrow-ref-test-dynamic.att compares its log:
+module's top level runs in the compiler; tests/memory/borrow_ref_test_dynamic.att compares its log:
 - `pushed 2`: an owned local list grown by a mutating method called in a function taking a mutable borrow of it;
 - `shared 3`: an owned local int read in a function taking a shared borrow of it;
 - `level 6`: a list owned through a lifetime set (`lifetimes.own`), an element pushed, read through `list_level_0`.
-borrow-ref-test-dynamic-field.atz (its own module: tests/memory/borrow-ref-test-dynamic-field.att) checks `field 5`, an
+borrow_ref_test_dynamic_field.atz (its own module: tests/memory/borrow_ref_test_dynamic_field.att) checks `field 5`, an
 owned local record's (`destructor.local`) field assigned in a function taking a mutable borrow of it: a kept reference
 is a register (`materialize`), and a field written through it reaches the object (the value model).
 The `-err` variants are build failures (tests/memory/borrow-ref-test-dynamic-err-*.att): a mutable borrow of a slot
@@ -31,7 +31,7 @@ _PREFIX = "borrow_ref_dynamic_test."
 def module(builder, kind):
     kit_statements = [
         builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
-        builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
+        builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")),
         builder.option_type_let(),
         builder.let("definer", builder.define()),
         builder.let("int_type", builder.module_builder.types_int()),

@@ -1,4 +1,4 @@
-"""editor-record.atz: recording stylus strokes on an editor-canvas.atz area (llvm target; dependencies, typed with the
+"""editor_record.atz: recording stylus strokes on an editor_canvas.atz area (llvm target; dependencies, typed with the
 ecosystem's libraries).
 
 A stroke is an entry of the document's section the recorder registers (id: the stroke's, in recording order):
@@ -11,7 +11,7 @@ with one optional f64 field per sample field (`CHANNELS`, the names; `point_chan
 
 The recorder is an owned record (`recorder_type`): `recorder_new(store, key)` makes one on the store `store`
 (borrowed: the store outlives it) with the section `key`, yielding the owned record (with its
-strokes). `recorder_pointer(recorder, pointer)` takes a pointer event (`pointer`, editor-types' `pointer_type`; its
+strokes). `recorder_pointer(recorder, pointer)` takes a pointer event (`pointer`, editor_types' `pointer_type`; its
 `kind` a `pointer_kind`): the primary button starts a stroke, moves add samples, and the release puts it in the document
 and is its id (an option; the editor commits then). `recorder_sync(recorder)` follows the document;
 `recorder_clear(recorder)` removes every stroke. Strokes, in id order (counts and positions `usize`s):
@@ -19,7 +19,7 @@ and is its id (an option; the editor commits then). `recorder_sync(recorder)` fo
 does), `recorder_has(recorder, id)`; a stroke itself is borrowed through the recorder's `strokes` map
 (`recorder.strokes.get(id)`, a `stroke_ref` over the place; every `recorder_*` takes the recorder as `recorder_ref` or
 `recorder_mut`). `recorder_draw(recorder, canvas, alpha)` draws them, and the stroke being recorded;
-`recorder_extent(recorder)` is the strokes' extent (editor-canvas.atz's `rectangle_option_type`).
+`recorder_extent(recorder)` is the strokes' extent (editor_canvas.atz's `rectangle_option_type`).
 `recorder_stroke_channel(stroke, channel, j)` is field `channel` (a `point_channel`) of sample `j` of the stroke
 `stroke` (an `option_f64_type`).
 """
@@ -37,7 +37,7 @@ from . import (
 )
 from ..llvm.kit import Kit, library
 
-FILE = "editor-record.atz"
+FILE = "editor_record.atz"
 
 CHANNELS = [
     "t",
@@ -88,20 +88,20 @@ def module(builder):
     kit = Kit(builder)
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     imports(
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
-        ("webidl", "webidl-llvm.atz"),
+        ("webidl", "webidl_llvm.atz"),
         ("json", editor_json.FILE),
-        ("enum", "enum-llvm.atz"),
+        ("enum", "enum_llvm.atz"),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
     import_names(builder, statements, "canvas", CANVAS_TYPES)

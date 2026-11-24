@@ -1,6 +1,6 @@
-"""editor-ui-test.atz: an editor with one control of each kind of editor-ui.atz, each writing its value into the
+"""editor_ui_test.atz: an editor with one control of each kind of editor_ui.atz, each writing its value into the
 document (section `t`: 1 the button's count, 2 the slider, 3 the dropdown, 4 the checkbox, 5 the text field) as one
-undo level; the document's values are shown back in the controls (tests/editor/editor-ui-test.att). The app record owns
+undo level; the document's values are shown back in the controls (tests/editor/editor_ui_test.att). The app record owns
 the widgets (and so their listeners and elements) and the byte buffer the entries are written through.
 """
 
@@ -12,7 +12,7 @@ from .editor_json import written
 def module(builder):
     app = App(
         builder,
-        "editor-ui-test.json",
+        "editor_ui_test.json",
         "1",
         [],
         [

@@ -1,4 +1,4 @@
-"""webidl-js.atz: the JS side of WebIDL bindings, built on the js target (js-es2020.atz): the dynamic (a handle table
+"""webidl_js.atz: the JS side of WebIDL bindings, built on the js target (js_es2020.atz): the dynamic (a handle table
 with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
 assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm
 module, the function implementing it. `dynamic({module})` declares the dynamic in the js module and yields its values
@@ -174,7 +174,7 @@ def _function(builder, name, parameters, type_, body_):
 
 def _dynamic_type(builder):
     """What `dynamic` yields: the dynamic's declared values (lowering wrappers) and the nominal types other modules
-    extend (`exports_type`: platform-browser.atz declares `_start` on it) or use."""
+    extend (`exports_type`: platform_browser.atz declares `_start` on it) or use."""
     return builder.record(
         *[builder.entry(name, builder.module_builder.eval_value()) for name in DYNAMIC_VALUES],
         *[builder.entry(name, eval_type(builder)) for name in DYNAMIC_TYPES],
@@ -202,7 +202,7 @@ def _member_name(builder, signature):
         None,
         builder.entry("some", builder.use("__base")),
         builder.entry(
-            "none", builder.module_builder.panic(builder.string("webidl-js: a member hook without a member"))
+            "none", builder.module_builder.panic(builder.string("webidl_js: a member hook without a member"))
         ),
     )
 
@@ -289,7 +289,7 @@ def _dynamic_statements(builder):
     )
     # The module variables: the table of objects (handles index it), its free slots, per slot the table index of the
     # destroy its release calls (-1: none) and the callback's cell holding the object it is called on (a callback's
-    # handle owns its closure: webidl-llvm.atz), the freed-slot marker, the wasm instance and its function table
+    # handle owns its closure: webidl_llvm.atz), the freed-slot marker, the wasm instance and its function table
     # (assigned by the loader once instantiated: the table's export name is the target's), the string coders.
     for binding_name, type_ in [
         ("handles", "any_array_type"),
@@ -840,7 +840,7 @@ def _intrinsic_definitions(builder):
         )
     assert [definition[0] for definition in definitions] == list(
         INTRINSICS
-    ), "webidl-js intrinsics differ from INTRINSICS"
+    ), "webidl_js intrinsics differ from INTRINSICS"
     for name, parameters, _, _, _ in definitions:
         assert len(parameters) == sum(2 if kind == "str" else 1 for kind in INTRINSICS[name][0]), name
     return definitions
@@ -1296,7 +1296,7 @@ def _finish(builder, result_kind, return_out, result):
                         builder.use("converted_result"),
                         "converted_value",
                         None,
-                        entry("none", builder.module_builder.panic(builder.string("webidl-js: nullable void result"))),
+                        entry("none", builder.module_builder.panic(builder.string("webidl_js: nullable void result"))),
                         entry(
                             "some",
                             _block(
@@ -1421,7 +1421,7 @@ def _hook_generator(builder, out):
         builder,
         out,
         "member_hook",
-        builder.concatenate(builder.string("webidl-js hook "), target_builder.inner_field(builder, "name")),
+        builder.concatenate(builder.string("webidl_js hook "), target_builder.inner_field(builder, "name")),
         [
             entry("signature", builder.field(builder.use("webidl"), "idl_signature_type")),
             entry("dynamic", _dynamic_type(builder)),
@@ -1640,7 +1640,7 @@ def _callback_hook_generator(builder, out):
         builder,
         out,
         "callback_hook",
-        builder.concatenate(builder.string("webidl-js callback hook "), target_builder.inner_field(builder, "name")),
+        builder.concatenate(builder.string("webidl_js callback hook "), target_builder.inner_field(builder, "name")),
         [
             entry("dynamic", _dynamic_type(builder)),
             entry("trampoline", builder.module_builder.eval_value()),
@@ -1793,7 +1793,7 @@ def _trampoline_generator(builder, out):
         out,
         "callback_trampoline",
         builder.concatenate(
-            builder.string("webidl-js callback trampoline "), target_builder.inner_field(builder, "name")
+            builder.string("webidl_js callback trampoline "), target_builder.inner_field(builder, "name")
         ),
         [
             entry("signature", builder.field(builder.use("webidl"), "idl_signature_type")),
@@ -2326,7 +2326,7 @@ def _define_statements(builder):
         builder.if_only(
             builder.not_(_signature(builder, "ok")),
             builder.module_builder.panic(
-                builder.concatenate(builder.string("webidl-js: "), _signature(builder, "error"))
+                builder.concatenate(builder.string("webidl_js: "), _signature(builder, "error"))
             ),
         )
     )
@@ -2369,7 +2369,7 @@ def _define_statements(builder):
                     variant_is(builder, builder.use("callback_kind"), "buf"),
                     builder.module_builder.panic(
                         builder.concatenate(
-                            builder.string("webidl-js: buffer callback arguments are not supported: "),
+                            builder.string("webidl_js: buffer callback arguments are not supported: "),
                             builder.field(builder.use("arg"), "name"),
                         )
                     ),
@@ -2403,7 +2403,7 @@ def _define_statements(builder):
             variant_is(builder, builder.use("callback_result_kind"), "handle", "str", "buf"),
             builder.module_builder.panic(
                 builder.concatenate(
-                    builder.string("webidl-js: callback result kind is not supported: "),
+                    builder.string("webidl_js: callback result kind is not supported: "),
                     builder.field(builder.use("arg"), "name"),
                 )
             ),
@@ -2576,13 +2576,13 @@ def _define_statements(builder):
 
 def module(builder):
     top = []
-    top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    define_empty_binding(builder, top, "generator_binding", "webidl-js generator binding")
+    define_empty_binding(builder, top, "generator_binding", "webidl_js generator binding")
     _hook_generator(builder, top)
     _callback_hook_generator(builder, top)
     _trampoline_generator(builder, top)

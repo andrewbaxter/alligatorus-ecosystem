@@ -32,7 +32,7 @@ class Kit:
     def bind(self, out):
         """Binds `llvm` and the primitive types (extern.PRIMITIVES, `bind_types`) into `out`."""
         builder = self.builder
-        out.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+        out.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
         bind_types(builder, out, llvm_field_accessor(builder))
         # the boolean: the 1-bit integer comparisons yield and `if` reads
         out.append(builder.let("type_bool", builder.use("type_i1")))
@@ -216,7 +216,7 @@ class Kit:
         )
 
     def string_of(self, pointer, length):
-        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `string_of`) over `pointer` (a
+        """A `str` (slice_llvm.atz's `slice(u8)`, its constructing type bound as `string_of`) over `pointer` (a
         `pointer(u8)`) and `length` (usize)."""
         builder = self.builder
         return builder.module_builder.as_(builder.tuple(pointer, length), self.lower_use("string_of"))
@@ -280,7 +280,7 @@ class Kit:
         return self.call_method(value, "trunc", self.lower_use("type_i32"))
 
     def floor(self, value):
-        """libm's `floor` (libc-hosted.atz bound as `libc`), as the other f64 functions."""
+        """libm's `floor` (libc_hosted.atz bound as `libc`), as the other f64 functions."""
         return self.library_call("libc", "floor", value)
 
     def ceil(self, value):

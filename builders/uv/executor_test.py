@@ -1,4 +1,4 @@
-"""executor-uv-test.atz (and the failing variants): an llvm app checking executor-uv.atz. Three spawned coroutine
+"""executor_uv_test.atz (and the failing variants): an llvm app checking executor_uv.atz. Three spawned coroutine
 tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets an event after the first;
 `waiter` waits on the event, prints `woken`, then waits for SIGUSR1 (raised by itself) and prints `signal`;
 `files` sleeps 150 ms, prints `mid`, writes a file, stats it, reads it back and prints it, opens a directory (not a

@@ -1,4 +1,4 @@
-"""inarybay-dynamic.atz, part five: the generated functions (top level scopes' readers and writers, procedures'),
+"""inarybay_dynamic.atz, part five: the generated functions (top level scopes' readers and writers, procedures'),
 `build` and the `read`/`write` constant functions. See inarybay_dynamic.py."""
 
 from ..source_builder import entry

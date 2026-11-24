@@ -1,0 +1,13 @@
+{
+  "module": "../../code/jiff/jiff_js_test_now.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "jiff_now.py",
+    "js"
+  ],
+  "timeout": 600000
+}

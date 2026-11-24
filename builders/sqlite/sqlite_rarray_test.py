@@ -1,4 +1,4 @@
-"""sqlite-rarray-test.atz: an llvm app checking sqlite-rarray-3.51.atz against an in-memory database: rusqlite's
+"""sqlite_rarray_test.atz: an llvm app checking sqlite_rarray_3_51.atz against an in-memory database: rusqlite's
 `test_array_module` (the integers 1 to 4 read back in order through `select value from rarray(?1)`, the array's
 reference count 2 while bound and 1 once the binding is cleared), then arrays of reals, texts (with the empty text),
 NULLs, blobs (with the empty blob) and mixed elements read back with their types, the empty array, the `rowid`

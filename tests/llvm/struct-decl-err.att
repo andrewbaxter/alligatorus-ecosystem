@@ -1,4 +1,0 @@
-{
-  "module": "../../code/llvm/struct-decl-err.atz",
-  "mode": "build_fail"
-}

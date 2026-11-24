@@ -1,19 +1,19 @@
-"""model-json-js.atz: model-json.atz's layer for the js target, over json-js.atz's parser and writer and a model's js
-graph (themodel-js.atz): one js function per declared type writes its values as JSON and one reads them back, their
-code composed by model-json.atz (the encoding, its options and its errors are its).
+"""model_json_js.atz: model_json.atz's layer for the js target, over json_js.atz's parser and writer and a model's js
+graph (themodel_js.atz): one js function per declared type writes its values as JSON and one reads them back, their
+code composed by model_json.atz (the encoding, its options and its errors are its).
 
-`build({graph, options})` (a host function) yields a codec (model-json.atz's): for every declared type `T` of the
-graph a js function dependency `write_T((writer, value))`, writing `value` (a `T`) through the json-js writer `writer`,
-and `read_T((p, ev))`, reading a `T` from the json-js parser `p` whose first event `ev` has been taken already; both
+`build({graph, options})` (a host function) yields a codec (model_json.atz's): for every declared type `T` of the
+graph a js function dependency `write_T((writer, value))`, writing `value` (a `T`) through the json_js writer `writer`,
+and `read_T((p, ev))`, reading a `T` from the json_js parser `p` whose first event `ev` has been taken already; both
 throw `error.type`, the js object `ModelJsonError` (`{code, detail}`, strings). `options` and `defaults` are
-model-json.atz's; `write((codec, handle, value))` -> string and `read((codec, handle, text))` -> value are its
+model_json.atz's; `write((codec, handle, value))` -> string and `read((codec, handle, text))` -> value are its
 constant functions over this layer's codecs, for code staged into a js body declared to throw `error.type`.
 
-The ops: json-js's payloads are strings already (`text` passes them through); integers are parsed exactly by
+The ops: json_js's payloads are strings already (`text` passes them through); integers are parsed exactly by
 `BigInt` (a token with a fraction or an exponent is not an integer: `type`), range-checked as bigints and made
 numbers up to 32 bits; floats by `Number` (`Math.fround` for 32 bits); numbers are written as js's `String` of them;
 bytes are read through an array of numbers (`Uint8Array.from`) and written from `Array.from` of them; maps are
-themodel-js's `Map`s, iterated through `Array.from` as `[key, value]` pairs.
+themodel_js's `Map`s, iterated through `Array.from` as `[key, value]` pairs.
 """
 
 from ..source_builder import entry
@@ -33,7 +33,7 @@ from ..target_builder import (
 )
 from . import model_json, themodel, themodel_js
 
-FILE = "model-json-js.atz"
+FILE = "model_json_js.atz"
 
 # A snippet in a constant op's body sits this deep below the module.
 SNIPPET = 2
@@ -276,7 +276,7 @@ def _parse_number_body(builder):
             ),
         )
 
-    int_chain = builder.module_builder.panic(builder.string("model-json-js: no integer type has that width"))
+    int_chain = builder.module_builder.panic(builder.string("model_json_js: no integer type has that width"))
     for signed in [True, False]:
         for bits in [8, 16, 32, 64]:
             condition = builder.if_else(
@@ -302,7 +302,7 @@ def _parse_number_body(builder):
     return builder.match_of(
         _view(builder),
         "__view",
-        builder.module_builder.panic(builder.string("model-json-js: parse_num of a ref that is not a number")),
+        builder.module_builder.panic(builder.string("model_json_js: parse_num of a ref that is not a number")),
         entry("int", int_chain),
         entry("float", float_chain),
     )

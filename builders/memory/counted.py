@@ -1,9 +1,9 @@
 """The memory tests' counted resource: a heap block from libc's `malloc` adopted as the test's own owned block type,
-whose destroy frees it (escape-test, landing-test, reborrow-test) or counts into a cell (option-test, hashmap-test),
+whose destroy frees it (escape_test, landing_test, reborrow_test) or counts into a cell (option_test, hashmap_test),
 and whose first i32 is a mark the tests read and assign through borrows. The adoption of a malloc'd pointer
-(`v as own`) is the sys surface's (destructor-sys.atz): this module is the one place the memory and collection tests
+(`v as own`) is the sys surface's (destructor_sys.atz): this module is the one place the memory and collection tests
 do it, and they are registry.py `SYS_IMPORTERS` for it. Every helper is a staged expression or statement in a test
-module binding `libc`, `destructor` (destructor-sys.atz), `block_own` (the test's adopting type over `ptr(void)`),
+module binding `libc`, `destructor` (destructor_sys.atz), `block_own` (the test's adopting type over `ptr(void)`),
 `pointer_cast` and `type_pointer_i32`; `lower_use(name)` lowers a module binding."""
 
 from .. import target_builder
@@ -30,7 +30,7 @@ def owned_block(builder, lower_use):
 
 def block_marker(builder, lower_use, block):
     """The first i32 of the owned block `block` (an owner or a borrow of it), read through its raw pointer
-    (destructor-sys's `raw` key): a place, read and assigned."""
+    (destructor_sys's `raw` key): a place, read and assigned."""
     return target_builder.pointer_at(
         builder,
         target_builder.convert(

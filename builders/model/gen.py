@@ -1,5 +1,5 @@
-"""Pieces shared by the model generators (themodel-dynamic, themodel-js, themodel-llvm, model-json, inarybay-dynamic,
-inarybay-llvm)."""
+"""Pieces shared by the model generators (themodel_dynamic, themodel_js, themodel_llvm, model_json, inarybay_dynamic,
+inarybay_llvm)."""
 
 from ..source_builder import entry
 from ..target_builder import (

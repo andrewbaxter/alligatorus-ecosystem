@@ -1,9 +1,9 @@
-"""enum-test.atz: an llvm app exercising enum-llvm.atz: an enumeration's constants (`red(())`), read with `match`
+"""enum_test.atz: an llvm app exercising enum_llvm.atz: an enumeration's constants (`red(())`), read with `match`
 (with and without a fallback), compared with `==`, bound and assigned, passed to and returned from a function, and
 stored in a vec. It prints `fail N` per failed check and exits with the number of failed checks.
 
-enum-test-err-set.atz (mode `error_set`) must fail to build: a dynamic i32 assigned to an enumeration binding.
-enum-test-err.atz (mode `error`) must fail to build: a match over an enumeration missing a variant and without a
+enum_test_error_set.atz (mode `error_set`) must fail to build: a dynamic i32 assigned to an enumeration binding.
+enum_test_error.atz (mode `error`) must fail to build: a match over an enumeration missing a variant and without a
 fallback."""
 
 from ..llvm.app import AppTest
@@ -90,7 +90,7 @@ def _error_entry(builder, app, body):
 
 def module(builder, mode=APP):
     app = AppTest(builder)
-    app.setup.append(builder.let("enum", builder.import_local("enum", "enum-llvm.atz")))
+    app.setup.append(builder.let("enum", builder.import_local("enum", "enum_llvm.atz")))
     app.setup.append(
         builder.let(
             "color",

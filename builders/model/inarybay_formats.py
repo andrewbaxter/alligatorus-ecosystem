@@ -135,7 +135,7 @@ def tree(mirror):
 
 def expr(mirror):
     """Not the crate's: an expression whose union holds itself (`Expr`: `Lit(u8)` or `Sum(list(Expr))`, by a tag
-    byte), so themodel-llvm boxes the union (its box declared over the union's view) and a written `Sum`'s terms are
+    byte), so themodel_llvm boxes the union (its box declared over the union's view) and a written `Sum`'s terms are
     the boxes' elements, lent as the owned union's borrow."""
     procedure = mirror.procedure("expr_node")
     tag = unsigned_integer(mirror, procedure, "tag", 1)

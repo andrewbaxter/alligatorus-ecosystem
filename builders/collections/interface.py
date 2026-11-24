@@ -1,5 +1,5 @@
-"""iface-llvm.atz: interface values: a value whose concrete type is unknown where it is used, dispatching its methods
-at runtime.
+"""interface_llvm.atz: interface values: a value whose concrete type is unknown where it is used, dispatching its
+methods at runtime.
 
 `iface.declare({methods: {name: {arg, ret}, ...}})` yields `{type, ref, mut}`: `type` the owned interface value type
 (destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair
@@ -25,7 +25,7 @@ Method arguments and results are scalars (an i32 handle, a pointer, a number); t
 
 `interface_value_interface` is the interface value types' interface (fields `id`, `methods`, `pair_type`,
 `pointer_void`, `vtable_pointer_type`: the pair, object pointer and vtable pointer types), for libraries building on
-interface values (closure-llvm.atz).
+interface values (closure_llvm.atz).
 """
 
 from .. import target_builder
@@ -86,7 +86,7 @@ from ..target_builder import (
     xx,
 )
 
-FILE = "iface-llvm.atz"
+FILE = "interface_llvm.atz"
 
 # Stage depths (as vec.py): a dependency body made in a const function's host body is two stages below the module
 # and one below the host locals.
@@ -1055,7 +1055,7 @@ def module(builder):
     statements = []
     target_builder.TargetLlvm().imports(builder, statements)
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    statements.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
+    statements.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
     statements.append(builder.let("size_aspect_id", builder.field(builder.use("values"), "size_aspect_id")))

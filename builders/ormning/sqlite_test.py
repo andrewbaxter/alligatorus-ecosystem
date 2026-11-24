@@ -1,5 +1,5 @@
-"""good-ormning-sqlite-test.atz: the spec.py cases on good-ormning-sqlite.atz at compile time, logged in the oracle's
-format; tests/ormning/good-ormning-sqlite-test.att compares the log with the crate's output."""
+"""good_ormning_sqlite_test.atz: the spec.py cases on good_ormning_sqlite.atz at compile time, logged in the oracle's
+format; tests/ormning/good_ormning_sqlite_test.att compares the log with the crate's output."""
 
 from . import sqlite
 from . import sqlite_spec as spec

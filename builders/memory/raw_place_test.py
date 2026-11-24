@@ -1,4 +1,4 @@
-"""raw-place-test.atz: an llvm app over raw places of types whose values drop. The values are built from `block`, a
+"""raw_place_test.atz: an llvm app over raw places of types whose values drop. The values are built from `block`, a
 destructor.atz type over `ptr(void)` counting its destroys into a zeroed global: `block` itself (`own`), an option of
 one (`option`) and a struct with one beside an i32 (`record`). Each has a zeroed static block of its type, its raw
 place the element of the block's pointer (`pointer.at(0)`). The app exits with 0, else the number of the first check
@@ -29,9 +29,9 @@ def _lower_use(builder, name):
 
 def module(builder, error=None):
     top = []
-    top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("heap", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("heap", builder.import_local("libc", "libc_hosted.atz")))
     library = builder.use("llvm")
     for kind_type in ["i32", "void"]:
         top.append(builder.let("type_" + kind_type, builder.field(library, kind_type)))
@@ -81,7 +81,7 @@ def module(builder, error=None):
             ),
         )
     )
-    top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
     top.append(
         builder.let(
@@ -100,7 +100,7 @@ def module(builder, error=None):
     )
     for name, field in [("block_type", "type"), ("block_owned", "own")]:
         top.append(builder.let(name, builder.field(builder.use("block"), field)))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(
         builder.let(
             "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))

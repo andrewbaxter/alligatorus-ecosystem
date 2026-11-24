@@ -1,22 +1,22 @@
-"""editor-json.atz: the editor's JSON over json-llvm.atz (llvm target): a writer owning the `bytes` it appends to and a
-parser borrowing the `bytes` it reads (editor-types.atz), the number conversions (text-llvm.atz) and the value-level
+"""editor_json.atz: the editor's JSON over json_llvm.atz (llvm target): a writer owning the `bytes` it appends to and a
+parser borrowing the `bytes` it reads (editor_types.atz), the number conversions (text_llvm.atz) and the value-level
 helpers the components share.
 
-Writing: `json_writer_new(buffer)` is a writer (owned, json-llvm's `vec_writer`; `json_writer_mut` its borrow, which the
+Writing: `json_writer_new(buffer)` is a writer (owned, json_llvm's `vec_writer`; `json_writer_mut` its borrow, which the
 `json_writer_*` take) appending compact JSON to the `bytes` `buffer`, moved into it; the writer keeps them until it
 drops: `written(builder, writer)` in the builders is the buffer in place (a borrow, while the writer lives), and
 `json_writer_into(writer)` consumes the writer and yields the `bytes` (moved out: no copy). The pieces are
-json-llvm's, each with the comma it needs: `json_writer_object_begin(writer)`, `json_writer_key(writer, text)`,
+json_llvm's, each with the comma it needs: `json_writer_object_begin(writer)`, `json_writer_key(writer, text)`,
 `json_writer_string(writer, text)` (`text` a `str`), `json_writer_int(writer, integer)`, `json_writer_bool(writer,
 boolean)`, `json_writer_null(writer)`, `json_writer_array_begin(writer)`, `json_writer_array_end(writer)`,
 `json_writer_object_end(writer)`; `json_writer_f64(writer, number_value)` writes an f64 (the shortest text reading back
 as `number_value`); `json_writer_key_int(writer, integer)` writes an integer as a key; `json_writer_text(writer,
 json_text)` writes the JSON value in the `bytes` `json_text` (parsed and re-emitted: a stored entry into a document).
 
-Reading: `json_parser_new(json_text)` is a parser (owned, json-llvm's `bytes_parser`; `json_parser_mut` its borrow) over
-the `bytes` `json_text`, which it holds a shared loan on while it lives; its events (json-llvm's `event`, read with
+Reading: `json_parser_new(json_text)` is a parser (owned, json_llvm's `bytes_parser`; `json_parser_mut` its borrow) over
+the `bytes` `json_text`, which it holds a shared loan on while it lives; its events (json_llvm's `event`, read with
 `match`: `key`, `string` and `number` carry a `str` of the content) come from `json_parser_next(parser)` (`next_event`
-in the builders). `json_read_f64(text)` reads a number's text (text-llvm.atz) and `json_read_int(text)` an integer's
+in the builders). `json_read_f64(text)` reads a number's text (text_llvm.atz) and `json_read_int(text)` an integer's
 (`text` a `str`), `json_read_bool(json_text)` the boolean document in the `bytes` `json_text`;
 `json_parser_skip(parser)` skips the value after a key (one event, or a container to its end);
 `json_parser_value(parser)` is the value after a key as new `bytes`, and `json_parser_value_or_null(parser)` the same
@@ -30,9 +30,9 @@ from . import component, editor_types
 from ..numeric import text_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "editor-json.atz"
+FILE = "editor_json.atz"
 
-# json-llvm's writer pieces the components write with (each `json_writer_<piece>`).
+# json_llvm's writer pieces the components write with (each `json_writer_<piece>`).
 PIECES = ["null", "bool", "int", "string", "key", "object_begin", "object_end", "array_begin", "array_end"]
 
 TYPE_EXPORTS = []
@@ -77,7 +77,7 @@ def expect(kit, builder, parser, kind, *then):
 def read_object(kit, builder, json_call, parser, cases):
     """Builders: statements reading the object the parser `parser` is at (its `object_begin` next): for each
     `(key, statements)` of `cases` (`key` a `str` expression), the statements read that key's value (`expect`);
-    other keys' values are skipped. `json_call` calls editor-json's functions."""
+    other keys' values are skipped. `json_call` calls editor_json's functions."""
 
     def dispatch(remaining):
         if not remaining:
@@ -132,7 +132,7 @@ def module(builder):
     imports(
         builder,
         statements,
-        ("json", "json-llvm.atz"),
+        ("json", "json_llvm.atz"),
         ("types", editor_types.FILE),
         ("text", text_llvm.FILE),
     )
@@ -170,7 +170,7 @@ def module(builder):
         ),
     )
 
-    # An integer as a key: text-llvm.atz's digits.
+    # An integer as a key: text_llvm.atz's digits.
     kit.dependency(
         statements,
         "json_writer_key_int",
@@ -264,7 +264,7 @@ def module(builder):
             builder.return_(use("result")),
         ),
     )
-    # An integer's text (a sign and decimal digits) read here (text-llvm.atz): the editor's ids and counts need no
+    # An integer's text (a sign and decimal digits) read here (text_llvm.atz): the editor's ids and counts need no
     # browser; other text is malformed input and traps.
     kit.dependency(
         statements,

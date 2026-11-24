@@ -1,7 +1,7 @@
-"""crt-browser-heapcheck.atz: crt-browser.atz (crt_browser.Crt) with the heap balance check's counting, the runtime
-platform-browser-heapcheck.atz links. dlmalloc is compiled under `USE_DL_PREFIX` (`dlmalloc`, `dlfree`, ...) and
+"""crt_browser_heap_check.atz: crt_browser.atz (crt_browser.Crt) with the heap balance check's counting, the runtime
+platform_browser_heap_check.atz links. dlmalloc is compiled under `USE_DL_PREFIX` (`dlmalloc`, `dlfree`, ...) and
 `malloc`, `calloc`, `realloc` and `free` are defined in llvm code over them (platform/heap_check.py
-`counting_functions`, the rule platform-linux-heapcheck.atz counts by), counting the live blocks in `heap_live`,
+`counting_functions`, the rule platform_linux_heap_check.atz counts by), counting the live blocks in `heap_live`,
 exported to the host as `heap_live()`: a test reads it at its end point. A link-time `--wrap` cannot count dlmalloc:
 wasm-ld wraps the references inside its own object too (its `calloc` calls `malloc`)."""
 
@@ -9,7 +9,7 @@ from ..libc import libc_core
 from ..platform import heap_check
 from . import crt_browser
 
-FILE = "crt-browser-heapcheck.atz"
+FILE = "crt_browser_heap_check.atz"
 
 
 def module(builder):

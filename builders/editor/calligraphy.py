@@ -1,12 +1,12 @@
 """calligraphy.atz: an editor for brush calligraphy, assembled from the editor components.
 
-A drawing area (editor-canvas.atz) and a list of four layers (editor-layers.atz), each with its controls:
+A drawing area (editor_canvas.atz) and a list of four layers (editor_layers.atz), each with its controls:
 
-1. Strokes (editor-record.atz): pen strokes with everything the pointer reports.
-2. Smoothing (editor-smooth.atz): each stroke smoothed into a spline with three channels: the speed, the pressure
+1. Strokes (editor_record.atz): pen strokes with everything the pointer reports.
+2. Smoothing (editor_smooth.atz): each stroke smoothed into a spline with three channels: the speed, the pressure
    and the tilt.
-3. Splines (editor-spline.atz): the splines edited; an edit is undone when the stroke's smoothing changes.
-4. Brush (editor-raster.atz): the splines painted with a bristle brush in inks mixing like pigments, the speed drying
+3. Splines (editor_spline.atz): the splines edited; an edit is undone when the stroke's smoothing changes.
+4. Brush (editor_raster.atz): the splines painted with a bristle brush in inks mixing like pigments, the speed drying
    the brush, the pressure spreading it and the tilt leaning it; the image is written to a PNG.
 
 The pointer on the drawing area goes to the selected layer (the middle and right buttons pan, the wheel zooms). The
@@ -27,7 +27,7 @@ from . import (
 
 # The editor's file requests (the protocol's `request` tag): the raster's PNG write.
 FILE_REQUESTS = [("png", 1)]
-# The layers' ids (editor-layers.atz: not 0), in list order.
+# The layers' ids (editor_layers.atz: not 0), in list order.
 LAYER_STROKES, LAYER_SMOOTHING, LAYER_SPLINES, LAYER_BRUSH = 1, 2, 3, 4
 LAYERS = [
     (LAYER_STROKES, "name_strokes"),
@@ -35,8 +35,8 @@ LAYERS = [
     (LAYER_SPLINES, "name_splines"),
     (LAYER_BRUSH, "name_brush"),
 ]
-# The splines' channels: (kind: editor-spline.atz's `channel_kind`, slot, scale mm per unit, name, the selector
-# smoothing reads: editor-smooth.atz's `channel_selector`, the speed or a recorded field).
+# The splines' channels: (kind: editor_spline.atz's `channel_kind`, slot, scale mm per unit, name, the selector
+# smoothing reads: editor_smooth.atz's `channel_selector`, the speed or a recorded field).
 CHANNELS = [
     ("radius", 0, 0.01, "Speed (mm/s)", "speed"),
     ("radius", 1, 4.0, "Pressure", "pressure"),

@@ -1,7 +1,7 @@
-"""json-two.atz: an llvm app parsing two documents at once through one parser definition (built for Linux
-and WASI: json-two-x86_64-unknown-linux-gnu.atz, json-two-wasm32-unknown-wasi.atz).
+"""json_two.atz: an llvm app parsing two documents at once through one parser definition (built for Linux
+and WASI: json_two_x86_64_unknown_linux_gnu.atz, json_two_wasm32_unknown_wasi.atz).
 
-Two parsers read two embedded documents (each copied into a byte vec) through json-llvm.atz's `bytes_parser`,
+Two parsers read two embedded documents (each copied into a byte vec) through json_llvm.atz's `bytes_parser`,
 their `next` calls interleaved, and two writers (`vec_writer`) collect compact json into the byte vecs they own; the
 app then takes the vecs out of the writers (`into`, consuming them) and prints them, one document per line. The
 module holds one `next` for the parser and one of each writer piece, shared by both parsers and both writers.
@@ -232,9 +232,9 @@ def _body(builder, docs, write_byte, i32_type, error_step=None):
 
 def module(builder, mode=APP):
     setup = []
-    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
         setup.append(builder.let("type_" + prim, builder.field(builder.use("llvm"), prim)))
     setup.append(builder.let("main_function_type", function_const_type(builder, "llvm", [], "type_i32")))
@@ -245,7 +245,7 @@ def module(builder, mode=APP):
                 f"document_{i}", builder.call_method(builder.use("llvm_module"), "c_string", builder.string(doc))
             )
         )
-    _json_bindings(builder, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "type_u8")
+    _json_bindings(builder, top, "json_llvm.atz", "vec_llvm.atz", "slice_llvm.atz", "type_u8")
 
     def write_byte(byte):
         return builder.sequence(

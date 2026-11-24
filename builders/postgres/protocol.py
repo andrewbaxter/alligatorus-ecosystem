@@ -1,6 +1,6 @@
-"""postgres-proto.atz: the PostgreSQL frontend/backend protocol (version 3.0) as an inarybay.atz schema over a
-themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
-model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them with the
+"""postgres_protocol.atz: the PostgreSQL frontend/backend protocol (version 3.0) as an inarybay.atz schema over a
+themodel.atz model, generated for the llvm target (inarybay_llvm.atz): the constant function `setup(())` builds the
+model, the schema, the graph (themodel_llvm) and the codec (inarybay_llvm) in its body and yields them with the
 types, as constants: `{graph, codec, types, variants, lists}` (`types` the llvm type of each model type by name,
 `variants` each union's variant handles as `<Union>_<variant>`, `lists` the vector information objects `fields`,
 `error_fields` and `rows` of `list(Field)`, `list(ErrorField)` and `list(DataRow)`: what postgres.atz's results and
@@ -41,7 +41,7 @@ from ..model.gen import constant_function_implementation
 from ..model.inarybay_mirror import Mirror
 from ..target_builder import body, const_eval_in, loc, ok_code_value, return_method, unwrap_code_value_method, xx
 
-FILE = "postgres-proto.atz"
+FILE = "postgres_protocol.atz"
 
 BIG = "big"
 NUL = b"\0"

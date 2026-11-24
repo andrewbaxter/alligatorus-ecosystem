@@ -1,4 +1,4 @@
-"""What the heap checking test platform layers (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz) build the
+"""What the heap checking test platform layers (platform_linux_heap_check.atz, platform_wasi_heap_check.atz) build the
 same way: the counting heap functions, the exit handler's verdict and the layer's module over driver.py. Each layer
 decides where the real heap functions are, how its count is kept, and what its C runtime keeps for the process life.
 The browser's check (web/crt_browser_heap_check.py, web/platform_browser_heap_check.py) shares the counting functions

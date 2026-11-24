@@ -112,8 +112,8 @@ def test_module(builder, functions, setup, cases):
     statement."""
     block, mirrors = setup(builder, functions)
     top = [
-        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", "themodel-dynamic.atz")),
-        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay-dynamic.atz")),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", "themodel_dynamic.atz")),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")),
         builder.let("setup", builder.lower(builder.sequence(*block))),
     ]
     inarybay_dynamic_test.hex_function(builder, top)

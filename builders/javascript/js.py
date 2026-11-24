@@ -1,4 +1,4 @@
-"""js-es2020.atz: JavaScript target, typed: every value has one js type, and everything the generated code uses from
+"""js_es2020.atz: JavaScript target, typed: every value has one js type, and everything the generated code uses from
 its dynamic (globals, functions, constructors, object members) is declared with a type. No dynamic checks.
 
 Types: `number` and `bigint` (js's two numeric primitives, with js's operators: `/` divides as floats, the bitwise
@@ -9961,7 +9961,7 @@ def module(builder):
                 "export_line",
                 _add_plain(builder, builder.use("all"), builder.use("export_line")),
             ),
-            # The source map: srcmap.atz's over each line's frame (its location's, resolved here).
+            # The source map: source_map.atz's over each line's frame (its location's, resolved here).
             builder.let(
                 "line_frames", builder.list_new(builder.call(builder.module_builder.types_option(), int_type(builder)))
             ),

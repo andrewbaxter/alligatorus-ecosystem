@@ -1,11 +1,11 @@
-"""sqlite-raw-3.51.atz: the SQLite C API for the llvm target as it is, linked against the system's `libsqlite3`: a
+"""sqlite_raw_3_51.atz: the SQLite C API for the llvm target as it is, linked against the system's `libsqlite3`: a
 record of extern declarations under their C names (`sqlite3_open_v2`, ...) and the API's integer constants.
 
 Nothing here is checked or managed: functions return their result codes, out-parameters are pointers the caller
 provides, text is NUL-terminated `ptr(u8)`, connections, statements, blob handles and backups are `ptr(void)` the
 caller closes, and callbacks, destructor arguments (`SQLITE_STATIC`, `SQLITE_TRANSIENT`), virtual-table modules
 (`sqlite3_module`), `sqlite3_value`s and function contexts (`sqlite3_context`) are `ptr(void)`.
-sqlite-3.51.atz is the checked layer over it; its owned connections and statements pass to these externs directly
+sqlite_3_51.atz is the checked layer over it; its owned connections and statements pass to these externs directly
 (an extern's argument takes a borrow of an owned value as its plain pointer), for what the checked layer does not
 cover.
 
@@ -20,7 +20,7 @@ constraints (`eq`, `gt`, ..., `function`).
 
 from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
-FILE = "sqlite-raw-3.51.atz"
+FILE = "sqlite_raw_3_51.atz"
 
 LIBRARY = "sqlite3"
 
@@ -254,7 +254,7 @@ CONSTANTS = (
 
 def module(builder):
     statements = []
-    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
     statements.append(

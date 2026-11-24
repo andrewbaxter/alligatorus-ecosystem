@@ -1,4 +1,4 @@
-"""socket-test.atz: an llvm app checking socket.atz: a connected pair of Unix domain sockets (`pair`) carries bytes
+"""socket_test.atz: an llvm app checking socket.atz: a connected pair of Unix domain sockets (`pair`) carries bytes
 written by `write_all` to `read` (fewer than were sent) and `read_exact` (the rest); after `shutdown_write` the reader
 sees the end of the stream (`read` yields 0, `read_exact` throws 0); and the failures a caller catches as the thrown
 code: a Unix socket path that does not exist (ENOENT), a path too long for `sockaddr_un` (ENAMETOOLONG), a TCP port
@@ -23,7 +23,7 @@ def module(builder, mode=APP):
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("sockets", builder.import_local("socket", socket.FILE)))
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
     # the read buffer: an owned byte vec (its `data` is what `read` fills, for the call), dropped with the checks
     top.append(

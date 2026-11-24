@@ -1,4 +1,4 @@
-"""record-llvm.atz: heap records with typed fields: a heap-allocated struct with an owner and mutable field places,
+"""record_llvm.atz: heap records with typed fields: a heap-allocated struct with an owner and mutable field places,
 built on the target's composite (`llvm.record`: the struct, its C layout the one layout). Memory comes from libc; an
 allocation that fails traps.
 
@@ -30,7 +30,7 @@ with the fields still intact, before dropping the owned ones and freeing: a reco
 goes (a listener removing itself) declares that dependency over `over(S).raw` and makes its owned type from both.
 `types.record` (the dynamic target's value record) is a different thing: a value, not a heap block.
 
-The Python functions here also define the record machinery inside closure-llvm.atz (a closure's captures are such a
+The Python functions here also define the record machinery inside closure_llvm.atz (a closure's captures are such a
 record): `fields_parts`, `constructor`, `destroy_body` are the host statements a const function uses to lay a record
 out, make its constructor and its destroy dependency.
 """
@@ -119,7 +119,7 @@ from ..target_builder import (
 )
 from .vec import size_of
 
-FILE = "record-llvm.atz"
+FILE = "record_llvm.atz"
 
 # Stage depths: a dependency body made in a const function's host body, or a `staged_in` in a module-level method
 # body, is two stages below the module and one below the enclosing body's locals.
@@ -1204,7 +1204,7 @@ def destroy_body(builder, drop_constructor, hooks):
 
 
 def module_lets(builder, statements, target):
-    """The module-level imports and types the record machinery lowers (for closure-llvm.atz too)."""
+    """The module-level imports and types the record machinery lowers (for closure_llvm.atz too)."""
     target.imports(builder, statements, heap=True)
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
@@ -1308,8 +1308,8 @@ def _over(builder, statements):
     as `raw` for the fields), the `store` constructor (storing the fields from a
     host tuple into a record pointer), `destroy` (the staged body dropping the owned fields and freeing the record,
     `self` the handle), `drop` (a dependency over `raw` dropping the owned fields without the free: the destroy of
-    a block another owner frees, shared-llvm.atz's) and `size` (the block's bytes), for a library building its own
-    owned type over the record (closure-llvm.atz, shared-llvm.atz).
+    a block another owner frees, shared_llvm.atz's) and `size` (the block's bytes), for a library building its own
+    owned type over the record (closure_llvm.atz, shared_llvm.atz).
     """
     parts = []
     parts += host_lets(builder)

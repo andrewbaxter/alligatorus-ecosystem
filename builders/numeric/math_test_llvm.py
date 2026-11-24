@@ -1,5 +1,5 @@
-"""math-test.atz: math-llvm.atz's functions checked on the llvm target (built for Linux and WASI, a
-file per triple): editor-math-test.atz's math checks (`math_clamp`, `math_lerp`, `math_hypot` exactly, the libm
+"""math_test.atz: math_llvm.atz's functions checked on the llvm target (built for Linux and WASI, a
+file per triple): editor_math_test.atz's math checks (`math_clamp`, `math_lerp`, `math_hypot` exactly, the libm
 functions to about one ulp of Python's values); it prints `ok`, or the index of the first failed check (exit status
 1)."""
 

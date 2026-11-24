@@ -1,4 +1,4 @@
-"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of
+"""vec_test.atz: an llvm app exercising vec_llvm.atz. It prints `hi` through a byte vec, then exits with the number of
 failed checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through
 the slice, sub-slice length and element, write through a sub-slice element, pop, length, capacity, write through `at`,
 clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on the
@@ -10,13 +10,13 @@ inside an `if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's c
 standing), with the length and elements checked after; then `pv.push(pv.at(0))`: the receiver is held shared while the
 element reference is copied into the value argument and borrowed mutably only at the call (two-phase, as in Rust).
 
-vec-test-err-cast.atz (mode `error_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
+vec_test_error_cast.atz (mode `error_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `identity_aspect`), so
 neither the pointer type nor the other vec type takes the value for its own.
 
-vec-test-err-set.atz (mode `error_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain
-heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and the
-push in the value block mutates the vec while it stands (the push could move the elements)."""
+vec_test_error_set.atz (mode `error_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a
+plain heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and
+the push in the value block mutates the vec while it stands (the push could move the elements)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm import app
@@ -60,7 +60,7 @@ def module(builder, mode):
     top = []
     printf = llvm_top_start(builder, top, setup)
     puts = builder.lower(builder.field(builder.use("libc"), "puts"))
-    top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     for vector_name, element in [("ints", "type_i32"), ("bytes", "type_u8"), ("bits", "type_i1")]:
         top.append(
             builder.let(vector_name, builder.call(builder.field(builder.use("vec"), "type"), builder.use(element)))

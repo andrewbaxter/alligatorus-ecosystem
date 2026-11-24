@@ -1,14 +1,14 @@
-"""inarybay-llvm.atz: readers and writers generated from an inarybay.atz schema for the llvm target, over the
-model's llvm data structures (themodel-llvm.atz).
+"""inarybay_llvm.atz: readers and writers generated from an inarybay.atz schema for the llvm target, over the
+model's llvm data structures (themodel_llvm.atz).
 
-`build_host({xx, loc, schema, graph})` (a failing host function; `graph` the themodel-llvm graph of the model the
+`build_host({xx, loc, schema, graph})` (a failing host function; `graph` the themodel_llvm graph of the model the
 schema's objects and enums name, `xx` the context the code is made in) validates the schema and yields a codec (a
 host object: lowered into the code that uses it). A schema is records, never a constant: a module builds its schema
-and calls `build_host` in a constant function's body (themodel-llvm's `build_host` makes the graph there too) and yields
+and calls `build_host` in a constant function's body (themodel_llvm's `build_host` makes the graph there too) and yields
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
 `read`, `inarybay_read_<prefix>(__inarybay_input)` reads the scope's root from the start of its input, a byte slice
-(slice-llvm.atz's slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any
+(slice_llvm.atz's slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any
 buffer, read in place and never copied) and yields `{value, position}` (the value and where it ended in the input, a
 usize). The value owns everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the
 input is a copy of its bytes, and the input is free to change or go once the reader returns (no view of it outlives the
@@ -26,7 +26,7 @@ structure, on a comparison (`assert_eq`, a derived producer that lost) of values
 read after a structure took its value.
 
 They throw `error.type` (an llvm exception): `{kind, node, offset}`, `node` the id of the failing node (a C
-string), `offset` an option-llvm.atz option of a usize: `some` of the byte offset in the input slice where the node
+string), `offset` an option_llvm.atz option of a usize: `some` of the byte offset in the input slice where the node
 started reading, `none` for a write error (a writer has no input position), `kind` a union (`error.kind`)
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
@@ -59,7 +59,7 @@ graph's byte vec constructor (`new_bytes(())` is a new owned byte vec: what a fu
   inputs) when reading; `computed`: check `{node_context, inputs, context}` when reading, compute `{node_context,
   context}` -> the inputs when writing. A function fails by throwing `error.type` (`custom` its own kind).
 
-Generation follows the crate as inarybay-dynamic.atz does: each pass is a traversal of each scope's nodes in
+Generation follows the crate as inarybay_dynamic.atz does: each pass is a traversal of each scope's nodes in
 `inarybay.order`, each node's code emitted once after its dependencies'. Each scope run keeps its state in a local
 record (inarybay_llvm_codec.py); a nested scope's code is a block inside its parent's, reading the input in place
 (an isolated region, a sized or scanned one, bounds the input and is a stream root of its own), writing into a
@@ -75,7 +75,7 @@ from ..source_builder import entry
 from ..target_builder import bind_value_aspects
 from . import inarybay, inarybay_llvm_codec, inarybay_llvm_nodes, inarybay_llvm_helpers, themodel, themodel_llvm
 
-FILE = "inarybay-llvm.atz"
+FILE = "inarybay_llvm.atz"
 
 
 def module(builder):
@@ -84,10 +84,10 @@ def module(builder):
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)))
     top.append(builder.let("lib", builder.import_local("llvm", themodel_llvm.LLVM_FILE)))
-    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
-    top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
-    top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("union", builder.import_local("union", "union_llvm.atz")))
+    top.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract

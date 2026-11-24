@@ -1,4 +1,4 @@
-"""The oracle program for good-ormning-pg-test.atz (see oracle.py)."""
+"""The oracle program for good_ormning_pg_test.atz (see oracle.py)."""
 
 from . import pg_spec as spec
 from . import oracle_common

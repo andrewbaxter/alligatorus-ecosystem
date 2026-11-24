@@ -1,10 +1,10 @@
-"""editor-spline.atz: editing the smoothed strokes' splines (llvm target; dependencies over vector-spline.atz, typed
+"""editor_spline.atz: editing the smoothed strokes' splines (llvm target; dependencies over vector_spline.atz, typed
 with the ecosystem's libraries).
 
-The layer shows each stroke's spline: its edit when it has one, else the smoothing layer's fit (editor-smooth.atz).
+The layer shows each stroke's spline: its edit when it has one, else the smoothing layer's fit (editor_smooth.atz).
 An edit is an entry of the document's section the layer registers (id: the stroke's): `{"a": amount, "n": [[x, y,
 handle_in_x, handle_in_y, handle_out_x, handle_out_y, t, geometry, i0..i(n-1), c0..c(n-1)], ...]}` for `n` channels, the
-nodes (vector-spline.atz's node fields) and the smoothing
+nodes (vector_spline.atz's node fields) and the smoothing
 amount the edit was based on: when the stroke's amount changes the fit changes, and `spline_editor_stale` removes such
 edits (and edits of strokes that are gone) in the same change.
 
@@ -26,7 +26,7 @@ controls in `parent` and yields) holds the controls and one owner of the state (
 another share of the state and a share of the smoothing layer's state `smooth`, so neither holds a bare pointer, and the
 component's drop removes the controls before the state's last owner goes. The controls: the selected node's segment
 geometry, the active channel's interpolation over it, and removing the stroke's edit; each writes the document and then
-calls the editor's callable `changed` (editor-ui.atz `event_callable`, owned) with the event (when nothing was selected
+calls the editor's callable `changed` (editor_ui.atz `event_callable`, owned) with the event (when nothing was selected
 the event is released without a call).
 
 Pointer (`spline_editor_pointer(spline_editor, smooth, canvas, pointer)`, `pointer` a `pointer_type`, its `kind` a
@@ -78,7 +78,7 @@ from .vector_spline import (
     sample_channel_at,
 )
 
-FILE = "editor-spline.atz"
+FILE = "editor_spline.atz"
 HIT_PIXELS = 8.0
 GLYPH_SPACING = 4.0
 
@@ -173,27 +173,27 @@ def module(builder):
     )
     statements = []
     kit.bind(statements)
-    statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     imports(
         builder,
         statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
-        ("enum", "enum-llvm.atz"),
-        ("option", "option-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
+        ("enum", "enum_llvm.atz"),
+        ("option", "option_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
         ("smooth", editor_smooth.FILE),
         ("spline", vector_spline.FILE),
-        ("webidl", "webidl-llvm.atz"),
+        ("webidl", "webidl_llvm.atz"),
         ("json", editor_json.FILE),
         ("math", math_llvm.FILE),
         ("closure", closure_lib.FILE),
-        ("shared", "shared-llvm.atz"),
-        ("cell", "cell-llvm.atz"),
+        ("shared", "shared_llvm.atz"),
+        ("cell", "cell_llvm.atz"),
         ("memory", editor_memory.FILE),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
@@ -446,7 +446,7 @@ def module(builder):
         return constant(builder, kit, "channel_kind", name)
 
     def bezier():
-        """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
+        """The Bézier geometry constant (vector_spline's enumeration, lowered from the import where used)."""
         return builder.call(
             builder.lower(
                 builder.call_method(
@@ -1080,7 +1080,7 @@ def module(builder):
         ),
     )
 
-    # The controls' closures (editor-ui's `event_callable`): each owns a share of the layer's state (and of the
+    # The controls' closures (editor_ui's `event_callable`): each owns a share of the layer's state (and of the
     # smoothing layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's
     # writer held); when it changed the document the editor's `changed` gets the event (the state released: the editor
     # reads the layer again), else the event is released.
