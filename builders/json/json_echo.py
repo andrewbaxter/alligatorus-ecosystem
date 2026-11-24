@@ -36,7 +36,8 @@ def _json_bindings(builder, top, lib_file, read, write):
     top.append(builder.let("json", builder.import_local("json", lib_file)))
     top.append(
         builder.let(
-            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+            "t_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
@@ -47,7 +48,7 @@ def _json_bindings(builder, top, lib_file, read, write):
                 builder.record(
                     builder.entry("name", builder.string(read)),
                     builder.entry("read", builder.use(read)),
-                    builder.entry("context", builder.use("t_pv")),
+                    builder.entry("context", builder.use("t_pointer_void")),
                 ),
             ),
         )
@@ -62,7 +63,7 @@ def _json_bindings(builder, top, lib_file, read, write):
                 builder.record(
                     builder.entry("name", builder.string(write)),
                     builder.entry("write", builder.use(write)),
-                    builder.entry("context", builder.use("t_pv")),
+                    builder.entry("context", builder.use("t_pointer_void")),
                 ),
             ),
         )

@@ -13,7 +13,7 @@ EXTERNS = [
     Extern("getchar", [], "i32", False),
     Extern("putchar", ["i32"], "i32", False),
     Extern("exit", ["i32"], "void", False),
-    Extern("atexit", ["pv"], "i32", False),
+    Extern("atexit", ["pointer_void"], "i32", False),
     Extern("printf", ["pu8"], "i32", True),
     Extern("strstr", ["pu8", "pu8"], "pu8", False),
     Extern("strchr", ["pu8", "i32"], "pu8", False),
@@ -24,13 +24,13 @@ EXTERNS = [
     Extern("getenv", ["pu8"], "pu8", False),
     Extern("atoi", ["pu8"], "i32", False),
     Extern("realpath", ["pu8", "pu8"], "pu8", False),
-    Extern("clock_gettime", ["i32", "pv"], "i32", False),
+    Extern("clock_gettime", ["i32", "pointer_void"], "i32", False),
     Extern("readlink", ["pu8", "pu8", "usize"], "isize", False),
     Extern("open", ["pu8", "i32"], "i32", True),
-    Extern("read", ["i32", "pv", "usize"], "isize", False),
-    Extern("write", ["i32", "pv", "usize"], "isize", False),
+    Extern("read", ["i32", "pointer_void", "usize"], "isize", False),
+    Extern("write", ["i32", "pointer_void", "usize"], "isize", False),
     Extern("close", ["i32"], "i32", False),
-    Extern("__errno_location", [], "pv", False),
+    Extern("__errno_location", [], "pointer_void", False),
 ]
 
 

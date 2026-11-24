@@ -276,7 +276,7 @@ def _objects(builder, statements, target):
             return unwrap_code_value_method(
                 builder,
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "element_use_fn")),
+                    builder.lower(builder.field(builder.use("values"), "element_use_function")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -337,11 +337,11 @@ def _objects(builder, statements, target):
         method_body,
         host=("at",),
         prelude=lambda: [
-            builder.let("tuple_value", retag_values(builder, builder.use("recv"), builder.use("tuple_type"))),
+            builder.let("tuple_value", retag_values(builder, builder.use("receiver"), builder.use("tuple_type"))),
             builder.let(
                 "constructor_type",
                 builder.module_builder.as_(
-                    construct(builder, "slice_constructor", entry("slice", inner_field(builder, "ht"))),
+                    construct(builder, "slice_constructor", entry("slice", inner_field(builder, "handle_type"))),
                     eval_type(builder),
                 ),
             ),
@@ -364,7 +364,7 @@ def module(builder):
     statements = []
     target.imports(builder, statements)
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
     for name, count in [("index_type", 2), ("range_type", 3)]:
@@ -453,7 +453,7 @@ def module(builder):
         result=("record", [("type", "type"), ("index", "wrapper"), ("of", "type")]),
         argument_spec="type",
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(builder.record(entry("type", builder.field(builder.use("slice_function"), "func"))))
     )

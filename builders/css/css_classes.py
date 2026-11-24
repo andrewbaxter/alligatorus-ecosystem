@@ -47,7 +47,7 @@ def _fail(builder, loc_, message):
 def _upper(builder):
     statements = []
     statements.append(builder.let("css", builder.import_local("css", "css.atz")))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
 
     def css_field(name):
@@ -88,7 +88,7 @@ def _upper(builder):
     )
     for name in ["classes_loc", "class_loc"]:
         statements.append(
-            builder.let(name + "_builder", builder.define_function(builder.use("d"), "css_classes." + name))
+            builder.let(name + "_builder", builder.define_function(builder.use("definer"), "css_classes." + name))
         )
         statements.append(builder.let(name, builder.field(builder.use(name + "_builder"), "func")))
     # classes_loc({sheet, prefix, loc}): the prefix is checked as an identifier (a class selector's name)
@@ -205,7 +205,7 @@ def _upper(builder):
                 ),
             ),
         )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(

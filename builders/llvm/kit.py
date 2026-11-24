@@ -285,7 +285,7 @@ class Kit:
         """The trap statement."""
         return self.builder.call(self.lof("llvm", "trap"), self.builder.tuple())
 
-    def null(self, type_name="t_pv"):
+    def null(self, type_name="t_pointer_void"):
         """The null pointer of the pointer type binding `type_name`."""
         return self.null_of_type(self.lo(type_name))
 
@@ -308,7 +308,7 @@ class Kit:
 
     def fn_ptr(self, function):
         """The module-level function `function` as a `ptr(void)` (a C callback)."""
-        return convert(self.builder, self.lof("llvm", "fn_to_ptr"), self.lo(function), self.lo("t_pv"))
+        return convert(self.builder, self.lof("llvm", "fn_to_ptr"), self.lo(function), self.lo("t_pointer_void"))
 
     def fn_of(self, pointer, function_type):
         """The function pointer `pointer` as the function type binding `function_type` (callable: an indirect call)."""

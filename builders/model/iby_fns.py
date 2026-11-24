@@ -9,8 +9,8 @@ from .iby import Library
 
 
 class Functions:
-    """A test's target functions, defined in the setup block's own definition set (`d`), bound as `function_<name>`
-    (`qualifier` qualifies their names); `names` maps the names the schemas use to them."""
+    """A test's target functions, defined in the setup block's own definition set (`definer`), bound as
+    `function_<name>` (`qualifier` qualifies their names); `names` maps the names the schemas use to them."""
 
     def __init__(self, builder, qualifier):
         self.builder = builder
@@ -85,12 +85,12 @@ class Functions:
         builder = self.builder
         self.declarations.append(
             builder.let(
-                "function_" + name + "_b",
-                builder.define_function(builder.use("d"), self.qualifier + ".function_" + name),
+                "function_" + name + "_definition",
+                builder.define_function(builder.use("definer"), self.qualifier + ".function_" + name),
             )
         )
         self.declarations.append(
-            builder.let("function_" + name, builder.field(builder.use("function_" + name + "_b"), "func"))
+            builder.let("function_" + name, builder.field(builder.use("function_" + name + "_definition"), "func"))
         )
         out = self.late.setdefault(schema, [])
         set_function(

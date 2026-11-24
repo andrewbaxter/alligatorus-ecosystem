@@ -46,7 +46,7 @@ def prelude(builder, out, raw_name, raw_file, sizes):
     bind_types(builder, out, llvm)
     # TargetLlvm's helpers read these names
     out.append(builder.let("i64", builder.use("t_i64")))
-    out.append(builder.let("pv", builder.use("t_pv")))
+    out.append(builder.let("pointer_void", builder.use("t_pointer_void")))
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
         out.append(builder.let(name, llvm(name)))
     for name in ["strlen", "memcpy"]:
@@ -111,7 +111,7 @@ def block(builder, name, size):
             name + "_p",
             builder.call(
                 builder.lower(builder.field(builder.use("llvm"), "addr_of")),
-                builder.record(entry("value", builder.use(name)), entry("to", _lowered_use(builder, "t_pv"))),
+                builder.record(entry("value", builder.use(name)), entry("to", _lowered_use(builder, "t_pointer_void"))),
             ),
         ),
     ]
@@ -154,13 +154,13 @@ def cstr_copy(builder, name, bytes_name):
                                 builder,
                                 _lowered_use(builder, "ptr_cast"),
                                 builder.use(name),
-                                _lowered_use(builder, "t_pv"),
+                                _lowered_use(builder, "t_pointer_void"),
                             ),
                             convert(
                                 builder,
                                 _lowered_use(builder, "ptr_cast"),
                                 builder.field(builder.use(bytes_name), "data"),
-                                _lowered_use(builder, "t_pv"),
+                                _lowered_use(builder, "t_pointer_void"),
                             ),
                             length,
                         ),

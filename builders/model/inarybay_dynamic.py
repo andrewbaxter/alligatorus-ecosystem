@@ -59,7 +59,7 @@ def module(builder):
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)))
     top.append(builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     inarybay_dyn_rt.records(builder, library, top)
     library.record(top, "slot")
@@ -77,8 +77,8 @@ def module(builder):
     for name in inarybay_dyn_gen.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
-                name + "_b",
-                builder.call_method(builder.use("d"), "const_func", builder.string("inarybay_dynamic." + name)),
+                name + "_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string("inarybay_dynamic." + name)),
             )
         )
     inarybay_dyn_rt.objects(builder, library, top)
@@ -94,7 +94,7 @@ def module(builder):
     inarybay_dyn_top.tops(builder, library, top)
     inarybay_dyn_top.build(builder, library, top)
     inarybay_dyn_top.read_write(builder, library, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
@@ -125,8 +125,8 @@ def module(builder):
                     ),
                 ),
                 entry("build", builder.use("build")),
-                entry("read", builder.field(builder.use("read_b"), "func")),
-                entry("write", builder.field(builder.use("write_b"), "func")),
+                entry("read", builder.field(builder.use("read_definition"), "func")),
+                entry("write", builder.field(builder.use("write_definition"), "func")),
             )
         )
     )

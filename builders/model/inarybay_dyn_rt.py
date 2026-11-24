@@ -129,7 +129,7 @@ def objects(builder, library, top):
     """The reader and the writer: objects (a record passed to a function is a copy, so a position kept in one would
     not advance for the caller; a method mutates the object itself)."""
     optional_bytes = library.option_type(library.ubytes_type())
-    top.append(builder.let("reader", builder.define_object(builder.use("d"), "inarybay reader")))
+    top.append(builder.let("reader", builder.define_object(builder.use("definer"), "inarybay reader")))
     top.append(
         builder.object_implementation(
             builder.use("reader"),
@@ -140,7 +140,7 @@ def objects(builder, library, top):
             ),
         )
     )
-    top.append(builder.let("writer", builder.define_object(builder.use("d"), "inarybay writer")))
+    top.append(builder.let("writer", builder.define_object(builder.use("definer"), "inarybay writer")))
     top.append(
         builder.object_implementation(builder.use("writer"), builder.record(entry("out", library.ubytes_type())))
     )

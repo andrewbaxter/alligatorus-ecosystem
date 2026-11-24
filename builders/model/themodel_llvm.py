@@ -257,7 +257,7 @@ def _collection_information_objects(builder, top):
 
 
 def _graph_object(builder, top):
-    top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel-llvm graph")))
+    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel-llvm graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
@@ -1088,7 +1088,7 @@ def _build(builder, top):
     const_function(
         builder,
         top,
-        "build_b",
+        "build_definition",
         "themodel_llvm.build",
         body(
             builder,
@@ -1139,7 +1139,7 @@ def _box(builder, top):
     const_function(
         builder,
         top,
-        "box_b",
+        "box_definition",
         label,
         body(
             builder,
@@ -1205,7 +1205,7 @@ def _make(builder, top):
     const_function(
         builder,
         top,
-        "make_b",
+        "make_definition",
         label,
         body(
             builder,
@@ -1273,28 +1273,30 @@ def module(builder):
     target_mb.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))
     target_mb.fails_imported(builder, "box_define", builder.module_builder.eval_value())
     gen.typeof_function(builder, top, "themodel_llvm")
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     _collection_information_objects(builder, top)
     _graph_object(builder, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     for name in FUNCTIONS:
-        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), "themodel_llvm." + name)))
-        top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+        top.append(
+            builder.let(name + "_definition", builder.define_function(builder.use("definer"), "themodel_llvm." + name))
+        )
+        top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
     _ref_functions(builder, top)
     _build(builder, top)
     _box(builder, top)
     _make(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
-                entry("build", builder.field(builder.use("build_b"), "func")),
+                entry("build", builder.field(builder.use("build_definition"), "func")),
                 entry("build_h", builder.use("build_h")),
-                entry("box", builder.field(builder.use("box_b"), "func")),
-                entry("make", builder.field(builder.use("make_b"), "func")),
-                entry("typeof", builder.field(builder.use("typeof_b"), "func")),
+                entry("box", builder.field(builder.use("box_definition"), "func")),
+                entry("make", builder.field(builder.use("make_definition"), "func")),
+                entry("typeof", builder.field(builder.use("typeof_definition"), "func")),
                 *[
                     entry(name, builder.use(name))
                     for name in ["type_of", "list_of", "option_of", "option_of_type", "map_of"]

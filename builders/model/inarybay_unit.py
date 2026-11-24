@@ -387,7 +387,7 @@ def _scaled_functions(builder, top):
     ubyte = builder.module_builder.builtin("types", "ubyte")
     ushort = builder.module_builder.builtin("types", "ushort")
     context_type = builder.field(builder.use("inarybay_dynamic"), "ctx", "type")
-    top += [builder.let("d", builder.define()), builder.option_type_let()]
+    top += [builder.let("definer", builder.define()), builder.option_type_let()]
 
     def argument_field(*keys):
         return builder.field(builder.use("arg"), *keys)
@@ -427,7 +427,7 @@ def _scaled_functions(builder, top):
             )
         ),
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
 
 
 def module(builder, case):

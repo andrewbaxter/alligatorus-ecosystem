@@ -43,7 +43,11 @@ def module(builder, variant):
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
             kit.lib("c", "free", kit.lib("c", "realloc", use("realloc_block"), size(0))),
             kit.lib("c", "free", kit.null()),
-            kit.lib("c", "free", kit.cast(kit.lib("c", "realpath", kit.cstr("dot_text"), kit.null("t_pu8")), "t_pv")),
+            kit.lib(
+                "c",
+                "free",
+                kit.cast(kit.lib("c", "realpath", kit.cstr("dot_text"), kit.null("t_pu8")), "t_pointer_void"),
+            ),
         ]
     if variant in [EXIT, EXIT_LEAK]:
         body.append(kit.lib("c", "exit", kit.i32(3)))

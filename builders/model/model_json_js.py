@@ -711,7 +711,7 @@ def module(builder):
     top.append(builder.let("json_js", builder.import_local("json_js", json_js.FILE)))
     top.append(builder.let("model_json", builder.import_local("model_json", model_json.FILE)))
     _declarations(builder, top)
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     model_json.constant_operators(
         builder,
@@ -723,7 +723,7 @@ def module(builder):
     model_json.operators_record(builder, top, lambda name: builder.use("dynamic_" + name))
     _build(builder, top)
     model_json.layer_write_read(builder, top, "model_json_js")
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
@@ -731,8 +731,8 @@ def module(builder):
                 entry("options", builder.field(builder.use("model_json"), "options")),
                 entry("defaults", builder.field(builder.use("model_json"), "defaults")),
                 entry("build", builder.use("build")),
-                entry("write", builder.field(builder.use("write_b"), "func")),
-                entry("read", builder.field(builder.use("read_b"), "func")),
+                entry("write", builder.field(builder.use("write_definition"), "func")),
+                entry("read", builder.field(builder.use("read_definition"), "func")),
             )
         )
     )

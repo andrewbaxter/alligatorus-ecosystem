@@ -242,10 +242,11 @@ def module(builder):
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
         builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
         builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         builder.let(
-            "setup_b", builder.call_method(builder.use("d"), "const_func", builder.string("postgres_proto.setup"))
+            "setup_definition",
+            builder.call_method(builder.use("definer"), "const_func", builder.string("postgres_proto.setup")),
         ),
     ]
     protocol_mirror, statements = mirror(builder)
@@ -342,6 +343,6 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
-    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_b"), "func")))))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_definition"), "func")))))
     return top

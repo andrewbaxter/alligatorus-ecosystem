@@ -227,7 +227,7 @@ def codec_object(builder, top):
         ("taken", builder.map_type(constkey_type, builder.module_builder.types_int_box())),
         ("boxes", builder.map_type(constkey_type, builder.field(builder.use("themodel"), "handle", "type"))),
     ]
-    top.append(builder.let("codec", builder.define_object(builder.use("d"), "inarybay-llvm codec")))
+    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "inarybay-llvm codec")))
     top.append(
         builder.object_implementation(
             builder.use("codec"), builder.record(*[entry(name, type_) for name, type_ in fields])
@@ -373,7 +373,7 @@ def slots_object(builder, top):
         ("ranges", builder.list_type(constkey_type)),
         ("segments", builder.list_type(constkey_type)),
     ]
-    top.append(builder.let("slots", builder.define_object(builder.use("d"), "inarybay-llvm slots")))
+    top.append(builder.let("slots", builder.define_object(builder.use("definer"), "inarybay-llvm slots")))
     top.append(
         builder.object_implementation(
             builder.use("slots"), builder.record(*[entry(name, type_) for name, type_ in parts])

@@ -166,7 +166,7 @@ def _add(builder, statements):
     const_function(
         builder,
         statements,
-        "add_b",
+        "add_definition",
         "errs.add",
         body(
             builder,
@@ -202,7 +202,7 @@ def _add(builder, statements):
 def module(builder):
     statements = []
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     function_definition(builder, statements, TARGET, "collector", builder.tuple(), errors_type(builder))
     function_implementation(
@@ -212,12 +212,12 @@ def module(builder):
         body(builder, builder.return_(builder.list_new(builder.module_builder.builtin("types", "expr_err")))),
     )
     _add(builder, statements)
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
                 entry("collector", builder.use("collector")),
-                entry("add", builder.field(builder.use("add_b"), "func")),
+                entry("add", builder.field(builder.use("add_definition"), "func")),
             )
         )
     )

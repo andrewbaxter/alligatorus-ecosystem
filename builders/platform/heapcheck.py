@@ -34,7 +34,7 @@ OPT_ARGS = ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FNS]]
 # The C functions the exit handler reports through.
 EXTERNS = [
     Extern("dprintf", ["i32", "pu8"], "i32", True),
-    Extern("atexit", ["pv"], "i32", False),
+    Extern("atexit", ["pointer_void"], "i32", False),
     Extern("_exit", ["i32"], "void", False),
 ]
 
@@ -42,10 +42,10 @@ EXTERNS = [
 def _heap_externs(real):
     """The heap functions' externs under the names `real(name)` gives (the real implementations)."""
     return [
-        Extern(real("malloc"), ["usize"], "pv", False),
-        Extern(real("calloc"), ["usize", "usize"], "pv", False),
-        Extern(real("realloc"), ["pv", "usize"], "pv", False),
-        Extern(real("free"), ["pv"], "void", False),
+        Extern(real("malloc"), ["usize"], "pointer_void", False),
+        Extern(real("calloc"), ["usize", "usize"], "pointer_void", False),
+        Extern(real("realloc"), ["pointer_void", "usize"], "pointer_void", False),
+        Extern(real("free"), ["pointer_void"], "void", False),
     ]
 
 

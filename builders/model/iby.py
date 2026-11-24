@@ -1,9 +1,9 @@
 """Shorthands shared by the inarybay builders (inarybay.py, inarybay_plan.py, inarybay_dynamic.py): bodies of the
 definition set's functions reach module bindings lowered, and these helpers lower them.
 
-`Library(builder, qualifier, panic_prefix)` wraps a builder for a module whose set is bound as `d` and whose records
-are bound as `<name>_record`, unions as `<name>_union` (their types as `<name>_union_type`) with variant
-constructors `<name>_variant_<tag>`, functions as `<name>_b` (declared) / `<name>`.
+`Library(builder, qualifier, panic_prefix)` wraps a builder for a module whose set is bound as `definer` and whose
+records are bound as `<name>_record`, unions as `<name>_union` (their types as `<name>_union_type`) with variant
+constructors `<name>_variant_<tag>`, functions as `<name>_definition` (declared) / `<name>`.
 """
 
 from ..eco_mb import entry
@@ -26,7 +26,7 @@ class Library:
         top.append(
             builder.let(
                 name + "_record",
-                builder.call_method(builder.use("d"), "record", builder.string(self.qualifier + " " + name)),
+                builder.call_method(builder.use("definer"), "record", builder.string(self.qualifier + " " + name)),
             )
         )
 
@@ -36,7 +36,7 @@ class Library:
 
     def union(self, top, name):
         builder = self.builder
-        top.append(builder.let(name + "_union", builder.call_method_no_argument(builder.use("d"), "union")))
+        top.append(builder.let(name + "_union", builder.call_method_no_argument(builder.use("definer"), "union")))
         top.append(builder.let(name + "_union_type", builder.field(builder.use(name + "_union"), "type")))
 
     def variant(self, top, union, tag, payload_record):
@@ -58,8 +58,12 @@ class Library:
 
     def declare(self, top, name):
         builder = self.builder
-        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), self.qualifier + "." + name)))
-        top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+        top.append(
+            builder.let(
+                name + "_definition", builder.define_function(builder.use("definer"), self.qualifier + "." + name)
+            )
+        )
+        top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
 
     def define_function(self, top, name, argument_type, result_type, body_, exception=None):
         """A function of the set, declared ahead with `declare`."""

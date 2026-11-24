@@ -15,22 +15,22 @@ Checks happen at each drop site as the compiler reaches it, so one pass suffices
 Branches: the compiler evaluates every branch, arm, arrival and loop body in a scope of its own, forking every
 binding into it, and merges the branches' bindings into the continuing scope afterwards (only branches that fall
 through; an exiting branch drops its forks); the arrivals of a landing are cast in their own scopes after all of them
-were evaluated. The set keeps no table of its bindings: a binding holds the levels it has (`holder_m`: an owner's
-assigned level, a level reference's level, a leveled owned binding's levels) and an owner's release (its drop, move or
-reassignment at level i) scans the live scope (`eval.scope_bindings`: the current scope chain's binding entries) for a
-holder of a higher level of the set.
+were evaluated. The set keeps no table of its bindings: a binding holds the levels it has (`holder_interface`: an
+owner's assigned level, a level reference's level, a leveled owned binding's levels) and an owner's release (its drop,
+move or reassignment at level i) scans the live scope (`eval.scope_bindings`: the current scope chain's binding entries)
+for a holder of a higher level of the set.
 
 Owners have the dynamic representation of `under` (they are retagged values); a level reference `L<i>(under)` is the
 target's reference to the owner's place (the compiler's reference aspect), as a borrow is: writes through it reach the
 owner, and it reads as the place (its fields, operators and conversions are the place's).
 
 A set is also a borrow tracker, and the module keeps one (`tracker`) for the borrow checking it provides over any
-owner type (`owner_m`, a type over an `under` it owns: destructor.atz's owned types; borrows.py builds this part):
-`lifetimes.ref(T)` and `lifetimes.mut(T)` are the shared and mutable borrow types over `T` (an owner type's under,
-else `T` itself), every binding of an owner or a borrow is a root, and what is reached from a root's reference
-(fields, elements, methods, `match`) carries the root and the path down from it; a mutable borrow excludes other
-borrows of a related path, a shared one excludes mutable ones, until the borrowing binding drops, and a root cannot
-be dropped, moved or reassigned while borrowed. A root binding (`root_m`) owns its tracker state: the list of its live
+owner type (`owner_interface`, a type over an `under` it owns: destructor.atz's owned types; borrows.py builds this
+part): `lifetimes.ref(T)` and `lifetimes.mut(T)` are the shared and mutable borrow types over `T` (an owner type's
+under, else `T` itself), every binding of an owner or a borrow is a root, and what is reached from a root's reference
+(fields, elements, methods, `match`) carries the root and the path down from it; a mutable borrow excludes other borrows
+of a related path, a shared one excludes mutable ones, until the borrowing binding drops, and a root cannot be dropped,
+moved or reassigned while borrowed. A root binding (`root_interface`) owns its tracker state: the list of its live
 stakes, each a reservation id with the kind (`ref` or `mut`) and path (the field names from the root down; "*" an
 element) it holds; a reservation (one id) stakes exactly one root, and a value that borrows several roots (a block
 landing fed by arms rooted differently) names one id in its type and holds the others as loans (`loan_type`, each its
@@ -38,16 +38,16 @@ own id on its own root). A reference's provenance (`origin_type`) names its root
 id and the compiler's handle (`eval.binding_setter`) to the binding, which every tracker method resolves in the context
 it runs in (so a check inside a branch sees the branch's fork of the root, and a registration lands in it; forks copy
 the state, merges union the branches' stakes by id). A root the handle no longer leads to (out of scope, or being
-dropped itself) refuses checks and registrations and makes releases no-ops.
-`borrow` registers one stake, refusing it while a live borrow of a related path (one a prefix of the other) is
-mutable or the new one is; `use_check` makes the same test for a temporary use by the holder of a reservation (its
-own is not counted); `unborrow` ends one stake; `root_drop` refuses dropping, moving or reassigning a root while any
-borrow of it is live (the dropping binding passes its own state). A reservation (`reserve`) is a stake registered
-without a check for a reference that exists as a value but is not bound yet (shared for a reference a load makes, of
-the cast's kind for one a cast to a borrow type makes): it refuses conflicting uses and borrows by others until the
-value is consumed (`unborrow` ends it); `derive` makes the reservation of a reference derived from another (a part
-reached, a cast: the stake narrowed to the part), and `borrow_as` makes a reservation a checked borrow (bound, a
-call's argument or receiver, a block's landing), under a new id or in place.
+dropped itself) refuses checks and registrations and makes releases no-ops. `borrow` registers one stake, refusing it
+while a live borrow of a related path (one a prefix of the other) is mutable or the new one is; `use_check` makes the
+same test for a temporary use by the holder of a reservation (its own is not counted); `unborrow` ends one stake;
+`root_drop` refuses dropping, moving or reassigning a root while any borrow of it is live (the dropping binding passes
+its own state). A reservation (`reserve`) is a stake registered without a check for a reference that exists as a value
+but is not bound yet (shared for a reference a load makes, of the cast's kind for one a cast to a borrow type makes): it
+refuses conflicting uses and borrows by others until the value is consumed (`unborrow` ends it); `derive` makes the
+reservation of a reference derived from another (a part reached, a cast: the stake narrowed to the part), and
+`borrow_as` makes a reservation a checked borrow (bound, a call's argument or receiver, a block's landing), under a new
+id or in place.
 
 Borrows come only from owned values: a plain `under` value (a plain local, parameter, field or temporary: one that
 does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
@@ -187,7 +187,7 @@ def _binding_parts_interface(builder):
 
 
 def level_held_type(builder, module=False):
-    """One level a binding holds: the set and the level (`holder_m`'s `levels`)."""
+    """One level a binding holds: the set and the level (`holder_interface`'s `levels`)."""
     return builder.record(
         entry("set", object_type(builder, "lifetime_set") if module else lowered_object_type(builder, "lifetime_set")),
         entry("level", int_type(builder)),
@@ -268,8 +268,8 @@ def _owner_binding(builder, inner, owner_type, level, set_, state, tracker_id):
 
 
 def _level_binding(builder, inner, level_type, set_, level, declared):
-    """A level binding: live at its `level` in its set while it is bound (`holder_m`); `declared` for a parameter's
-    (its loads are the declared level type: what it references lives in the caller)."""
+    """A level binding: live at its `level` in its set while it is bound (`holder_interface`); `declared` for a
+    parameter's (its loads are the declared level type: what it references lives in the caller)."""
     return construct(
         builder,
         "level_binding",
@@ -442,7 +442,7 @@ def _borrow_functions(builder, out):
 
 
 def _set_borrow_methods(builder, out):
-    """The borrow tracker methods of the set (see the module doc). A root binding (`root_m`) owns its state: the
+    """The borrow tracker methods of the set (see the module doc). A root binding (`root_interface`) owns its state: the
     list of live stakes on it (`rstate_t`), each a reservation id with the kind and path it holds. A method is given
     the root as a `root_reference_type` (its id and the handle leading to the binding) and resolves the state in the
     context it runs in (the current fork's), so a check sees the branch's state and a registration lands in it. A root
@@ -480,9 +480,9 @@ def _set_borrow_methods(builder, out):
                             rstate_t(builder),
                             lowered_interface_call_no_argument(
                                 builder,
-                                "root_m",
+                                "root_interface",
                                 "tracked",
-                                reinterpret(builder, builder.use("__root_binding"), "root_m"),
+                                reinterpret(builder, builder.use("__root_binding"), "root_interface"),
                             ),
                         ),
                     ),
@@ -1288,8 +1288,8 @@ def _set_borrow_methods(builder, out):
 def _set_object(builder, out):
     """The set object: its identity (`id`: a binding's level is in exactly one set; the set's types compare by
     it), a name, the level count, the id counter and the pending activations. A set keeps no table of its bindings:
-    a root binding holds its own tracker state (`root_m`), a level-holding binding its own levels (`holder_m`), and a
-    release scans the live scope."""
+    a root binding holds its own tracker state (`root_interface`), a level-holding binding its own levels
+    (`holder_interface`), and a release scans the live scope."""
     for field_name, field_type in [
         ("id", unique_type(builder)),
         ("name", string_type(builder)),
@@ -1322,8 +1322,8 @@ def _set_object(builder, out):
     )
     # release({xx, loc, level}): an owner of `level` is dropped, moved or reassigned: anything live in the scope
     # (`eval.scope_bindings`: the live binding entries of the current scope chain; a composite binding's parts,
-    # values' `binding_parts`, are bindings of that scope too) holding a higher level of this set (`holder_m`) is a
-    # lifetime violation (a shorter-lived reference could still point at the owner).
+    # values' `binding_parts`, are bindings of that scope too) holding a higher level of this set (`holder_interface`)
+    # is a lifetime violation (a shorter-lived reference could still point at the owner).
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     method(
         builder,
@@ -1398,7 +1398,7 @@ def _set_object(builder, out):
                                 target_mb.reinterpret_option(
                                     builder,
                                     builder.use("__scope_binding"),
-                                    lowered_object_type(builder, "holder_m"),
+                                    lowered_object_type(builder, "holder_interface"),
                                     "__holder_value",
                                 ),
                             ),
@@ -1406,7 +1406,10 @@ def _set_object(builder, out):
                                 builder.field(builder.use("__holder"), "is_some"),
                                 builder.foreach(
                                     lowered_interface_call_no_argument(
-                                        builder, "holder_m", "levels", builder.field(builder.use("__holder"), "value")
+                                        builder,
+                                        "holder_interface",
+                                        "levels",
+                                        builder.field(builder.use("__holder"), "value"),
                                     ),
                                     "__held_level",
                                     builder.if_only(
@@ -1660,7 +1663,8 @@ def _owner_binding_implementation(builder, out):
         return inner_field(builder, "st")
 
     def levels(level):
-        """The levels (`holder_m`) of an owner binding whose level is `level` (an option): one in its set, or none."""
+        """The levels (`holder_interface`) of an owner binding whose level is `level` (an option): one in its set, or
+        none."""
         return builder.if_else(
             builder.field(level, "is_some"),
             builder.list_new(
@@ -1672,13 +1676,13 @@ def _owner_binding_implementation(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("lifetime_owner_binding"), object_type(builder, "root_m"), entry("tracked", state())
+            builder.use("lifetime_owner_binding"), object_type(builder, "root_interface"), entry("tracked", state())
         )
     )
     out.append(
         builder.implement_interface(
             builder.use("lifetime_owner_binding"),
-            object_type(builder, "holder_m"),
+            object_type(builder, "holder_interface"),
             entry("levels", levels(inner_field(builder, "level"))),
         )
     )
@@ -3063,7 +3067,7 @@ def _at_factory(builder, out):
     target_mb.const_factory(
         builder,
         out,
-        "at_b",
+        "at_definition",
         "lifetimes.at",
         builder.use("host_level_type"),
         (
@@ -3207,11 +3211,11 @@ def _level_objects(builder, out):
             builder.stage(inner_field(builder, "inner")),
         )
     )
-    # a level binding holds its level (`holder_m`) while it is bound
+    # a level binding holds its level (`holder_interface`) while it is bound
     out.append(
         builder.implement_interface(
             builder.use("level_binding"),
-            object_type(builder, "holder_m"),
+            object_type(builder, "holder_interface"),
             entry(
                 "levels",
                 builder.list_new(
@@ -3238,7 +3242,7 @@ def module(builder, variant="public"):
     set_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     set_statements.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(builder, set_statements)
-    set_statements.append(builder.let("d", builder.define()))
+    set_statements.append(builder.let("definer", builder.define()))
     set_statements.append(builder.option_type_let())
     define_object(
         builder,
@@ -3263,11 +3267,14 @@ def module(builder, variant="public"):
         entry("view", eval_type(builder)),
     )
     # A root binding of the tracker (an owner, borrow, payload borrow or union binding): `tracked`, its own state.
-    define_interface(builder, set_statements, "root_m", entry("tracked", rstate_t(builder, module=True)))
+    define_interface(builder, set_statements, "root_interface", entry("tracked", rstate_t(builder, module=True)))
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
     define_interface(
-        builder, set_statements, "holder_m", entry("levels", builder.list_type(level_held_type(builder, module=True)))
+        builder,
+        set_statements,
+        "holder_interface",
+        entry("levels", builder.list_type(level_held_type(builder, module=True))),
     )
     _borrow_functions(builder, set_statements)
     _set_object(builder, set_statements)
@@ -3278,7 +3285,7 @@ def module(builder, variant="public"):
     target_mb.const_factory(
         builder,
         set_statements,
-        "set_b",
+        "set_definition",
         "lifetimes.set",
         builder.use("host_set"),
         ("record", [("name", "string"), ("count", "int")]),
@@ -3289,17 +3296,17 @@ def module(builder, variant="public"):
             )
         ],
     )
-    set_statements.append(builder.finish(builder.use("d")))
+    set_statements.append(builder.finish(builder.use("definer")))
     set_statements.append(
         builder.return_(
             builder.record(
-                entry("set", builder.field(builder.use("set_b"), "func")),
+                entry("set", builder.field(builder.use("set_definition"), "func")),
                 entry("host_set", builder.use("host_set")),
                 entry("host_common_path", builder.use("host_common_path")),
                 entry("level_type_interface", object_type(builder, "level_type_interface")),
                 entry("level_type_interface_id", builder.use("level_type_interface_id")),
-                entry("root_m", object_type(builder, "root_m")),
-                entry("holder_m", object_type(builder, "holder_m")),
+                entry("root_interface", object_type(builder, "root_interface")),
+                entry("holder_interface", object_type(builder, "holder_interface")),
                 entry("lifetime_set", object_type(builder, "lifetime_set")),
             )
         )
@@ -3315,7 +3322,7 @@ def module(builder, variant="public"):
     for name in ["set", "level_type_interface_id", "host_set", "host_common_path"]:
         out.append(builder.let(name, builder.field(builder.use("sets_module"), name)))
     # the level interface and the set type, as the sets' module names them (`t(e, name)`)
-    for name in ["level_type_interface", "root_m", "holder_m", "lifetime_set"]:
+    for name in ["level_type_interface", "root_interface", "holder_interface", "lifetime_set"]:
         out.append(builder.let(name, builder.record(entry("type", builder.field(builder.use("sets_module"), name)))))
     out.append(
         builder.let(
@@ -3328,7 +3335,7 @@ def module(builder, variant="public"):
     )
     # the key of the sys-only `raw` field of a reference to an owned thing (borrows.py `is_raw_key`)
     out.append(builder.let("raw_key", fresh_unique(builder)))
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     borrows.definitions(builder, out)
     borrows.build(builder, out)
@@ -3369,16 +3376,16 @@ def module(builder, variant="public"):
     target_mb.const_factory(
         builder,
         out,
-        "own_b",
+        "own_definition",
         "lifetimes.own",
         builder.use("host_owner_type"),
         ("record", [("set", ("object", builder.lower(object_type(builder, "lifetime_set")))), ("under", "type")]),
     )
     borrows.function_builder(builder, out)
     _at_factory(builder, out)
-    out.append(builder.let("at", builder.field(builder.use("at_b"), "func")))
-    out.append(builder.let("own", builder.field(builder.use("own_b"), "func")))
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.let("at", builder.field(builder.use("at_definition"), "func")))
+    out.append(builder.let("own", builder.field(builder.use("own_definition"), "func")))
+    out.append(builder.finish(builder.use("definer")))
     # The level API: the level types' interface (its id for dispatch tables) and the set type a level names.
     level_exports = [
         ("at", "at"),
@@ -3392,11 +3399,11 @@ def module(builder, variant="public"):
                 entry("set", builder.use("set")),
                 entry("ref", builder.use("host_reference")),
                 entry("mut", builder.use("host_mutable")),
-                entry("ref_type", builder.field(builder.use("ref_type_b"), "func")),
-                entry("mut_type", builder.field(builder.use("mut_type_b"), "func")),
-                entry("input", builder.field(builder.use("input_b"), "func")),
-                entry("output", builder.field(builder.use("output_b"), "func")),
-                entry("call_of", builder.field(builder.use("call_of_b"), "func")),
+                entry("ref_type", builder.field(builder.use("ref_type_definition"), "func")),
+                entry("mut_type", builder.field(builder.use("mut_type_definition"), "func")),
+                entry("input", builder.field(builder.use("input_definition"), "func")),
+                entry("output", builder.field(builder.use("output_definition"), "func")),
+                entry("call_of", builder.field(builder.use("call_of_definition"), "func")),
                 *[entry(name, builder.use(local)) for name, local in level_exports],
                 entry("level_type_interface", object_type(builder, "level_type_interface")),
                 entry("set_type", object_type(builder, "lifetime_set")),

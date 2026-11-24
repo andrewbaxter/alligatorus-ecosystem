@@ -477,7 +477,7 @@ class Http:
             "c_linux",
             "signal",
             kit.lof("uv", "sig_pipe"),
-            convert(self.builder, kit.lof("llvm", "int_to_ptr"), kit.num(SIG_IGN, "t_i64"), kit.lo("t_pv")),
+            convert(self.builder, kit.lof("llvm", "int_to_ptr"), kit.num(SIG_IGN, "t_i64"), kit.lo("t_pointer_void")),
         )
 
     def environment_u64(self, name, default, low, high, message):

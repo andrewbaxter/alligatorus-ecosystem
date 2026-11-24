@@ -80,7 +80,9 @@ def _closure_constructors(builder, statements, target):
         return builder.module_builder.as_(
             builder.module_builder.as_(
                 builder.tuple(
-                    builder.module_builder.as_(builder.use("__pointer"), builder.lower(inner_field(builder, "pv"))),
+                    builder.module_builder.as_(
+                        builder.use("__pointer"), builder.lower(inner_field(builder, "pointer_void"))
+                    ),
                     builder.module_builder.as_(
                         builder.call(builder.lower(inner_field(builder, "vtable")), builder.tuple()),
                         builder.lower(inner_field(builder, "vtable_pointer_type")),
@@ -148,12 +150,14 @@ CALLABLE_TYPES = ["owned_callable_type", "raw", "method_argument_type", "method_
 
 def _callable_lets(builder):
     """Host statements binding the target types the constructors take and the owned and interface aspects
-    (`owned_m`, `it_m`) `_callable_part` reads."""
+    (`owned_interface`, `interface_value_interface`) `_callable_part` reads."""
     return [
         *record.host_lets(builder),
         builder.let("vtable_pointer_type", builder.lower(builder.use("vtable_pointer_type"))),
-        builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))),
-        builder.let("it_m", builder.lower(builder.field(builder.use("iface"), "it_m"))),
+        builder.let("owned_interface", builder.lower(builder.field(builder.use("destructor"), "owned_interface"))),
+        builder.let(
+            "interface_value_interface", builder.lower(builder.field(builder.use("iface"), "interface_value_interface"))
+        ),
     ]
 
 
@@ -176,7 +180,9 @@ def _callable_part(builder, label, collector):
             ),
             builder.if_only(
                 builder.not_(
-                    has_aspect_type(builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_m"))
+                    has_aspect_type(
+                        builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_interface")
+                    )
                 ),
                 fail(
                     builder.concatenate(
@@ -189,16 +195,20 @@ def _callable_part(builder, label, collector):
                 "raw",
                 interface_call_no_argument(
                     builder,
-                    builder.use("owned_m"),
+                    builder.use("owned_interface"),
                     "under",
                     builder.field(
-                        aspect_lookup(builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_m")),
+                        aspect_lookup(
+                            builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_interface")
+                        ),
                         "value",
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("it_m"))),
+                builder.not_(
+                    has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface"))
+                ),
                 fail(
                     builder.concatenate(
                         builder.string(label + ": callable is not an interface: "),
@@ -210,9 +220,9 @@ def _callable_part(builder, label, collector):
                 "methods",
                 interface_call_no_argument(
                     builder,
-                    builder.use("it_m"),
+                    builder.use("interface_value_interface"),
                     "methods",
-                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface")),
                 ),
             ),
             builder.let("method_count", builder.record(entry("v", builder.int_of(0)))),
@@ -243,9 +253,11 @@ def _callable_part(builder, label, collector):
                         "pt",
                         interface_call_no_argument(
                             builder,
-                            builder.use("it_m"),
+                            builder.use("interface_value_interface"),
                             "pt",
-                            aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                            aspect_of_type(
+                                builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface")
+                            ),
                         ),
                     ),
                 ),
@@ -295,7 +307,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
     vtable = iface.vtable(
         builder,
         "closure_vtable",
-        builder.use("pv"),
+        builder.use("pointer_void"),
         builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")), *keys),
     )
     # The constructor as host code holds it: its lowering wrapper.
@@ -308,7 +320,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
                 entry("record_handle", builder.use("record_handle_type")),
                 *[
                     entry(field_name, builder.use(field_name))
-                    for field_name in ["pv", "vtable_pointer_type", "raw", "pt", "store"]
+                    for field_name in ["pointer_void", "vtable_pointer_type", "raw", "pt", "store"]
                 ],
                 entry("vtable", vtable),
             ),
@@ -368,14 +380,16 @@ def _layout_rest(builder):
     return [
         builder.let("record_handle_type", builder.use("layout_raw")),
         builder.let("store", builder.use("layout_store")),
-        builder.let("record_handle_m", builder.lower(builder.use("handle_m"))),
+        builder.let("record_handle_interface", builder.lower(builder.use("handle_interface"))),
         builder.let(
             "size",
             interface_call_no_argument(
                 builder,
-                builder.use("record_handle_m"),
+                builder.use("record_handle_interface"),
                 "size",
-                aspect_of_type(builder, xx(builder), builder.use("record_handle_type"), builder.use("record_handle_m")),
+                aspect_of_type(
+                    builder, xx(builder), builder.use("record_handle_type"), builder.use("record_handle_interface")
+                ),
             ),
         ),
         builder.let("destroy_body", builder.call(builder.eval_builtin("expr_cell"), builder.use("layout_destroy"))),
@@ -440,7 +454,7 @@ def _callable(builder, statements):
     const_function(
         builder,
         statements,
-        "callable_b",
+        "callable_definition",
         "closure.callable",
         body(builder, *parts),
         result=target_mb.owner_result(),
@@ -583,7 +597,7 @@ def _new(builder, statements):
     const_function(
         builder,
         statements,
-        "new_b",
+        "new_definition",
         "closure.new",
         body(builder, *parts),
         result=("record", [("make", "wrapper")]),
@@ -649,12 +663,15 @@ def _of(builder, statements):
             builder.if_else(
                 builder.use("no_argument"),
                 function_type_of(
-                    builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.use("method_result_type")
+                    builder,
+                    builder.lower(builder.use("lib")),
+                    [builder.use("pointer_void")],
+                    builder.use("method_result_type"),
                 ),
                 function_type_of(
                     builder,
                     builder.lower(builder.use("lib")),
-                    [builder.use("pv"), builder.use("method_argument_type")],
+                    [builder.use("pointer_void"), builder.use("method_argument_type")],
                     builder.use("method_result_type"),
                 ),
             ),
@@ -685,7 +702,10 @@ def _of(builder, statements):
         builder.let(
             "noop_type",
             function_type_of(
-                builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.lower(builder.use("void"))
+                builder,
+                builder.lower(builder.use("lib")),
+                [builder.use("pointer_void")],
+                builder.lower(builder.use("void")),
             ),
         )
     )
@@ -717,7 +737,7 @@ def _of(builder, statements):
     const_function(
         builder,
         statements,
-        "of_b",
+        "of_definition",
         "closure.of",
         body(builder, *parts),
         result=("record", [("make", "wrapper")]),
@@ -741,8 +761,14 @@ def _callback_of(builder, statements):
         )
     )
     parts.append(builder.let("owned_callable_type", code_value_value_type(builder, builder.use("argument_value"))))
-    parts.append(builder.let("it_m", builder.lower(builder.field(builder.use("iface"), "it_m"))))
-    parts.append(builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))))
+    parts.append(
+        builder.let(
+            "interface_value_interface", builder.lower(builder.field(builder.use("iface"), "interface_value_interface"))
+        )
+    )
+    parts.append(
+        builder.let("owned_interface", builder.lower(builder.field(builder.use("destructor"), "owned_interface")))
+    )
 
     def not_callable():
         return return_method(
@@ -760,7 +786,9 @@ def _callback_of(builder, statements):
     parts.append(
         builder.if_only(
             builder.not_(
-                has_aspect_type(builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_m"))
+                has_aspect_type(
+                    builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_interface")
+                )
             ),
             not_callable(),
         )
@@ -771,26 +799,31 @@ def _callback_of(builder, statements):
             "raw",
             interface_call_no_argument(
                 builder,
-                builder.use("owned_m"),
+                builder.use("owned_interface"),
                 "under",
-                aspect_of_type(builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_m")),
+                aspect_of_type(
+                    builder, xx(builder), builder.use("owned_callable_type"), builder.use("owned_interface")
+                ),
             ),
         ),
     )
     parts.append(
         builder.if_only(
-            builder.not_(has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("it_m"))), not_callable()
+            builder.not_(
+                has_aspect_type(builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface"))
+            ),
+            not_callable(),
         )
     )
-    for name in ["pt", "pv", "methods"]:
+    for name in ["pt", "pointer_void", "methods"]:
         parts.append(
             builder.let(
                 name,
                 interface_call_no_argument(
                     builder,
-                    builder.use("it_m"),
+                    builder.use("interface_value_interface"),
                     name,
-                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("it_m")),
+                    aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface")),
                 ),
             )
         )
@@ -805,12 +838,15 @@ def _callback_of(builder, statements):
             builder.if_else(
                 is_equal(builder, xx(builder), builder.use("method_argument_type"), builder.lower(builder.use("void"))),
                 function_type_of(
-                    builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.use("method_result_type")
+                    builder,
+                    builder.lower(builder.use("lib")),
+                    [builder.use("pointer_void")],
+                    builder.use("method_result_type"),
                 ),
                 function_type_of(
                     builder,
                     builder.lower(builder.use("lib")),
-                    [builder.use("pv"), builder.use("method_argument_type")],
+                    [builder.use("pointer_void"), builder.use("method_argument_type")],
                     builder.use("method_result_type"),
                 ),
             ),
@@ -826,7 +862,10 @@ def _callback_of(builder, statements):
         builder.let(
             "destroy_function_type",
             function_type_of(
-                builder, builder.lower(builder.use("lib")), [builder.use("pv")], builder.lower(builder.use("void"))
+                builder,
+                builder.lower(builder.use("lib")),
+                [builder.use("pointer_void")],
+                builder.lower(builder.use("void")),
             ),
         )
     )
@@ -846,7 +885,7 @@ def _callback_of(builder, statements):
                 builder.list_new(
                     builder.module_builder.eval_type(),
                     builder.use("call_reference_type"),
-                    builder.use("pv"),
+                    builder.use("pointer_void"),
                     builder.use("destroy_reference_type"),
                 ),
             ),
@@ -875,7 +914,7 @@ def _callback_of(builder, statements):
                                     cast(
                                         "ptr_cast",
                                         builder.module_builder.field(builder.use("self"), builder.number(2)),
-                                        builder.lower(builder.use("pv")),
+                                        builder.lower(builder.use("pointer_void")),
                                     ),
                                     builder.lower(builder.use("destroy_function_type")),
                                 ),
@@ -953,7 +992,7 @@ def _callback_of(builder, statements):
             )
         )
     )
-    const_function(builder, statements, "callback_of_b", "closure.callback_of", body(builder, *parts))
+    const_function(builder, statements, "callback_of_definition", "closure.callback_of", body(builder, *parts))
 
 
 def module(builder):
@@ -962,14 +1001,14 @@ def module(builder):
     record.module_lets(builder, statements, target)
     statements.append(builder.let("iface", builder.import_local("iface", iface.FILE)))
     statements.append(builder.let("record", builder.import_local("record", record.FILE)))
-    statements.append(builder.let("handle_m", builder.field(builder.use("record"), "handle_m")))
+    statements.append(builder.let("handle_interface", builder.field(builder.use("record"), "handle_interface")))
     statements.append(builder.let("vtable_pointer_type", iface.vtable_pointer_type(builder)))
     statements.append(
         builder.let(
             "pt",
             builder.call(
                 builder.field(builder.use("lib"), "tuple"),
-                builder.tuple(builder.use("pv"), builder.use("vtable_pointer_type")),
+                builder.tuple(builder.use("pointer_void"), builder.use("vtable_pointer_type")),
             ),
         )
     )
@@ -978,11 +1017,11 @@ def module(builder):
     _new(builder, statements)
     _of(builder, statements)
     _callback_of(builder, statements)
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     names = ["callable", "new", "of", "callback_of"]
     statements.append(
         builder.return_(
-            builder.record(*[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in names])
+            builder.record(*[entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in names])
         )
     )
 

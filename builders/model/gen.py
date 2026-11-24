@@ -26,22 +26,22 @@ def map_lookup(builder, map_, key, missing):
 
 
 def gen_body(builder, name, piece, *extra):
-    """A generated function's body: a stage calling the constant function bound from `name_b` over the codec
+    """A generated function's body: a stage calling the constant function bound from `name_definition` over the codec
     `built_codec`, the model piece `piece` (lowered: a constant or a key) and the parameters `extra` (the code is made
     when the body compiles)."""
     return builder.stage(
         builder.call(
-            builder.lower(builder.lower(builder.field(builder.use(name + "_b"), "func"))),
+            builder.lower(builder.lower(builder.field(builder.use(name + "_definition"), "func"))),
             builder.tuple(builder.lower(builder.use("built_codec")), piece, *extra),
         )
     )
 
 
 def cf_impl(builder, out, name, body_):
-    """The implementation of the declared constant function `name` (bound as `<name>_b`)."""
+    """The implementation of the declared constant function `name` (bound as `<name>_definition`)."""
     out.append(
         builder.call_method(
-            builder.use(name + "_b"),
+            builder.use(name + "_definition"),
             "impl",
             builder.record(
                 entry("impl_body", builder.stage(body_)),
@@ -53,10 +53,10 @@ def cf_impl(builder, out, name, body_):
 
 
 def parts_object(builder, top, object_name, description, parts):
-    """An object `object_name` (described `description`) of the definition set `d` holding `parts` ((name,
+    """An object `object_name` (described `description`) of the definition set `definer` holding `parts` ((name,
     `builder.module_builder` type builder method name) pairs), each read by an accessor method taking `()`: an object,
     so it lifts into the code a generator makes."""
-    top.append(builder.let(object_name, builder.define_object(builder.use("d"), description)))
+    top.append(builder.let(object_name, builder.define_object(builder.use("definer"), description)))
     top.append(
         builder.object_implementation(
             builder.use(object_name),
@@ -164,14 +164,14 @@ def object_lets(builder, graph, type_handle, field_value, empty):
 
 
 def typeof_function(builder, top, qualifier):
-    """`typeof(x)` of the module `qualifier` (`<qualifier>.typeof`, bound as `typeof_b`): the type of the value `x` as a
-    constant, for naming the type of a value where no type expression names it. In a set of its own
+    """`typeof(x)` of the module `qualifier` (`<qualifier>.typeof`, bound as `typeof_definition`): the type of the value
+    `x` as a constant, for naming the type of a value where no type expression names it. In a set of its own
     (`typeof_definitions`), finished first: a constant function is callable only once its set is finished."""
     top.append(builder.let("typeof_definitions", builder.define()))
     const_function(
         builder,
         top,
-        "typeof_b",
+        "typeof_definition",
         qualifier + ".typeof",
         body(
             builder,

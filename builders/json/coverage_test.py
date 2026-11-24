@@ -41,7 +41,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string("coverage")),
                         entry("read", builder.use("coverage_read")),
-                        entry("context", builder.use("t_pv")),
+                        entry("context", builder.use("t_pointer_void")),
                     ),
                 ),
             ),
@@ -52,7 +52,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string("coverage")),
                         entry("write", builder.use("coverage_write")),
-                        entry("context", builder.use("t_pv")),
+                        entry("context", builder.use("t_pointer_void")),
                     ),
                 ),
             ),

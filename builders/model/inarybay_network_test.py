@@ -1172,10 +1172,10 @@ def setup(builder, functions):
         tails.append((name, tail))
         mirrors[name] = mirror
     block += [
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         *functions.statements,
-        builder.finish(builder.use("d")),
+        builder.finish(builder.use("definer")),
     ]
     exports = [
         entry("function_equal_ignore_ascii_case", builder.use("function_equal_ignore_ascii_case")),

@@ -246,11 +246,15 @@ class Crt:
         self.host_functions = []
         self.dlmalloc_flags = []
         self.types = {extern.name: extern for extern in libc_core.EXTERNS}
-        self.types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
+        self.types["sbrk"] = Extern("sbrk", ["isize"], "pointer_void", False)
         self.types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
-        self.extern("intrinsic_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
-        self.extern("intrinsic_memmove", f"llvm.memmove.p0.p0.i{BITS}", ["pv", "pv", "usize", "i1"], "void")
-        self.extern("intrinsic_memset", f"llvm.memset.p0.i{BITS}", ["pv", "i8", "usize", "i1"], "void")
+        self.extern(
+            "intrinsic_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pointer_void", "pointer_void", "usize", "i1"], "void"
+        )
+        self.extern(
+            "intrinsic_memmove", f"llvm.memmove.p0.p0.i{BITS}", ["pointer_void", "pointer_void", "usize", "i1"], "void"
+        )
+        self.extern("intrinsic_memset", f"llvm.memset.p0.i{BITS}", ["pointer_void", "i8", "usize", "i1"], "void")
         self.extern("intrinsic_fmin", "llvm.minimumnum.f64", ["f64", "f64"], "f64")
         self.extern("intrinsic_fmax", "llvm.maximumnum.f64", ["f64", "f64"], "f64")
         for operation in ["sqrt", "floor", "ceil", "fabs"]:
@@ -293,7 +297,9 @@ class Crt:
             ]
 
         def minus_one():
-            return target_mb.convert(builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pv"))
+            return target_mb.convert(
+                builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pointer_void")
+            )
 
         self.function(
             "memcpy",
@@ -375,7 +381,7 @@ class Crt:
                         builder,
                         kit.lof("llvm", "int_to_ptr"),
                         kit.mul(use("previous_pages"), builder.number(PAGE)),
-                        kit.lo("t_pv"),
+                        kit.lo("t_pointer_void"),
                     )
                 ),
             ],

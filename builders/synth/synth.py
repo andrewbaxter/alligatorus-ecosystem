@@ -247,7 +247,10 @@ def module(builder, mode):
         builder.let("pipewire", builder.call(builder.import_local("pipewire", "pipewire-1.6.atz"), builder.use("ll")))
     )
     setup.append(
-        builder.let("t_pv", builder.call_method(builder.use("llvm"), "ptr", builder.field(builder.use("llvm"), "void")))
+        builder.let(
+            "t_pointer_void",
+            builder.call_method(builder.use("llvm"), "ptr", builder.field(builder.use("llvm"), "void")),
+        )
     )
     setup.append(builder.let("t_events", _pipewire_type(builder, _references_top(builder), "pw_stream_events")))
     setup.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
@@ -441,7 +444,7 @@ def module(builder, mode):
         context,
         "on_process",
         ["data"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         _with_streams(
             builder,
@@ -682,7 +685,7 @@ def module(builder, mode):
         context,
         "on_midi",
         ["data"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         _with_streams(
             builder,

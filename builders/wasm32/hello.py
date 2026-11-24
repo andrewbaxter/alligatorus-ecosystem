@@ -45,7 +45,7 @@ def module(builder):
             kit.call(
                 "fd_write",
                 kit.num(1, "t_i32"),
-                kit.cast(kit.gptr("iovec"), "t_pv"),
+                kit.cast(kit.gptr("iovec"), "t_pointer_void"),
                 kit.num(1, "t_u32"),
                 kit.gptr("nwritten"),
             ),

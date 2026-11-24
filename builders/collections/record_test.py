@@ -34,7 +34,7 @@ def module(builder, error_step=None):
     library = app.lib_v()
     for name in ["void", "f64"]:
         app.prim(name)
-    app.ptr("t_pv", "t_void")
+    app.ptr("t_pointer_void", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
     app.let(
@@ -45,7 +45,7 @@ def module(builder, error_step=None):
         "mixed_type",
         builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("t_f64"), builder.use("t_i32"))),
     )
-    app.fn_type("unary_function_type", ["t_pv"], "t_void")
+    app.fn_type("unary_function_type", ["t_pointer_void"], "t_void")
     for name in ["counter_cell", "block_cell"]:
         app.block(name, "t_i32")
     check = app.lower()
@@ -60,7 +60,7 @@ def module(builder, error_step=None):
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         static_block = builder.call(lower_use(name), builder.tuple())
-        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pv"))
+        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pointer_void"))
 
     counter = cell(block("counter_cell"))
     top.append(
@@ -93,7 +93,7 @@ def module(builder, error_step=None):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    entry("under", builder.use("t_pv")),
+                    entry("under", builder.use("t_pointer_void")),
                     entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("block_destroy")), builder.use("self"))),

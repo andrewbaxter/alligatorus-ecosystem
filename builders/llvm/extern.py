@@ -2,7 +2,8 @@
 
 from ..eco_mb import entry
 
-# The primitive types every module binds as `t_<name>` (`bind_types`; with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
+# The primitive types every module binds as `t_<name>` (`bind_types`; with `t_pointer_void` = ptr(void), `t_pu8` =
+# ptr(u8)).
 PRIMITIVES = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
 
 
@@ -15,7 +16,7 @@ def bind_types(builder, out, llvm):
     """Binds `PRIMITIVES` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
     for primitive in PRIMITIVES:
         out.append(builder.let("t_" + primitive, llvm(primitive)))
-    out.append(builder.let("t_pv", builder.call(llvm("ptr"), builder.use("t_void"))))
+    out.append(builder.let("t_pointer_void", builder.call(llvm("ptr"), builder.use("t_void"))))
     out.append(builder.let("t_pu8", builder.call(llvm("ptr"), builder.use("t_u8"))))
 
 

@@ -434,7 +434,7 @@ FUNCTION_DECLARATIONS = {}
 
 
 def _declare_function(builder, statements, name):
-    statements.append(builder.let(name + "_builder", builder.define_function(builder.use("d"), "css." + name)))
+    statements.append(builder.let(name + "_builder", builder.define_function(builder.use("definer"), "css." + name)))
     statements.append(builder.let(name, builder.field(builder.use(name + "_builder"), "func")))
 
 
@@ -5344,7 +5344,7 @@ def _upper(builder):
     statements.append(builder.let("srcmap", builder.import_local("srcmap", srcmap.FILE)))
     _spec(builder, statements)
     _hand_written(builder, statements)
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     _objects(builder, statements)
     for function_name in FUNCTIONS:
@@ -5358,7 +5358,7 @@ def _upper(builder):
     _component_types(builder, statements)
     _const_functions(builder, statements)
     _declare_throws(builder)
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     out = [
         entry(function_name, builder.use(function_name)) for function_name in EXPORTED_FUNCTIONS + ["component_type_of"]
     ]

@@ -111,7 +111,7 @@ def module(builder):
         statements.append(builder.let("rgb_arguments_type", kit.tuple_t(["f32s_ref", "t_usize"])))
         return [
             "f64s_ref",
-            "t_pv",
+            "t_pointer_void",
             "ink_type",
             "rgb_type",
             *["rgbs_" + part for part in component.VEC_PARTS],
@@ -285,7 +285,7 @@ def module(builder):
                 statements,
                 name,
                 ["self", "arguments"],
-                ["t_pv", arguments_type],
+                ["t_pointer_void", arguments_type],
                 result_type,
                 builder.sequence(
                     *[
@@ -514,7 +514,7 @@ def module(builder):
                             builder.record(
                                 entry("iface", builder.use("color_type")),
                                 # a model is stateless: implemented over the null pointer, owning nothing
-                                entry("self", builder.use("t_pv")),
+                                entry("self", builder.use("t_pointer_void")),
                                 entry(
                                     "methods",
                                     builder.record(

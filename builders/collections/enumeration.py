@@ -130,7 +130,7 @@ def _callable(builder, statements, object_name, description, fields, same, call_
                 builder,
                 xx(builder),
                 inner_field(builder, "enumeration_type"),
-                aspect_call(builder, xx(builder), other, object_name + "_m", "enumeration_type"),
+                aspect_call(builder, xx(builder), other, object_name + "_interface", "enumeration_type"),
             ),
             same(other),
         ),
@@ -175,7 +175,8 @@ def _constructors(builder, statements):
         "constant",
         [entry("index", builder.module_builder.types_int()), entry("enumeration_type", eval_type(builder))],
         lambda other: builder.equal(
-            inner_field(builder, "index"), aspect_call(builder, xx(builder), other, "enumeration_constant_m", "index")
+            inner_field(builder, "index"),
+            aspect_call(builder, xx(builder), other, "enumeration_constant_interface", "index"),
         ),
         [
             builder.let(
@@ -579,7 +580,7 @@ def module(builder):
     target.imports(builder, statements)
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     statements.append(builder.let("option", builder.import_local("option", option_lib.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
@@ -687,7 +688,7 @@ def module(builder):
     const_function(
         builder,
         statements,
-        "enum_b",
+        "enum_definition",
         "enum.type",
         body(builder, *parts),
         result=(
@@ -696,7 +697,9 @@ def module(builder):
         ),
         argument_spec=names_specification,
     )
-    statements.append(builder.finish(builder.use("d")))
-    statements.append(builder.return_(builder.record(entry("type", builder.field(builder.use("enum_b"), "func")))))
+    statements.append(builder.finish(builder.use("definer")))
+    statements.append(
+        builder.return_(builder.record(entry("type", builder.field(builder.use("enum_definition"), "func"))))
+    )
 
     return statements

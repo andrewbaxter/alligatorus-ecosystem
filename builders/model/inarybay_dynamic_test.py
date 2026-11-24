@@ -64,10 +64,10 @@ def setup(builder, cases, functions=None):
     ]
     if functions is not None:
         block += [
-            builder.let("d", builder.define()),
+            builder.let("definer", builder.define()),
             builder.option_type_let(),
             *functions.statements,
-            builder.finish(builder.use("d")),
+            builder.finish(builder.use("definer")),
         ]
     mirrors = {}
     exports = []

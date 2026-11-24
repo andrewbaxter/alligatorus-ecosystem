@@ -76,13 +76,13 @@ def _method(builder, out, object_, name, argument_type, return_type, body):
 
 
 def _function(builder, out, name, argument_type, return_type, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `return_type` is None for one yielding
+    """A function of the set, bound as `name` (its value) from `name_definition`; `return_type` is None for one yielding
     nothing."""
     set_function(builder, out, "json_dynamic", name, argument_type, return_type, body_)
 
 
 def _byte_buffer(builder, top):
-    top.append(builder.let("byte_buffer", builder.define_object(builder.use("d"), "json byte buffer")))
+    top.append(builder.let("byte_buffer", builder.define_object(builder.use("definer"), "json byte buffer")))
     top.append(
         builder.object_implementation(
             builder.use("byte_buffer"),
@@ -197,7 +197,7 @@ def _byte_buffer_new(builder, items, count):
 
 
 def _reader(builder, top):
-    top.append(builder.let("reader", builder.define_object(builder.use("d"), "json byte reader")))
+    top.append(builder.let("reader", builder.define_object(builder.use("definer"), "json byte reader")))
     top.append(
         builder.object_implementation(
             builder.use("reader"),
@@ -249,7 +249,7 @@ def _reader(builder, top):
 
 
 def _events(builder, top):
-    top.append(builder.let("event_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("event_union", builder.call_method_no_argument(builder.use("definer"), "union")))
     for kind in EVENTS:
         if kind in LIST_EVENTS:
             type_ref = _bytes_type(builder)
@@ -277,7 +277,7 @@ def _parser(builder, top):
         fields.append(builder.entry(name, builder.module_builder.types_int()))
     fields.append(builder.entry("data", object_type(builder, "byte_buffer")))
     fields.append(builder.entry("stack", object_type(builder, "byte_buffer")))
-    top.append(builder.let("parser", builder.define_object(builder.use("d"), "json parser")))
+    top.append(builder.let("parser", builder.define_object(builder.use("definer"), "json parser")))
     top.append(builder.object_implementation(builder.use("parser"), builder.record(*fields)))
     _method(
         builder,
@@ -328,7 +328,7 @@ def _parser(builder, top):
 
 
 def _writer(builder, top):
-    top.append(builder.let("writer", builder.define_object(builder.use("d"), "json writer")))
+    top.append(builder.let("writer", builder.define_object(builder.use("definer"), "json writer")))
     # The fields are what json.atz touches: `ctx`, passed to the sink (the out buffer), and `pending`.
     top.append(
         builder.object_implementation(
@@ -472,14 +472,14 @@ def _writer(builder, top):
 def module(builder):
     top = []
     top.append(builder.let("json", builder.import_local("json", json.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     _byte_buffer(builder, top)
     _reader(builder, top)
     _events(builder, top)
     _parser(builder, top)
     _writer(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

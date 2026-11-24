@@ -17,7 +17,8 @@ def module(builder, mode=APP):
     top.append(builder.let("t_f64", builder.field(builder.use("llvm"), "f64")))
     top.append(
         builder.let(
-            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+            "t_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
         )
     )
     for name, parameter_types, result_type in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
@@ -73,7 +74,7 @@ def module(builder, mode=APP):
     checks = []
     for name, _ in DEPENDENCIES:
         pointer_name = name + "_pointer"
-        checks.append(builder.let(pointer_name, convert("fn_to_ptr", lower_use(name), lower_use("t_pv"))))
+        checks.append(builder.let(pointer_name, convert("fn_to_ptr", lower_use(name), lower_use("t_pointer_void"))))
         called = builder.call(
             convert("ptr_to_fn", builder.use(pointer_name), lower_use("half_fn_t")),
             builder.module_builder.as_(builder.number(5), lower_use("t_f64")),

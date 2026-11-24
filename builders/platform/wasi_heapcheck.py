@@ -32,7 +32,7 @@ def module(builder, triple):
             Extern("__real___main_void", [], "i32", False),
             Extern("__wasilibc_ensure_environ", [], "void", False),
             Extern("__wasilibc_reset_preopens", [], "void", False),
-            Extern("fflush", ["pv"], "i32", False),
+            Extern("fflush", ["pointer_void"], "i32", False),
         ],
     )
     heap_check.global_("heap_base", "t_i64")

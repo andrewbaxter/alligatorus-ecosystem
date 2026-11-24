@@ -67,12 +67,12 @@ Aspects on types (looked up through the type's aspect dispatch):
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
 
-Host functions: `element_use_fn({xx, loc, cv})`, `element_put_fn({xx, loc, place, cv})` and `element_take_fn({xx, loc,
-cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a plain place's operation for a
-type without it; `retag_value({xx, loc, cv, type}) -> cve`, the dynamic value of `cv` viewed as `type`, the dynamic
-target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
-`is_dynamic_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `argument_hold({xx, loc, type}) ->
-eresult(int)` and `argument_release({xx, loc, type, id}) -> int`, a call argument's `argument_aspect` (id -1: a type
+Host functions: `element_use_function({xx, loc, cv})`, `element_put_function({xx, loc, place, cv})` and
+`element_take_function({xx, loc, cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a
+plain place's operation for a type without it; `retag_value({xx, loc, cv, type}) -> cve`, the dynamic value of `cv`
+viewed as `type`, the dynamic target's values and the target libraries' value objects alike (a constant is a bug of the
+caller), and `is_dynamic_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `argument_hold({xx, loc, type})
+-> eresult(int)` and `argument_release({xx, loc, type, id}) -> int`, a call argument's `argument_aspect` (id -1: a type
 holding no borrow); `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_aspect` (the value itself
 for a type without it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the
 value of a try and its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is
@@ -231,8 +231,8 @@ def _plain(builder, var, out):
 
 
 def _element_operations(builder, top):
-    """The element aspect's host functions (`element_use_fn`, `element_put_fn`, `element_take_fn`) and their const
-    function twins for target code (`element_use`, `element_put`, `element_take`)."""
+    """The element aspect's host functions (`element_use_function`, `element_put_function`, `element_take_function`) and
+    their const function twins for target code (`element_use`, `element_put`, `element_take`)."""
     element_aspect = builder.lower(builder.field(builder.use("element_aspect"), "type"))
 
     def dispatch(label, method, argument_record, plain):
@@ -293,7 +293,11 @@ def _element_operations(builder, top):
         entry("place", code_value_type(builder)),
         entry("cv", code_value_type(builder)),
     )
-    for name, argument_type in [("element_use_fn", one), ("element_put_fn", pair), ("element_take_fn", one)]:
+    for name, argument_type in [
+        ("element_use_function", one),
+        ("element_put_function", pair),
+        ("element_take_function", one),
+    ]:
         function_definition(builder, top, "values", name, argument_type, _eresult_code_value_type(builder))
     one_record = builder.record(
         entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
@@ -302,19 +306,19 @@ def _element_operations(builder, top):
     function_implementation(
         builder,
         top,
-        "element_use_fn",
+        "element_use_function",
         dispatch("values.element_use", "use", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
-        "element_take_fn",
+        "element_take_function",
         dispatch("values.element_take", "take", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
-        "element_put_fn",
+        "element_put_function",
         dispatch(
             "values.element_put",
             "put",
@@ -337,11 +341,11 @@ def _element_operations(builder, top):
             ),
         ),
     )
-    for name, function_name in [("element_use", "element_use_fn"), ("element_take", "element_take_fn")]:
+    for name, function_name in [("element_use", "element_use_function"), ("element_take", "element_take_function")]:
         const_function(
             builder,
             top,
-            name + "_b",
+            name + "_definition",
             "values." + name,
             body(
                 builder,
@@ -361,7 +365,7 @@ def _element_operations(builder, top):
     const_function(
         builder,
         top,
-        "element_put_b",
+        "element_put_definition",
         "values.element_put",
         body(
             builder,
@@ -395,7 +399,7 @@ def _element_operations(builder, top):
             ),
             builder.return_(
                 builder.call(
-                    builder.lower(builder.use("element_put_fn")),
+                    builder.lower(builder.use("element_put_function")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -410,7 +414,7 @@ def _element_operations(builder, top):
 
 def module(builder):
     top = []
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     # The closed kinds: how a borrow or a use takes its value (`bkind`: `ref` shared, `mut` mutable), how a bound
     # method takes its receiver (`mself`: `shared`, `mut`, or `inherit` for an accessor yielding a part of it) and
@@ -424,7 +428,7 @@ def module(builder):
         ),
         ("method_result_union", [("method_result_value", "value"), ("method_result_borrow", "borrow")]),
     ]:
-        top.append(builder.let(union, builder.call_method_no_argument(builder.use("d"), "union")))
+        top.append(builder.let(union, builder.call_method_no_argument(builder.use("definer"), "union")))
         for name, tag in variants:
             top.append(
                 builder.let(
@@ -436,7 +440,7 @@ def module(builder):
                     ),
                 )
             )
-    top.append(builder.let("retag", builder.call_method_no_argument(builder.use("d"), "interface")))
+    top.append(builder.let("retag", builder.call_method_no_argument(builder.use("definer"), "interface")))
     top.append(builder.interface_implementation(builder.use("retag"), False))
     top.append(
         builder.call_method(
@@ -452,7 +456,7 @@ def module(builder):
     )
     # The slot analog: a parameter slot of a target viewed as a slot of `type`, for a type that wraps another's
     # parameter binding.
-    top.append(builder.let("retag_slot", builder.call_method_no_argument(builder.use("d"), "interface")))
+    top.append(builder.let("retag_slot", builder.call_method_no_argument(builder.use("definer"), "interface")))
     top.append(builder.interface_implementation(builder.use("retag_slot"), False))
     top.append(
         builder.call_method(
@@ -466,7 +470,7 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("binding_parts", builder.call_method_no_argument(builder.use("d"), "interface")))
+    top.append(builder.let("binding_parts", builder.call_method_no_argument(builder.use("definer"), "interface")))
     top.append(builder.interface_implementation(builder.use("binding_parts"), False))
     top.append(
         builder.call_method(
@@ -722,7 +726,7 @@ def module(builder):
     const_function(
         builder,
         top,
-        "hash_b",
+        "hash_definition",
         "values.hash",
         body(
             builder,
@@ -751,7 +755,7 @@ def module(builder):
     const_function(
         builder,
         top,
-        "equal_b",
+        "equal_definition",
         "values.equal",
         body(
             builder,
@@ -828,7 +832,7 @@ def module(builder):
     const_function(
         builder,
         top,
-        "size_b",
+        "size_definition",
         "values.size",
         body(
             builder,
@@ -855,7 +859,7 @@ def module(builder):
     const_function(
         builder,
         top,
-        "alignment_b",
+        "alignment_definition",
         "values.alignment",
         body(
             builder,
@@ -1207,7 +1211,7 @@ def module(builder):
     const_function(
         builder,
         top,
-        "zero_b",
+        "zero_definition",
         "values.zero",
         body(
             builder,
@@ -1225,7 +1229,7 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     exported = [
         entry("retag", builder.field(builder.use("retag"), "type")),
         entry("retag_slot", builder.field(builder.use("retag_slot"), "type")),
@@ -1278,17 +1282,17 @@ def module(builder):
         entry("under_aspect_id", builder.use("under_aspect_id")),
         entry("parts_aspect_id", builder.use("parts_aspect_id")),
         entry("loans_aspect_id", builder.use("loans_aspect_id")),
-        entry("size", builder.field(builder.use("size_b"), "func")),
-        entry("alignment", builder.field(builder.use("alignment_b"), "func")),
-        entry("hash", builder.field(builder.use("hash_b"), "func")),
-        entry("equal", builder.field(builder.use("equal_b"), "func")),
-        entry("zero", builder.field(builder.use("zero_b"), "func")),
-        entry("element_use", builder.field(builder.use("element_use_b"), "func")),
-        entry("element_put", builder.field(builder.use("element_put_b"), "func")),
-        entry("element_take", builder.field(builder.use("element_take_b"), "func")),
-        entry("element_use_fn", builder.use("element_use_fn")),
-        entry("element_put_fn", builder.use("element_put_fn")),
-        entry("element_take_fn", builder.use("element_take_fn")),
+        entry("size", builder.field(builder.use("size_definition"), "func")),
+        entry("alignment", builder.field(builder.use("alignment_definition"), "func")),
+        entry("hash", builder.field(builder.use("hash_definition"), "func")),
+        entry("equal", builder.field(builder.use("equal_definition"), "func")),
+        entry("zero", builder.field(builder.use("zero_definition"), "func")),
+        entry("element_use", builder.field(builder.use("element_use_definition"), "func")),
+        entry("element_put", builder.field(builder.use("element_put_definition"), "func")),
+        entry("element_take", builder.field(builder.use("element_take_definition"), "func")),
+        entry("element_use_function", builder.use("element_use_function")),
+        entry("element_put_function", builder.use("element_put_function")),
+        entry("element_take_function", builder.use("element_take_function")),
         entry("retag_value", builder.use("retag_value")),
         entry("is_dynamic_value", builder.use("is_dynamic_value")),
         entry("loans_end", builder.use("loans_end")),

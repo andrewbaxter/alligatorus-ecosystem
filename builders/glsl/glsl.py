@@ -5403,10 +5403,10 @@ def module(builder):
     core_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, core_statements)
     core_statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    core_statements.append(builder.let("d", builder.define()))
+    core_statements.append(builder.let("definer", builder.define()))
     # A builtin call argument's descriptor: a glsl type's descriptor, or a numeric constant (any non-bool scalar).
     core_statements.append(
-        builder.let("argument_descriptor_union", builder.call_method_no_argument(builder.use("d"), "union"))
+        builder.let("argument_descriptor_union", builder.call_method_no_argument(builder.use("definer"), "union"))
     )
     for name, tag, type_ref in [
         ("argument_descriptor_typed", "typed", _description_type(builder)),
@@ -5517,10 +5517,10 @@ def module(builder):
         "core_description",
         body(builder, builder.return_(_description_of(builder, xx(builder), argument(builder, "ty")))),
     )
-    core_statements.append(builder.let("glsl_b", builder.define_function(builder.use("d"), "glsl")))
+    core_statements.append(builder.let("glsl_new_definition", builder.define_function(builder.use("definer"), "glsl")))
     core_statements.append(
         builder.function_implementation(
-            builder.use("glsl_b"),
+            builder.use("glsl_new_definition"),
             builder.tuple(),
             builder.option_type_some(object_type(builder, "glsl_module")),
             builder.module_builder.option_none_type(),
@@ -5581,9 +5581,9 @@ def module(builder):
             ),
         )
     )
-    core_statements.append(builder.finish(builder.use("d")))
+    core_statements.append(builder.finish(builder.use("definer")))
     definitions = []
-    definitions.append(builder.entry("new", builder.field(builder.use("glsl_b"), "func")))
+    definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
     definitions.append(builder.entry("mod_t", object_type(builder, "glsl_module")))
     definitions.append(builder.entry("fn", builder.use("core_function")))
     definitions.append(builder.entry("desc", builder.use("core_description")))
@@ -5648,7 +5648,7 @@ def module(builder):
     exported.append("sampler2D")
     host_statements.append(builder.let("sampler2D", lowered_type_instance(builder, "type_sampler", builder.tuple())))
     exported.extend(DECLARATION_KINDS)
-    host_statements.append(builder.let("d", builder.define()))
+    host_statements.append(builder.let("definer", builder.define()))
     builtins = []
     for row in BUILTINS:
         builtins.append(
@@ -5664,7 +5664,7 @@ def module(builder):
         )
     host_statements.append(builder.let("builtin_values", builder.record(*builtins)))
     host_statements.append(builder.option_type_let())
-    host_statements.append(builder.let("module_object", builder.define_object(builder.use("d"), "glsl module")))
+    host_statements.append(builder.let("module_object", builder.define_object(builder.use("definer"), "glsl module")))
     host_statements.append(
         builder.object_implementation(
             builder.use("module_object"), builder.record(builder.entry("m", builder.field(builder.use("k"), "mod_t")))
@@ -5701,10 +5701,10 @@ def module(builder):
         )
     )
     _declaration_functions(builder, host_statements)
-    host_statements.append(builder.let("glsl_b", builder.define_function(builder.use("d"), "glsl")))
+    host_statements.append(builder.let("glsl_new_definition", builder.define_function(builder.use("definer"), "glsl")))
     host_statements.append(
         builder.function_implementation(
-            builder.use("glsl_b"),
+            builder.use("glsl_new_definition"),
             builder.tuple(),
             builder.option_type_some(builder.field(builder.use("module_object"), "type")),
             builder.module_builder.option_none_type(),
@@ -5719,9 +5719,9 @@ def module(builder):
             ),
         )
     )
-    host_statements.append(builder.finish(builder.use("d")))
+    host_statements.append(builder.finish(builder.use("definer")))
     host_definitions = []
-    host_definitions.append(builder.entry("new", builder.field(builder.use("glsl_b"), "func")))
+    host_definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
     host_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
     for name in ["fn", "desc", "struct", "field_t", "field_new"]:
         host_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
@@ -5751,7 +5751,7 @@ def module(builder):
 
 
 def _define_data(builder, out):
-    define_interface(builder, out, "glsl_block_field_m")
+    define_interface(builder, out, "glsl_block_field_interface")
     define_object(
         builder,
         out,
@@ -5807,7 +5807,7 @@ def _define_data(builder, out):
     )
     define_interface(builder, out, "aspect_builtin", builder.entry("name", string_type(builder)))
     for object_name in ["glsl_instruction", "glsl_label", "glsl_module"]:
-        define_interface(builder, out, object_name + "_m")
+        define_interface(builder, out, object_name + "_interface")
     option_string = builder.call(builder.module_builder.types_option(), string_type(builder))
     # A body statement (glsl_flow.py: what `label` and `value` are per `kind`).
     define_object(
@@ -6017,10 +6017,12 @@ def _define_data(builder, out):
             out,
             object_name,
             object_name,
-            object_name + "_m",
-            builder.aspect_dispatch(lower_use(builder, object_name + "_m_id")),
+            object_name + "_interface",
+            builder.aspect_dispatch(lower_use(builder, object_name + "_interface_id")),
         )
-        out.append(builder.implement_interface(builder.use(object_name), object_type(builder, object_name + "_m")))
+        out.append(
+            builder.implement_interface(builder.use(object_name), object_type(builder, object_name + "_interface"))
+        )
 
 
 def _define_helpers(builder, out):
@@ -6033,8 +6035,10 @@ def _define_helpers(builder, out):
     )
     _function_definition(builder, out, "host_instructions", code_type(builder), instructions_type(builder))
     _function_definition(builder, out, "host_code", instructions_type(builder), code_type(builder))
-    out.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "glsl.host_append")))
-    out.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    out.append(
+        builder.let("host_append_definition", builder.define_function(builder.use("definer"), "glsl.host_append"))
+    )
+    out.append(builder.let("host_append", builder.field(builder.use("host_append_definition"), "func")))
     builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),

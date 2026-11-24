@@ -2,7 +2,7 @@
 the model's data exists on the host at compile time.
 
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a target type per
-declared type: structs are declared record types of one definition set (`d.record`, so they may refer to each
+declared type: structs are declared record types of one definition set (`definer.record`, so they may refer to each
 other), unions declared unions whose variants carry the payload type (an empty record for a variant carrying
 nothing); the set is finished before `build` returns. On a graph `graph`:
 - `graph.model(())` is the model; `graph.type(handle)` the target type of a declared type (a struct value is made by
@@ -88,7 +88,7 @@ def _method(builder, out, object_name, name, argument_type, result_type, body_):
 
 
 def _function(builder, out, name, argument_type, result_type, body_, exception=None):
-    """A function of the set, bound as `name` (its value) from `name_b`; `result_type` is None for one yielding
+    """A function of the set, bound as `name` (its value) from `name_definition`; `result_type` is None for one yielding
     nothing, `exception` its exception type."""
     set_function(builder, out, "themodel_dynamic", name, argument_type, result_type, body_, exception)
 
@@ -106,7 +106,7 @@ def _value_map_type(builder):
 
 
 def _graph_object(builder, top):
-    top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel dynamic graph")))
+    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel dynamic graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
@@ -285,7 +285,7 @@ def _graph_object(builder, top):
 
 def _build(builder, top):
     handle_type = builder.lower(_themodel(builder, "handle", "type"))
-    typeof_value = builder.lower(builder.field(builder.use("typeof_b"), "func"))
+    typeof_value = builder.lower(builder.field(builder.use("typeof_definition"), "func"))
 
     def handles_of(kind):
         return builder.use(kind + "_handles")
@@ -617,7 +617,7 @@ def _make(builder, top):
     const_function(
         builder,
         top,
-        "make_b",
+        "make_definition",
         "themodel_dynamic.make",
         body(
             builder,
@@ -642,20 +642,20 @@ def _make(builder, top):
 def module(builder):
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     gen.typeof_function(builder, top, "themodel_dynamic")
     _graph_object(builder, top)
     _build(builder, top)
     _make(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
                 entry("build", builder.use("build")),
-                entry("make", builder.field(builder.use("make_b"), "func")),
-                entry("typeof", builder.field(builder.use("typeof_b"), "func")),
+                entry("make", builder.field(builder.use("make_definition"), "func")),
+                entry("typeof", builder.field(builder.use("typeof_definition"), "func")),
             )
         )
     )

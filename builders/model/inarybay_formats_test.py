@@ -815,7 +815,7 @@ def setup(builder, functions):
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         *functions.declarations,
         *functions.statements,
@@ -834,7 +834,7 @@ def setup(builder, functions):
         block += functions.late.get(name, [])
         block += schema
         mirrors[name] = mirror
-    block.append(builder.finish(builder.use("d")))
+    block.append(builder.finish(builder.use("definer")))
     exports = []
     for name, mirror in mirrors.items():
         block.append(

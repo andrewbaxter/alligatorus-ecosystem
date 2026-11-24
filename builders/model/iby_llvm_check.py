@@ -162,10 +162,11 @@ def setup_module(builder, qualifier, cases, node_functions):
     error_lets(builder, top)
     bind_value_aspects(builder, top)
     top += [
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         builder.let(
-            "setup_b", builder.call_method(builder.use("d"), "const_func", builder.string(qualifier + ".setup"))
+            "setup_definition",
+            builder.call_method(builder.use("definer"), "const_func", builder.string(qualifier + ".setup")),
         ),
         *node_functions.decls,
     ]
@@ -255,8 +256,8 @@ def setup_module(builder, qualifier, cases, node_functions):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
-    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_b"), "func")))))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_definition"), "func")))))
     return top
 
 

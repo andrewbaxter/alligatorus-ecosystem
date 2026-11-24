@@ -243,7 +243,7 @@ def ops_module(builder, qualifier, entries, extra=None):
     argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
     event fields), and stages `code()` in the caller's context. The module yields them by name."""
     extra = {} if extra is None else extra
-    top = [builder.let("d", builder.define()), builder.option_type_let()]
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
     for name, ops, code in entries:
         prelude = []
         take_argument(builder, prelude, ops)
@@ -255,7 +255,7 @@ def ops_module(builder, qualifier, entries, extra=None):
         const_function(
             builder,
             top,
-            name + "_b",
+            name + "_definition",
             qualifier + "." + name,
             body(
                 builder,
@@ -291,11 +291,14 @@ def ops_module(builder, qualifier, entries, extra=None):
                 ),
             ),
         )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
-                *[builder.entry(name, builder.field(builder.use(name + "_b"), "func")) for name, _, _ in entries]
+                *[
+                    builder.entry(name, builder.field(builder.use(name + "_definition"), "func"))
+                    for name, _, _ in entries
+                ]
             )
         )
     )

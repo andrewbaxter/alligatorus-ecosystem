@@ -250,7 +250,7 @@ def _member_type(builder):
 
 
 def _graph_object(builder, top):
-    top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel js graph")))
+    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel js graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
@@ -689,7 +689,7 @@ def _make(builder, top):
     const_function(
         builder,
         top,
-        "make_b",
+        "make_definition",
         "themodel_js.make",
         body(
             builder,
@@ -759,7 +759,7 @@ def module(builder):
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("js", builder.import_local("js", JS_FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     top.append(builder.let("uint8array_type", builder.field(builder.use("js"), "uint8array", "type")))
     _map_object(builder, top)
@@ -767,13 +767,13 @@ def module(builder):
     _accessors(builder, top)
     _build(builder, top)
     _make(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
                 entry("build", builder.use("build")),
-                entry("make", builder.field(builder.use("make_b"), "func")),
+                entry("make", builder.field(builder.use("make_definition"), "func")),
             )
         )
     )

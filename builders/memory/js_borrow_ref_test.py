@@ -399,7 +399,7 @@ def generator_library(builder):
     assigned `replacement`). Generators are equal by `form`."""
     out = [
         builder.let("values", builder.import_local("values", values.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     target_mb.define_empty_binding(builder, out, "generator_binding", "js-borrow-ref-test generator binding")
@@ -433,7 +433,7 @@ def generator_library(builder):
         fields,
         lambda other: builder.equal(
             target_mb.inner_field(builder, "form"),
-            target_mb.aspect_call(builder, target_mb.xx(builder), other, "generator_m", "form"),
+            target_mb.aspect_call(builder, target_mb.xx(builder), other, "generator_interface", "form"),
         ),
         "generator_binding",
         [
@@ -471,10 +471,12 @@ def generator_library(builder):
             ),
         ],
     )
-    out.append(builder.let("make_generator_b", builder.define_function(builder.use("d"), "make_generator")))
+    out.append(
+        builder.let("make_generator_definition", builder.define_function(builder.use("definer"), "make_generator"))
+    )
     out.append(
         builder.function_implementation(
-            builder.use("make_generator_b"),
+            builder.use("make_generator_definition"),
             builder.record(*[entry(field, field_type) for field, field_type in fields]),
             builder.option_type_some(builder.module_builder.eval_value()),
             builder.module_builder.option_none_type(),
@@ -498,8 +500,10 @@ def generator_library(builder):
             ),
         )
     )
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
     out.append(
-        builder.return_(builder.record(entry("make_generator", builder.field(builder.use("make_generator_b"), "func"))))
+        builder.return_(
+            builder.record(entry("make_generator", builder.field(builder.use("make_generator_definition"), "func")))
+        )
     )
     return out

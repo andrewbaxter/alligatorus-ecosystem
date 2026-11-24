@@ -390,7 +390,7 @@ def _objects(builder, statements):
                 builder,
                 xx(builder),
                 inner_field(builder, "element"),
-                aspect_call(builder, xx(builder), other, object_name + "_m", "element"),
+                aspect_call(builder, xx(builder), other, object_name + "_interface", "element"),
             ),
             "option_constructor_binding",
             call_statements,
@@ -554,7 +554,7 @@ def _objects(builder, statements):
     statements.append(
         builder.implement_interface(
             builder.use("option_type_object"),
-            builder.field(builder.use("destructor"), "owner_m"),
+            builder.field(builder.use("destructor"), "owner_interface"),
             entry("under", inner_field(builder, "pair_type")),
         )
     )
@@ -580,15 +580,17 @@ def _objects(builder, statements):
                 ),
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("destructor"), "levels_m_id"))
+                        argument(builder, "key"),
+                        builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")),
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # an option whose element drops is an owner over its pair (lifetimes' `owner_m`): a borrow of it
+                # an option whose element drops is an owner over its pair (lifetimes' `owner_interface`): a borrow of it
                 # reads as the pair, matched through this type's union aspect
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("destructor"), "owner_m_id"))
+                        argument(builder, "key"),
+                        builder.lower(builder.field(builder.use("destructor"), "owner_interface_id")),
                     ),
                     builder.if_else(
                         inner_field(builder, "drops"),
@@ -902,9 +904,12 @@ def module(builder):
     for borrow_kind in ["ref", "mut"]:
         statements.append(builder.let("c_" + borrow_kind, builder.field(builder.use("lifetimes"), borrow_kind)))
     statements.append(
-        builder.let("oref_m", builder.record(entry("type", builder.field(builder.use("destructor"), "oref_m"))))
+        builder.let(
+            "owned_reference_interface",
+            builder.record(entry("type", builder.field(builder.use("destructor"), "owned_reference_interface"))),
+        )
     )
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
@@ -932,7 +937,7 @@ def module(builder):
     const_function(
         builder,
         statements,
-        "option_b",
+        "option_definition",
         "option.type",
         body(builder, *parts),
         result=owner_result(
@@ -990,11 +995,11 @@ def module(builder):
             ),
         ),
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
-                entry("type", builder.field(builder.use("option_b"), "func")),
+                entry("type", builder.field(builder.use("option_definition"), "func")),
                 entry("types", builder.use("host_types")),
                 entry("types_record_type", _types_record_type(builder)),
             )

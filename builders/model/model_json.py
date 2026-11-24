@@ -207,7 +207,8 @@ def _declare_constant_functions(builder, out):
     for name in CONSTANT_FUNCTIONS:
         out.append(
             builder.let(
-                name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string("model_json." + name))
+                name + "_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string("model_json." + name)),
             )
         )
 
@@ -274,7 +275,7 @@ def _constant_call(builder, name, *args):
     """A call of this module's constant function `name` from generated code over the codec, the ops and `args`: its
     code is spliced where the call is."""
     return builder.call(
-        _up(builder, builder.field(builder.use(name + "_b"), "func")),
+        _up(builder, builder.field(builder.use(name + "_definition"), "func")),
         builder.tuple(_lower_use(builder, "codec"), graft(builder, builder.use("ops")), *args),
     )
 
@@ -2009,12 +2010,13 @@ def operator_arguments(builder, layer, name, graph_type):
 
 
 def constant_operators(builder, top, layer, graph_type, bodies):
-    """A layer's constant ops in its set `d`: declared together, then each implemented over `operator_arguments` and its
-    body in `bodies` (by name)."""
+    """A layer's constant ops in its set `definer`: declared together, then each implemented over `operator_arguments`
+    and its body in `bodies` (by name)."""
     for name in CONSTANT_OPERATORS:
         top.append(
             builder.let(
-                name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string(layer + "." + name))
+                name + "_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string(layer + "." + name)),
             )
         )
     for name in CONSTANT_OPERATORS:
@@ -2025,7 +2027,7 @@ def operators_record(builder, top, dynamic_operator):
     """The layer's ops record `ops`, the functions model-json.atz's constant functions take by name: its dynamic
     ops (`dynamic_operator(name)`, a module binding) and its constant ops."""
     operators = [entry(name, dynamic_operator(name)) for name in DYNAMIC_OPERATORS]
-    operators += [entry(name, builder.field(builder.use(name + "_b"), "func")) for name in CONSTANT_OPERATORS]
+    operators += [entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in CONSTANT_OPERATORS]
     top.append(builder.let("ops", builder.record(*operators)))
 
 
@@ -2065,7 +2067,8 @@ def layer_write_read(builder, top, layer):
     for name in ["write", "read"]:
         top.append(
             builder.let(
-                name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string(layer + "." + name))
+                name + "_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string(layer + "." + name)),
             )
         )
         cf_impl(
@@ -2111,7 +2114,8 @@ def _options(builder, top):
     ]
     top.append(
         builder.let(
-            "options_record", builder.call_method(builder.use("d"), "record", builder.string("model-json options"))
+            "options_record",
+            builder.call_method(builder.use("definer"), "record", builder.string("model-json options")),
         )
     )
     top.append(builder.call_method(builder.use("options_record"), "impl", builder.record(*fields)))
@@ -2200,7 +2204,7 @@ def codec_fields(builder):
 
 
 def _codec_object(builder, top):
-    top.append(builder.let("codec", builder.define_object(builder.use("d"), "model-json codec")))
+    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "model-json codec")))
     top.append(
         builder.object_implementation(
             builder.use("codec"), builder.record(*[entry(name, type_) for name, type_ in codec_fields(builder)])
@@ -2329,7 +2333,7 @@ def _write_read(builder, top):
 def module(builder):
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     _options(builder, top)
     _codec_object(builder, top)
@@ -2346,7 +2350,7 @@ def module(builder):
     _generate_read_ref(builder, top)
     _generate_skip(builder, top)
     _write_read(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
@@ -2360,10 +2364,10 @@ def module(builder):
                 entry("options_type", builder.use("options_record_type")),
                 entry("options", builder.use("options")),
                 entry("defaults", builder.use("defaults")),
-                entry("gen_write", builder.field(builder.use("gen_write_b"), "func")),
-                entry("gen_read", builder.field(builder.use("gen_read_b"), "func")),
-                entry("write", builder.field(builder.use("write_b"), "func")),
-                entry("read", builder.field(builder.use("read_b"), "func")),
+                entry("gen_write", builder.field(builder.use("gen_write_definition"), "func")),
+                entry("gen_read", builder.field(builder.use("gen_read_definition"), "func")),
+                entry("write", builder.field(builder.use("write_definition"), "func")),
+                entry("read", builder.field(builder.use("read_definition"), "func")),
             )
         )
     )

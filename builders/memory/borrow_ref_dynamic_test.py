@@ -33,12 +33,13 @@ def module(builder, kind):
         builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
         builder.option_type_let(),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.let("int_type", builder.module_builder.types_int()),
         # a defined record type: an object of the value model (a record type literal is the compiler's constant
         # record, whose places are not referenceable; its defined form is)
         builder.let(
-            "record_definition", builder.call_method(builder.use("d"), "record", builder.string(_PREFIX + "record"))
+            "record_definition",
+            builder.call_method(builder.use("definer"), "record", builder.string(_PREFIX + "record")),
         ),
         builder.call_method(
             builder.use("record_definition"),
@@ -76,10 +77,12 @@ def module(builder, kind):
         """A dynamic function `name` over the parameters `parameters` (name, type variable) returning `result_type` (a
         type variable or None), its body staged over `argument`."""
         functions.append(name)
-        kit_statements.append(builder.let(name + "_b", builder.define_function(builder.use("d"), _PREFIX + name)))
+        kit_statements.append(
+            builder.let(name + "_definition", builder.define_function(builder.use("definer"), _PREFIX + name))
+        )
         kit_statements.append(
             builder.function_implementation(
-                builder.use(name + "_b"),
+                builder.use(name + "_definition"),
                 builder.record(
                     *[
                         entry(parameter_name, builder.use(parameter_type))
@@ -117,7 +120,7 @@ def module(builder, kind):
                         "destroy",
                         builder.stage(
                             builder.call(
-                                builder.lower(builder.field(builder.use("destroyed_b"), "func")),
+                                builder.lower(builder.field(builder.use("destroyed_definition"), "func")),
                                 builder.record(entry("mark", builder.field(builder.use("self"), "mark"))),
                             )
                         ),
@@ -215,11 +218,11 @@ def module(builder, kind):
                 ),
             ),
         )
-    kit_statements.append(builder.finish(builder.use("d")))
+    kit_statements.append(builder.finish(builder.use("definer")))
     kit_statements.append(
         builder.return_(
             builder.record(
-                *[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in functions],
+                *[entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in functions],
                 *[
                     entry(name, builder.use(name))
                     for name in [

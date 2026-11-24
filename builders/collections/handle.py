@@ -392,7 +392,7 @@ def module(builder):
     statements = []
     target.imports(builder, statements)
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     _objects(builder, statements)
     parts = [
@@ -442,7 +442,7 @@ def module(builder):
         result=("record", [("type", "type")] + [(kind, "wrapper") for kind in KINDS]),
         argument_spec="type",
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(builder.record(entry("type", builder.field(builder.use("handle_function"), "func"))))
     )

@@ -202,17 +202,17 @@ def _event_objects(builder, statements, target):
     (one callable per variant)."""
     base_fields = [entry(field, eval_type(builder)) for field in EVENT_BASE]
     event_fields = [entry("kind", string_type(builder))] + base_fields
-    define_interface(builder, statements, "event_constructor_m", *event_fields)
+    define_interface(builder, statements, "event_constructor_interface", *event_fields)
     define_empty_binding(builder, statements, "json_event_binding", "json event constructor binding")
     define_object(builder, statements, "event_constructor", "json event constructor", builder.record(*event_fields))
-    define_interface(builder, statements, "json_event_m", *base_fields)
+    define_interface(builder, statements, "json_event_interface", *base_fields)
     define_object(builder, statements, "json_event", "json event type", builder.record(*base_fields))
     no_cast = no_cast_to(builder)
 
     statements.append(
         builder.implement_interface(
             builder.use("event_constructor"),
-            object_type(builder, "event_constructor_m"),
+            object_type(builder, "event_constructor_interface"),
             *[entry(field, inner_field(builder, field)) for field, _ in event_fields],
         )
     )
@@ -231,10 +231,12 @@ def _event_objects(builder, statements, target):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "event_constructor_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "event_constructor_interface"),
                     builder.equal(
                         inner_field(builder, "kind"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "event_constructor_m", "kind"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "event_constructor_interface", "kind"
+                        ),
                     ),
                 )
             ),
@@ -433,7 +435,7 @@ def _event_objects(builder, statements, target):
     statements.append(
         builder.implement_interface(
             builder.use("json_event"),
-            object_type(builder, "json_event_m"),
+            object_type(builder, "json_event_interface"),
             *[entry(field, inner_field(builder, field)) for field in EVENT_BASE],
         )
     )
@@ -449,7 +451,7 @@ def _event_objects(builder, statements, target):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "json_event_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "json_event_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
@@ -495,7 +497,10 @@ def _event_objects(builder, statements, target):
         ),
         no_cast,
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "json_event_m"))),
+        body(
+            builder,
+            builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "json_event_interface")),
+        ),
     )
 
     def payload_type(kind):
@@ -664,7 +669,7 @@ def _buffer_types(builder, statements):
         builder,
         statements,
         "json_buffer",
-        "json_buffer_m",
+        "json_buffer_interface",
         "json byte buffer",
         fields,
         {},
@@ -709,7 +714,7 @@ def _buffer_types(builder, statements):
         raise AssertionError(kind)
 
     handle_methods(
-        builder, statements, "json_buffer", "json_buffer_m", fields, BUFFER_METHODS, buffer_body, host=("push",)
+        builder, statements, "json_buffer", "json_buffer_interface", fields, BUFFER_METHODS, buffer_body, host=("push",)
     )
 
     fields = [entry(field, eval_type(builder)) for field in VIEW_FIELDS]
@@ -717,7 +722,7 @@ def _buffer_types(builder, statements):
         builder,
         statements,
         "json_view",
-        "json_view_m",
+        "json_view_interface",
         "json byte view",
         fields,
         {},
@@ -750,12 +755,12 @@ def _buffer_types(builder, statements):
         builder,
         statements,
         "json_view",
-        "json_view_m",
+        "json_view_interface",
         fields,
         VIEW_METHODS,
         view_body,
         prelude=lambda: [
-            builder.let("view_tuple", retag_values(builder, builder.use("recv"), builder.use("view_tuple_type")))
+            builder.let("view_tuple", retag_values(builder, builder.use("receiver"), builder.use("view_tuple_type")))
         ],
     )
 
@@ -784,7 +789,7 @@ def _places_type(builder, statements):
         builder,
         statements,
         "json_places",
-        "json_places_m",
+        "json_places_interface",
         "json parser state",
         [entry(field, eval_type(builder)) for field in PLACES_FIELDS],
         places,
@@ -1477,7 +1482,7 @@ def module(builder):
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE)))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     statements.append(builder.let("json", builder.import_local("json", json.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     for prim in ["i32", "usize", "u8", "void", "unit"]:
         statements.append(builder.let(prim, builder.field(builder.use("lib"), prim)))
@@ -1528,7 +1533,7 @@ def module(builder):
     _buffer_types(builder, statements)
     _parser_const_function(builder, statements, target)
     _writer_const_function(builder, statements, target)
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     _readers(builder, statements)
     statements.append(builder.let("parser", builder.field(builder.use("parser_definition"), "func")))
     statements.append(builder.let("writer", builder.field(builder.use("writer_definition"), "func")))

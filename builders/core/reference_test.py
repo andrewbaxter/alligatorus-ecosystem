@@ -144,7 +144,7 @@ def _read_kept(builder, kind):
 
 
 def _library(builder):
-    top = [builder.let("d", builder.define())]
+    top = [builder.let("definer", builder.define())]
     _reference_function(
         builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref())
     )
@@ -190,7 +190,7 @@ def _library(builder):
             )
         ),
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

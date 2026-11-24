@@ -34,10 +34,10 @@ def module(builder, triple):
         builder,
         lambda name: "__libc_" + name,
         [
-            Extern("__real_main", ["i32", "pv", "pv"], "i32", False),
+            Extern("__real_main", ["i32", "pointer_void", "pointer_void"], "i32", False),
             Extern("__libc_freeres", [], "void", False),
-            Extern("pthread_mutex_lock", ["pv"], "i32", False),
-            Extern("pthread_mutex_unlock", ["pv"], "i32", False),
+            Extern("pthread_mutex_lock", ["pointer_void"], "i32", False),
+            Extern("pthread_mutex_unlock", ["pointer_void"], "i32", False),
         ],
     )
     heap_check.global_(
@@ -57,9 +57,13 @@ def module(builder, triple):
         ["delta"],
         ["t_i64"],
         "t_void",
-        dependency_kit.call("pthread_mutex_lock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pv")),
+        dependency_kit.call(
+            "pthread_mutex_lock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pointer_void")
+        ),
         dependency_kit.set(live, dependency_kit.add(live, builder.use("delta"))),
-        dependency_kit.call("pthread_mutex_unlock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pv")),
+        dependency_kit.call(
+            "pthread_mutex_unlock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pointer_void")
+        ),
     )
     heap_check.exit_handler([dependency_kit.call("__libc_freeres", builder.tuple())], builder.number(0), [])
     export_kit = heap_check.export_kit

@@ -47,6 +47,6 @@ def module(builder):
         ["pointer"],
         ["t_pu8"],
         "t_void",
-        kit.lib("libc", "free", kit.cast(builder.use("pointer"), "t_pv")),
+        kit.lib("libc", "free", kit.cast(builder.use("pointer"), "t_pointer_void")),
     )
     return library(builder, statements, [], EXPORTS)

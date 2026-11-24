@@ -126,13 +126,13 @@ def _callback_triple(builder, call_type):
     the object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
     typed = [
         builder.call(builder.lower(builder.field(builder.use("target"), "h_ptr")), call_type),
-        builder.lower_use("t_pv"),
+        builder.lower_use("t_pointer_void"),
         builder.call(
             builder.lower(builder.field(builder.use("target"), "h_ptr")),
             builder.call(
                 builder.lower(builder.field(builder.use("target"), "h_fn")),
                 builder.record(
-                    entry("params", builder.list_new(eval_type(builder), builder.lower_use("t_pv"))),
+                    entry("params", builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void"))),
                     entry("ret", builder.lower_use("t_void")),
                 ),
             ),
@@ -457,7 +457,7 @@ def _handle_function(builder, out):
     const_function(
         builder,
         out,
-        "handle_b",
+        "handle_definition",
         "webidl.handle",
         body(
             builder,
@@ -475,7 +475,7 @@ def _handle_function(builder, out):
     const_function(
         builder,
         out,
-        "handle_any_b",
+        "handle_any_definition",
         "webidl.handle_any",
         body(
             builder,
@@ -494,7 +494,7 @@ def _global_hook(builder, out):
     const_function(
         builder,
         out,
-        "global_hook_b",
+        "global_hook_definition",
         "webidl.global_hook",
         body(
             builder,
@@ -1191,9 +1191,9 @@ def module(builder):
             ),
         )
     )
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     # The definitions that read the spec table (the hook kinds, `webidl.handle`) are a set of their own: the hooks
-    # and handle types a module makes and exports reach only `d`, so an importer never loads the table.
+    # and handle types a module makes and exports reach only `definer`, so an importer never loads the table.
     out.append(builder.let("definer_spec", builder.define()))
     out.append(builder.option_type_let())
     define_empty_binding(builder, out, "binding_hook", "webidl hook binding")
@@ -1828,7 +1828,8 @@ def module(builder):
                             count_let(builder, "callback_parameter_count"),
                             count_loop(builder, "callback_parameter_count", builder.use("callback_parameters")),
                             builder.let(
-                                "function_parameters", builder.list_new(eval_type(builder), builder.lower_use("t_pv"))
+                                "function_parameters",
+                                builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void")),
                             ),
                             builder.if_only(
                                 builder.equal(
@@ -2278,13 +2279,13 @@ def module(builder):
             entry("exception_type", builder.option_type_lowered_none()),
         )
     )
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
     out.append(builder.finish(builder.use("definer_spec")))
     definitions = []
     definitions.append(entry("hook_kind_new", builder.field(builder.use("hook_kind"), "new")))
-    definitions.append(entry("handle", builder.field(builder.use("handle_b"), "func")))
-    definitions.append(entry("handle_any", builder.field(builder.use("handle_any_b"), "func")))
-    definitions.append(entry("global_hook", builder.field(builder.use("global_hook_b"), "func")))
+    definitions.append(entry("handle", builder.field(builder.use("handle_definition"), "func")))
+    definitions.append(entry("handle_any", builder.field(builder.use("handle_any_definition"), "func")))
+    definitions.append(entry("global_hook", builder.field(builder.use("global_hook_definition"), "func")))
     definitions.append(entry("t_i32", builder.use("t_i32")))
     definitions.append(entry("bytes_type", builder.use("bytes_type")))
     definitions.append(entry("release_type", builder.use("release_type")))
@@ -2318,7 +2319,7 @@ def module(builder):
         const_function(
             builder,
             top,
-            kind + "_b",
+            kind + "_definition",
             "webidl." + kind,
             interface_call(
                 builder,
@@ -2343,7 +2344,7 @@ def module(builder):
             ),
             definer_name="definer_hooks",
         )
-        exports.append(entry(kind, builder.field(builder.use(kind + "_b"), "func")))
+        exports.append(entry(kind, builder.field(builder.use(kind + "_definition"), "func")))
     exports.append(entry("handle", builder.field(builder.use("k"), "handle")))
     exports.append(entry("handle_any", builder.field(builder.use("k"), "handle_any")))
     exports.append(entry("bytes_t", builder.field(builder.use("k"), "bytes_type")))
@@ -2360,7 +2361,7 @@ def module(builder):
         const_function(
             builder,
             top,
-            special + "_b",
+            special + "_definition",
             "webidl." + special,
             interface_call(
                 builder,
@@ -2386,7 +2387,7 @@ def module(builder):
             ),
             definer_name="definer_global",
         )
-        exports.append(entry(special, builder.field(builder.use(special + "_b"), "func")))
+        exports.append(entry(special, builder.field(builder.use(special + "_definition"), "func")))
     top.append(builder.finish(builder.use("definer_hooks")))
     top.append(builder.finish(builder.use("definer_global")))
     top.append(builder.return_(builder.record(*exports)))

@@ -11,15 +11,15 @@ FILE = "socket-raw.atz"
 
 EXTERNS = [
     Extern("socket", ["i32", "i32", "i32"], "i32", False),
-    Extern("socketpair", ["i32", "i32", "i32", "pv"], "i32", False),
-    Extern("connect", ["i32", "pv", "u32"], "i32", False),
-    Extern("read", ["i32", "pv", "usize"], "isize", False),
-    Extern("write", ["i32", "pv", "usize"], "isize", False),
+    Extern("socketpair", ["i32", "i32", "i32", "pointer_void"], "i32", False),
+    Extern("connect", ["i32", "pointer_void", "u32"], "i32", False),
+    Extern("read", ["i32", "pointer_void", "usize"], "isize", False),
+    Extern("write", ["i32", "pointer_void", "usize"], "isize", False),
     Extern("shutdown", ["i32", "i32"], "i32", False),
     Extern("close", ["i32"], "i32", False),
-    Extern("getaddrinfo", ["pu8", "pu8", "pv", "pv"], "i32", False),
-    Extern("freeaddrinfo", ["pv"], "void", False),
-    Extern("__errno_location", [], "pv", False),
+    Extern("getaddrinfo", ["pu8", "pu8", "pointer_void", "pointer_void"], "i32", False),
+    Extern("freeaddrinfo", ["pointer_void"], "void", False),
+    Extern("__errno_location", [], "pointer_void", False),
 ]
 
 CONSTS = [

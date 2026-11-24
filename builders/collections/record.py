@@ -129,7 +129,7 @@ BODY_HOST = 1
 # The constructor kinds: `new` allocates and stores (through `store`, over the record argument), `drop` destroys the
 # owned fields. A constructor carries the record handle type and the target types it allocates and frees with; the
 # pointer conversion is the module's.
-CONSTRUCTOR_TYPES = ["record_handle", "pv"]
+CONSTRUCTOR_TYPES = ["record_handle", "pointer_void"]
 
 
 def _field_access(builder, field_object, name):
@@ -137,8 +137,8 @@ def _field_access(builder, field_object, name):
 
 
 def _element_function(builder, name, *fields):
-    """values.atz's element operation host function `name` (`element_use_fn`, `element_put_fn`, `element_take_fn`) on
-    `fields`: an eresult(cve)."""
+    """values.atz's element operation host function `name` (`element_use_function`, `element_put_function`,
+    `element_take_function`) on `fields`: an eresult(cve)."""
     return builder.call(
         builder.lower(builder.field(builder.use("values"), name)),
         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), *fields),
@@ -259,7 +259,9 @@ def record_handle(builder, statements, description):
                     ),
                     return_method(builder, ok_code_value(builder, builder.use("__pl"))),
                 ),
-                return_method(builder, _element_function(builder, "element_use_fn", entry("cv", builder.use("__pl")))),
+                return_method(
+                    builder, _element_function(builder, "element_use_function", entry("cv", builder.use("__pl")))
+                ),
             ),
         ),
         builder.return_(
@@ -276,7 +278,7 @@ def record_handle(builder, statements, description):
         builder,
         statements,
         "record_handle",
-        "record_handle_m",
+        "record_handle_interface",
         description,
         fields,
         {},
@@ -308,7 +310,7 @@ def codes_sequence(builder, codes):
 
 def allocate(builder, target, size_expression):
     """Staged (in a module method body): the record's pointer, null for a record without storage (the module's
-    `null_v`, a host declaration)."""
+    `null_pointer`, a host declaration)."""
     return builder.if_else(
         builder.equal(size_expression, builder.number(0)),
         target.null(builder, BODY_MODULE),
@@ -342,7 +344,7 @@ def store_parts(builder, label):
                             builder,
                             xx(builder),
                             inner_field(builder, "record_handle"),
-                            "record_handle_m",
+                            "record_handle_interface",
                             "record_fields",
                         ),
                         lowered_object_type(builder, "record_field"),
@@ -380,7 +382,11 @@ def store_parts(builder, label):
                     builder.use("pointer_code_value"),
                     builder.use("field_object"),
                     aspect_call(
-                        builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "layout_pointer"
+                        builder,
+                        xx(builder),
+                        inner_field(builder, "record_handle"),
+                        "record_handle_interface",
+                        "layout_pointer",
                     ),
                     "stored_type",
                     part.fail,
@@ -393,7 +399,7 @@ def store_parts(builder, label):
                             builder,
                             _element_function(
                                 builder,
-                                "element_put_fn",
+                                "element_put_function",
                                 entry("place", builder.use("place")),
                                 entry("cv", builder.use("value_code_value")),
                             ),
@@ -462,7 +468,11 @@ def store_parts(builder, label):
             "store_given",
             lambda part: builder.foreach(
                 aspect_call(
-                    builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "record_handle"),
+                    "record_handle_interface",
+                    "record_fields",
                 ),
                 "field_object",
                 part.block(
@@ -497,7 +507,9 @@ def _drop_fields_loop(builder, part, handle_code_value, skip):
             builder.not_(builder.equal(_field_access(builder, builder.use("field_object"), "key"), skip)),
         )
     return builder.foreach(
-        aspect_call(builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"),
+        aspect_call(
+            builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_interface", "record_fields"
+        ),
         "field_object",
         part.block(
             builder.if_only(
@@ -512,7 +524,7 @@ def _drop_fields_loop(builder, part, handle_code_value, skip):
                             builder,
                             xx(builder),
                             inner_field(builder, "record_handle"),
-                            "record_handle_m",
+                            "record_handle_interface",
                             "layout_pointer",
                         ),
                         "stored_type",
@@ -522,7 +534,7 @@ def _drop_fields_loop(builder, part, handle_code_value, skip):
                         "taken_code_value",
                         unwrap_or(
                             builder,
-                            _element_function(builder, "element_take_fn", entry("cv", builder.use("place"))),
+                            _element_function(builder, "element_take_function", entry("cv", builder.use("place"))),
                             part.fail,
                         ),
                     ),
@@ -614,7 +626,11 @@ def _field_of_key(builder, label):
             target_mb.member_find(
                 builder,
                 aspect_call(
-                    builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "record_handle"),
+                    "record_handle_interface",
+                    "record_fields",
                 ),
                 lowered_object_type(builder, "record_field"),
                 lambda member: _field_access(builder, member, "key"),
@@ -649,14 +665,14 @@ def take_field_parts(builder):
             builder.use("handle_code_value"),
             builder.use("field_object"),
             aspect_call(
-                builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "layout_pointer"
+                builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_interface", "layout_pointer"
             ),
             "stored_type",
             fail_return(builder),
         ),
         builder.if_only(
             _field_access(builder, builder.use("field_object"), "drops"),
-            builder.return_(_element_function(builder, "element_take_fn", entry("cv", builder.use("place")))),
+            builder.return_(_element_function(builder, "element_take_function", entry("cv", builder.use("place")))),
         ),
         return_method(builder, ok_code_value(builder, builder.use("place"))),
     ]
@@ -693,12 +709,12 @@ def rest_parts(builder):
                                         builder,
                                         xx(builder),
                                         inner_field(builder, "record_handle"),
-                                        "record_handle_m",
+                                        "record_handle_interface",
                                         "layout_pointer",
                                     )
                                 ),
                             ),
-                            builder.lower(inner_field(builder, "pv")),
+                            builder.lower(inner_field(builder, "pointer_void")),
                         ),
                     ),
                 ),
@@ -813,12 +829,12 @@ def constructor_type(builder, statements, object_name, description, call_stateme
         + extra_fields
     )
     fields = [entry(field_name, field_type) for field_name, field_type in spec]
-    define_interface(builder, statements, object_name + "_m", *fields)
+    define_interface(builder, statements, object_name + "_interface", *fields)
     define_object(builder, statements, object_name, description, builder.record(*fields))
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
-            object_type(builder, object_name + "_m"),
+            object_type(builder, object_name + "_interface"),
             *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in spec],
         )
     )
@@ -837,13 +853,17 @@ def constructor_type(builder, statements, object_name, description, call_stateme
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), object_name + "_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), object_name + "_interface"),
                     is_equal(
                         builder,
                         xx(builder),
                         inner_field(builder, "record_handle"),
                         aspect_call(
-                            builder, xx(builder), argument(builder, "other"), object_name + "_m", "record_handle"
+                            builder,
+                            xx(builder),
+                            argument(builder, "other"),
+                            object_name + "_interface",
+                            "record_handle",
                         ),
                     ),
                 )
@@ -903,7 +923,7 @@ def record_constructors(builder, statements, target):
                                             builder,
                                             xx(builder),
                                             inner_field(builder, "record_handle"),
-                                            "record_handle_m",
+                                            "record_handle_interface",
                                             "layout_pointer",
                                         )
                                     ),
@@ -1090,7 +1110,7 @@ def fields_parts(builder, label, type_map, fail):
                                 builder,
                                 xx(builder),
                                 builder.use("field_type"),
-                                builder.lower(builder.field(builder.use("destructor"), "lat_m")),
+                                builder.lower(builder.field(builder.use("destructor"), "level_type_interface")),
                             )
                         ),
                     ),
@@ -1154,7 +1174,7 @@ def constructor(builder, object_name, extra):
             object_name,
             entry("size", builder.use("size")),
             entry("record_handle", builder.use("record_handle_type")),
-            entry("pv", builder.use("pv")),
+            entry("pointer_void", builder.use("pointer_void")),
             *extra,
         ),
     )
@@ -1175,7 +1195,7 @@ def destroy_body(builder, drop_constructor, hooks):
                 builder.module_builder.as_(
                     builder.use("self"), lower_times(builder, builder.use("layout_pointer"), BODY_HOST)
                 ),
-                lower_times(builder, builder.use("pv"), BODY_HOST),
+                lower_times(builder, builder.use("pointer_void"), BODY_HOST),
             ),
         ),
     ]
@@ -1189,21 +1209,23 @@ def module_lets(builder, statements, target):
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
-    statements.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    statements.append(
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+    )
     statements.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
     statements.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
     statements.append(builder.let("int_to_ptr", builder.field(builder.use("lib"), "int_to_ptr")))
     # the null pointer: a declaration
     statements.append(
         builder.let(
-            "null_v",
+            "null_pointer",
             builder.call(
                 builder.field(builder.use("lib"), "ref_fn"),
-                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pv"))),
+                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pointer_void"))),
             ),
         )
     )
@@ -1211,7 +1233,7 @@ def module_lets(builder, statements, target):
 
 def host_lets(builder):
     """Host statements binding the target types the constructors take."""
-    return [builder.let("pv", builder.lower(builder.use("pv")))]
+    return [builder.let("pointer_void", builder.lower(builder.use("pointer_void")))]
 
 
 def _owned_result(builder, destroy, take):
@@ -1270,7 +1292,7 @@ def _type(builder, statements):
     const_function(
         builder,
         statements,
-        "type_b",
+        "type_definition",
         "record.type",
         body(builder, *parts),
         result=owner_result(("new", "wrapper"), ("take", "wrapper")),
@@ -1357,7 +1379,7 @@ def _over(builder, statements):
     const_function(
         builder,
         statements,
-        "over_b",
+        "over_definition",
         "record.over",
         body(builder, *parts),
         result=(
@@ -1438,7 +1460,7 @@ def _owning(builder, statements):
     const_function(
         builder,
         statements,
-        "owning_b",
+        "owning_definition",
         label,
         body(builder, *parts),
         result=owner_result(("new", "wrapper")),
@@ -1456,13 +1478,16 @@ def module(builder):
     _type(builder, statements)
     _over(builder, statements)
     _owning(builder, statements)
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
-                *[entry(name, builder.field(builder.use(name + "_b"), "func")) for name in ["type", "over", "owning"]],
+                *[
+                    entry(name, builder.field(builder.use(name + "_definition"), "func"))
+                    for name in ["type", "over", "owning"]
+                ],
                 # the handle type's interface (size, fields, struct), for a library reading an `over` result
-                entry("handle_m", object_type(builder, "record_handle_m")),
+                entry("handle_interface", object_type(builder, "record_handle_interface")),
             )
         )
     )

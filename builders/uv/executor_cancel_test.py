@@ -273,7 +273,8 @@ def module(builder, mode=APP):
     def descriptors_at(i):
         """The pointer to descriptor `i` in the vec's storage: a `pipe` call's pair."""
         return kit.cast(
-            kit.add(builder.module_builder.field(use("descriptors"), kit.lo("vec_data_key")), builder.number(i)), "t_pv"
+            kit.add(builder.module_builder.field(use("descriptors"), kit.lo("vec_data_key")), builder.number(i)),
+            "t_pointer_void",
         )
 
     body = tasks.main_body(

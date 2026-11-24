@@ -45,7 +45,7 @@ def module(
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
     inner_statements = [
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         *definitions,
     ]
@@ -83,7 +83,7 @@ def module(
             ),
         ),
     )
-    inner_statements.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
+    inner_statements.append(builder.let("build_definition", builder.define_function(builder.use("definer"), "build")))
     statements = [
         builder.let(
             "input_0",
@@ -179,18 +179,19 @@ def module(
     )
     inner_statements.append(
         builder.function_implementation(
-            builder.use("build_b"),
+            builder.use("build_definition"),
             render_t(builder, builder.field(builder.use("llvm"), "meta_t")),
             builder.option_type_some(builder.module_builder.builtin("types", "app")),
             builder.module_builder.option_none_type(),
             builder.stage(builder.sequence(*statements)),
         )
     )
-    inner_statements.append(builder.finish(builder.use("d")))
+    inner_statements.append(builder.finish(builder.use("definer")))
     inner_statements.append(
         builder.return_(
             builder.record(
-                entry("main_fn", builder.use("main_fn")), entry("build", builder.field(builder.use("build_b"), "func"))
+                entry("main_fn", builder.use("main_fn")),
+                entry("build", builder.field(builder.use("build_definition"), "func")),
             )
         )
     )

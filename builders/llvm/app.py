@@ -194,12 +194,14 @@ def coverage_app(builder, imports, instances):
     (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
     and with one that drops) made, then `llvm.deps_check(())`: a dependency any of them made whose body did not
     compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`, `ll`,
-    `c` (libc), `t_i32`, `t_void`, `t_pv` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the owned vec of `i32` (an
-    element that drops)."""
+    `c` (libc), `t_i32`, `t_void`, `t_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the owned vec of
+    `i32` (an element that drops)."""
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
-    top.append(builder.let("t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void"))))
+    top.append(
+        builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
+    )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(
         builder.let(

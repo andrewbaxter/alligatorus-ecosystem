@@ -382,7 +382,7 @@ def _functions(builder):
         builder,
         _lowered_use(builder, "int_to_ptr"),
         builder.module_builder.as_(builder.number(-1), _lowered_use(builder, "t_i64")),
-        _lowered_use(builder, "t_pv"),
+        _lowered_use(builder, "t_pointer_void"),
     )
     function(
         "bind_text",
@@ -447,7 +447,7 @@ def _functions(builder):
                         builder,
                         _lowered_use(builder, "ptr_cast"),
                         builder.field(builder.use("value"), "data"),
-                        _lowered_use(builder, "t_pv"),
+                        _lowered_use(builder, "t_pointer_void"),
                     ),
                     _as_u64(builder, builder.field(builder.use("value"), "len")),
                     transient,
@@ -601,10 +601,10 @@ def _functions(builder):
 def module(builder):
     statements = []
     llvm = scratch.prelude(builder, statements, "sqlite", sqlite_raw.FILE, [BLOCK_BYTES])
-    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
+    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pointer_void"))))
     statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     for name, type_name in [
-        ("null_pointer_void", "t_pv"),
+        ("null_pointer_void", "t_pointer_void"),
         ("null_pointer_u8", "t_pu8"),
         ("null_pointer_pointer_u8", "t_ppu8"),
     ]:
@@ -627,7 +627,7 @@ def module(builder):
         )
     )
     for name, destroy in _OWNED:
-        scratch.owned(builder, statements, name, "t_pv", lambda destroy=destroy: destroy(builder))
+        scratch.owned(builder, statements, name, "t_pointer_void", lambda destroy=destroy: destroy(builder))
     functions = _functions(builder)
     for name, parameters, types, return_type, throws, function_body in functions:
         function_type = builder.call(

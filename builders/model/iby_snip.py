@@ -45,7 +45,7 @@ def lower_key(builder, var):
 
 def constant_call(builder, name, *args):
     """In a snippet: a call of the constant function `name` (its code spliced in)."""
-    return builder.call(up(builder, builder.field(builder.use(name + "_b"), "func")), builder.tuple(*args))
+    return builder.call(up(builder, builder.field(builder.use(name + "_definition"), "func")), builder.tuple(*args))
 
 
 def return_code(builder, code_value):

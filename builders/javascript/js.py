@@ -420,8 +420,8 @@ def _value_type(builder, xx_, type_):
         has_aspect(builder, xx_, type_, "aspect_global"),
         aspect_call(builder, xx_, type_, "aspect_global", "ty"),
         builder.if_else(
-            has_aspect(builder, xx_, type_, "function_dependency_m"),
-            aspect_call(builder, xx_, type_, "function_dependency_m", "ty"),
+            has_aspect(builder, xx_, type_, "function_dependency_interface"),
+            aspect_call(builder, xx_, type_, "function_dependency_interface", "ty"),
             builder.if_else(
                 has_aspect(builder, xx_, type_, "aspect_data_dependency"),
                 aspect_call(builder, xx_, type_, "aspect_data_dependency", "ty"),
@@ -1001,7 +1001,7 @@ TYPE_IDENTITY_MARKERS = [
     "aspect_function",
     "aspect_constructor",
     "aspect_global",
-    "function_dependency_m",
+    "function_dependency_interface",
     "aspect_data_dependency",
     "aspect_array",
     "aspect_cursor",
@@ -1967,7 +1967,7 @@ def _any_type(builder, out):
     target_mb.named_conversion(
         builder,
         out,
-        "any_cast_b",
+        "any_cast_definition",
         "js.any_cast",
         lambda value_type: has_aspect(builder, xx(builder), value_type, "aspect_any"),
         lambda to: has_aspect(builder, xx(builder), to, "aspect_js_type"),
@@ -2603,7 +2603,7 @@ def _function_dependency_type(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("function_dependency"),
-            object_type(builder, "function_dependency_m"),
+            object_type(builder, "function_dependency_interface"),
             *[builder.entry(field_name, inner_field(builder, field_name)) for field_name, _ in fields],
         )
     )
@@ -2617,7 +2617,7 @@ def _function_dependency_type(builder, out):
             builder.string(": "),
             type_description(builder, inner_field(builder, "ty")),
         ),
-        _stand_in_dispatch(builder, "function_dependency_m", inner_field(builder, "ty")),
+        _stand_in_dispatch(builder, "function_dependency_interface", inner_field(builder, "ty")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         body(
@@ -2682,10 +2682,12 @@ def _function_dependency_type(builder, out):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "function_dependency_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "function_dependency_interface"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "function_dependency_m", "id"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "function_dependency_interface", "id"
+                        ),
                     ),
                 )
             ),
@@ -4389,7 +4391,7 @@ def _array_type(builder, out):
                                     "type_array_at",
                                     builder.entry("elem", element),
                                     builder.entry(
-                                        "recv",
+                                        "receiver",
                                         code_value_of(
                                             builder,
                                             code_none(builder, loc(builder)),
@@ -4890,7 +4892,7 @@ def _object_type(builder, out):
                                         "type_array_at",
                                         builder.entry("elem", builder.field(builder.use("index_member"), "ty")),
                                         builder.entry(
-                                            "recv",
+                                            "receiver",
                                             code_value_of(
                                                 builder,
                                                 code_none(builder, loc(builder)),
@@ -7948,7 +7950,7 @@ def _definition_function(builder, out, kind):
                     ),
                 ),
             ]
-    target_mb.const_function(builder, out, kind + "_b", "js." + kind, body(builder, *statements))
+    target_mb.const_function(builder, out, kind + "_definition", "js." + kind, body(builder, *statements))
 
 
 def _declaration_functions(builder, out):
@@ -8124,7 +8126,7 @@ def module(builder):
     bind_value_aspects(builder, type_stage)
     type_stage.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
     type_stage.append(builder.let("srcmap", builder.import_local("srcmap", srcmap.FILE)))
-    type_stage.append(builder.let("d", builder.define()))
+    type_stage.append(builder.let("definer", builder.define()))
     type_stage.append(builder.option_type_let())
     define_interface(
         builder,
@@ -8174,7 +8176,7 @@ def module(builder):
     define_interface(
         builder,
         type_stage,
-        "function_dependency_m",
+        "function_dependency_interface",
         *[builder.entry(field_name, field_type) for field_name, field_type in _function_dependency_fields(builder)],
     )
     define_interface(
@@ -8196,7 +8198,7 @@ def module(builder):
     )
     # A method value's form: a member call `recv.name(args)` or a wrapping function `js(recv)` (the numeric
     # conversions); the receiver is the value's expression either way.
-    type_stage.append(builder.let("js_method_form", builder.call_method_no_argument(builder.use("d"), "union")))
+    type_stage.append(builder.let("js_method_form", builder.call_method_no_argument(builder.use("definer"), "union")))
     for name, tag, fields in [
         ("js_method_form_dot", "dot", [("name", string_type(builder))]),
         ("js_method_form_wrap", "wrap", [("js", string_type(builder))]),
@@ -8266,9 +8268,9 @@ def module(builder):
         builder.entry("methods", _members_type(builder)),
     )
     define_interface(builder, type_stage, "aspect_implementation_new", builder.entry("ty", eval_type(builder)))
-    define_interface(builder, type_stage, "js_instruction_m")
-    define_interface(builder, type_stage, "js_label_m")
-    define_interface(builder, type_stage, "js_module_m")
+    define_interface(builder, type_stage, "js_instruction_interface")
+    define_interface(builder, type_stage, "js_label_interface")
+    define_interface(builder, type_stage, "js_module_interface")
     define_interface(builder, type_stage, "aspect_binding")
     define_interface(builder, type_stage, "aspect_throw")
     define_interface(builder, type_stage, "aspect_panic")
@@ -8626,8 +8628,10 @@ def module(builder):
     _function_definition(builder, type_stage, "host_instructions", code_type(builder), _instructions_type(builder))
     _function_definition(builder, type_stage, "host_code", _instructions_type(builder), code_type(builder))
     _function_definition(builder, type_stage, "host_resolve", _instructions_type(builder), _instructions_type(builder))
-    type_stage.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "js.host_append")))
-    type_stage.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    type_stage.append(
+        builder.let("host_append_definition", builder.define_function(builder.use("definer"), "js.host_append"))
+    )
+    type_stage.append(builder.let("host_append", builder.field(builder.use("host_append_definition"), "func")))
     builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", _instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),
@@ -8916,11 +8920,11 @@ def module(builder):
             type_stage,
             marked_object,
             marked_object,
-            marked_object + "_m",
-            builder.aspect_dispatch(lower_use(builder, marked_object + "_m_id")),
+            marked_object + "_interface",
+            builder.aspect_dispatch(lower_use(builder, marked_object + "_interface_id")),
         )
         type_stage.append(
-            builder.implement_interface(builder.use(marked_object), object_type(builder, marked_object + "_m"))
+            builder.implement_interface(builder.use(marked_object), object_type(builder, marked_object + "_interface"))
         )
     type_stage.append(
         builder.implement_interface(
@@ -10200,10 +10204,10 @@ def module(builder):
 
     for kind in TYPE_KINDS:
         _definition_function(builder, type_stage, kind)
-    type_stage.append(builder.let("js_b", builder.define_function(builder.use("d"), "js")))
+    type_stage.append(builder.let("js_definition", builder.define_function(builder.use("definer"), "js")))
     type_stage.append(
         builder.function_implementation(
-            builder.use("js_b"),
+            builder.use("js_definition"),
             builder.tuple(),
             builder.option_type_some(object_type(builder, "js_module")),
             builder.module_builder.option_none_type(),
@@ -10215,9 +10219,9 @@ def module(builder):
             ),
         )
     )
-    type_stage.append(builder.finish(builder.use("d")))
+    type_stage.append(builder.finish(builder.use("definer")))
     definitions = []
-    definitions.append(builder.entry("new", builder.field(builder.use("js_b"), "func")))
+    definitions.append(builder.entry("new", builder.field(builder.use("js_definition"), "func")))
     definitions.append(builder.entry("mod_t", object_type(builder, "js_module")))
     for object_name in [
         "js_throw",
@@ -10238,8 +10242,8 @@ def module(builder):
     for name in DEPENDENCY_FUNCTIONS:
         definitions.append(builder.entry("c_" + name, builder.use("c_" + name)))
     for kind in TYPE_KINDS:
-        definitions.append(builder.entry(kind, builder.field(builder.use(kind + "_b"), "func")))
-    definitions.append(builder.entry("any_cast", builder.field(builder.use("any_cast_b"), "func")))
+        definitions.append(builder.entry(kind, builder.field(builder.use(kind + "_definition"), "func")))
+    definitions.append(builder.entry("any_cast", builder.field(builder.use("any_cast_definition"), "func")))
     for name in HOST_TYPE_FUNCTIONS:
         definitions.append(builder.entry(name, builder.use(name)))
     type_stage.append(builder.return_(builder.record(*definitions)))
@@ -10291,9 +10295,9 @@ def module(builder):
     for name in DEPENDENCY_FUNCTIONS:
         exported.append(name)
         host_stage.append(builder.let(name, builder.field(builder.use("k"), "c_" + name)))
-    host_stage.append(builder.let("d", builder.define()))
+    host_stage.append(builder.let("definer", builder.define()))
     host_stage.append(builder.option_type_let())
-    host_stage.append(builder.let("module_object", builder.define_object(builder.use("d"), "js module")))
+    host_stage.append(builder.let("module_object", builder.define_object(builder.use("definer"), "js module")))
     host_stage.append(
         builder.object_implementation(
             builder.use("module_object"),
@@ -10353,10 +10357,10 @@ def module(builder):
         )
     )
     _declaration_functions(builder, host_stage)
-    host_stage.append(builder.let("js_b", builder.define_function(builder.use("d"), "js")))
+    host_stage.append(builder.let("js_definition", builder.define_function(builder.use("definer"), "js")))
     host_stage.append(
         builder.function_implementation(
-            builder.use("js_b"),
+            builder.use("js_definition"),
             builder.tuple(),
             builder.option_type_some(builder.field(builder.use("module_object"), "type")),
             builder.module_builder.option_none_type(),
@@ -10373,9 +10377,9 @@ def module(builder):
             ),
         )
     )
-    host_stage.append(builder.finish(builder.use("d")))
+    host_stage.append(builder.finish(builder.use("definer")))
     host_definitions = []
-    host_definitions.append(builder.entry("new", builder.field(builder.use("js_b"), "func")))
+    host_definitions.append(builder.entry("new", builder.field(builder.use("js_definition"), "func")))
     host_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))

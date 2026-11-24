@@ -278,7 +278,7 @@ class App:
                 self.module_statements,
                 name + "_" + method,
                 ["self", param],
-                ["t_pv", param_type],
+                ["t_pointer_void", param_type],
                 "t_void",
                 self.with_app(body_),
             )
@@ -293,7 +293,7 @@ class App:
                         builder.record(
                             entry("iface", self._type(interface)),
                             # over the cell's address: the implementations own nothing (the app is the cell's)
-                            entry("self", use("t_pv")),
+                            entry("self", use("t_pointer_void")),
                             entry(
                                 "methods",
                                 builder.record(*[entry(method, use(name + "_" + method)) for method, *_ in methods]),
@@ -600,7 +600,7 @@ class App:
         component taking it (the upcast's result, owned)."""
         kit = self.kit
         assert self.implementations.count(name) == 1, name
-        return kit.call(name + "_upcast", kit.cast(kit.gptr("app_cell"), "t_pv"))
+        return kit.call(name + "_upcast", kit.cast(kit.gptr("app_cell"), "t_pointer_void"))
 
     def string(self, name):
         """The text `name` as a `str` value."""

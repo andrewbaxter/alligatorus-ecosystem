@@ -18,13 +18,13 @@ def _utf8(builder, text):
 def module(builder):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     # `twice(())` expands to two calls of the caller's `callee`: both statements' frames have the call as their parent.
     const_function(
         builder,
         top,
-        "twice_b",
+        "twice_definition",
         "twice",
         body(
             builder,
@@ -43,8 +43,8 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
-    top.append(builder.let("twice", builder.field(builder.use("twice_b"), "func")))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.let("twice", builder.field(builder.use("twice_definition"), "func")))
     top.append(builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
     # the global `callee` is a declaration (a host value), lowered into the body that calls it
     top.append(

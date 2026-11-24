@@ -6,7 +6,7 @@ A `Lib` collects the declarations of one definition set and emits them in an ord
 declared (records, unions, objects, interfaces) and every function declared before any body is defined, so bodies may
 refer to anything; record fields, union variants, object fields and interface methods follow, then the bodies.
 
-Names: the definition set is bound as `d`; a record `x` as `R_x`, a union `U_x` (its variants `V_x_<tag>`), an
+Names: the definition set is bound as `definer`; a record `x` as `R_x`, a union `U_x` (its variants `V_x_<tag>`), an
 object `O_x`, an interface `I_x`, a function `F_x` (its value `F_x.func`). Type specs (`type_`) are strings naming a
 primitive (`str`, `int`, `long`, `bool`, `double`, `float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the
 empty tuple, a declared name, or tuples `("list", s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
@@ -62,7 +62,7 @@ class Lib:
         self.declaration_types.append(
             builder.let(
                 "R_" + name,
-                builder.call_method(builder.use("d"), "record", builder.string(self.prefix + " " + name)),
+                builder.call_method(builder.use("definer"), "record", builder.string(self.prefix + " " + name)),
             )
         )
         self.shapes.append(
@@ -80,7 +80,7 @@ class Lib:
         builder = self.builder
         self._declare(name, "union")
         self.declaration_types.append(
-            builder.let("U_" + name, builder.call_method_no_argument(builder.use("d"), "union"))
+            builder.let("U_" + name, builder.call_method_no_argument(builder.use("definer"), "union"))
         )
 
         def shape():
@@ -110,7 +110,7 @@ class Lib:
         builder = self.builder
         self._declare(name, "object")
         self.declaration_types.append(
-            builder.let("O_" + name, builder.define_object(builder.use("d"), self.prefix + " " + name))
+            builder.let("O_" + name, builder.define_object(builder.use("definer"), self.prefix + " " + name))
         )
         self.shapes.append(
             lambda: [
@@ -136,7 +136,7 @@ class Lib:
         builder = self.builder
         self._declare(name, "iface")
         self.declaration_types.append(
-            builder.let("I_" + name, builder.call_method_no_argument(builder.use("d"), "interface"))
+            builder.let("I_" + name, builder.call_method_no_argument(builder.use("definer"), "interface"))
         )
         self.declaration_types.append(builder.interface_implementation(builder.use("I_" + name), False))
 
@@ -166,7 +166,7 @@ class Lib:
             raise ValueError("duplicate function " + name)
         self.functions[name] = True
         self.declaration_functions.append(
-            builder.let("F_" + name, builder.define_function(builder.use("d"), self.prefix + "." + name))
+            builder.let("F_" + name, builder.define_function(builder.use("definer"), self.prefix + "." + name))
         )
         self.bodies.append(
             lambda: builder.function_implementation(
@@ -209,13 +209,13 @@ class Lib:
     def emit(self):
         """The set's statements (after which `definitions` is finished)."""
         builder = self.builder
-        out = [builder.let("d", builder.define()), builder.option_type_let()]
+        out = [builder.let("definer", builder.define()), builder.option_type_let()]
         out += self.declaration_types
         out += self.declaration_functions
         for shape in self.shapes:
             out += shape()
         out += [body() for body in self.bodies]
-        out.append(builder.finish(builder.use("d")))
+        out.append(builder.finish(builder.use("definer")))
         return out
 
     # ---- types

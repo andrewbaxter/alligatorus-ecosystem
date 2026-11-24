@@ -153,13 +153,14 @@ def _objects(builder, statements):
         lambda other: and_bool(
             builder,
             builder.equal(
-                inner_field(builder, "key"), aspect_call(builder, xx(builder), other, "interface_method_m", "key")
+                inner_field(builder, "key"),
+                aspect_call(builder, xx(builder), other, "interface_method_interface", "key"),
             ),
             is_equal(
                 builder,
                 xx(builder),
                 inner_field(builder, "interface"),
-                aspect_call(builder, xx(builder), other, "interface_method_m", "interface"),
+                aspect_call(builder, xx(builder), other, "interface_method_interface", "interface"),
             ),
         ),
         "interface_method_binding",
@@ -993,13 +994,13 @@ def module(builder):
     # interface value for a borrowed dispatch
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
     bind_exports(builder, statements, builder.use("lifetimes"))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     _objects(builder, statements)
     const_function(
         builder,
         statements,
-        "declare_b",
+        "declare_definition",
         "iface.declare",
         body(
             builder,
@@ -1009,8 +1010,8 @@ def module(builder):
         result=("record", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
         argument_spec=DECLARE_SPEC,
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
-        builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_b"), "func"))))
+        builder.return_(builder.record(entry("declare", builder.field(builder.use("declare_definition"), "func"))))
     )
     return statements

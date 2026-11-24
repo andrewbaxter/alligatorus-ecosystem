@@ -46,7 +46,9 @@ def module(builder, mode=INLINE):
             builder.call(
                 builder.field(use("lifetimes"), "at"),
                 builder.record(
-                    entry("set", use("lifetime_set")), entry("index", builder.number(0)), entry("under", use("t_pv"))
+                    entry("set", use("lifetime_set")),
+                    entry("index", builder.number(0)),
+                    entry("under", use("t_pointer_void")),
                 ),
             ),
         )
@@ -57,7 +59,8 @@ def module(builder, mode=INLINE):
             builder.call(
                 builder.field(use("destructor"), "type"),
                 builder.record(
-                    entry("under", use("t_pv")), entry("destroy", builder.stage(kit.lib("c", "free", use("self"))))
+                    entry("under", use("t_pointer_void")),
+                    entry("destroy", builder.stage(kit.lib("c", "free", use("self")))),
                 ),
             ),
         )

@@ -1,6 +1,6 @@
 """pipewire-1.6.atz: PipeWire externs, constants, struct types, format pods and owned handle types.
 
-`main_loop`, `stream` and `properties` are destructor.atz types over `pv` whose destroy functions are
+`main_loop`, `stream` and `properties` are destructor.atz types over `pointer_void` whose destroy functions are
 `pw_main_loop_destroy`, `pw_stream_destroy` and `pw_properties_free`: a binding holding one destroys it when dropped.
 They are made only by their owning constructors, which yield owned values: `main_loop_new(properties)`
 (`pw_main_loop_new`), `properties_new(key, value, ..., null)` (`pw_properties_new`) and
@@ -20,28 +20,28 @@ from ..llvm.extern import Extern, bind_types, llvm_top
 LIBRARY = "pipewire-0.3"
 
 _EXTERNS = [
-    Extern("pw_init", ["pv", "pv"], "void", False),
+    Extern("pw_init", ["pointer_void", "pointer_void"], "void", False),
     Extern("pw_deinit", [], "void", False),
-    Extern("pw_main_loop_new", ["pv"], "pv", False),
-    Extern("pw_main_loop_get_loop", ["pv"], "pv", False),
-    Extern("pw_main_loop_run", ["pv"], "i32", False),
-    Extern("pw_main_loop_quit", ["pv"], "i32", False),
-    Extern("pw_main_loop_destroy", ["pv"], "void", False),
+    Extern("pw_main_loop_new", ["pointer_void"], "pointer_void", False),
+    Extern("pw_main_loop_get_loop", ["pointer_void"], "pointer_void", False),
+    Extern("pw_main_loop_run", ["pointer_void"], "i32", False),
+    Extern("pw_main_loop_quit", ["pointer_void"], "i32", False),
+    Extern("pw_main_loop_destroy", ["pointer_void"], "void", False),
     Extern(
         "pw_stream_new_simple",
-        ["pv", "pu8", "pv", "p_pw_stream_events", "pv"],
-        "pv",
+        ["pointer_void", "pu8", "pointer_void", "p_pw_stream_events", "pointer_void"],
+        "pointer_void",
         False,
     ),
     Extern(
         "pw_stream_connect",
-        ["pv", "u32", "u32", "u32", "p_parameters_array", "u32"],
+        ["pointer_void", "u32", "u32", "u32", "p_parameters_array", "u32"],
         "i32",
         False,
     ),
-    Extern("pw_stream_destroy", ["pv"], "void", False),
-    Extern("pw_properties_new", ["pu8"], "pv", True),
-    Extern("pw_properties_free", ["pv"], "void", False),
+    Extern("pw_stream_destroy", ["pointer_void"], "void", False),
+    Extern("pw_properties_new", ["pu8"], "pointer_void", True),
+    Extern("pw_properties_free", ["pointer_void"], "void", False),
 ]
 
 # (member, destroy extern): owned pointer types made in the builder body, where the externs are constants
@@ -94,17 +94,17 @@ _STRUCTS = [
         "pw_stream_events",
         [
             _Field("version", "u32"),
-            _Field("destroy", "pv"),
-            _Field("state_changed", "pv"),
-            _Field("control_info", "pv"),
-            _Field("io_changed", "pv"),
-            _Field("param_changed", "pv"),
-            _Field("add_buffer", "pv"),
-            _Field("remove_buffer", "pv"),
-            _Field("process", "pv"),
-            _Field("drained", "pv"),
-            _Field("command", "pv"),
-            _Field("trigger_done", "pv"),
+            _Field("destroy", "pointer_void"),
+            _Field("state_changed", "pointer_void"),
+            _Field("control_info", "pointer_void"),
+            _Field("io_changed", "pointer_void"),
+            _Field("param_changed", "pointer_void"),
+            _Field("add_buffer", "pointer_void"),
+            _Field("remove_buffer", "pointer_void"),
+            _Field("process", "pointer_void"),
+            _Field("drained", "pointer_void"),
+            _Field("command", "pointer_void"),
+            _Field("trigger_done", "pointer_void"),
         ],
     ),
 ]
@@ -141,7 +141,7 @@ _SPA_DATA_FIELDS = [
 ]
 
 _PW_BUFFER_FIELDS = [
-    _Field("user_data", "pv"),
+    _Field("user_data", "pointer_void"),
     _Field("size", "u64"),
     _Field("requested", "u64"),
     _Field("time", "u64"),
@@ -349,7 +349,9 @@ def module(builder):
             "parameters_array_type",
             builder.call(
                 llvm("array"),
-                builder.record(builder.entry("elem", builder.use("t_pv")), builder.entry("count", builder.number(1))),
+                builder.record(
+                    builder.entry("elem", builder.use("t_pointer_void")), builder.entry("count", builder.number(1))
+                ),
             ),
         )
     )
@@ -379,9 +381,9 @@ def module(builder):
         members.append(global_.name)
         expressions.append(builder.let(global_.name + "_type", builder.module_builder.eval_value()))
 
-    expressions.append(builder.let("d", builder.define()))
+    expressions.append(builder.let("definer", builder.define()))
     expressions.append(builder.option_type_let())
-    expressions.append(builder.let("pipewire_object", builder.define_object(builder.use("d"), "pipewire 1.6")))
+    expressions.append(builder.let("pipewire_object", builder.define_object(builder.use("definer"), "pipewire 1.6")))
     inner_fields = []
     for member in members:
         inner_fields.append(builder.entry(member, builder.use(member + "_type")))
@@ -432,7 +434,7 @@ def module(builder):
     spa_buffer = [
         _host_field(builder, llvm_lowered, "n_metas", builder.lower_use("t_u32")),
         _host_field(builder, llvm_lowered, "n_datas", builder.lower_use("t_u32")),
-        _host_field(builder, llvm_lowered, "metas", builder.lower_use("t_pv")),
+        _host_field(builder, llvm_lowered, "metas", builder.lower_use("t_pointer_void")),
         _host_field(builder, llvm_lowered, "datas", builder.call(llvm_lowered("h_ptr"), builder.use("spa_data"))),
     ]
     pw_buffer = [
@@ -498,7 +500,8 @@ def module(builder):
                     llvm_lowered("h_fn"),
                     builder.record(
                         builder.entry(
-                            "params", builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pv"))
+                            "params",
+                            builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pointer_void")),
                         ),
                         builder.entry("ret", builder.call(llvm_lowered("h_ptr"), builder.use("arg"))),
                     ),
@@ -521,7 +524,7 @@ def module(builder):
                             "params",
                             builder.list_new(
                                 builder.module_builder.eval_type(),
-                                builder.lower_use("t_pv"),
+                                builder.lower_use("t_pointer_void"),
                                 builder.call(llvm_lowered("h_ptr"), builder.use("arg")),
                             ),
                         ),
@@ -532,7 +535,7 @@ def module(builder):
         )
     )
 
-    expressions.append(builder.let("pipewire_definition", builder.define_function(builder.use("d"), "pipewire")))
+    expressions.append(builder.let("pipewire_definition", builder.define_function(builder.use("definer"), "pipewire")))
     body = []
     for extern in _EXTERNS:
         body.append(
@@ -553,7 +556,7 @@ def module(builder):
                 builder.call(
                     builder.lower(builder.field(builder.use("destructor"), "type")),
                     builder.record(
-                        builder.entry("under", builder.lower_use("t_pv")),
+                        builder.entry("under", builder.lower_use("t_pointer_void")),
                         builder.entry(
                             "destroy",
                             builder.stage(builder.call(builder.lower(builder.use(destroy)), builder.use("self"))),
@@ -578,13 +581,13 @@ def module(builder):
                     builder,
                     builder.lower(builder.use("llvm")),
                     [
-                        builder.lower_use("t_pv"),
+                        builder.lower_use("t_pointer_void"),
                         builder.lower_use("t_pu8"),
                         builder.use("properties"),
                         builder.lower_use("t_p_pw_stream_events"),
-                        builder.lower_use("t_pv"),
+                        builder.lower_use("t_pointer_void"),
                     ],
-                    builder.lower_use("t_pv"),
+                    builder.lower_use("t_pointer_void"),
                 ),
                 builder.stage(
                     builder.call(
@@ -663,7 +666,7 @@ def module(builder):
                     builder.record(
                         builder.entry("mod", builder.use("arg")),
                         builder.entry("name", builder.string(global_.global_name)),
-                        builder.entry("elem", builder.lower_use("t_pv")),
+                        builder.entry("elem", builder.lower_use("t_pointer_void")),
                         builder.entry(
                             "values",
                             builder.call(
@@ -697,6 +700,6 @@ def module(builder):
         )
     )
 
-    expressions.append(builder.finish(builder.use("d")))
+    expressions.append(builder.finish(builder.use("definer")))
     expressions.append(builder.return_(builder.field(builder.use("pipewire_definition"), "func")))
     return expressions

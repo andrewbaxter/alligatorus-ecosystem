@@ -303,7 +303,7 @@ def _function_implementation_void(builder, out, name, body_expression):
     signature = builder.function_signatures.pop(name)
     out.append(
         builder.function_implementation(
-            builder.use(name + "_b"),
+            builder.use(name + "_definition"),
             signature[0],
             builder.option_type_none(),
             signature[2],
@@ -851,9 +851,9 @@ def _push_definition(builder, definition):
 
 def module(builder):
     out = []
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     for union_name, names in [("type_kind", TYPE_KINDS), ("hook_kind", HOOK_KINDS_ALL)]:
-        out.append(builder.let(union_name + "_union", builder.call_method_no_argument(builder.use("d"), "union")))
+        out.append(builder.let(union_name + "_union", builder.call_method_no_argument(builder.use("definer"), "union")))
         for name in names:
             out.append(
                 builder.let(
@@ -1090,16 +1090,18 @@ def module(builder):
         "idl_parameter",
         "idl_signature",
     ]:
-        define_interface(builder, out, object_name + "_m")
+        define_interface(builder, out, object_name + "_interface")
         marker_type(
             builder,
             out,
             object_name,
             object_name,
-            object_name + "_m",
-            builder.aspect_dispatch(lower_use(builder, object_name + "_m_id")),
+            object_name + "_interface",
+            builder.aspect_dispatch(lower_use(builder, object_name + "_interface_id")),
         )
-        out.append(builder.implement_interface(builder.use(object_name), object_type(builder, object_name + "_m")))
+        out.append(
+            builder.implement_interface(builder.use(object_name), object_type(builder, object_name + "_interface"))
+        )
 
     _function_definition(builder, out, "host_tokenize", string_type(builder), _token_stream_type(builder))
     _function_definition(builder, out, "host_peek", _token_stream_cursor_type(builder), string_type(builder))
@@ -4442,7 +4444,7 @@ def module(builder):
         ),
     )
 
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
     definitions = []
     definitions.append(builder.entry("parse", builder.use("host_parse")))
     definitions.append(builder.entry("table", builder.use("host_table")))

@@ -1426,7 +1426,7 @@ def _hook_generator(builder, out):
         ],
         lambda other: builder.equal(
             target_mb.inner_field(builder, "name"),
-            target_mb.aspect_call(builder, xx(builder), other, "member_hook_m", "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "member_hook_interface", "name"),
         ),
         "generator_binding",
         [
@@ -1645,7 +1645,7 @@ def _callback_hook_generator(builder, out):
         ],
         lambda other: builder.equal(
             target_mb.inner_field(builder, "name"),
-            target_mb.aspect_call(builder, xx(builder), other, "callback_hook_m", "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "callback_hook_interface", "name"),
         ),
         "generator_binding",
         [
@@ -1796,7 +1796,7 @@ def _trampoline_generator(builder, out):
         ],
         lambda other: builder.equal(
             target_mb.inner_field(builder, "name"),
-            target_mb.aspect_call(builder, xx(builder), other, "callback_trampoline_m", "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "callback_trampoline_interface", "name"),
         ),
         "generator_binding",
         [
@@ -2572,17 +2572,17 @@ def module(builder):
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     define_empty_binding(builder, top, "generator_binding", "webidl-js generator binding")
     _hook_generator(builder, top)
     _callback_hook_generator(builder, top)
     _trampoline_generator(builder, top)
 
-    top.append(builder.let("dynamic_b", builder.define_function(builder.use("d"), "dynamic")))
+    top.append(builder.let("dynamic_definition", builder.define_function(builder.use("definer"), "dynamic")))
     top.append(
         builder.function_implementation(
-            builder.use("dynamic_b"),
+            builder.use("dynamic_definition"),
             builder.record(builder.entry("mod", builder.field(builder.use("js"), "mod_t"))),
             builder.option_type_some(_dynamic_type(builder)),
             # a definition function: its statements' compile errors are thrown to the module's top level
@@ -2590,10 +2590,10 @@ def module(builder):
             builder.stage(builder.module_builder.sequence(_dynamic_statements(builder))),
         )
     )
-    top.append(builder.let("define_b", builder.define_function(builder.use("d"), "define")))
+    top.append(builder.let("define_definition", builder.define_function(builder.use("definer"), "define")))
     top.append(
         builder.function_implementation(
-            builder.use("define_b"),
+            builder.use("define_definition"),
             builder.record(
                 builder.entry("mod", builder.field(builder.use("js"), "mod_t")),
                 builder.entry("name", builder.module_builder.types_string()),
@@ -2605,12 +2605,12 @@ def module(builder):
             builder.stage(body(builder, *_define_statements(builder))),
         )
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
-                builder.entry("dynamic", builder.field(builder.use("dynamic_b"), "func")),
-                builder.entry("define", builder.field(builder.use("define_b"), "func")),
+                builder.entry("dynamic", builder.field(builder.use("dynamic_definition"), "func")),
+                builder.entry("define", builder.field(builder.use("define_definition"), "func")),
                 builder.entry("dynamic_type", _dynamic_type(builder)),
             )
         )

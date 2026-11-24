@@ -151,17 +151,19 @@ class _Target(TargetLlvm):
         """In the const function's host body: the null pointer reference (its type must be a constant there)."""
         out.append(
             builder.let(
-                "null_v",
+                "null_pointer",
                 builder.call(
                     builder.lower(builder.field(builder.use("lib"), "ref_fn")),
-                    builder.record(entry("ref", builder.string("null")), entry("ty", builder.lower(builder.use("pv")))),
+                    builder.record(
+                        entry("ref", builder.string("null")), entry("ty", builder.lower(builder.use("pointer_void")))
+                    ),
                 ),
             )
         )
 
     def null(self, builder, depth):
         """The null pointer (in target code): the reference is the host local, one up from a body."""
-        return lower_times(builder, builder.use("null_v"), BODY_HOST)
+        return lower_times(builder, builder.use("null_pointer"), BODY_HOST)
 
     def element_pointer_at(self, builder, base, index):
         """The address of element `index` of the array at `base` (a `ptr(element)`): `index` elements on."""
@@ -261,7 +263,7 @@ def _zeroed_body(builder, target):
                 builder,
                 lower_times(builder, builder.use("ptr_cast"), host_depth),
                 target.element_pointer_at(builder, _data(builder, builder.use("vec")), length),
-                lower_times(builder, builder.use("pv"), module_depth),
+                lower_times(builder, builder.use("pointer_void"), module_depth),
             ),
             builder.module_builder.operator_mul(
                 builder.module_builder.operator_sub(builder.use("count"), length), size
@@ -574,7 +576,7 @@ def _element_plain_pointer(builder, target, base, index, module_depth, host_dept
         builder,
         lower_times(builder, builder.use("ptr_cast"), host_depth),
         target.element_pointer_at(builder, base, index),
-        lower_times(builder, builder.use("pv"), module_depth),
+        lower_times(builder, builder.use("pointer_void"), module_depth),
     )
 
 
@@ -617,7 +619,7 @@ def _copy_from_body(builder, target, module_depth, host_depth):
                 builder,
                 lower_times(builder, builder.use("ptr_cast"), host_depth),
                 builder.field(builder.use("elements"), "data"),
-                lower_times(builder, builder.use("pv"), module_depth),
+                lower_times(builder, builder.use("pointer_void"), module_depth),
             ),
             builder.module_builder.operator_mul(builder.use("count"), size),
             module_depth,
@@ -729,7 +731,7 @@ SETUP_DEPENDENCIES = [
         ("vec", "index"),
         _at_body,
         lambda builder, function_type: function_type(
-            [builder.use("pv"), builder.use("usize")], builder.use("pointer_element")
+            [builder.use("pointer_void"), builder.use("usize")], builder.use("pointer_element")
         ),
     ),
     (
@@ -737,14 +739,14 @@ SETUP_DEPENDENCIES = [
         "pop",
         ("vec",),
         _pop_body,
-        lambda builder, function_type: function_type([builder.use("pv")], builder.use("option_type")),
+        lambda builder, function_type: function_type([builder.use("pointer_void")], builder.use("option_type")),
     ),
     (
         "method_slice",
         "slice",
         ("vec",),
         _slice_body,
-        lambda builder, function_type: function_type([builder.use("pv")], builder.use("slice_type")),
+        lambda builder, function_type: function_type([builder.use("pointer_void")], builder.use("slice_type")),
     ),
     (
         "method_extend",
@@ -752,7 +754,7 @@ SETUP_DEPENDENCIES = [
         ("vec", "elements"),
         _extend_body,
         lambda builder, function_type: function_type(
-            [builder.use("pv"), builder.use("slice_type")], builder.use("void")
+            [builder.use("pointer_void"), builder.use("slice_type")], builder.use("void")
         ),
     ),
     (
@@ -761,7 +763,8 @@ SETUP_DEPENDENCIES = [
         ("vec", "to_index", "from_index", "count"),
         _copy_within_body,
         lambda builder, function_type: function_type(
-            [builder.use("pv"), builder.use("usize"), builder.use("usize"), builder.use("usize")], builder.use("void")
+            [builder.use("pointer_void"), builder.use("usize"), builder.use("usize"), builder.use("usize")],
+            builder.use("void"),
         ),
     ),
     (
@@ -770,7 +773,7 @@ SETUP_DEPENDENCIES = [
         ("vec", "at", "elements"),
         _copy_from_body,
         lambda builder, function_type: function_type(
-            [builder.use("pv"), builder.use("usize"), builder.use("slice_type")], builder.use("void")
+            [builder.use("pointer_void"), builder.use("usize"), builder.use("slice_type")], builder.use("void")
         ),
     ),
 ]
@@ -783,7 +786,7 @@ COPYING_DEPENDENCIES = {"method_extend", "method_copy_within", "method_copy_from
 FIELDS = [
     "floor",
     "element",
-    "pv",
+    "pointer_void",
     "pointer_usize",
     "pointer_pointer",
     "pointer_element",
@@ -850,13 +853,17 @@ def _host_types(builder, out):
         )
     )
     for name, parameters, return_type in [
-        ("push_type", [builder.lower(builder.use("pv")), builder.use("element")], builder.lower(builder.use("void"))),
         (
-            "insert_type",
-            [builder.lower(builder.use("pv")), builder.use("usize"), builder.use("element")],
+            "push_type",
+            [builder.lower(builder.use("pointer_void")), builder.use("element")],
             builder.lower(builder.use("void")),
         ),
-        ("remove_type", [builder.lower(builder.use("pv")), builder.use("usize")], builder.use("element")),
+        (
+            "insert_type",
+            [builder.lower(builder.use("pointer_void")), builder.use("usize"), builder.use("element")],
+            builder.lower(builder.use("void")),
+        ),
+        ("remove_type", [builder.lower(builder.use("pointer_void")), builder.use("usize")], builder.use("element")),
     ]:
         out.append(
             builder.let(name, function_type_of(builder, builder.lower(builder.use("lib")), parameters, return_type))
@@ -868,7 +875,7 @@ def _setup(builder, target, out):
     the caller's context), the dependencies that need them, and the vec types over all of it; the result constant.
     """
     label = "vec.type"
-    for name in ["pv", "pointer_usize", "pointer_pointer", "void"]:
+    for name in ["pointer_void", "pointer_usize", "pointer_pointer", "void"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     out += target_mb.macros_deferred(
         builder,
@@ -1010,7 +1017,7 @@ def _vec_handle_type(builder, statements):
         fields,
         places,
         METHODS,
-        under="pv",
+        under="pointer_void",
         description_expression=builder.concatenate(
             builder.string("vec("), type_description(builder, inner_field(builder, "element")), builder.string(")")
         ),
@@ -1049,7 +1056,7 @@ def _vec_handle_type(builder, statements):
             return unwrap_code_value_method(
                 builder,
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "element_use_fn")),
+                    builder.lower(builder.field(builder.use("values"), "element_use_function")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -1161,11 +1168,13 @@ def module(builder, variant="public"):
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
     statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
-    statements.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    statements.append(
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+    )
     statements.append(
         builder.let("pointer_usize", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("usize")))
     )
@@ -1178,12 +1187,14 @@ def module(builder, variant="public"):
     for name in ["ptr_cast", "ptr_to_int"]:
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     statements.append(
-        builder.let("pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pv")))
+        builder.let(
+            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pointer_void"))
+        )
     )
     for name, parameters, return_type in [
-        ("grow_type", ["pv", "usize"], "void"),
-        ("free_type", ["pv"], "void"),
-        ("new_type", [], "pv"),
+        ("grow_type", ["pointer_void", "usize"], "void"),
+        ("free_type", ["pointer_void"], "void"),
+        ("new_type", [], "pointer_void"),
     ]:
         statements.append(
             builder.let(
@@ -1246,7 +1257,7 @@ def module(builder, variant="public"):
         result=owner_result(("new", "wrapper")),
         argument_spec="type",
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(

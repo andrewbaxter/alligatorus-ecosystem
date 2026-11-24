@@ -169,7 +169,7 @@ def module(builder):
         out.append(builder.let("t_" + type_name, builder.field(builder.use("llvm"), type_name)))
     out.append(builder.let("llvm_pointer", builder.field(builder.use("llvm"), "h_ptr")))
     out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "ptr_cast")))
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     target_mb.define_interface(builder, out, "aspect_uniform_field")
     target_mb.define_interface(builder, out, "aspect_uniform_block", builder.entry("name", string_type(builder)))
@@ -841,14 +841,14 @@ def module(builder):
         )
     )
 
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
 
     top = out
     # The block definitions as host functions over the module objects: `llvm_block` lays the block out, allocates it
     # (`llvm.alloc_dep` over an array of u32 cells, the size a multiple of 16) and yields the lowering wrapper over
     # `type_uniform_block` (naming the allocation's type), `glsl_block` declares the uniform block in the shader
     # (`glsl.uniform_block_fn`, std140).
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
     _function_definition(
         builder,
@@ -950,6 +950,6 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(builder.return_(builder.record(*[builder.entry(kind, builder.use(kind)) for kind in BLOCK_FUNCTIONS])))
     return top

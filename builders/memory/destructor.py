@@ -28,7 +28,7 @@ and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
 there: the old value is destroyed first. A plain assignment to a raw place of the owned type (a pointer's element, a
 field of one) is refused: values.atz's `element_take`/`element_put` are the operations there. The owned type is an owner
-type (lifetimes' `owner_m`: its `under`).
+type (lifetimes' `owner_interface`: its `under`).
 An owned binding given a lifetime level (its reference converted to a level reference `L<i>`, lifetimes.atz; a
 leveled type's binding has its declared level from its bind) keeps that level until it is dropped, moved or
 reassigned, where it releases it: refused while a value of a higher level is alive (a reference to the owner
@@ -36,16 +36,15 @@ outliving it). A level taken through a reference is also a shared borrow of the 
 as it is held, so no mutable borrow of the binding (an assignment through one destroys the referenced value) exists
 meanwhile.
 
-An owned value can hold loans (lifetimes' `loans_m`): a `lifetimes.call_of` result of an owned type holds one on each
-argument it borrowed, at the parameter's kind, each registered at the call as a borrow of the argument's binding
+An owned value can hold loans (lifetimes' `loans_interface`): a `lifetimes.call_of` result of an owned type holds one on
+each argument it borrowed, at the parameter's kind, each registered at the call as a borrow of the argument's binding
 (refused while a conflicting borrow is live; the loan holds its id and the root as lifetimes' `root_reference_type`: the
 binding's tracker id and the handle leading to it, through which the loan's end reaches the binding's own tracker
-state). The value keeps them wherever it goes (bound,
-moved to another binding, carried out of a block) and they end where it does: dropped (bound or not), forgotten, or
-replaced by an assignment; so the arguments cannot be dropped, moved, reassigned or borrowed against a loan's kind
-while the value lives, including at the end of a block it is carried out of. A
-value holding loans converts only to a type holding them all: it cannot be passed, stored, returned, adopted or
-leveled as a type that does not, which would let it outlive the arguments it borrows. A binding holding different
+state). The value keeps them wherever it goes (bound, moved to another binding, carried out of a block) and they end
+where it does: dropped (bound or not), forgotten, or replaced by an assignment; so the arguments cannot be dropped,
+moved, reassigned or borrowed against a loan's kind while the value lives, including at the end of a block it is carried
+out of. A value holding loans converts only to a type holding them all: it cannot be passed, stored, returned, adopted
+or leveled as a type that does not, which would let it outlive the arguments it borrows. A binding holding different
 loans in some branches than in others is refused at the join.
 
 `destructor.local(T)` (public; `destructor.type` and the rest of the constructors are sys-only) is `{type, own, ref,
@@ -56,8 +55,8 @@ tracking: its borrows are checked against each other, and it cannot drop, move o
 `T` that drops is refused (its own owned type owns it).
 
 `destructor.adopt(T)` is `T`'s adopting type `own` again, for a container that stores elements as `under` and hands
-ownership back (`v as own`); `owned_m` is the owned types' interface (`under`, `destroy`), for finding the under type
-of one.
+ownership back (`v as own`); `owned_interface` is the owned types' interface (`under`, `destroy`), for finding the under
+type of one.
 """
 
 from .. import target_mb
@@ -214,15 +213,15 @@ PUBLIC_EXPORTS = [
     "local",
     "ref",
     "mut",
-    "owned_m",
-    "owner_m",
-    "owner_m_id",
-    "oref_m",
+    "owned_interface",
+    "owner_interface",
+    "owner_interface_id",
+    "owned_reference_interface",
     "leveled",
-    "lb_m",
-    "lat_m",
-    "levels_m",
-    "levels_m_id",
+    "lb_interface",
+    "level_type_interface",
+    "levels_interface",
+    "levels_interface_id",
     "floor_t",
     "floor_rec_t",
     "floor_join",
@@ -413,14 +412,14 @@ def _floor_of(builder, type_, result_inner_type):
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), type_, "lat_m"),
+                has_aspect(builder, xx(builder), type_, "level_type_interface"),
                 builder.module_builder.return_to(
                     "__floor",
                     builder.option_some(
                         lower_use(builder, "floor_record_type"),
                         builder.record(
-                            entry("set", aspect_call(builder, xx(builder), type_, "lat_m", "set")),
-                            entry("level", aspect_call(builder, xx(builder), type_, "lat_m", "level")),
+                            entry("set", aspect_call(builder, xx(builder), type_, "level_type_interface", "set")),
+                            entry("level", aspect_call(builder, xx(builder), type_, "level_type_interface", "level")),
                         ),
                     ),
                 ),
@@ -501,7 +500,7 @@ def _part_types(builder, type_):
 def _floor_join_function(builder, out):
     """`destructor.floor_join({xx, loc, acc, type})`: the floor `acc` (an aggregate's so far) joined with the floor of
     the part type `type`: the higher level, in one set (parts of different sets in one aggregate are an error);
-    an aggregate folds its field or element types through it for its `levels_m`."""
+    an aggregate folds its field or element types through it for its `levels_interface`."""
     function_definition(
         builder,
         out,
@@ -704,15 +703,15 @@ def _assign_checks(builder, owned, under):
 
 def _assign_store(builder, under, target):
     """The statement storing `new_under` (the new under value) into the place `target` (a code value) through values'
-    `element_put_fn` (the caller destroyed the old value there: the place holds no value, and storage holding no value
-    is filled by put, never by an assignment, which would drop what it holds), binding `stored` (the store's code
+    `element_put_function` (the caller destroyed the old value there: the place holds no value, and storage holding no
+    value is filled by put, never by an assignment, which would drop what it holds), binding `stored` (the store's code
     value)."""
     return builder.let(
         "stored",
         unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "element_put_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_put_function")),
                 record_xx_loc(
                     builder,
                     entry("place", retag_in_method(builder, target, under, code_value_type(builder))),
@@ -736,21 +735,21 @@ def _level_type_destination(builder, destination):
     to."""
     return and_bool(
         builder,
-        has_aspect(builder, xx(builder), destination, "lat_m"),
+        has_aspect(builder, xx(builder), destination, "level_type_interface"),
         or_bool(
             builder,
             is_equal(
                 builder,
                 xx(builder),
                 _reference_under(builder),
-                aspect_call(builder, xx(builder), destination, "lat_m", "under"),
+                aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
             ),
             type_can_convert(
                 builder,
                 xx(builder),
                 loc(builder),
                 _reference_under(builder),
-                aspect_call(builder, xx(builder), destination, "lat_m", "under"),
+                aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
             ),
         ),
     )
@@ -855,11 +854,11 @@ def _owned_binding_new(builder, inner, owned, result_inner_type):
 
 
 def _loans_of(builder, type_):
-    """Expression: the loans the type `type_` holds (lifetimes' `loans_m`: an owned type's), none for a type that holds
-    none."""
+    """Expression: the loans the type `type_` holds (lifetimes' `loans_interface`: an owned type's), none for a type
+    that holds none."""
     return builder.if_else(
-        has_aspect(builder, xx(builder), type_, "loans_m"),
-        aspect_call(builder, xx(builder), type_, "loans_m", "loans"),
+        has_aspect(builder, xx(builder), type_, "loans_interface"),
+        aspect_call(builder, xx(builder), type_, "loans_interface", "loans"),
         builder.list_new(lower_use(builder, "loan_type")),
     )
 
@@ -1054,7 +1053,7 @@ def _levels_none(builder):
 
 def _level_new(builder, owned, result_inner_type):
     """The level of a fresh binding of the owned type `owned`: for a leveled type (`leveled_interface`), its declared
-    level in its set (held while the binding lives: `holder_m`); else none. A plain type whose under holds level
+    level in its set (held while the binding lives: `holder_interface`); else none. A plain type whose under holds level
     references (a floor) is refused: its binding could outlive what they point at."""
     return builder.module_builder.labeled(
         "__levels",
@@ -1288,16 +1287,17 @@ def _owned_binding_implementation(builder, out):
     def state():
         return inner_field(builder, "st")
 
-    # the binding is a root (`root_m`: its own tracker state) and a level holder (`holder_m`: its levels)
+    # the binding is a root (`root_interface`: its own tracker state) and a level holder (`holder_interface`: its
+    # levels)
     out.append(
         builder.implement_interface(
-            builder.use("owned_binding"), object_type(builder, "root_m"), entry("tracked", state())
+            builder.use("owned_binding"), object_type(builder, "root_interface"), entry("tracked", state())
         )
     )
     out.append(
         builder.implement_interface(
             builder.use("owned_binding"),
-            object_type(builder, "holder_m"),
+            object_type(builder, "holder_interface"),
             entry(
                 "levels",
                 builder.module_builder.labeled(
@@ -1556,12 +1556,12 @@ def _owned_binding_implementation(builder, out):
                     builder.let(
                         "merged_owned",
                         builder.if_else(
-                            has_aspect(builder, xx(builder), inner_field(builder, "owned"), "loans_m"),
+                            has_aspect(builder, xx(builder), inner_field(builder, "owned"), "loans_interface"),
                             interface_call(
                                 builder,
-                                lowered_object_type(builder, "loans_m"),
+                                lowered_object_type(builder, "loans_interface"),
                                 "with_loans",
-                                aspect_of(builder, xx(builder), inner_field(builder, "owned"), "loans_m"),
+                                aspect_of(builder, xx(builder), inner_field(builder, "owned"), "loans_interface"),
                                 builder.use("merged_loans"),
                             ),
                             inner_field(builder, "owned"),
@@ -1638,13 +1638,13 @@ def _owned(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("owned"), object_type(builder, "owner_m"), entry("under", inner_field(builder, "under"))
+            builder.use("owned"), object_type(builder, "owner_interface"), entry("under", inner_field(builder, "under"))
         )
     )
     out.append(
         builder.implement_interface(
             builder.use("owned"),
-            object_type(builder, "loans_m"),
+            object_type(builder, "loans_interface"),
             entry("loans", inner_field(builder, "loans")),
             entry(
                 "with_loans",
@@ -1678,8 +1678,8 @@ def _owned(builder, out):
                 element_aspect_id(builder),
                 builder.module_builder.eval_aspect_element_use_dynamic_id(),
                 lower_use(builder, "owned_interface_id"),
-                lower_use(builder, "owner_m_id"),
-                lower_use(builder, "loans_m_id"),
+                lower_use(builder, "owner_interface_id"),
+                lower_use(builder, "loans_interface_id"),
             ],
             type_aspect(builder, xx(builder), inner_field(builder, "under"), argument(builder, "key")),
         ),
@@ -1886,7 +1886,7 @@ def _owned(builder, out):
                     # places, which hold none
                     builder.return_(
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "element_put_fn")),
+                            builder.lower(builder.field(builder.use("values"), "element_put_function")),
                             record_xx_loc(
                                 builder,
                                 entry("place", builder.use("under_place")),
@@ -2250,7 +2250,7 @@ def _owned_reference(builder, out):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "owner_ref_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "owner_reference_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 *[
@@ -2422,15 +2422,22 @@ def _owned_reference(builder, out):
                 _level_type_destination(builder, argument(builder, "dest_type")),
                 builder.sequence(
                     builder.let(
-                        "level_set", aspect_call(builder, xx(builder), argument(builder, "dest_type"), "lat_m", "set")
+                        "level_set",
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "dest_type"), "level_type_interface", "set"
+                        ),
                     ),
                     builder.let(
                         "level_number",
-                        aspect_call(builder, xx(builder), argument(builder, "dest_type"), "lat_m", "level"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "dest_type"), "level_type_interface", "level"
+                        ),
                     ),
                     builder.let(
                         "level_under",
-                        aspect_call(builder, xx(builder), argument(builder, "dest_type"), "lat_m", "under"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "dest_type"), "level_type_interface", "under"
+                        ),
                     ),
                     builder.let("__use", use_(bk(builder, False), code_value_type(builder))),
                     *_level_find(
@@ -2657,11 +2664,12 @@ def _owned_reference(builder, out):
             ),
         ),
     )
-    # the owner this reference refers to (lifetimes' `owner_ref_m`: reached from a root, it is a borrow of it)
+    # the owner this reference refers to (lifetimes' `owner_reference_interface`: reached from a root, it is a borrow of
+    # it)
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            object_type(builder, "owner_ref_m"),
+            object_type(builder, "owner_reference_interface"),
             entry("owner", inner_field(builder, "owned")),
         )
     )
@@ -3162,7 +3170,9 @@ def refuse_borrow_part(builder, label, what, type_, fail):
     expression) may not be a borrow type: a stored reference carries a lifetime level (lifetimes.set's `at`);
     `fail(msg)` leaves with the error."""
     return builder.if_only(
-        has_aspect_type(builder, xx(builder), type_, builder.lower(builder.field(builder.use("destructor"), "lb_m"))),
+        has_aspect_type(
+            builder, xx(builder), type_, builder.lower(builder.field(builder.use("destructor"), "lb_interface"))
+        ),
         fail(
             builder.concatenate(
                 builder.string(label + ": "),
@@ -3196,16 +3206,16 @@ def floor_join(builder, accumulated, type_, result_inner_type):
 
 
 def levels_dispatch(builder):
-    """The `extra_dispatch` entry of an aggregate handle type answering destructor's `levels_m` itself."""
-    return (builder.lower(builder.field(builder.use("destructor"), "levels_m_id")), outer(builder))
+    """The `extra_dispatch` entry of an aggregate handle type answering destructor's `levels_interface` itself."""
+    return (builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")), outer(builder))
 
 
 def levels_impl(builder, out, object_name):
-    """Statement: the aggregate type `object_name` implements destructor's `levels_m` with its `floor` field."""
+    """Statement: the aggregate type `object_name` implements destructor's `levels_interface` with its `floor` field."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("destructor"), "levels_m"),
+            builder.field(builder.use("destructor"), "levels_interface"),
             entry("floor", inner_field(builder, "floor")),
         )
     )
@@ -3589,7 +3599,7 @@ def _leveled_function(builder, out):
     const_function(
         builder,
         out,
-        "leveled_b",
+        "leveled_definition",
         "destructor.leveled",
         body(builder, *parts),
         result=("record", [("type", "type")]),
@@ -3600,7 +3610,7 @@ def _leveled_function(builder, out):
 def _derive_functions(builder, out):
     """`destructor.adopt(T)`: `T`'s adopting type `own` (the one `destructor.type` returned beside it; any two are
     the same type when their owned types are), for a container that stores elements as `under` and hands them out as
-    borrows or back as owned values. A caller finds `under` through the exported `owned_m` interface.
+    borrows or back as owned values. A caller finds `under` through the exported `owned_interface` interface.
     """
     function_definition(builder, out, TARGET, "host_adopt", eval_type(builder), eval_type(builder))
     function_implementation(
@@ -3833,7 +3843,7 @@ def _constructor_const_functions(builder, out):
     target_mb.const_factory(
         builder,
         out,
-        "owned_type_b",
+        "owned_type_definition",
         "destructor.type",
         builder.use("host_type"),
         ("record", [("under", "type"), ("destroy", "expr")]),
@@ -3842,7 +3852,7 @@ def _constructor_const_functions(builder, out):
     target_mb.const_factory(
         builder,
         out,
-        "owning_b",
+        "owning_definition",
         "destructor.owning",
         builder.use("host_owning"),
         ("record", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
@@ -3851,7 +3861,7 @@ def _constructor_const_functions(builder, out):
     target_mb.const_factory(
         builder,
         out,
-        "local_b",
+        "local_definition",
         "destructor.local",
         builder.use("host_local"),
         "type",
@@ -3879,7 +3889,7 @@ def _owner_parts(builder, out):
     const_function(
         builder,
         out,
-        "owner_parts_b",
+        "owner_parts_definition",
         label,
         body(
             builder,
@@ -3935,16 +3945,19 @@ def module(builder, variant="public"):
     bind_exports(builder, out, builder.use("lifetimes"))
     for name, export in [("host_reference", "ref"), ("host_mutable", "mut"), ("host_level_view", "at_view")]:
         out.append(builder.let(name, builder.field(builder.use("lifetimes"), export)))
-    # The lifetime levels (lifetimes.atz's sets): the level type interface `lat_m`, the set type, a binding's level
-    # (`level_records`: a record per set it has a level in: set, level and the borrows of itself the level holds) and an
-    # aggregate's floor (the
-    # highest level of a reference inside it: a holder of the aggregate must sit above it).
+    # The lifetime levels (lifetimes.atz's sets): the level type interface `level_type_interface`, the set type, a
+    # binding's level (`level_records`: a record per set it has a level in: set, level and the borrows of itself the
+    # level holds) and an aggregate's floor (the highest level of a reference inside it: a holder of the aggregate must
+    # sit above it).
     out.append(
         builder.let(
-            "lat_m", builder.record(entry("type", builder.field(builder.use("lifetimes"), "level_type_interface")))
+            "level_type_interface",
+            builder.record(entry("type", builder.field(builder.use("lifetimes"), "level_type_interface"))),
         )
     )
-    out.append(builder.let("lat_m_id", builder.field(builder.use("lifetimes"), "level_type_interface_id")))
+    out.append(
+        builder.let("level_type_interface_id", builder.field(builder.use("lifetimes"), "level_type_interface_id"))
+    )
     out.append(builder.let("lifetime_set_type", builder.field(builder.use("lifetimes"), "set_type")))
     out.append(
         builder.let(
@@ -3957,7 +3970,7 @@ def module(builder, variant="public"):
         )
     )
     out.append(builder.let("level_records_type", builder.list_type(builder.use("level_record_type"))))
-    # one level a binding holds, as lifetimes' `holder_m` lists them
+    # one level a binding holds, as lifetimes' `holder_interface` lists them
     out.append(
         builder.let(
             "level_held_type",
@@ -3970,12 +3983,13 @@ def module(builder, variant="public"):
             builder.record(entry("set", builder.use("lifetime_set_type")), entry("level", int_type(builder))),
         )
     )
-    # A loan an owned value holds (lifetimes' `loans_m`: a `lifetimes.call_of` result's on its borrowed arguments).
+    # A loan an owned value holds (lifetimes' `loans_interface`: a `lifetimes.call_of` result's on its borrowed
+    # arguments).
     out.append(builder.let("loan_type", loan_type(builder, module=True)))
     out.append(
         builder.let("floor_type", builder.call(builder.module_builder.types_option(), builder.use("floor_record_type")))
     )
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     define_interface(
         builder,
@@ -4124,12 +4138,12 @@ def module(builder, variant="public"):
     _constructor_functions(builder, out)
     _constructor_const_functions(builder, out)
     _owner_parts(builder, out)
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
     out.append(
         builder.return_(
             builder.record(
-                entry("type", builder.field(builder.use("owned_type_b"), "func")),
-                entry("local", builder.field(builder.use("local_b"), "func")),
+                entry("type", builder.field(builder.use("owned_type_definition"), "func")),
+                entry("local", builder.field(builder.use("local_definition"), "func")),
                 entry("ref", builder.use("host_reference")),
                 entry("mut", builder.use("host_mutable")),
                 entry("adopt", builder.use("host_adopt")),
@@ -4137,17 +4151,17 @@ def module(builder, variant="public"):
                 entry("h_type", builder.use("host_type")),
                 entry("h_owning", builder.use("host_owning")),
                 entry("owning_of", builder.use("host_owning_of")),
-                entry("owning", builder.field(builder.use("owning_b"), "func")),
-                entry("owner_parts", builder.field(builder.use("owner_parts_b"), "func")),
-                entry("owned_m", object_type(builder, "owned_interface")),
-                entry("owner_m", object_type(builder, "owner_m")),
-                entry("owner_m_id", builder.use("owner_m_id")),
-                entry("oref_m", object_type(builder, "owned_reference_interface")),
-                entry("leveled", builder.field(builder.use("leveled_b"), "func")),
-                entry("lb_m", object_type(builder, "lb_m")),
-                entry("lat_m", object_type(builder, "lat_m")),
-                entry("levels_m", object_type(builder, "levels_interface")),
-                entry("levels_m_id", builder.use("levels_interface_id")),
+                entry("owning", builder.field(builder.use("owning_definition"), "func")),
+                entry("owner_parts", builder.field(builder.use("owner_parts_definition"), "func")),
+                entry("owned_interface", object_type(builder, "owned_interface")),
+                entry("owner_interface", object_type(builder, "owner_interface")),
+                entry("owner_interface_id", builder.use("owner_interface_id")),
+                entry("owned_reference_interface", object_type(builder, "owned_reference_interface")),
+                entry("leveled", builder.field(builder.use("leveled_definition"), "func")),
+                entry("lb_interface", object_type(builder, "lb_interface")),
+                entry("level_type_interface", object_type(builder, "level_type_interface")),
+                entry("levels_interface", object_type(builder, "levels_interface")),
+                entry("levels_interface_id", builder.use("levels_interface_id")),
                 entry("floor_t", builder.use("floor_type")),
                 entry("floor_rec_t", builder.use("floor_record_type")),
                 entry("floor_join", builder.use("host_floor_join")),

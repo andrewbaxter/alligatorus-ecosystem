@@ -154,12 +154,12 @@ class _Layout:
 
 
 def _as_plain_pointer(builder, pointer, depth):
-    """A typed array pointer (`pointer_key`, `pointer_u8`, `pointer_value`) as `pv`, what the heap frees."""
+    """A typed array pointer (`pointer_key`, `pointer_u8`, `pointer_value`) as `pointer_void`, what the heap frees."""
     return convert(
         builder,
         lower_times(builder, builder.use("ptr_cast"), depth),
         pointer,
-        lower_times(builder, builder.use("pv"), depth),
+        lower_times(builder, builder.use("pointer_void"), depth),
     )
 
 
@@ -169,7 +169,7 @@ def _pointer_cell(builder, header, index):
         convert(
             builder,
             builder.lower(builder.use("ptr_cast")),
-            builder.module_builder.as_(header, builder.lower(builder.use("pv"))),
+            builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
             builder.lower(builder.use("pointer_pointer")),
         ),
         builder.number(index),
@@ -182,7 +182,7 @@ def _size_cell(builder, header, index):
         convert(
             builder,
             builder.lower(builder.use("ptr_cast")),
-            builder.module_builder.as_(header, builder.lower(builder.use("pv"))),
+            builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
             builder.lower(builder.use("pointer_usize")),
         ),
         builder.number(index),
@@ -959,7 +959,7 @@ def _get_body(builder, target, layout, module_depth, host_depth):
                                     builder.use("found_index"),
                                     lower_times(builder, builder.use("pointer_value"), host_depth),
                                 ),
-                                lower_times(builder, builder.use("pv"), host_depth),
+                                lower_times(builder, builder.use("pointer_void"), host_depth),
                             ),
                             lower_times(builder, builder.use("value_pointer_type"), host_depth),
                         ),
@@ -1041,7 +1041,7 @@ def _fields(with_values):
         [
             "floor",
             "key",
-            "pv",
+            "pointer_void",
             "pointer_usize",
             "pointer_pointer",
             "pointer_u8",
@@ -1098,7 +1098,7 @@ def _setup(builder, target, layout, with_values, out):
                     function_type_of(
                         builder,
                         builder.lower(builder.use("lib")),
-                        [builder.use("pv"), builder.use("key_reference")],
+                        [builder.use("pointer_void"), builder.use("key_reference")],
                         builder.use("option_type"),
                     ),
                     builder.stage(_get_body(builder, target, layout, BODY_MODULE, BODY_HOST)),
@@ -1184,7 +1184,7 @@ def _table_handle_type(builder, statements, target, layout, with_values):
         fields,
         places,
         methods,
-        under="pv",
+        under="pointer_void",
         description_expression=builder.concatenate(
             builder.string(label + "("), type_description(builder, inner_field(builder, "key")), builder.string(")")
         ),
@@ -1237,12 +1237,12 @@ def _table_handle_type(builder, statements, target, layout, with_values):
 
 def _value_pointer_handle_type(builder, statements):
     """The value pointer handle type `value_pointer` (`get`'s): the pointer to a stored value (`pointer_value`; by
-    representation the void pointer `pv`) whose one member `at(i)` is the value's in-place use (values.atz's
-    `element_use_fn` of the place)."""
+    representation the void pointer `pointer_void`) whose one member `at(i)` is the value's in-place use (values.atz's
+    `element_use_function` of the place)."""
     fields = [
         entry("value", eval_type(builder)),
         entry("pointer_value", eval_type(builder)),
-        entry("pv", eval_type(builder)),
+        entry("pointer_void", eval_type(builder)),
     ]
     handle_type(
         builder,
@@ -1253,7 +1253,7 @@ def _value_pointer_handle_type(builder, statements):
         fields,
         {},
         ["at"],
-        under="pv",
+        under="pointer_void",
         description_expression=builder.concatenate(
             builder.string("ptr("), type_description(builder, inner_field(builder, "value")), builder.string(")")
         ),
@@ -1276,7 +1276,7 @@ def _value_pointer_handle_type(builder, statements):
         return unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "element_use_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_use_function")),
                 builder.record(
                     entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", staged_in(builder, place))
                 ),
@@ -1307,20 +1307,22 @@ def module(builder, with_values):
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
     statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
     statements.append(builder.let("i1", builder.field(builder.use("lib"), "i1")))
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
-    statements.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    statements.append(
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+    )
     # The null pointer declaration (lowered into dependency bodies).
     statements.append(
         builder.let(
             "null_pointer",
             builder.call(
                 builder.field(builder.use("lib"), "ref_fn"),
-                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pv"))),
+                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pointer_void"))),
             ),
         )
     )
@@ -1334,7 +1336,9 @@ def module(builder, with_values):
         )
     )
     statements.append(
-        builder.let("pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pv")))
+        builder.let(
+            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pointer_void"))
+        )
     )
     statements.append(
         builder.let(
@@ -1345,9 +1349,9 @@ def module(builder, with_values):
     for name in ["ptr_cast", "ptr_to_int"]:
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     for name, parameters, return_type in [
-        ("rehash_type", ["pv"], "void"),
-        ("free_type", ["pv"], "void"),
-        ("new_type", [], "pv"),
+        ("rehash_type", ["pointer_void"], "void"),
+        ("free_type", ["pointer_void"], "void"),
+        ("new_type", [], "pointer_void"),
     ]:
         statements.append(
             builder.let(
@@ -1498,7 +1502,7 @@ def module(builder, with_values):
         "i32",
         "usize",
         "i1",
-        "pv",
+        "pointer_void",
         "pointer_usize",
         "pointer_pointer",
         "pointer_u8",
@@ -1528,14 +1532,14 @@ def module(builder, with_values):
                         "value_pointer",
                         entry("value", builder.use("value")),
                         entry("pointer_value", builder.use("pointer_value")),
-                        entry("pv", builder.use("pv")),
+                        entry("pointer_void", builder.use("pointer_void")),
                     ),
                     builder.module_builder.eval_type(),
                 ),
             )
         )
     else:
-        parts.append(builder.let("pointer_value", builder.use("pv")))
+        parts.append(builder.let("pointer_value", builder.use("pointer_void")))
 
     def function_type(parameters, return_type):
         return builder.call(
@@ -1559,25 +1563,35 @@ def module(builder, with_values):
     parts.append(
         builder.let(
             "find_type",
-            function_type([builder.use("pv"), builder.use("key_reference")], builder.use("index_option_type")),
+            function_type(
+                [builder.use("pointer_void"), builder.use("key_reference")], builder.use("index_option_type")
+            ),
         )
     )
     parts.append(
-        builder.let("index_type", function_type([builder.use("pv"), builder.use("key")], builder.use("usize")))
+        builder.let(
+            "index_type", function_type([builder.use("pointer_void"), builder.use("key")], builder.use("usize"))
+        )
     )
     parts.append(
-        builder.let("has_type", function_type([builder.use("pv"), builder.use("key_reference")], builder.use("i1")))
+        builder.let(
+            "has_type", function_type([builder.use("pointer_void"), builder.use("key_reference")], builder.use("i1"))
+        )
     )
     if with_values:
         parts.append(
             builder.let(
                 "put_type",
-                function_type([builder.use("pv"), builder.use("key"), builder.use("value")], builder.use("void")),
+                function_type(
+                    [builder.use("pointer_void"), builder.use("key"), builder.use("value")], builder.use("void")
+                ),
             )
         )
     else:
         parts.append(
-            builder.let("add_type", function_type([builder.use("pv"), builder.use("key")], builder.use("void")))
+            builder.let(
+                "add_type", function_type([builder.use("pointer_void"), builder.use("key")], builder.use("void"))
+            )
         )
     _dependencies(builder, target, layout, with_values, parts)
     _setup(builder, target, layout, with_values, parts)
@@ -1590,7 +1604,7 @@ def module(builder, with_values):
         result=owner_result(("new", "wrapper")),
         argument_spec=("tuple", "type", eval_type(builder)) if with_values else "type",
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(builder.record(entry("type", builder.field(builder.use("table_function"), "func"))))
     )

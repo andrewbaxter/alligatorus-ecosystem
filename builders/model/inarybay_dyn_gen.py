@@ -146,7 +146,7 @@ def codec_object(builder, library, top):
         ("procedure_reads", value_map_type),
         ("procedure_writes", value_map_type),
     ]
-    top.append(builder.let("codec", builder.define_object(builder.use("d"), "inarybay codec")))
+    top.append(builder.let("codec", builder.define_object(builder.use("definer"), "inarybay codec")))
     top.append(
         builder.object_implementation(
             builder.use("codec"), builder.record(*[entry(field_name, type_) for field_name, type_ in fields])

@@ -72,7 +72,7 @@ def print_string(builder, kit, text):
                 "libc",
                 "write",
                 kit.num(1, "t_i32"),
-                kit.cast(builder.field(builder.use("ps"), "data"), "t_pv"),
+                kit.cast(builder.field(builder.use("ps"), "data"), "t_pointer_void"),
                 builder.field(builder.use("ps"), "len"),
             ),
         ),

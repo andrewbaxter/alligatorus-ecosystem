@@ -104,7 +104,7 @@ from ..target_mb import (
 from . import exc
 from . import llvm_ir
 
-# The const functions `type_definitions` defines (`<name>_b`), exported by the module.
+# The const functions `type_definitions` defines (`<name>_definition`), exported by the module.
 CONST_FUNCTIONS = ["await_fn"]
 
 FRAME = "%fr"
@@ -645,8 +645,8 @@ def callee_function_type(builder, callee):
     """Host expression: the function type of the callable type `callee`, a declared function (a global naming its
     symbol) or a function dependency."""
     return builder.if_else(
-        has_aspect(builder, xx(builder), callee, "type_function_dependency_m"),
-        aspect_call(builder, xx(builder), callee, "type_function_dependency_m", "ty"),
+        has_aspect(builder, xx(builder), callee, "type_function_dependency_interface"),
+        aspect_call(builder, xx(builder), callee, "type_function_dependency_interface", "ty"),
         aspect_call(builder, xx(builder), callee, "aspect_global", "base"),
     )
 
@@ -706,7 +706,7 @@ def type_definitions(builder, statements):
             builder,
             xx(builder),
             inner_field(builder, "destroy"),
-            aspect_call(builder, xx(builder), other, "type_suspend_in_m", "destroy"),
+            aspect_call(builder, xx(builder), other, "type_suspend_in_interface", "destroy"),
         ),
         "binding_empty_value",
         [
@@ -756,13 +756,13 @@ def type_definitions(builder, statements):
                 builder,
                 xx(builder),
                 inner_field(builder, "resume"),
-                aspect_call(builder, xx(builder), other, "type_await_m", "resume"),
+                aspect_call(builder, xx(builder), other, "type_await_interface", "resume"),
             ),
             is_equal(
                 builder,
                 xx(builder),
                 inner_field(builder, "result"),
-                aspect_call(builder, xx(builder), other, "type_await_m", "result"),
+                aspect_call(builder, xx(builder), other, "type_await_interface", "result"),
             ),
         )
 
@@ -846,7 +846,7 @@ def type_definitions(builder, statements):
                 builder,
                 xx(builder),
                 inner_field(builder, "resume"),
-                aspect_call(builder, xx(builder), other, "type_await_in_m", "resume"),
+                aspect_call(builder, xx(builder), other, "type_await_in_interface", "resume"),
             ),
             and_bool(
                 builder,
@@ -854,13 +854,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "result"),
-                    aspect_call(builder, xx(builder), other, "type_await_in_m", "result"),
+                    aspect_call(builder, xx(builder), other, "type_await_in_interface", "result"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "destroy"),
-                    aspect_call(builder, xx(builder), other, "type_await_in_m", "destroy"),
+                    aspect_call(builder, xx(builder), other, "type_await_in_interface", "destroy"),
                 ),
             ),
         ),
@@ -933,13 +933,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "new"),
-                    aspect_call(builder, xx(builder), other, "type_call_m", "new"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "new"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "destroy"),
-                    aspect_call(builder, xx(builder), other, "type_call_m", "destroy"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "destroy"),
                 ),
             ),
             and_bool(
@@ -948,13 +948,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "resume"),
-                    aspect_call(builder, xx(builder), other, "type_call_m", "resume"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "resume"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "result"),
-                    aspect_call(builder, xx(builder), other, "type_call_m", "result"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "result"),
                 ),
             ),
         ),
@@ -1018,7 +1018,7 @@ def type_definitions(builder, statements):
             builder,
             xx(builder),
             inner_field(builder, "fn"),
-            aspect_call(builder, xx(builder), other, "type_coroutine_in_m", "fn"),
+            aspect_call(builder, xx(builder), other, "type_coroutine_in_interface", "fn"),
         ),
         "binding_empty_value",
         [
@@ -1197,7 +1197,7 @@ def await_function_definition(builder, statements):
                             builder,
                             xx(builder),
                             code_value_value_type(builder, builder.use(binding)),
-                            "type_function_dependency_m",
+                            "type_function_dependency_interface",
                         ),
                         and_bool(
                             builder,
@@ -1231,7 +1231,7 @@ def await_function_definition(builder, statements):
     const_function(
         builder,
         statements,
-        "await_fn_b",
+        "await_fn_definition",
         name,
         body(
             builder,

@@ -750,10 +750,11 @@ def module(builder):
     error_lets(builder, top)
     node_functions = functions(builder)
     top += [
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
         builder.let(
-            "setup_b", builder.call_method(builder.use("d"), "const_func", builder.string(QUALIFIER + ".setup"))
+            "setup_definition",
+            builder.call_method(builder.use("definer"), "const_func", builder.string(QUALIFIER + ".setup")),
         ),
         *node_functions.decls,
     ]
@@ -820,6 +821,6 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
-    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_b"), "func")))))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_definition"), "func")))))
     return top

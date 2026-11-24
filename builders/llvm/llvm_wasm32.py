@@ -45,7 +45,7 @@ def module(builder):
     statements = [
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
         builder.let("meta", builder.import_local("meta", meta.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     import_metadata = builder.record(
@@ -108,7 +108,7 @@ def module(builder):
     target_mb.const_factory(
         builder,
         statements,
-        "import_t_b",
+        "import_t_definition",
         "llvm_wasm32.import_t",
         builder.use("c_import_t"),
         ("record", [("module", "string"), ("name", "string"), ("ty", "type")]),
@@ -252,11 +252,11 @@ def module(builder):
                 ),
             )
         )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
-                entry("import_t", builder.field(builder.use("import_t_b"), "func")),
+                entry("import_t", builder.field(builder.use("import_t_definition"), "func")),
                 entry("h_import_t", builder.use("c_import_t")),
                 entry("import_fn", builder.use("import_fn")),
                 entry("export_host_fn", builder.use("export_host_fn")),

@@ -33,11 +33,11 @@ def module(builder):
     top.append(builder.let("box_i32", builder.call(builder.field(builder.use("box"), "type"), builder.use("type_i32"))))
     top.append(builder.let("box_i32_ref", builder.field(builder.use("box_i32"), "ref")))
     top.append(builder.let("box_i32_new", builder.field(builder.use("box_i32"), "new")))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     const_function(
         builder,
         top,
-        "record_value_b",
+        "record_value_definition",
         "record_target_test.record_value",
         body(
             builder,
@@ -55,8 +55,8 @@ def module(builder):
             return_method(builder, ok_code_value(builder, record_target(builder, builder.use("fields")))),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
-    top.append(builder.let("record_value", builder.field(builder.use("record_value_b"), "func")))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.let("record_value", builder.field(builder.use("record_value_definition"), "func")))
 
     def i32(number):
         return builder.module_builder.as_(builder.number(number), _lower_use(builder, "type_i32"))

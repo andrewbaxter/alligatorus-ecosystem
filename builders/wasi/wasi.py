@@ -61,7 +61,7 @@ def _function_implementation_void(builder, out, name, body_expression):
     signature = builder.function_signatures.pop(name)
     out.append(
         builder.function_implementation(
-            builder.use(name + "_b"),
+            builder.use(name + "_definition"),
             signature[0],
             builder.option_type_none(),
             signature[2],
@@ -274,13 +274,13 @@ def _exports_const_function(builder, statements):
             )
         ),
     ]
-    const_function(builder, statements, "exports_b", "wasi.exports", body(builder, *parts))
+    const_function(builder, statements, "exports_definition", "wasi.exports", body(builder, *parts))
 
 
 def module(builder):
     inner_statements = []
     inner_statements.append(builder.let("target", builder.import_local("llvm", TARGET)))
-    inner_statements.append(builder.let("d", builder.define()))
+    inner_statements.append(builder.let("definer", builder.define()))
     inner_statements.append(builder.option_type_let())
     define_object(
         builder,
@@ -927,14 +927,14 @@ def module(builder):
         ),
     )
     _exports_const_function(builder, inner_statements)
-    inner_statements.append(builder.finish(builder.use("d")))
+    inner_statements.append(builder.finish(builder.use("definer")))
     inner_statements.append(
         builder.return_(
             builder.record(
                 entry("parse", builder.use("host_parse")),
                 entry("types", builder.use("host_types")),
                 entry("function_types", builder.use("host_function_types")),
-                entry("exports", builder.field(builder.use("exports_b"), "func")),
+                entry("exports", builder.field(builder.use("exports_definition"), "func")),
                 entry("witx_type", object_type(builder, "witx_type")),
             )
         )

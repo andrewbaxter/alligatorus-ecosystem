@@ -94,14 +94,14 @@ def _pod_method(builder, out, name, argument, return_type, body):
 
 def module(builder):
     expressions = []
-    expressions.append(builder.let("d", builder.define()))
+    expressions.append(builder.let("definer", builder.define()))
     expressions.append(builder.option_type_let())
     pod_type = builder.field(builder.use("pod_builder"), "type")
     int_type = builder.module_builder.types_int()
     byte_type = builder.module_builder.builtin("types", "ubyte")
     for constant in _SPA_CONSTANTS:
         expressions.append(builder.let(constant.name, builder.module_builder.number(constant.value)))
-    expressions.append(builder.let("pod_builder", builder.define_object(builder.use("d"), "spa pod builder")))
+    expressions.append(builder.let("pod_builder", builder.define_object(builder.use("definer"), "spa pod builder")))
     expressions.append(
         builder.object_implementation(
             builder.use("pod_builder"), builder.record(builder.entry("bytes", builder.list_type(byte_type)))
@@ -259,7 +259,7 @@ def module(builder):
             ),
         ),
     )
-    expressions.append(builder.let("new_pod_definition", builder.define_function(builder.use("d"), "new_pod")))
+    expressions.append(builder.let("new_pod_definition", builder.define_function(builder.use("definer"), "new_pod")))
     expressions.append(
         builder.function_implementation(
             builder.use("new_pod_definition"),
@@ -269,7 +269,7 @@ def module(builder):
             builder.stage(_pod_new(builder)),
         )
     )
-    expressions.append(builder.finish(builder.use("d")))
+    expressions.append(builder.finish(builder.use("definer")))
     exports = []
     exports.append(builder.entry("new_pod", builder.field(builder.use("new_pod_definition"), "func")))
     exports.append(builder.entry("pod_type", pod_type))

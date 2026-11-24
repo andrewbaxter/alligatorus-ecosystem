@@ -26,11 +26,11 @@ def module(builder, mode=APP):
     app = AppTest(builder)
     library = app.lib_v()
     app.prim("void")
-    app.ptr("t_pv", "t_void")
+    app.ptr("t_pointer_void", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
-    app.fn_type("unary_function_type", ["t_pv"], "t_void")
-    app.fn_type("double_function_type", ["t_pv", "t_i32"], "t_i32")
+    app.fn_type("unary_function_type", ["t_pointer_void"], "t_void")
+    app.fn_type("double_function_type", ["t_pointer_void", "t_i32"], "t_i32")
     for name in CELLS:
         app.block(name, "t_i32")
     check = app.lower()
@@ -47,7 +47,7 @@ def module(builder, mode=APP):
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         static_block = builder.call(lower_use(name), builder.tuple())
-        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pv"))
+        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pointer_void"))
 
     def dependency(name, parameters, type_name, body):
         library_function_dependency(
@@ -73,7 +73,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    entry("under", builder.use("t_pv")),
+                    entry("under", builder.use("t_pointer_void")),
                     entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("block_destroy")), builder.use("self"))),

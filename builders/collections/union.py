@@ -218,13 +218,14 @@ def _objects(builder, statements):
         lambda other: and_bool(
             builder,
             builder.equal(
-                inner_field(builder, "index"), aspect_call(builder, xx(builder), other, "union_constructor_m", "index")
+                inner_field(builder, "index"),
+                aspect_call(builder, xx(builder), other, "union_constructor_interface", "index"),
             ),
             is_equal(
                 builder,
                 xx(builder),
                 inner_field(builder, "union_type"),
-                aspect_call(builder, xx(builder), other, "union_constructor_m", "union_type"),
+                aspect_call(builder, xx(builder), other, "union_constructor_interface", "union_type"),
             ),
         ),
         "union_constructor_binding",
@@ -299,7 +300,7 @@ def _objects(builder, statements):
     statements.append(
         builder.implement_interface(
             builder.use("union_type"),
-            builder.field(builder.use("destructor"), "owner_m"),
+            builder.field(builder.use("destructor"), "owner_interface"),
             entry("under", _pair_of(builder)),
         )
     )
@@ -366,15 +367,17 @@ def _objects(builder, statements):
                 ),
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("destructor"), "levels_m_id"))
+                        argument(builder, "key"),
+                        builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")),
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # a union whose payloads drop is an owner over its tuple (lifetimes' `owner_m`): a borrow of it
+                # a union whose payloads drop is an owner over its tuple (lifetimes' `owner_interface`): a borrow of it
                 # reads as the tuple, matched through this type's union aspect
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("destructor"), "owner_m_id"))
+                        argument(builder, "key"),
+                        builder.lower(builder.field(builder.use("destructor"), "owner_interface_id")),
                     ),
                     builder.if_else(
                         _any_drops(builder),
@@ -1029,9 +1032,12 @@ def module(builder):
     for borrow_kind in ["ref", "mut"]:
         statements.append(builder.let("c_" + borrow_kind, builder.field(builder.use("lifetimes"), borrow_kind)))
     statements.append(
-        builder.let("oref_m", builder.record(entry("type", builder.field(builder.use("destructor"), "oref_m"))))
+        builder.let(
+            "owned_reference_interface",
+            builder.record(entry("type", builder.field(builder.use("destructor"), "owned_reference_interface"))),
+        )
     )
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
@@ -1042,7 +1048,7 @@ def module(builder):
     const_function(
         builder,
         statements,
-        "declare_b",
+        "declare_definition",
         "union.declare",
         body(
             builder,
@@ -1082,7 +1088,7 @@ def module(builder):
     const_function(
         builder,
         statements,
-        "impl_b",
+        "impl_definition",
         "union.impl",
         body(
             builder,
@@ -1101,12 +1107,12 @@ def module(builder):
         result=owner_result(("make", ("keyed", "wrapper"))),
         argument_spec=implementation_specification,
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
-                entry("declare", builder.field(builder.use("declare_b"), "func")),
-                entry("impl", builder.field(builder.use("impl_b"), "func")),
+                entry("declare", builder.field(builder.use("declare_definition"), "func")),
+                entry("impl", builder.field(builder.use("impl_definition"), "func")),
             )
         )
     )

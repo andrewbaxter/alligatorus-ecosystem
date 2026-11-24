@@ -2,7 +2,7 @@
 the tracked values reached through them.
 
 A borrow type (`lborrow`: `lifetimes.ref(T)` / `lifetimes.mut(T)`, kind `ref` or `mut`, values.atz's `borrow_kind_type`)
-is a reference to a value of type `under`; when `T` is an owner type (`owner_m`: a type over an `under` it owns,
+is a reference to a value of type `under`; when `T` is an owner type (`owner_interface`: a type over an `under` it owns,
 destructor.atz's owned types) the reference reads as the under and `owned` names the owner type (assigning through the
 reference is the owner type's assignment). Every binding of a borrow is a root in the tracker (the module's `tracker`
 set); a reference loaded from a root, and everything reached from it through fields (`delegate_field`), element
@@ -876,18 +876,18 @@ def carried_level(builder, origin, input_output_level):
 
 
 def lb_acc(builder, type_, field):
-    return aspect_call(builder, xx(builder), type_, "lb_m", field)
+    return aspect_call(builder, xx(builder), type_, "lb_interface", field)
 
 
 def _view_interface(builder):
     """elem-view.atz's view interface (the module binds the imported `elem_view`), in a body one level down."""
-    return builder.lower(builder.field(builder.use("elem_view"), "view_m"))
+    return builder.lower(builder.field(builder.use("elem_view"), "element_view_interface"))
 
 
 def is_view_of(builder, type_, under_):
-    """Whether `type_` is an element view (elem-view.atz) over `under_`, or over an owner type (`owner_m`) reading as
-    `under_` (an element that is an owned union, viewed as its tuple): the place of an element its container holds,
-    which a borrow of `under_` borrows as it is."""
+    """Whether `type_` is an element view (elem-view.atz) over `under_`, or over an owner type (`owner_interface`)
+    reading as `under_` (an element that is an owned union, viewed as its tuple): the place of an element its container
+    holds, which a borrow of `under_` borrows as it is."""
     return and_bool(
         builder,
         has_aspect_type(builder, xx(builder), type_, _view_interface(builder)),
@@ -919,13 +919,16 @@ def is_view_of(builder, type_, under_):
 
 
 def is_owner_over(builder, under_, destination_under):
-    """Whether `under_` is an owner type (`owner_m`) whose under is `destination_under`: a reference to it reads as that
-    (an owned union's view over its tuple), so a borrow over `destination_under` takes it as it is."""
+    """Whether `under_` is an owner type (`owner_interface`) whose under is `destination_under`: a reference to it reads
+    as that (an owned union's view over its tuple), so a borrow over `destination_under` takes it as it is."""
     return and_bool(
         builder,
-        has_aspect(builder, xx(builder), under_, "owner_m"),
+        has_aspect(builder, xx(builder), under_, "owner_interface"),
         is_equal(
-            builder, xx(builder), aspect_call(builder, xx(builder), under_, "owner_m", "under"), destination_under
+            builder,
+            xx(builder),
+            aspect_call(builder, xx(builder), under_, "owner_interface", "under"),
+            destination_under,
         ),
     )
 
@@ -1758,7 +1761,7 @@ def _payload_in_place(builder, wrapped):
     a view is never copied out. Any other payload is `wrapped` as it is."""
     wrapped_type = code_value_value_type(builder, wrapped)
     return builder.if_else(
-        has_aspect(builder, xx(builder), wrapped_type, "lb_m"),
+        has_aspect(builder, xx(builder), wrapped_type, "lb_interface"),
         retag(
             builder,
             wrapped,
@@ -2176,7 +2179,7 @@ def _host_functions(builder, out):
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), builder.use("result_type"), "lb_m"),
+                has_aspect(builder, xx(builder), builder.use("result_type"), "lb_interface"),
                 builder.sequence(
                     builder.let("result_kind", lb_acc(builder, builder.use("result_type"), "kind")),
                     builder.let(
@@ -2219,11 +2222,13 @@ def _host_functions(builder, out):
             builder.if_only(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), builder.use("result_type"), "owner_m"),
+                    has_aspect(builder, xx(builder), builder.use("result_type"), "owner_interface"),
                     builder.use("reached"),
                 ),
                 builder.sequence(
-                    need_place(aspect_call(builder, xx(builder), builder.use("result_type"), "owner_m", "under")),
+                    need_place(
+                        aspect_call(builder, xx(builder), builder.use("result_type"), "owner_interface", "under")
+                    ),
                     builder.let("held_owned", hold(builder.boolean(True), builder.use("access_path"))),
                     return_method(
                         builder,
@@ -2233,7 +2238,9 @@ def _host_functions(builder, out):
                                 builder,
                                 ref_make_er(
                                     builder,
-                                    aspect_call(builder, xx(builder), builder.use("result_type"), "owner_m", "under"),
+                                    aspect_call(
+                                        builder, xx(builder), builder.use("result_type"), "owner_interface", "under"
+                                    ),
                                     argument(builder, "access_result"),
                                     argument(builder, "capability"),
                                 ),
@@ -2241,7 +2248,9 @@ def _host_functions(builder, out):
                             lb(
                                 builder,
                                 argument(builder, "capability"),
-                                aspect_call(builder, xx(builder), builder.use("result_type"), "owner_m", "under"),
+                                aspect_call(
+                                    builder, xx(builder), builder.use("result_type"), "owner_interface", "under"
+                                ),
                                 builder.option_some(eval_type(builder), builder.use("result_type")),
                                 builder.boolean(False),
                                 argument(builder, "origin"),
@@ -2253,21 +2262,25 @@ def _host_functions(builder, out):
                     ),
                 ),
             ),
-            # A reference to an owned binding reached from a root (`owner_ref_m`: a part of an owned record read
-            # through a reference to it, the payload of a borrowed union) is a borrow of that owner at the path:
-            # the owner's destroy takes the whole, so nothing moves out of it through the reference.
+            # A reference to an owned binding reached from a root (`owner_reference_interface`: a part of an owned
+            # record read through a reference to it, the payload of a borrowed union) is a borrow of that owner at the
+            # path: the owner's destroy takes the whole, so nothing moves out of it through the reference.
             builder.if_only(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), builder.use("result_type"), "owner_ref_m"),
+                    has_aspect(builder, xx(builder), builder.use("result_type"), "owner_reference_interface"),
                     builder.use("reached"),
                 ),
                 builder.sequence(
                     builder.let(
                         "owner_type",
-                        aspect_call(builder, xx(builder), builder.use("result_type"), "owner_ref_m", "owner"),
+                        aspect_call(
+                            builder, xx(builder), builder.use("result_type"), "owner_reference_interface", "owner"
+                        ),
                     ),
-                    need_place(aspect_call(builder, xx(builder), builder.use("owner_type"), "owner_m", "under")),
+                    need_place(
+                        aspect_call(builder, xx(builder), builder.use("owner_type"), "owner_interface", "under")
+                    ),
                     builder.let("held_owner_reference", hold(builder.boolean(True), builder.use("access_path"))),
                     return_method(
                         builder,
@@ -2277,7 +2290,9 @@ def _host_functions(builder, out):
                                 builder,
                                 ref_make_er(
                                     builder,
-                                    aspect_call(builder, xx(builder), builder.use("owner_type"), "owner_m", "under"),
+                                    aspect_call(
+                                        builder, xx(builder), builder.use("owner_type"), "owner_interface", "under"
+                                    ),
                                     argument(builder, "access_result"),
                                     argument(builder, "capability"),
                                 ),
@@ -2285,7 +2300,9 @@ def _host_functions(builder, out):
                             lb(
                                 builder,
                                 argument(builder, "capability"),
-                                aspect_call(builder, xx(builder), builder.use("owner_type"), "owner_m", "under"),
+                                aspect_call(
+                                    builder, xx(builder), builder.use("owner_type"), "owner_interface", "under"
+                                ),
                                 builder.option_some(eval_type(builder), builder.use("owner_type")),
                                 builder.boolean(False),
                                 argument(builder, "origin"),
@@ -2403,7 +2420,8 @@ def same_set(builder, first_set, second_set):
 
 def is_borrow_type(builder, type_):
     """Whether `type_` is a borrow type (`lborrow`) itself, by its identity: a type delegating its aspects to a borrow
-    type (a target's slot type over a returned reference) answers `lb_m` but is not one, and casts to it must store.
+    type (a target's slot type over a returned reference) answers `lb_interface` but is not one, and casts to it must
+    store.
     """
     identity_interface = builder.lower(builder.field(builder.use("values"), "identity_aspect"))
     return and_bool(
@@ -2461,7 +2479,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            object_type(builder, "lb_m"),
+            object_type(builder, "lb_interface"),
             *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in fields],
         )
     )
@@ -3227,7 +3245,7 @@ def _borrow_type_implementation(builder, out):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "lb_m_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "lb_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
@@ -4533,7 +4551,9 @@ def _borrow_binding_implementation(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("borrow_binding"), object_type(builder, "root_m"), entry("tracked", inner_field(builder, "st"))
+            builder.use("borrow_binding"),
+            object_type(builder, "root_interface"),
+            entry("tracked", inner_field(builder, "st")),
         )
     )
     out.append(
@@ -4802,7 +4822,7 @@ def _payload_borrow_binding_implementation(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("lpb"), object_type(builder, "root_m"), entry("tracked", inner_field(builder, "st"))
+            builder.use("lpb"), object_type(builder, "root_interface"), entry("tracked", inner_field(builder, "st"))
         )
     )
     out.append(
@@ -5261,10 +5281,10 @@ def _borrow_method(builder, out):
 
 def _derive_functions(builder, out):
     """`lifetimes.ref({xx, loc, type})` / `lifetimes.mut(...)`: host functions (callable from host code with a
-    context, like option.types) yielding the shared / mutable borrow type of `type` (an owner type, `owner_m`: the
-    reference reads as its under; any other type: as itself); `lifetimes.ref_type(T)` / `lifetimes.mut_type(T)`:
-    the same as constant functions, for a module's own bindings (`ropt_ref = lt.ref_type(ropt_t)`: a borrow type of
-    a plain record, a union or an owner, declared where the module declares its types)."""
+    context, like option.types) yielding the shared / mutable borrow type of `type` (an owner type, `owner_interface`:
+    the reference reads as its under; any other type: as itself); `lifetimes.ref_type(T)` / `lifetimes.mut_type(T)`: the
+    same as constant functions, for a module's own bindings (`ropt_ref = lt.ref_type(ropt_t)`: a borrow type of a plain
+    record, a union or an owner, declared where the module declares its types)."""
     for name, mutable in [("host_reference", False), ("host_mutable", True)]:
         function_definition(
             builder,
@@ -5284,7 +5304,7 @@ def _derive_functions(builder, out):
             name,
             body(
                 builder,
-                builder.let("__ho", has_aspect(builder, xx(builder), argument(builder, "type"), "owner_m")),
+                builder.let("__ho", has_aspect(builder, xx(builder), argument(builder, "type"), "owner_interface")),
                 # the under: the end of the chain of owners (an owned union's view is an owner over its tuple)
                 builder.let("__under", builder.record(entry("value", argument(builder, "type")))),
                 builder.module_builder.labeled(
@@ -5294,7 +5314,10 @@ def _derive_functions(builder, out):
                             builder.if_only(
                                 builder.not_(
                                     has_aspect(
-                                        builder, xx(builder), builder.field(builder.use("__under"), "value"), "owner_m"
+                                        builder,
+                                        xx(builder),
+                                        builder.field(builder.use("__under"), "value"),
+                                        "owner_interface",
                                     )
                                 ),
                                 builder.module_builder.return_label("__ch"),
@@ -5305,7 +5328,7 @@ def _derive_functions(builder, out):
                                     builder,
                                     xx(builder),
                                     builder.field(builder.use("__under"), "value"),
-                                    "owner_m",
+                                    "owner_interface",
                                     "under",
                                 ),
                             ),
@@ -5335,7 +5358,7 @@ def _derive_functions(builder, out):
         target_mb.const_function(
             builder,
             out,
-            name + "_b",
+            name + "_definition",
             label,
             body(
                 builder,
@@ -5376,20 +5399,20 @@ def _derive_functions(builder, out):
 
 
 def definitions(builder, out):
-    """The borrow objects and interfaces (`d` is the module's define set)."""
+    """The borrow objects and interfaces (`definer` is the module's define set)."""
     root_id = [entry("st", rstate_t(builder, module=True)), entry("id", int_type(builder))]
-    define_interface(builder, out, "owner_m", entry("under", eval_type(builder)))
+    define_interface(builder, out, "owner_interface", entry("under", eval_type(builder)))
     # A reference to an owned binding (destructor's `oref`): the owner type it refers to. Reached from a root (a part
     # of an owned record through a reference to it, the payload of a borrowed union), `h_wrap` makes it a borrow of
     # that owner at the root.
-    define_interface(builder, out, "owner_ref_m", entry("owner", eval_type(builder)))
+    define_interface(builder, out, "owner_reference_interface", entry("owner", eval_type(builder)))
     # A type whose values hold loans (destructor's owned types; a `lifetimes.call_of` result holds its borrowed
     # arguments'): `loans`, the roots, paths and kinds borrowed while a value lives, and `with_loans(loans)`, the same
     # type holding those instead.
     define_interface(
         builder,
         out,
-        "loans_m",
+        "loans_interface",
         entry("loans", builder.list_type(loan_type(builder, module=True))),
         ("with_loans", builder.list_type(loan_type(builder, module=True)), eval_type(builder)),
     )
@@ -5412,7 +5435,7 @@ def definitions(builder, out):
         entry("loans", builder.list_type(loan_type(builder, module=True))),
         entry("payload", bool_type(builder)),
     ]
-    define_interface(builder, out, "lb_m", *borrow_fields)
+    define_interface(builder, out, "lb_interface", *borrow_fields)
     define_object(builder, out, "lborrow", "borrow type", builder.record(*borrow_fields))
     define_object(
         builder,
@@ -5585,19 +5608,26 @@ VALUE_EXPORTS = [
     "h_use",
     "h_wrap",
     "lborrow_identity_id",
-    "owner_m_id",
-    "owner_ref_m_id",
-    "loans_m_id",
+    "owner_interface_id",
+    "owner_reference_interface_id",
+    "loans_interface_id",
 ]
-TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m", "loans_m"]
-# The tracker's interfaces of a root binding (`root_m`: its own state) and a level holder (`holder_m`): the sets'
-# module defines them (lifetimes.py); the sys layers' root bindings (destructor's, a bound union's) implement them.
-SYS_TYPE_EXPORTS = ["root_m", "holder_m"]
+TYPE_EXPORTS = ["lb_interface", "owner_interface", "owner_reference_interface", "loans_interface"]
+# The tracker's interfaces of a root binding (`root_interface`: its own state) and a level holder (`holder_interface`):
+# the sets' module defines them (lifetimes.py); the sys layers' root bindings (destructor's, a bound union's) implement
+# them.
+SYS_TYPE_EXPORTS = ["root_interface", "holder_interface"]
 NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun", "lpb"]
 # What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
 # owner types; the tracker, the hooks, the object constructors, the tracker interfaces and the `raw` key are the sys
 # surface's alone.
-PUBLIC_EXPORTS = ["lborrow_identity_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
+PUBLIC_EXPORTS = [
+    "lborrow_identity_id",
+    "owner_interface_id",
+    "owner_reference_interface_id",
+    "loans_interface_id",
+    *TYPE_EXPORTS,
+]
 
 
 def exports(builder):
@@ -5652,12 +5682,11 @@ def function_builder(builder, out):
     lives (bound, moved on, or carried out of a block as a value) those roots stay borrowed as the loan's kind
     (dropping, moving or reassigning them, or borrowing them against that kind, is refused), until it is dropped or
     consumed as a plain value. A result of a type
-    holding loans (`loans_m`: an owned type, destructor.atz) holds the same loans, each as its parameter's kind: a
-    pending operation on its arguments keeps them borrowed until it is dropped; such a value only converts to a type
-    holding its loans, so it never outlives the caller's bindings by being passed or returned as a plain owned
-    value. Inside a body with
-    levels, the result also carries the latest level its borrowed arguments carry (none when one carries none), so
-    a function can return what a call over its parameters returns."""
+    holding loans (`loans_interface`: an owned type, destructor.atz) holds the same loans, each as its parameter's kind:
+    a pending operation on its arguments keeps them borrowed until it is dropped; such a value only converts to a type
+    holding its loans, so it never outlives the caller's bindings by being passed or returned as a plain owned value.
+    Inside a body with levels, the result also carries the latest level its borrowed arguments carry (none when one
+    carries none), so a function can return what a call over its parameters returns."""
     define_interface(builder, out, "borrowing_function_interface", entry("dep", builder.module_builder.eval_value()))
     define_object(
         builder,
@@ -5948,7 +5977,7 @@ def function_builder(builder, out):
                     builder.if_only(
                         or_bool(
                             builder,
-                            has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_m"),
+                            has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_interface"),
                             and_bool(
                                 builder,
                                 is_borrow_type(builder, inner_field(builder, "ret")),
@@ -5997,7 +6026,7 @@ def function_builder(builder, out):
                     ),
                     # a result of a type holding loans holds the borrowed arguments'
                     builder.if_only(
-                        has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_m"),
+                        has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_interface"),
                         return_method(
                             builder,
                             ok_code_value(
@@ -6007,14 +6036,14 @@ def function_builder(builder, out):
                                     builder.use("result"),
                                     interface_call(
                                         builder,
-                                        lowered_object_type(builder, "loans_m"),
+                                        lowered_object_type(builder, "loans_interface"),
                                         "with_loans",
                                         builder.field(
                                             aspect_lookup(
                                                 builder,
                                                 xx(builder),
                                                 inner_field(builder, "ret"),
-                                                lowered_object_type(builder, "loans_m"),
+                                                lowered_object_type(builder, "loans_interface"),
                                             ),
                                             "value",
                                         ),
@@ -6100,7 +6129,7 @@ def function_builder(builder, out):
         target_mb.const_function(
             builder,
             out,
-            name + "_b",
+            name + "_definition",
             label,
             body(
                 builder,
@@ -6146,7 +6175,7 @@ def function_builder(builder, out):
     target_mb.const_function(
         builder,
         out,
-        "call_of_b",
+        "call_of_definition",
         "lifetimes.call_of",
         body(
             builder,

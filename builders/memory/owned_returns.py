@@ -29,7 +29,7 @@ def module(builder):
             builder.call(
                 builder.field(use("destructor"), "type"),
                 builder.record(
-                    entry("under", use("t_pv")),
+                    entry("under", use("t_pointer_void")),
                     entry(
                         "destroy",
                         builder.stage(

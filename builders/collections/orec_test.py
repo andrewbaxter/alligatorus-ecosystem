@@ -184,7 +184,7 @@ def module(builder, mode=APP):
     library = builder.use("llvm")
     for type_name in ["i32", "usize", "void"]:
         top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pv", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
+    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
     top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
@@ -202,7 +202,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("t_pv"))),
+                    builder.entry("params", builder.tuple(builder.use("t_pointer_void"))),
                     builder.entry("ret", builder.use("t_void")),
                 ),
             ),
@@ -240,7 +240,7 @@ def module(builder, mode=APP):
         function_dependency(
             "destroy",
             ["pointer"],
-            ["t_pv"],
+            ["t_pointer_void"],
             "t_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
@@ -255,7 +255,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("t_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),

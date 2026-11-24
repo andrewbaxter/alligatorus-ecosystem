@@ -518,7 +518,7 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl-js.atz")))
     top.append(builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)))
     top.append(builder.let("crt", builder.import_local("crt", crt_file)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     function_fields = [
         builder.entry("mod", builder.field(builder.use("target"), "mod_t")),
@@ -548,7 +548,7 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         ),
     )
-    top.append(builder.let("build_b", builder.define_function(builder.use("d"), "build")))
+    top.append(builder.let("build_definition", builder.define_function(builder.use("definer"), "build")))
     body = []
     _module(builder, body)
     _declare(builder, body, [])
@@ -595,7 +595,7 @@ def layer(builder, triple, crt_file, app_compile):
     body.append(builder.return_(_dir(builder, True)))
     top.append(
         builder.function_implementation(
-            builder.use("build_b"),
+            builder.use("build_definition"),
             _argument_type(builder),
             builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # a definition function: the js module's compile errors are thrown to the module's top level
@@ -603,7 +603,7 @@ def layer(builder, triple, crt_file, app_compile):
             builder.stage(builder.module_builder.sequence(body)),
         )
     )
-    top.append(builder.let("module_build_b", builder.define_function(builder.use("d"), "module_build")))
+    top.append(builder.let("module_build_definition", builder.define_function(builder.use("definer"), "module_build")))
     module_body = []
     _module(builder, module_body)
     _declare(builder, module_body, [builder.lower(builder.field(builder.use("js"), "number"))])
@@ -795,7 +795,7 @@ def layer(builder, triple, crt_file, app_compile):
     module_body.append(builder.return_(_dir(builder, False)))
     top.append(
         builder.function_implementation(
-            builder.use("module_build_b"),
+            builder.use("module_build_definition"),
             _argument_type(builder, builder.entry("host_module", builder.module_builder.types_string())),
             builder.option_type_some(builder.module_builder.builtin("types", "dir")),
             # the js module's compile errors (the `start` function's) are thrown to the module's top level
@@ -803,13 +803,13 @@ def layer(builder, triple, crt_file, app_compile):
             builder.stage(builder.module_builder.sequence(module_body)),
         )
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 builder.entry("main_fn", builder.use("main_fn")),
-                builder.entry("build", builder.field(builder.use("build_b"), "func")),
-                builder.entry("module_build", builder.field(builder.use("module_build_b"), "func")),
+                builder.entry("build", builder.field(builder.use("build_definition"), "func")),
+                builder.entry("module_build", builder.field(builder.use("module_build_definition"), "func")),
             )
         )
     )

@@ -203,7 +203,8 @@ def _app(builder):
         top.append(builder.let(name, builder.field(builder.use("library"), name)))
     top.append(
         builder.let(
-            "t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void"))
+            "t_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
@@ -345,7 +346,9 @@ def _app(builder):
             "resume_pointer",
             builder.call(
                 lower_field("llvm", "fn_to_ptr"),
-                builder.record(entry("value", lower_field("count", "resume")), entry("to", lower_use("t_pv"))),
+                builder.record(
+                    entry("value", lower_field("count", "resume")), entry("to", lower_use("t_pointer_void"))
+                ),
             ),
         ),
         builder.call(lower_field("count", "init"), builder.tuple(builder.use("count_frame_value"), i32(2))),

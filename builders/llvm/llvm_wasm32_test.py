@@ -23,12 +23,12 @@ def module(builder):
     app.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz"))
     for primitive in ["void", "isize"]:
         app.prim(primitive)
-    app.ptr("t_pv", "t_void")
+    app.ptr("t_pointer_void", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("pair_t", kit.record_t([("a", "t_i32"), ("b", "t_i32")]))
     app.fn_type("pair_fn_t", [], "pair_t")
     app.fn_type("add_fn_t", ["t_i32", "t_i32"], "t_i32")
-    app.block("slot", "t_pv")
+    app.block("slot", "t_pointer_void")
     check = app.lower()
     # the exported function with the aggregate result
     app.top.append(

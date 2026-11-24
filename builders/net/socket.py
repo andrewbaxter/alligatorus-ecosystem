@@ -280,9 +280,9 @@ def _functions(builder):
                         builder.module_builder.operator_add(
                             _cast(builder, builder.use("socket_address_p"), "t_pu8"), builder.number(2)
                         ),
-                        "t_pv",
+                        "t_pointer_void",
                     ),
-                    _cast(builder, builder.use("c_path"), "t_pv"),
+                    _cast(builder, builder.use("c_path"), "t_pointer_void"),
                     _TARGET.size(
                         builder,
                         builder.module_builder.operator_add(
@@ -383,7 +383,7 @@ def _functions(builder):
                 builder,
                 "read",
                 builder.use("stream"),
-                _cast(builder, builder.use("destination"), "t_pv"),
+                _cast(builder, builder.use("destination"), "t_pointer_void"),
                 builder.use("length"),
             ),
             "count",
@@ -416,7 +416,7 @@ def _functions(builder):
                     _cast(
                         builder,
                         builder.module_builder.operator_add(builder.use("destination"), builder.use("done")),
-                        "t_pv",
+                        "t_pointer_void",
                     ),
                     builder.module_builder.operator_sub(builder.use("length"), builder.use("done")),
                 ),
@@ -460,7 +460,7 @@ def _functions(builder):
                         builder.module_builder.operator_add(
                             builder.field(builder.use("data_bytes"), "data"), builder.use("done")
                         ),
-                        "t_pv",
+                        "t_pointer_void",
                     ),
                     builder.module_builder.operator_sub(
                         builder.field(builder.use("data_bytes"), "len"), builder.use("done")
@@ -529,13 +529,13 @@ def module(builder):
     statements.append(builder.let("buffer_ref", builder.field(builder.use("scratch_vec"), "ref")))
     statements.append(builder.let("t_u16", llvm("u16")))
     for name, pointee in [
-        ("t_ppv", "t_pv"),
+        ("t_ppv", "t_pointer_void"),
         ("t_pi32", "t_i32"),
         ("t_pu32", "t_u32"),
         ("t_pu16", "t_u16"),
     ]:
         statements.append(builder.let(name, builder.call(llvm("ptr"), builder.use(pointee))))
-    for name, type_ in [("null_pointer_void", "t_pv"), ("null_pointer_u8", "t_pu8")]:
+    for name, type_ in [("null_pointer_void", "t_pointer_void"), ("null_pointer_u8", "t_pu8")]:
         statements.append(
             builder.let(
                 name,

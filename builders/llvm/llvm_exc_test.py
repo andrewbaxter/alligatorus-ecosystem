@@ -143,7 +143,9 @@ def module(builder, mode=APP):
     )
     # An owned pointer block whose destroy counts into `drops` too and frees it (a union payload needs a zero: pointers
     # have one).
-    top.append(builder.let("t_pv", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void"))))
+    top.append(
+        builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
+    )
     top.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
     top.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
     top.append(builder.let("t_i8", builder.field(builder.use("llvm"), "i8")))
@@ -153,7 +155,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("t_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(

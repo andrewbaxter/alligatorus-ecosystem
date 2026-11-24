@@ -287,7 +287,7 @@ def lib_body(builder, instrumented):
     setup = use("setup")
     for name in ["i1", "u8", "u16", "i32", "i64", "u64", "usize", "void", "unit"]:
         library_statements.append(let("t_" + name, builder.field(use("lib"), name)))
-    library_statements.append(let("t_pv", kit.ptr_t("t_void")))
+    library_statements.append(let("t_pointer_void", kit.ptr_t("t_void")))
     library_statements.append(let("t_pu8", kit.ptr_t("t_u8")))
     # a byte slice (a view: what the codec reads, a gather write's range, the library's own texts compared)
     library_statements.append(let("t_span", builder.field(use("ex"), "span")))

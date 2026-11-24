@@ -367,7 +367,7 @@ def _data_definitions(builder, out):
     yields its declaration (the lowering wrapper over the `type_global` naming its symbol: a constant's is a pointer to
     the data, a global's the data in memory).
     """
-    out.append(builder.let("initializer", builder.call_method_no_argument(builder.use("d"), "union")))
+    out.append(builder.let("initializer", builder.call_method_no_argument(builder.use("definer"), "union")))
     payloads = _initializer_payloads(builder)
     for form in INITIALIZER_FORMS:
         out.append(
@@ -401,16 +401,18 @@ def _data_definitions(builder, out):
         "host_initializer_integer",
         body(
             builder,
-            builder.let("d", builder.call_method(argument(builder, "value"), "to_float", builder.types_double())),
+            builder.let(
+                "float_value", builder.call_method(argument(builder, "value"), "to_float", builder.types_double())
+            ),
             builder.if_only(
                 or_bool(
                     builder,
                     builder.module_builder.operator_lt(
-                        builder.use("d"),
+                        builder.use("float_value"),
                         aspect_call(builder, context, argument(builder, "ty"), "aspect_integer", "min"),
                     ),
                     builder.module_builder.operator_gt(
-                        builder.use("d"),
+                        builder.use("float_value"),
                         aspect_call(builder, context, argument(builder, "ty"), "aspect_integer", "max"),
                     ),
                 ),
@@ -7047,7 +7049,7 @@ def _function_pointer_dependency_functions(builder, statements):
                 builder.not_(
                     or_bool(
                         builder,
-                        has_aspect(builder, xx(builder), function_type, "type_function_dependency_m"),
+                        has_aspect(builder, xx(builder), function_type, "type_function_dependency_interface"),
                         is_declared_function(function_type),
                     )
                 ),
@@ -7102,9 +7104,9 @@ def _function_pointer_dependency_functions(builder, statements):
         body(
             builder,
             builder.if_only(
-                has_aspect(builder, xx(builder), key_function_type, "type_function_dependency_m"),
+                has_aspect(builder, xx(builder), key_function_type, "type_function_dependency_interface"),
                 builder.return_(
-                    aspect_call(builder, xx(builder), key_function_type, "type_function_dependency_m", "ty")
+                    aspect_call(builder, xx(builder), key_function_type, "type_function_dependency_interface", "ty")
                 ),
             ),
             builder.if_only(
@@ -7161,11 +7163,13 @@ def _function_pointer_dependency_functions(builder, statements):
                 argument(builder, "keys"),
                 "listed_key",
                 builder.if_else(
-                    has_aspect(builder, xx(builder), listed_key_type, "type_function_dependency_m"),
+                    has_aspect(builder, xx(builder), listed_key_type, "type_function_dependency_interface"),
                     builder.sequence(
                         builder.let(
                             "__cell",
-                            aspect_call(builder, xx(builder), listed_key_type, "type_function_dependency_m", "cell"),
+                            aspect_call(
+                                builder, xx(builder), listed_key_type, "type_function_dependency_interface", "cell"
+                            ),
                         ),
                         builder.foreach(
                             builder.call_method(builder.use("__cell"), "errs", builder.tuple()),
@@ -7185,7 +7189,9 @@ def _function_pointer_dependency_functions(builder, statements):
                             builder.concatenate(
                                 builder.use("element_ir"),
                                 builder.string(" @"),
-                                aspect_call(builder, xx(builder), listed_key_type, "type_function_dependency_m", "sym"),
+                                aspect_call(
+                                    builder, xx(builder), listed_key_type, "type_function_dependency_interface", "sym"
+                                ),
                             ),
                         ),
                     ),
@@ -7268,7 +7274,7 @@ def module(builder):
     # The SipHash key block and function are one dependency each for every program: identities minted here, once.
     inner_statements.append(builder.let("siphash_key_id", target_mb.fresh_unique(builder)))
     inner_statements.append(builder.let("siphash_function_id", target_mb.fresh_unique(builder)))
-    inner_statements.append(builder.let("d", builder.define()))
+    inner_statements.append(builder.let("definer", builder.define()))
     inner_statements.append(builder.option_type_let())
     define_interface(
         builder,
@@ -7345,7 +7351,9 @@ def module(builder):
     )
     accessor(builder, inner_statements, "composite_name", "id", target_mb.unique_type(builder))
     accessor(builder, inner_statements, "composite_name", "name", string_type(builder))
-    inner_statements.append(builder.let("value_source", builder.call_method_no_argument(builder.use("d"), "union")))
+    inner_statements.append(
+        builder.let("value_source", builder.call_method_no_argument(builder.use("definer"), "union"))
+    )
     for tag in ["ssa", "memory"]:
         inner_statements.append(
             builder.let(
@@ -7497,7 +7505,9 @@ def module(builder):
         "llvm label",
         builder.record(builder.entry("key", builder.types_jump_key()), builder.entry("name", string_type(builder))),
     )
-    inner_statements.append(builder.let("instruction_kind", builder.call_method_no_argument(builder.use("d"), "union")))
+    inner_statements.append(
+        builder.let("instruction_kind", builder.call_method_no_argument(builder.use("definer"), "union"))
+    )
     _define_instruction_variant(
         builder, inner_statements, "label", builder.record(builder.entry("name", string_type(builder)))
     )
@@ -7691,7 +7701,9 @@ def module(builder):
             builder.entry("indirect", builder.list_type(int_type(builder))),
         ),
     )
-    inner_statements.append(builder.let("dependency_kind", builder.call_method_no_argument(builder.use("d"), "union")))
+    inner_statements.append(
+        builder.let("dependency_kind", builder.call_method_no_argument(builder.use("definer"), "union"))
+    )
     inner_statements.append(
         builder.let(
             "dependency_extern",
@@ -7734,7 +7746,9 @@ def module(builder):
         builder.record(builder.entry("k", object_type(builder, "dependency_kind"))),
     )
     accessor(builder, inner_statements, "dependency", "k", object_type(builder, "dependency_kind"))
-    inner_statements.append(builder.let("metadata_kind", builder.call_method_no_argument(builder.use("d"), "union")))
+    inner_statements.append(
+        builder.let("metadata_kind", builder.call_method_no_argument(builder.use("definer"), "union"))
+    )
     inner_statements.append(
         builder.let(
             "metadata_dependency",
@@ -7785,12 +7799,12 @@ def module(builder):
             builder.entry("loc", _loc_option_type(builder)),
         ),
     )
-    define_interface(builder, inner_statements, "instruction_m")
-    define_interface(builder, inner_statements, "global_definition_m")
-    define_interface(builder, inner_statements, "function_slot_m")
-    define_interface(builder, inner_statements, "llvm_module_m")
-    define_interface(builder, inner_statements, "llvm_label_m")
-    define_interface(builder, inner_statements, "llvm_field_m")
+    define_interface(builder, inner_statements, "instruction_interface")
+    define_interface(builder, inner_statements, "global_definition_interface")
+    define_interface(builder, inner_statements, "function_slot_interface")
+    define_interface(builder, inner_statements, "llvm_module_interface")
+    define_interface(builder, inner_statements, "llvm_label_interface")
+    define_interface(builder, inner_statements, "llvm_field_interface")
     define_object(
         builder,
         inner_statements,
@@ -7964,7 +7978,7 @@ def module(builder):
         builder.record(builder.entry("xx", xx_type(builder)), builder.entry("mod", _llvm_module_option_type(builder))),
     )
     inner_statements.append(
-        builder.let("aspect_llvm_type", builder.call_method_no_argument(builder.use("d"), "interface"))
+        builder.let("aspect_llvm_type", builder.call_method_no_argument(builder.use("definer"), "interface"))
     )
     inner_statements.append(builder.interface_implementation(builder.use("aspect_llvm_type"), True))
     inner_statements.append(
@@ -8318,8 +8332,10 @@ def module(builder):
     )
     # The exception host functions (the ABI result type the renderer and the function compile ask for).
     exc.host_definitions(builder, inner_statements)
-    inner_statements.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "llvm.host_append")))
-    inner_statements.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    inner_statements.append(
+        builder.let("host_append_definition", builder.define_function(builder.use("definer"), "llvm.host_append"))
+    )
+    inner_statements.append(builder.let("host_append", builder.field(builder.use("host_append_definition"), "func")))
     builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", _instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),
@@ -11820,11 +11836,11 @@ def module(builder):
             inner_statements,
             marker_object,
             marker_object,
-            marker_object + "_m",
-            builder.aspect_dispatch(lower_use(builder, marker_object + "_m_id")),
+            marker_object + "_interface",
+            builder.aspect_dispatch(lower_use(builder, marker_object + "_interface_id")),
         )
         inner_statements.append(
-            builder.implement_interface(builder.use(marker_object), object_type(builder, marker_object + "_m"))
+            builder.implement_interface(builder.use(marker_object), object_type(builder, marker_object + "_interface"))
         )
     accessor(builder, inner_statements, "global_definition", "name", string_type(builder))
     accessor(builder, inner_statements, "global_definition", "ty", eval_type(builder))
@@ -15442,7 +15458,7 @@ def module(builder):
     def range_method(name):
         range_values = graft(builder, builder.use("range_values"))
         if name == "iter":
-            return builder.module_builder.as_(range_values, builder.lower(inner_field(builder, "ht")))
+            return builder.module_builder.as_(range_values, builder.lower(inner_field(builder, "handle_type")))
         if name == "step":
             return builder.module_builder.labeled(
                 "step",
@@ -15476,7 +15492,7 @@ def module(builder):
         RANGE_METHODS,
         range_method,
         prelude=lambda: [
-            builder.let("range_values", target_mb.retag_values(builder, builder.use("recv"), builder.use("under")))
+            builder.let("range_values", target_mb.retag_values(builder, builder.use("receiver"), builder.use("under")))
         ],
     )
     self_type(
@@ -15988,10 +16004,10 @@ def module(builder):
             builder.entry("match", match_hook(builder, _arms_body)),
         )
     )
-    inner_statements.append(builder.let("llvm_b", builder.define_function(builder.use("d"), "llvm")))
+    inner_statements.append(builder.let("llvm_definition", builder.define_function(builder.use("definer"), "llvm")))
     inner_statements.append(
         builder.function_implementation(
-            builder.use("llvm_b"),
+            builder.use("llvm_definition"),
             object_type(builder, "dependency_cell"),
             builder.option_type_some(object_type(builder, "llvm_module")),
             builder.module_builder.option_none_type(),
@@ -16061,13 +16077,13 @@ def module(builder):
         value_type = code_value_value_type(builder, code_value)
 
         def dependency_field(field_name):
-            return aspect_call(builder, xx(builder), value_type, "type_function_dependency_m", field_name)
+            return aspect_call(builder, xx(builder), value_type, "type_function_dependency_interface", field_name)
 
         return builder.module_builder.labeled(
             "function_reference",
             builder.sequence(
                 builder.if_only(
-                    has_aspect(builder, xx(builder), value_type, "type_function_dependency_m"),
+                    has_aspect(builder, xx(builder), value_type, "type_function_dependency_interface"),
                     builder.sequence(
                         # the dependency's unit is compiled already (its cell); a reference records the cell in the
                         # builder's uses (the assembler takes the unit from it) and is the symbol by identity; the
@@ -16174,15 +16190,15 @@ def module(builder):
         )
 
     target_mb.named_conversion(
-        builder, inner_statements, "ptr_cast_b", "llvm.ptr_cast", is_pointer_source, is_pointer, pointer_cast
+        builder, inner_statements, "ptr_cast_definition", "llvm.ptr_cast", is_pointer_source, is_pointer, pointer_cast
     )
     target_mb.named_conversion(
         builder,
         inner_statements,
-        "fn_to_ptr_b",
+        "fn_to_ptr_definition",
         "llvm.fn_to_ptr",
         lambda type_: or_bool(
-            builder, is_function(type_), has_aspect(builder, xx(builder), type_, "type_function_dependency_m")
+            builder, is_function(type_), has_aspect(builder, xx(builder), type_, "type_function_dependency_interface")
         ),
         is_pointer,
         function_reference,
@@ -16212,13 +16228,13 @@ def module(builder):
         )
 
     target_mb.named_conversion(
-        builder, inner_statements, "addr_of_b", "llvm.addr_of", aggregate, is_pointer, address_of
+        builder, inner_statements, "addr_of_definition", "llvm.addr_of", aggregate, is_pointer, address_of
     )
     # A pointer value under a function type (a retag): calling it is an indirect call through the address.
     target_mb.named_conversion(
         builder,
         inner_statements,
-        "ptr_to_fn_b",
+        "ptr_to_fn_definition",
         "llvm.ptr_to_fn",
         is_pointer,
         is_function,
@@ -16367,12 +16383,12 @@ def module(builder):
         )
 
     target_mb.named_conversion(
-        builder, inner_statements, "num_cast_b", "llvm.num_cast", is_numeric_source, numeric, numeric_cast
+        builder, inner_statements, "num_cast_definition", "llvm.num_cast", is_numeric_source, numeric, numeric_cast
     )
     target_mb.named_conversion(
         builder,
         inner_statements,
-        "ptr_to_int_b",
+        "ptr_to_int_definition",
         "llvm.ptr_to_int",
         is_pointer,
         is_address_integer,
@@ -16383,7 +16399,7 @@ def module(builder):
     target_mb.named_conversion(
         builder,
         inner_statements,
-        "int_to_ptr_b",
+        "int_to_ptr_definition",
         "llvm.int_to_ptr",
         is_address_integer,
         is_pointer,
@@ -16399,7 +16415,7 @@ def module(builder):
     target_mb.const_factory(
         builder,
         inner_statements,
-        "field_b",
+        "field_definition",
         "llvm.field",
         builder.use("c_field"),
         ("record", [("key", "key"), ("ty", "type")]),
@@ -16452,7 +16468,7 @@ def module(builder):
         target_mb.const_factory(
             builder,
             inner_statements,
-            name + "_b",
+            name + "_definition",
             "llvm." + name,
             builder.use("c_" + name),
             specification,
@@ -16460,10 +16476,10 @@ def module(builder):
         )
     # `range(elem)`: the range constructor's lowering wrapper (its function value in a body).
     target_mb.const_factory(
-        builder, inner_statements, "range_b", "llvm.range", builder.use("c_range"), "type", result="wrapper"
+        builder, inner_statements, "range_definition", "llvm.range", builder.use("c_range"), "type", result="wrapper"
     )
     target_mb.record_implementation_const_function(builder, inner_statements, "llvm")
-    inner_statements.append(builder.finish(builder.use("d")))
+    inner_statements.append(builder.finish(builder.use("definer")))
     passthrough = [
         "field_t",
         "ptr",
@@ -16490,7 +16506,7 @@ def module(builder):
         "cstr_dep",
     ]
     definitions = []
-    definitions.append(builder.entry("new", builder.field(builder.use("llvm_b"), "func")))
+    definitions.append(builder.entry("new", builder.field(builder.use("llvm_definition"), "func")))
     definitions.append(builder.entry("mod_t", object_type(builder, "llvm_module")))
     # the SipHash key block's identity (the module object's `siphash_key`)
     definitions.append(builder.entry("siphash_key_id", builder.use("siphash_key_id")))
@@ -16529,13 +16545,13 @@ def module(builder):
                 (
                     builder.use("c_" + name)
                     if name in DEPENDENCY_FACTORIES
-                    else builder.field(builder.use(name + "_b"), "func")
+                    else builder.field(builder.use(name + "_definition"), "func")
                 ),
             )
         )
         definitions.append(builder.entry("h_" + name, builder.use("c_" + name)))
     for name in CONVERSION_NAMES + coro.CONST_FUNCTIONS:
-        definitions.append(builder.entry(name, builder.field(builder.use(name + "_b"), "func")))
+        definitions.append(builder.entry(name, builder.field(builder.use(name + "_definition"), "func")))
     for name in UNION_EXPORTS:
         definitions.append(builder.entry(name, builder.use("h_" + name)))
     for object_name in [
@@ -16642,7 +16658,7 @@ def module(builder):
             "trap", target_mb.lower_wrapper(builder, lowered_type_instance(builder, "type_trap", builder.tuple()))
         )
     )
-    middle_statements.append(builder.let("d", builder.define()))
+    middle_statements.append(builder.let("definer", builder.define()))
     exported.extend(
         [
             "extern_fn",
@@ -16656,7 +16672,7 @@ def module(builder):
         ]
     )
     middle_statements.append(builder.option_type_let())
-    middle_statements.append(builder.let("module_object", builder.define_object(builder.use("d"), "llvm module")))
+    middle_statements.append(builder.let("module_object", builder.define_object(builder.use("definer"), "llvm module")))
     middle_statements.append(
         builder.object_implementation(
             builder.use("module_object"), builder.record(builder.entry("m", builder.field(builder.use("k"), "mod_t")))
@@ -16903,10 +16919,10 @@ def module(builder):
     coro.outer_stage_definitions(
         builder, middle_statements, exported, builder.field(builder.use("module_object"), "type")
     )
-    middle_statements.append(builder.let("llvm_b", builder.define_function(builder.use("d"), "llvm")))
+    middle_statements.append(builder.let("llvm_definition", builder.define_function(builder.use("definer"), "llvm")))
     middle_statements.append(
         builder.function_implementation(
-            builder.use("llvm_b"),
+            builder.use("llvm_definition"),
             builder.tuple(),
             builder.option_type_some(builder.field(builder.use("module_object"), "type")),
             builder.module_builder.option_none_type(),
@@ -16926,11 +16942,11 @@ def module(builder):
             ),
         )
     )
-    middle_statements.append(builder.finish(builder.use("d")))
+    middle_statements.append(builder.finish(builder.use("definer")))
     middle_definitions = []
-    middle_definitions.append(builder.entry("new", builder.field(builder.use("llvm_b"), "func")))
+    middle_definitions.append(builder.entry("new", builder.field(builder.use("llvm_definition"), "func")))
     for factory in DATA_FACTORIES:
-        middle_definitions.append(builder.entry(factory, builder.field(builder.use(factory + "_b"), "func")))
+        middle_definitions.append(builder.entry(factory, builder.field(builder.use(factory + "_definition"), "func")))
     middle_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
     for name in META_EXPORTS:
         middle_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))

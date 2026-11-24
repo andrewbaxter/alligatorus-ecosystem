@@ -117,14 +117,14 @@ def _method(builder, out, object_name, name, argument_type, result_type, body):
 
 
 def _function(builder, out, name, argument_type, result_type, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `result_type` is None for one yielding
+    """A function of the set, bound as `name` (its value) from `name_definition`; `result_type` is None for one yielding
     nothing."""
     set_function(builder, out, "themodel", name, argument_type, result_type, body_)
 
 
 def _function_value(builder, name):
     """The set's function `name` as a value inside a body."""
-    return builder.lower(builder.field(builder.use(name + "_b"), "func"))
+    return builder.lower(builder.field(builder.use(name + "_definition"), "func"))
 
 
 def _panic(builder, *parts):
@@ -145,9 +145,9 @@ def _refs(builder, top):
     record gets its field once the handle object exists. A ref is an object (so a generator lowers it into the
     code it makes: objects lift as constants, union values do not) whose `view(())` is the union read with
     `match`."""
-    top.append(builder.let("ref_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("ref_union", builder.call_method_no_argument(builder.use("definer"), "union")))
     top.append(builder.let("ref_union_type", builder.field(builder.use("ref_union"), "type")))
-    top.append(builder.let("ref", builder.define_object(builder.use("d"), "themodel ref")))
+    top.append(builder.let("ref", builder.define_object(builder.use("definer"), "themodel ref")))
     top.append(
         builder.object_implementation(builder.use("ref"), builder.record(entry("view", builder.use("ref_union_type"))))
     )
@@ -174,13 +174,16 @@ def _refs(builder, top):
     for tag, field_types in fields.items():
         top.append(
             builder.let(
-                tag + "_record", builder.call_method(builder.use("d"), "record", builder.string("themodel " + tag))
+                tag + "_record",
+                builder.call_method(builder.use("definer"), "record", builder.string("themodel " + tag)),
             )
         )
         top.append(builder.call_method(builder.use(tag + "_record"), "impl", field_types))
         payloads[tag] = builder.field(builder.use(tag + "_record"), "type")
     top.append(
-        builder.let("named_record", builder.call_method(builder.use("d"), "record", builder.string("themodel named")))
+        builder.let(
+            "named_record", builder.call_method(builder.use("definer"), "record", builder.string("themodel named"))
+        )
     )
     payloads["named"] = builder.field(builder.use("named_record"), "type")
     for tag in SCALARS:
@@ -199,7 +202,7 @@ def _refs(builder, top):
 
 
 def _kind(builder, top):
-    top.append(builder.let("kind_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("kind_union", builder.call_method_no_argument(builder.use("definer"), "union")))
     top.append(builder.let("kind_union_type", builder.field(builder.use("kind_union"), "type")))
     for tag in ["undefined", "struct", "union"]:
         top.append(
@@ -317,7 +320,7 @@ def _bits_allowed(builder, bits, allowed):
 
 def _data_object(builder, top, object_name, label, fields):
     """The object `object_name` (named `label`) over the `(name, type)` fields, each read by a method of its name."""
-    top.append(builder.let(object_name, builder.define_object(builder.use("d"), label)))
+    top.append(builder.let(object_name, builder.define_object(builder.use("definer"), label)))
     top.append(
         builder.object_implementation(
             builder.use(object_name), builder.record(*[entry(name, type_) for name, type_ in fields])
@@ -357,7 +360,7 @@ def _variant_object(builder, top):
 
 
 def _handle_object(builder, top):
-    top.append(builder.let("handle", builder.define_object(builder.use("d"), "themodel type")))
+    top.append(builder.let("handle", builder.define_object(builder.use("definer"), "themodel type")))
     top.append(
         builder.object_implementation(
             builder.use("handle"),
@@ -587,7 +590,7 @@ def _check_ref(builder, top):
 
 
 def _model_object(builder, top):
-    top.append(builder.let("model", builder.define_object(builder.use("d"), "themodel model")))
+    top.append(builder.let("model", builder.define_object(builder.use("definer"), "themodel model")))
     top.append(
         builder.object_implementation(
             builder.use("model"),
@@ -931,7 +934,7 @@ def _texts(builder, top):
 
 def module(builder):
     top = []
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     _refs(builder, top)
     _kind(builder, top)
@@ -947,7 +950,7 @@ def module(builder):
     _model_object(builder, top)
     _ref_constructors(builder, top)
     _texts(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

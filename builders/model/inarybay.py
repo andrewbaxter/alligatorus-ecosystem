@@ -154,7 +154,7 @@ def module(builder):
     library = Library(builder, "inarybay", "inarybay")
     top = []
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     inarybay_graph.records(builder, library, top)
     inarybay_plan.plan_record(builder, library, top)
@@ -166,7 +166,7 @@ def module(builder):
     inarybay_graph.functions(builder, library, top)
     inarybay_nodes.functions(builder, library, top)
     inarybay_plan.functions(builder, library, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     exports = [entry(name, builder.use(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
     exports.append(entry("types", builder.record(*[entry(name, library.record_type(name)) for name in TYPES])))
     top.append(builder.return_(builder.record(*exports)))

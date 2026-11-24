@@ -115,23 +115,23 @@ O_RDONLY = 0
 O_WRONLY = 1
 
 _TASK = [
-    ("resume", "t_pv"),
-    ("destroy", "t_pv"),
-    ("frame", "t_pv"),
-    ("next", "t_pv"),
-    ("all_next", "t_pv"),
-    ("all_previous", "t_pv"),
+    ("resume", "t_pointer_void"),
+    ("destroy", "t_pointer_void"),
+    ("frame", "t_pointer_void"),
+    ("next", "t_pointer_void"),
+    ("all_next", "t_pointer_void"),
+    ("all_previous", "t_pointer_void"),
     ("queued", "t_i32"),
 ]
 _STATE = [
-    ("head", "t_pv"),
-    ("tail", "t_pv"),
-    ("all", "t_pv"),
-    ("current", "t_pv"),
-    ("out_head", "t_pv"),
-    ("out_tail", "t_pv"),
-    ("out_current", "t_pv"),
-    ("out_callback", "t_pv"),
+    ("head", "t_pointer_void"),
+    ("tail", "t_pointer_void"),
+    ("all", "t_pointer_void"),
+    ("current", "t_pointer_void"),
+    ("out_head", "t_pointer_void"),
+    ("out_tail", "t_pointer_void"),
+    ("out_current", "t_pointer_void"),
+    ("out_callback", "t_pointer_void"),
     ("running", "t_i32"),
     ("live", "t_i32"),
     ("stop", "t_i32"),
@@ -140,16 +140,16 @@ _STATE = [
     ("stdio_held", "t_i32"),
 ]
 _OPERATION = [
-    ("task", "t_pv"),
-    ("request", "t_pv"),
-    ("auxiliary", "t_pv"),
-    ("data", "t_pv"),
-    ("target", "t_pv"),
-    ("cancel", "t_pv"),
-    ("context", "t_pv"),
-    ("timer", "t_pv"),
-    ("next", "t_pv"),
-    ("data_drop", "t_pv"),
+    ("task", "t_pointer_void"),
+    ("request", "t_pointer_void"),
+    ("auxiliary", "t_pointer_void"),
+    ("data", "t_pointer_void"),
+    ("target", "t_pointer_void"),
+    ("cancel", "t_pointer_void"),
+    ("context", "t_pointer_void"),
+    ("timer", "t_pointer_void"),
+    ("next", "t_pointer_void"),
+    ("data_drop", "t_pointer_void"),
     ("capacity", "t_usize"),
     ("offset", "t_usize"),
     ("done", "t_i32"),
@@ -158,19 +158,19 @@ _OPERATION = [
     ("result", "t_i64"),
 ]
 _STREAM = [
-    ("handle", "t_pv"),
-    ("read_operation", "t_pv"),
+    ("handle", "t_pointer_void"),
+    ("read_operation", "t_pointer_void"),
     ("read_buffer", "t_pu8"),
     ("read_length", "t_usize"),
-    ("accept_operation", "t_pv"),
+    ("accept_operation", "t_pointer_void"),
     ("connections", "t_i32"),
     ("listen_status", "t_i32"),
 ]
-_EVENT = [("flag", "t_i32"), ("operation", "t_pv")]
+_EVENT = [("flag", "t_i32"), ("operation", "t_pointer_void")]
 _FILE = [("descriptor", "t_i32"), ("operations", "t_i32"), ("closing", "t_i32")]
 _WATCH = [
-    ("handle", "t_pv"),
-    ("operation", "t_pv"),
+    ("handle", "t_pointer_void"),
+    ("operation", "t_pointer_void"),
     ("count", "t_i32"),
     ("signal_number", "t_i32"),
     ("status", "t_i32"),
@@ -415,10 +415,10 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("resume_function_type", kit.fn_t(["t_pv"], "t_i1")))
-    top.append(builder.let("destroy_function_type", kit.fn_t(["t_pv"], "t_void")))
+    top.append(builder.let("resume_function_type", kit.fn_t(["t_pointer_void"], "t_i1")))
+    top.append(builder.let("destroy_function_type", kit.fn_t(["t_pointer_void"], "t_void")))
     top.append(builder.let("cancel_function_type", kit.fn_t(["t_p_op"], "t_void")))
-    top.append(builder.let("data_drop_function_type", kit.fn_t(["t_pv"], "t_void")))
+    top.append(builder.let("data_drop_function_type", kit.fn_t(["t_pointer_void"], "t_void")))
     kit.global_(top, "executor_state", "t_executor")
     top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
     kit.text(top, "string_port_format", "%d")
@@ -506,7 +506,7 @@ def module(builder):
         "executor_loop",
         [],
         [],
-        "t_pv",
+        "t_pointer_void",
         kit.if_(
             kit.eq(state("stdio_held"), builder.number(0)),
             kit.set(state("stdio_held"), i32(1)),
@@ -548,7 +548,7 @@ def module(builder):
         top,
         "executor_wake",
         ["task"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         kit.if_(kit.is_null(use("task")), kit.ret()),
         # Tasks being destroyed are not run again.
@@ -567,7 +567,7 @@ def module(builder):
         top,
         "executor_spawn",
         ["frame", "resume", "destroy"],
-        ["t_pv", "t_pv", "t_pv"],
+        ["t_pointer_void", "t_pointer_void", "t_pointer_void"],
         "t_void",
         let("task", allocate(size_of("t_p_task"))),
         kit.set(task(use("task"), "resume"), use("resume")),
@@ -586,7 +586,7 @@ def module(builder):
         top,
         "executor_task_end",
         ["task"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("next", task(use("task"), "all_next")),
         let("previous", task(use("task"), "all_previous")),
@@ -650,13 +650,13 @@ def module(builder):
                 operation_field(use("operation"), "data"),
             ),
         ),
-        free(kit.cast(use("operation"), "t_pv")),
+        free(kit.cast(use("operation"), "t_pointer_void")),
     )
     kit.dep(
         top,
         "executor_timer_closed",
         ["handle"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         free(use("handle")),
         increment(state("detached"), -1),
@@ -720,7 +720,7 @@ def module(builder):
         top,
         "executor_on_operation_timer",
         ["handle"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("operation", as_op(uv_call("uv_handle_get_data", use("handle")))),
         call("executor_operation_disarm", use("operation")),
@@ -738,7 +738,7 @@ def module(builder):
         call("executor_operation_disarm", use("operation")),
         let("handle", allocate(uv_call("uv_handle_size", uv_constant("handle_timer")))),
         checked(uv_call("uv_timer_init", loop(), use("handle"))),
-        uv_call("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "t_pv")),
+        uv_call("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "t_pointer_void")),
         kit.set(operation_field(use("operation"), "timer"), use("handle")),
         checked(
             uv_call(
@@ -846,8 +846,8 @@ def module(builder):
             kit.gt(use("length"), builder.number(0)),
             libc_call(
                 "memcpy",
-                kit.cast(_buffer_data(kit, use("terminated")), "t_pv"),
-                kit.cast(_buffer_data(kit, use("source")), "t_pv"),
+                kit.cast(_buffer_data(kit, use("terminated")), "t_pointer_void"),
+                kit.cast(_buffer_data(kit, use("source")), "t_pointer_void"),
                 use("length"),
             ),
         ),
@@ -898,7 +898,7 @@ def module(builder):
         `buffer`."""
         return [
             let("buffer", kit.cast(allocate(size_of("t_p_uv_buf")), "t_p_uv_buf")),
-            kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffer"), "t_pv")),
+            kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffer"), "t_pointer_void")),
             kit.set(kit.fld(use("buffer"), "base"), base),
             kit.set(kit.fld(use("buffer"), "len"), length),
         ]
@@ -911,7 +911,7 @@ def module(builder):
         """Statements: a heap copy of `length` bytes at `data` the operation `operation` owns, bound as `copy`."""
         return [
             let("copy", allocate(length)),
-            libc_call("memcpy", use("copy"), kit.cast(data, "t_pv"), length),
+            libc_call("memcpy", use("copy"), kit.cast(data, "t_pointer_void"), length),
             kit.set(operation_field(use("operation"), "data"), use("copy")),
         ]
 
@@ -924,7 +924,7 @@ def module(builder):
             top,
             name + "_closed",
             ["handle"],
-            ["t_pv"],
+            ["t_pointer_void"],
             "t_void",
             let("operation", as_op(uv_call("uv_handle_get_data", use("handle")))),
             finish(use("operation"), operation_field(use("operation"), "result")),
@@ -934,7 +934,7 @@ def module(builder):
             top,
             "executor_on_" + name[len("executor_") :],
             ["handle"] + callback_parameters,
-            ["t_pv"] + callback_types,
+            ["t_pointer_void"] + callback_types,
             "t_void",
             *callback_body,
             kit.set(operation_field(as_op(uv_call("uv_handle_get_data", use("handle"))), "cancel"), kit.null()),
@@ -964,7 +964,7 @@ def module(builder):
                 finish(use("operation"), use("initialize_status")),
                 kit.ret(own_op(use("operation"))),
             ),
-            uv_call("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "t_pv")),
+            uv_call("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "t_pointer_void")),
             let("status", start(use("handle"))),
             kit.if_else(
                 kit.lt(use("status"), builder.number(0)),
@@ -1071,7 +1071,7 @@ def module(builder):
             finish(use("operation"), kit.num(0, "t_i64")),
             kit.ret(use("operation")),
         ),
-        kit.set(event_field(use("handle"), "operation"), kit.cast(use("operation"), "t_pv")),
+        kit.set(event_field(use("handle"), "operation"), kit.cast(use("operation"), "t_pointer_void")),
         kit.set(operation_field(use("operation"), "context"), use("handle")),
         kit.set(operation_field(use("operation"), "cancel"), kit.fn_ptr("executor_event_cancel")),
         kit.ret(use("operation")),
@@ -1085,7 +1085,7 @@ def module(builder):
         top,
         "executor_watch_closed",
         ["handle"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         free(uv_call("uv_handle_get_data", use("handle"))),
         free(use("handle")),
@@ -1106,7 +1106,7 @@ def module(builder):
         kit.if_(
             kit.lt(watch(use("watch"), "status"), builder.number(0)),
             free(watch(use("watch"), "handle")),
-            free(kit.cast(use("watch"), "t_pv")),
+            free(kit.cast(use("watch"), "t_pointer_void")),
             kit.ret(),
         ),
         increment(state("detached"), 1),
@@ -1117,7 +1117,7 @@ def module(builder):
         top,
         "executor_on_watch",
         ["handle", "signal_number"],
-        ["t_pv", "t_i32"],
+        ["t_pointer_void", "t_i32"],
         "t_void",
         let("watch", as_watch(uv_call("uv_handle_get_data", use("handle")))),
         let("operation", watch(use("watch"), "operation")),
@@ -1142,7 +1142,7 @@ def module(builder):
         kit.set(watch(use("watch"), "status"), uv_call("uv_signal_init", loop(), use("handle"))),
         kit.if_(
             kit.ge(watch(use("watch"), "status"), builder.number(0)),
-            uv_call("uv_handle_set_data", use("handle"), kit.cast(use("watch"), "t_pv")),
+            uv_call("uv_handle_set_data", use("handle"), kit.cast(use("watch"), "t_pointer_void")),
             kit.set(
                 watch(use("watch"), "status"),
                 uv_call("uv_signal_start", use("handle"), kit.fn_ptr("executor_on_watch"), use("signal_number")),
@@ -1183,8 +1183,8 @@ def module(builder):
             finish(use("operation"), watch(use("watch"), "signal_number")),
             kit.ret(own_op(use("operation"))),
         ),
-        kit.set(watch(use("watch"), "operation"), kit.cast(use("operation"), "t_pv")),
-        kit.set(operation_field(use("operation"), "context"), kit.cast(use("watch"), "t_pv")),
+        kit.set(watch(use("watch"), "operation"), kit.cast(use("operation"), "t_pointer_void")),
+        kit.set(operation_field(use("operation"), "context"), kit.cast(use("watch"), "t_pointer_void")),
         kit.set(operation_field(use("operation"), "cancel"), kit.fn_ptr("executor_watch_cancel")),
         kit.ret(own_op(use("operation"))),
     )
@@ -1194,7 +1194,7 @@ def module(builder):
         top,
         "executor_stream_closed",
         ["handle"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("stream", uv_call("uv_handle_get_data", use("handle"))),
         free(use("handle")),
@@ -1238,7 +1238,7 @@ def module(builder):
         kit.set(stream(use("stream"), "accept_operation"), kit.null()),
         kit.set(stream(use("stream"), "connections"), i32(0)),
         kit.set(stream(use("stream"), "listen_status"), i32(0)),
-        uv_call("uv_handle_set_data", stream(use("stream"), "handle"), kit.cast(use("stream"), "t_pv")),
+        uv_call("uv_handle_set_data", stream(use("stream"), "handle"), kit.cast(use("stream"), "t_pointer_void")),
         kit.ret(use("stream")),
     )
     kit.dep(
@@ -1275,7 +1275,7 @@ def module(builder):
         top,
         "executor_on_write",
         ["request", "status"],
-        ["t_pv", "t_i32"],
+        ["t_pointer_void", "t_i32"],
         "t_void",
         finish(as_op(uv_call("uv_req_get_data", use("request"))), use("status")),
     )
@@ -1288,7 +1288,11 @@ def module(builder):
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
         *copied(use("data"), use("length")),
         *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("length")),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         started(
             uv_call(
                 "uv_write",
@@ -1335,7 +1339,7 @@ def module(builder):
             kit.eq(use("count"), builder.number(0)), finish(use("operation"), i32(0)), kit.ret(own_op(use("operation")))
         ),
         let("buffers", kit.cast(allocate(kit.mul(size_of("t_p_uv_buf"), use("count"))), "t_p_uv_buf")),
-        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffers"), "t_pv")),
+        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffers"), "t_pointer_void")),
         let("total", kit.num(0, "t_usize")),
         kit.for_(
             "i",
@@ -1377,8 +1381,8 @@ def module(builder):
             ),
             libc_call(
                 "memcpy",
-                kit.cast(kit.add(kit.cast(use("copy"), "t_pu8"), use("offset")), "t_pv"),
-                kit.cast(kit.add(kit.fld(kit.add(use("buffers"), use("j")), "base"), use("skip")), "t_pv"),
+                kit.cast(kit.add(kit.cast(use("copy"), "t_pu8"), use("offset")), "t_pointer_void"),
+                kit.cast(kit.add(kit.fld(kit.add(use("buffers"), use("j")), "base"), use("skip")), "t_pointer_void"),
                 kit.sub(use("buffer_length"), use("skip")),
             ),
             kit.set(use("offset"), kit.add(use("offset"), kit.sub(use("buffer_length"), use("skip")))),
@@ -1386,7 +1390,11 @@ def module(builder):
         ),
         kit.set(kit.fld(use("buffers"), "base"), kit.cast(use("copy"), "t_pu8")),
         kit.set(kit.fld(use("buffers"), "len"), use("offset")),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         started(
             uv_call(
                 "uv_write",
@@ -1409,7 +1417,7 @@ def module(builder):
         ["operation"],
         ["t_p_op"],
         "t_i32",
-        kit.set(state("out_current"), kit.cast(use("operation"), "t_pv")),
+        kit.set(state("out_current"), kit.cast(use("operation"), "t_pointer_void")),
         let("buffer", kit.cast(operation_field(use("operation"), "auxiliary"), "t_p_uv_buf")),
         kit.set(
             kit.fld(use("buffer"), "base"),
@@ -1464,7 +1472,7 @@ def module(builder):
         top,
         "executor_on_stdout",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", kit.numc(uv_call("uv_fs_get_result", use("request")), "t_i64")),
         uv_call("uv_fs_req_cleanup", use("request")),
@@ -1532,14 +1540,18 @@ def module(builder):
         *copied(use("data"), use("length")),
         *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("length")),
         kit.set(operation_field(use("operation"), "capacity"), use("length")),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         kit.set(operation_field(use("operation"), "cancel"), kit.fn_ptr("executor_stdout_cancel")),
         kit.if_else(
             kit.is_null(state("out_tail")),
-            kit.set(state("out_head"), kit.cast(use("operation"), "t_pv")),
-            kit.set(operation_field(as_op(state("out_tail")), "next"), kit.cast(use("operation"), "t_pv")),
+            kit.set(state("out_head"), kit.cast(use("operation"), "t_pointer_void")),
+            kit.set(operation_field(as_op(state("out_tail")), "next"), kit.cast(use("operation"), "t_pointer_void")),
         ),
-        kit.set(state("out_tail"), kit.cast(use("operation"), "t_pv")),
+        kit.set(state("out_tail"), kit.cast(use("operation"), "t_pointer_void")),
         call("executor_stdout_pump"),
         kit.ret(own_op(use("operation"))),
     )
@@ -1558,7 +1570,7 @@ def module(builder):
         top,
         "executor_buffer_drop",
         ["buffer_pointer"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let(
             "__buffer",
@@ -1580,7 +1592,11 @@ def module(builder):
         kit.set(operation_field(use("operation"), "data"), use("forgotten_buffer")),
         kit.set(operation_field(use("operation"), "data_drop"), kit.fn_ptr("executor_buffer_drop")),
         *buffer_auxiliary(use("base"), use("length")),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         started(
             uv_call(
                 "uv_write",
@@ -1600,7 +1616,11 @@ def module(builder):
         ["stream_ref"],
         "op_type",
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_shutdown")))),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         started(
             uv_call(
                 "uv_shutdown",
@@ -1710,7 +1730,7 @@ def module(builder):
         top,
         "executor_on_allocate",
         ["handle", "suggested", "buffer"],
-        ["t_pv", "t_usize", "t_p_uv_buf"],
+        ["t_pointer_void", "t_usize", "t_p_uv_buf"],
         "t_void",
         let("stream", as_stream(uv_call("uv_handle_get_data", use("handle")))),
         kit.set(kit.fld(use("buffer"), "base"), stream(use("stream"), "read_buffer")),
@@ -1720,7 +1740,7 @@ def module(builder):
         top,
         "executor_on_read",
         ["handle", "read_count", "buffer"],
-        ["t_pv", "t_isize", "t_p_uv_buf"],
+        ["t_pointer_void", "t_isize", "t_p_uv_buf"],
         "t_void",
         # Nothing read (EAGAIN): libuv calls again when there is.
         kit.if_(kit.eq(use("read_count"), builder.number(0)), kit.ret()),
@@ -1755,7 +1775,7 @@ def module(builder):
         ),
         kit.set(stream(use("stream"), "read_buffer"), use("base")),
         kit.set(stream(use("stream"), "read_length"), use("length")),
-        kit.set(stream(use("stream"), "read_operation"), kit.cast(use("operation"), "t_pv")),
+        kit.set(stream(use("stream"), "read_operation"), kit.cast(use("operation"), "t_pointer_void")),
         let(
             "status",
             uv_call(
@@ -1771,7 +1791,7 @@ def module(builder):
             finish(use("operation"), use("status")),
             kit.ret(use("operation")),
         ),
-        kit.set(operation_field(use("operation"), "context"), kit.cast(use("stream"), "t_pv")),
+        kit.set(operation_field(use("operation"), "context"), kit.cast(use("stream"), "t_pointer_void")),
         kit.set(operation_field(use("operation"), "cancel"), kit.fn_ptr("executor_read_cancel")),
         kit.ret(use("operation")),
     )
@@ -1796,7 +1816,7 @@ def module(builder):
         top,
         "executor_on_connection",
         ["server", "status"],
-        ["t_pv", "t_i32"],
+        ["t_pointer_void", "t_i32"],
         "t_void",
         let("stream", as_stream(uv_call("uv_handle_get_data", use("server")))),
         let("operation", stream(use("stream"), "accept_operation")),
@@ -1837,7 +1857,8 @@ def module(builder):
                 builder.call(
                     kit.lof("llvm", "addr_of"),
                     builder.record(
-                        entry("value", builder.field(use("socket_name"), "socket_address")), entry("to", kit.lo("t_pv"))
+                        entry("value", builder.field(use("socket_name"), "socket_address")),
+                        entry("to", kit.lo("t_pointer_void")),
                     ),
                 ),
                 "t_p_sockaddr_in",
@@ -1877,7 +1898,7 @@ def module(builder):
         ["t_p_stream", "t_p_stream"],
         "t_p_op",
         let("operation", call("executor_operation_new", kit.num(0, "t_usize"))),
-        kit.set(operation_field(use("operation"), "target"), kit.cast(use("client"), "t_pv")),
+        kit.set(operation_field(use("operation"), "target"), kit.cast(use("client"), "t_pointer_void")),
         let("listen_error", stream(use("stream"), "listen_status")),
         # An error is reported once: the next accept tries again.
         kit.if_(
@@ -1897,8 +1918,8 @@ def module(builder):
             call("executor_accept_into", use("stream"), use("operation")),
             kit.ret(use("operation")),
         ),
-        kit.set(stream(use("stream"), "accept_operation"), kit.cast(use("operation"), "t_pv")),
-        kit.set(operation_field(use("operation"), "context"), kit.cast(use("stream"), "t_pv")),
+        kit.set(stream(use("stream"), "accept_operation"), kit.cast(use("operation"), "t_pointer_void")),
+        kit.set(operation_field(use("operation"), "context"), kit.cast(use("stream"), "t_pointer_void")),
         kit.set(operation_field(use("operation"), "cancel"), kit.fn_ptr("executor_accept_cancel")),
         kit.ret(use("operation")),
     )
@@ -1926,7 +1947,7 @@ def module(builder):
         ["t_p_file"],
         "t_void",
         call("executor_descriptor_close", kit.fld(use("file"), "descriptor")),
-        free(kit.cast(use("file"), "t_pv")),
+        free(kit.cast(use("file"), "t_pointer_void")),
     )
     kit.dep(
         top,
@@ -2093,7 +2114,7 @@ def module(builder):
         top,
         "executor_on_fs",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", uv_call("uv_fs_get_result", use("request"))),
         uv_call("uv_fs_req_cleanup", use("request")),
@@ -2105,7 +2126,7 @@ def module(builder):
         top,
         "executor_on_fs_open",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", uv_call("uv_fs_get_result", use("request"))),
         uv_call("uv_fs_req_cleanup", use("request")),
@@ -2118,7 +2139,7 @@ def module(builder):
                 call("executor_descriptor_close", kit.wrap(use("result"), "t_i32")),
                 kit.set(
                     operation_field(use("operation"), "context"),
-                    kit.cast(call("executor_file_raw", kit.wrap(use("result"), "t_i32")), "t_pv"),
+                    kit.cast(call("executor_file_raw", kit.wrap(use("result"), "t_i32")), "t_pointer_void"),
                 ),
             ),
         ),
@@ -2128,7 +2149,7 @@ def module(builder):
         top,
         "executor_on_fs_stat",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", uv_call("uv_fs_get_result", use("request"))),
         kit.if_(
@@ -2152,7 +2173,7 @@ def module(builder):
         top,
         "executor_on_fs_read",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", kit.numc(uv_call("uv_fs_get_result", use("request")), "t_i64")),
         uv_call("uv_fs_req_cleanup", use("request")),
@@ -2177,7 +2198,7 @@ def module(builder):
         top,
         "executor_on_fs_realpath",
         ["request"],
-        ["t_pv"],
+        ["t_pointer_void"],
         "t_void",
         let("result", uv_call("uv_fs_get_result", use("request"))),
         let("operation", as_op(uv_call("uv_req_get_data", use("request")))),
@@ -2244,7 +2265,7 @@ def module(builder):
         holds = (
             [
                 let("file_pointer", raw(use(file))),
-                kit.set(operation_field(use("operation"), "context"), kit.cast(use("file_pointer"), "t_pv")),
+                kit.set(operation_field(use("operation"), "context"), kit.cast(use("file_pointer"), "t_pointer_void")),
                 increment(kit.fld(use("file_pointer"), "operations"), 1),
             ]
             if file
@@ -2258,7 +2279,9 @@ def module(builder):
             owns + "_type" if owns else "t_p_op",
             let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_fs")))),
             uv_call(
-                "uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")
+                "uv_req_set_data",
+                operation_field(use("operation"), "request"),
+                kit.cast(use("operation"), "t_pointer_void"),
             ),
             *copy,
             *before,
@@ -2315,7 +2338,7 @@ def module(builder):
         ),
         callback="executor_on_fs_read",
         before=[
-            kit.set(operation_field(use("operation"), "target"), kit.cast(use("base"), "t_pv")),
+            kit.set(operation_field(use("operation"), "target"), kit.cast(use("base"), "t_pointer_void")),
             *copied_space(use("length")),
             *buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("length")),
         ],
@@ -2353,14 +2376,14 @@ def module(builder):
         ),
         callback="executor_on_fs_realpath",
         before=[
-            kit.set(operation_field(use("operation"), "target"), kit.cast(use("base"), "t_pv")),
+            kit.set(operation_field(use("operation"), "target"), kit.cast(use("base"), "t_pointer_void")),
             kit.set(operation_field(use("operation"), "capacity"), use("capacity")),
         ],
         text="path",
     )
 
     # --- addresses: `resolve` yields an owned addrinfo list, `tcp_connect` connects a stream to one of its entries ---
-    owned("addresses", "t_pv", uv_call("uv_freeaddrinfo", use("self")))
+    owned("addresses", "t_pointer_void", uv_call("uv_freeaddrinfo", use("self")))
     kit.dep(
         top,
         "executor_addresses_length",
@@ -2382,8 +2405,8 @@ def module(builder):
         top,
         "executor_address_at",
         ["addresses", "i"],
-        ["t_pv", "t_usize"],
-        "t_pv",
+        ["t_pointer_void", "t_usize"],
+        "t_pointer_void",
         let("current", use("addresses")),
         let("remaining", use("i")),
         kit.loop(
@@ -2400,7 +2423,7 @@ def module(builder):
         top,
         "executor_on_resolve",
         ["request", "status", "address_list"],
-        ["t_pv", "t_i32", "t_pv"],
+        ["t_pointer_void", "t_i32", "t_pointer_void"],
         "t_void",
         let("operation", as_op(uv_call("uv_req_get_data", use("request")))),
         kit.if_(
@@ -2419,7 +2442,7 @@ def module(builder):
         "resolved",
         "addrs",
         "addresses_type",
-        "t_pv",
+        "t_pointer_void",
         "own_addresses",
         lambda addresses: uv_call("uv_freeaddrinfo", addresses),
     )
@@ -2434,12 +2457,16 @@ def module(builder):
         ["buffer_ref", "t_u16", "t_u64"],
         "resolve_type",
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_getaddrinfo")))),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         let("hints", kit.cast(allocate(size_of("t_p_addrinfo")), "t_p_addrinfo")),
-        libc_call("memset", kit.cast(use("hints"), "t_pv"), i32(0), size_of("t_p_addrinfo")),
+        libc_call("memset", kit.cast(use("hints"), "t_pointer_void"), i32(0), size_of("t_p_addrinfo")),
         kit.set(kit.fld(use("hints"), "family"), kit.num(uv_constant("af_unspec"), "t_i32")),
         kit.set(kit.fld(use("hints"), "socktype"), kit.num(uv_constant("sock_stream"), "t_i32")),
-        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("hints"), "t_pv")),
+        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("hints"), "t_pointer_void")),
         let("host_terminated", call("executor_text_terminated", use("host"))),
         let("service", builder.call(kit.lo("buffer_new_empty"), builder.tuple())),
         kit.m(use("service"), "zeroed", kit.num(SERVICE_LENGTH, "t_usize")),
@@ -2461,7 +2488,7 @@ def module(builder):
                     kit.fn_ptr("executor_on_resolve"),
                     _buffer_data(kit, use("host_terminated")),
                     _buffer_data(kit, use("service")),
-                    kit.cast(use("hints"), "t_pv"),
+                    kit.cast(use("hints"), "t_pointer_void"),
                 ),
                 kit.num(uv_constant("e_inval"), "t_i32"),
             ),
@@ -2480,10 +2507,14 @@ def module(builder):
         top,
         "executor_connect_start",
         ["stream", "address"],
-        ["t_p_stream", "t_pv"],
+        ["t_p_stream", "t_pointer_void"],
         "t_p_op",
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_connect")))),
-        uv_call("uv_req_set_data", operation_field(use("operation"), "request"), kit.cast(use("operation"), "t_pv")),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "t_pointer_void"),
+        ),
         started(
             uv_call(
                 "uv_tcp_connect",
@@ -2509,7 +2540,8 @@ def module(builder):
             builder.call(
                 kit.lof("llvm", "addr_of"),
                 builder.record(
-                    entry("value", builder.field(use("socket_name"), "socket_address")), entry("to", kit.lo("t_pv"))
+                    entry("value", builder.field(use("socket_name"), "socket_address")),
+                    entry("to", kit.lo("t_pointer_void")),
                 ),
             ),
         ),
@@ -2517,7 +2549,7 @@ def module(builder):
             "length_pointer",
             builder.call(
                 kit.lof("llvm", "addr_of"),
-                builder.record(entry("value", use("socket_name")), entry("to", kit.lo("t_pv"))),
+                builder.record(entry("value", use("socket_name")), entry("to", kit.lo("t_pointer_void"))),
             ),
         ),
         let(
@@ -2551,7 +2583,7 @@ def module(builder):
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    underlying = {"stream": "t_p_stream", "buf": "buffer_raw", "event": "event_raw", "addrs": "t_pv"}
+    underlying = {"stream": "t_p_stream", "buf": "buffer_raw", "event": "event_raw", "addrs": "t_pointer_void"}
     borrowed = {
         "stream": "stream_ref",
         "buf": "buffer_mut",
@@ -2650,9 +2682,9 @@ def module(builder):
         )
 
     # --- task(co): the checked spawn of a coroutine ---
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    top.append(builder.let("task_b", builder.define_function(builder.use("d"), "task")))
+    top.append(builder.let("task_definition", builder.define_function(builder.use("definer"), "task")))
     coroutine_type = builder.record(
         entry("frame_t", builder.module_builder.eval_type()),
         entry("init", builder.module_builder.eval_value()),
@@ -2686,11 +2718,11 @@ def module(builder):
             use("frame_copy"),
             builder.call(
                 host_kit.lof("llvm", "fn_to_ptr"),
-                builder.record(entry("value", host_kit.host("resume")), entry("to", host_kit.lo("t_pv"))),
+                builder.record(entry("value", host_kit.host("resume")), entry("to", host_kit.lo("t_pointer_void"))),
             ),
             builder.call(
                 host_kit.lof("llvm", "fn_to_ptr"),
-                builder.record(entry("value", host_kit.host("destroy")), entry("to", host_kit.lo("t_pv"))),
+                builder.record(entry("value", host_kit.host("destroy")), entry("to", host_kit.lo("t_pointer_void"))),
             ),
         ),
     )
@@ -2703,7 +2735,7 @@ def module(builder):
 
     top.append(
         builder.function_implementation(
-            builder.use("task_b"),
+            builder.use("task_definition"),
             coroutine_type,
             builder.option_type_some(builder.module_builder.eval_value()),
             # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
@@ -2756,9 +2788,9 @@ def module(builder):
         )
     )
 
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
 
-    fields = [entry("task", builder.field(builder.use("task_b"), "func"))]
+    fields = [entry("task", builder.field(builder.use("task_definition"), "func"))]
     for name, _, _, _ in PENDING_FUNCTIONS:
         fields += [
             entry(name, use(name + "_function")),

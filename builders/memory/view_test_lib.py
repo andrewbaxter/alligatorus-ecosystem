@@ -33,7 +33,7 @@ def module(builder):
     out = []
     target.imports(builder, out)
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     handle_type(
         builder,
@@ -72,7 +72,7 @@ def module(builder):
             )
         ),
     ]
-    const_function(builder, out, "of_b", "view.of", body(builder, *parts), result="type", argument_spec="type")
-    out.append(builder.finish(builder.use("d")))
-    out.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_b"), "func")))))
+    const_function(builder, out, "of_definition", "view.of", body(builder, *parts), result="type", argument_spec="type")
+    out.append(builder.finish(builder.use("definer")))
+    out.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_definition"), "func")))))
     return out

@@ -5,9 +5,9 @@ from ..llvm.extern import Extern
 from .libc_core import externs_module
 
 EXTERNS = [
-    Extern("signal", ["i32", "pv"], "pv", False),
+    Extern("signal", ["i32", "pointer_void"], "pointer_void", False),
     Extern("raise", ["i32"], "i32", False),
-    Extern("pipe", ["pv"], "i32", False),
+    Extern("pipe", ["pointer_void"], "i32", False),
     Extern("fcntl", ["i32", "i32"], "i32", True),
 ]
 

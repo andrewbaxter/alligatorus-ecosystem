@@ -19,12 +19,14 @@ def module(builder):
     app.setup.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.prim("void")
-    app.ptr("t_pv", "t_void")
+    app.ptr("t_pointer_void", "t_void")
     app.let(
         "null_pointer",
         builder.call(
             builder.field(library, "ref_fn"),
-            builder.record(builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("t_pv"))),
+            builder.record(
+                builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("t_pointer_void"))
+            ),
         ),
     )
     app.ptr("t_pi32", "t_i32")
@@ -34,7 +36,9 @@ def module(builder):
         "node_struct",
         builder.call(
             builder.field(library, "record"),
-            builder.record(builder.entry("value", builder.use("t_i32")), builder.entry("next", builder.use("t_pv"))),
+            builder.record(
+                builder.entry("value", builder.use("t_i32")), builder.entry("next", builder.use("t_pointer_void"))
+            ),
         ),
     )
     app.setup.append(
@@ -137,7 +141,7 @@ def module(builder):
             target_mb.sys_forget(
                 builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "forget_key"))
             ),
-            lower_use("t_pv"),
+            lower_use("t_pointer_void"),
         )
 
     return app.finish(

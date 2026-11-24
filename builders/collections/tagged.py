@@ -466,10 +466,10 @@ def bound(builder, shape, statements):
     `pair` is the plain binding of the tuple (the storage); `active` the variants the value may be (every one when
     bound; the one a match case extracts, there); `moved` whether each variant's payload was moved out (by a match, or
     with the whole value; only a variant whose payload drops is ever marked); `st` and `id` make it a root in the
-    borrow tracker (lifetimes.atz, `root_m`: its own state of live borrows, its id): a borrow of the union registers
-    against it, and matching, taking whole, assigning and dropping the binding are uses checked against the live borrows
-    (a match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the extraction of a
-    payload that does not drop are shared).
+    borrow tracker (lifetimes.atz, `root_interface`: its own state of live borrows, its id): a borrow of the union
+    registers against it, and matching, taking whole, assigning and dropping the binding are uses checked against the
+    live borrows (a match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the
+    extraction of a payload that does not drop are shared).
 
     A use is the reference (no dynamic value) carrying only the handle to the binding: each operation reads the binding
     through it in its own context, so a match case (a fork of the scope the reference was read in) works on its own
@@ -508,7 +508,7 @@ def bound(builder, shape, statements):
     statements.append(
         builder.implement_interface(
             builder.use("union_binding"),
-            object_type(builder, "root_m"),
+            object_type(builder, "root_interface"),
             entry("tracked", inner_field(builder, "st")),
         )
     )
@@ -1198,7 +1198,7 @@ def element_implementation(builder, shape, statements):
                     ),
                     builder.return_(
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "element_put_fn")),
+                            builder.lower(builder.field(builder.use("values"), "element_put_function")),
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
@@ -1247,7 +1247,7 @@ def _bound_ref(builder, shape, statements):
         builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
         target_mb.cast_from_panic(builder),
         # taken as the union itself (a parameter, a return, a store): loaded whole; as a borrow type over what the
-        # union reads as (its tuple: lifetimes' `owner_m`): borrowed in place
+        # union reads as (its tuple: lifetimes' `owner_interface`): borrowed in place
         or_bool(
             builder,
             is_equal(builder, xx(builder), tagged_type, argument(builder, "dest_type")),

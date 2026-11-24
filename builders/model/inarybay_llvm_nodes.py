@@ -1060,7 +1060,7 @@ def node(builder, top):
         # a constant function of the same (unfinished) set is called through its `func_impl`
         return builder.return_(
             builder.call(
-                builder.lower(builder.field(builder.use(name + "_b"), "func_impl")),
+                builder.lower(builder.field(builder.use(name + "_definition"), "func_impl")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),

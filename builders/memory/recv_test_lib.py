@@ -47,7 +47,8 @@ BODY_MODULE = 2
 
 
 def _cell(builder, pointer):
-    """The cell of the block `pointer` (a `pv`, the representation: the void pointer every handle keeps), as an i32."""
+    """The cell of the block `pointer` (a `pointer_void`, the representation: the void pointer every handle keeps), as
+    an i32."""
     return pointer_at(
         builder,
         convert(
@@ -81,7 +82,7 @@ def _dependency(builder, name, parameters, parameter_types, result_type, *body_)
 
 def _setup(builder, out, target):
     """In the const function's host body: the dependencies, the handle value, the owned type and the result."""
-    for name in ["i32", "void", "ptr_cast", "pv", "pointer_i32"]:
+    for name in ["i32", "void", "ptr_cast", "pointer_void", "pointer_i32"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     out.append(
         _dependency(
@@ -89,7 +90,7 @@ def _setup(builder, out, target):
             "method_new",
             [],
             [],
-            "pv",
+            "pointer_void",
             builder.let("__pointer", target.malloc(builder, builder.number(4), BODY_MODULE)),
             builder.module_builder.set(
                 _cell(builder, builder.use("__pointer")),
@@ -100,12 +101,22 @@ def _setup(builder, out, target):
     )
     out.append(
         _dependency(
-            builder, "method_free", ["self"], ["pv"], "void", target.free(builder, builder.use("self"), BODY_MODULE)
+            builder,
+            "method_free",
+            ["self"],
+            ["pointer_void"],
+            "void",
+            target.free(builder, builder.use("self"), BODY_MODULE),
         )
     )
     out.append(
         _dependency(
-            builder, "method_get", ["self"], ["pv"], "i32", builder.return_(_cell(builder, builder.use("self")))
+            builder,
+            "method_get",
+            ["self"],
+            ["pointer_void"],
+            "i32",
+            builder.return_(_cell(builder, builder.use("self"))),
         )
     )
     out.append(builder.let("late_methods", builder.map_new(string_type(builder), builder.module_builder.eval_value())))
@@ -117,7 +128,7 @@ def _setup(builder, out, target):
                     builder,
                     "cell_handle",
                     entry("floor", floor_none(builder)),
-                    entry("pv", builder.use("pv")),
+                    entry("pointer_void", builder.use("pointer_void")),
                     entry("method_get", builder.use("method_get")),
                     entry("late_methods", builder.use("late_methods")),
                 ),
@@ -137,7 +148,9 @@ def _setup(builder, out, target):
                         builder.stage(
                             builder.call(
                                 builder.lower(builder.use("method_free")),
-                                builder.module_builder.as_(builder.use("self"), builder.lower(builder.use("pv"))),
+                                builder.module_builder.as_(
+                                    builder.use("self"), builder.lower(builder.use("pointer_void"))
+                                ),
                             )
                         ),
                     ),
@@ -153,7 +166,7 @@ def _setup(builder, out, target):
             builder,
             "method_add",
             ["self", "other"],
-            ["pv", "reference_type"],
+            ["pointer_void", "reference_type"],
             "void",
             builder.module_builder.set(
                 _cell(builder, builder.use("self")),
@@ -190,15 +203,15 @@ def module(builder):
     out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, out)
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     for name in ["i32", "void", "ptr_cast", "ptr_to_int"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
-    out.append(builder.let("pv", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
+    out.append(builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
     out.append(builder.let("pointer_i32", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("i32"))))
     fields = [
         entry("floor", builder.field(builder.use("destructor"), "floor_t")),
-        entry("pv", eval_type(builder)),
+        entry("pointer_void", eval_type(builder)),
         entry("method_get", builder.module_builder.eval_value()),
         entry("late_methods", builder.map_type(string_type(builder), builder.module_builder.eval_value())),
     ]
@@ -211,7 +224,7 @@ def module(builder):
         fields,
         {},
         METHODS,
-        under="pv",
+        under="pointer_void",
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
     )
@@ -221,10 +234,10 @@ def module(builder):
         if name == "add":
             return builder.call(
                 builder.lower(builder.call_method(builder.use("late_methods"), "get", builder.string("add"))),
-                builder.tuple(self_value(builder, "pv"), graft(builder, argument(builder, "argument"))),
+                builder.tuple(self_value(builder, "pointer_void"), graft(builder, argument(builder, "argument"))),
             )
         if name == "get":
-            return builder.call(builder.lower(builder.use("method_get")), self_value(builder, "pv"))
+            return builder.call(builder.lower(builder.use("method_get")), self_value(builder, "pointer_void"))
         if name == "make":
             return builder.call(
                 builder.lower(builder.call_method(builder.use("late_methods"), "get", builder.string("new"))),
@@ -235,7 +248,7 @@ def module(builder):
     handle_methods(builder, out, "cell_handle", "cell_handle_interface", fields, METHODS, method_body)
     parts = []
     _setup(builder, parts, target)
-    const_function(builder, out, "cell_b", "recv.cell", body(builder, *parts))
-    out.append(builder.finish(builder.use("d")))
-    out.append(builder.return_(builder.record(entry("cell", builder.field(builder.use("cell_b"), "func")))))
+    const_function(builder, out, "cell_definition", "recv.cell", body(builder, *parts))
+    out.append(builder.finish(builder.use("definer")))
+    out.append(builder.return_(builder.record(entry("cell", builder.field(builder.use("cell_definition"), "func")))))
     return out

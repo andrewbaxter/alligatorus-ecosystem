@@ -353,7 +353,7 @@ def _map_body(builder):
 
 def module(builder):
     top = []
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     define_object(
         builder,
@@ -384,7 +384,7 @@ def module(builder):
     method(
         builder, top, "table", "render", builder.tuple(), builder.module_builder.types_string(), _render_body(builder)
     )
-    top.append(builder.let("vlq_definition", builder.define_function(builder.use("d"), "srcmap.vlq")))
+    top.append(builder.let("vlq_definition", builder.define_function(builder.use("definer"), "srcmap.vlq")))
     top.append(builder.let("vlq", builder.field(builder.use("vlq_definition"), "func")))
     top.append(
         builder.function_implementation(
@@ -407,7 +407,7 @@ def module(builder):
         builder.module_builder.types_string(),
         _map_body(builder),
     )
-    top.append(builder.let("new_definition", builder.define_function(builder.use("d"), "srcmap.new")))
+    top.append(builder.let("new_definition", builder.define_function(builder.use("definer"), "srcmap.new")))
     top.append(
         builder.function_implementation(
             builder.use("new_definition"),
@@ -434,7 +434,7 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

@@ -13,8 +13,8 @@ INNER = "inner"
 class Body:
     """What code sees at `where`: `declarations` are the DeclarationInstances by key, `parameters` a function's
     parameters (or a method's `inner`) as expressions. An option type is made where it is used (types.option can't leave
-    the block); a struct (a declared record: `d.record(name)`, its fields given by `impl`, so it can be named before),
-    union, interface or implementation is its builder's, defined once in the block."""
+    the block); a struct (a declared record: `definer.record(name)`, its fields given by `impl`, so it can be named
+    before), union, interface or implementation is its builder's, defined once in the block."""
 
     def __init__(self, builder, where, declarations, parameters=None):
         self.builder = builder
@@ -97,7 +97,9 @@ def _declaration(builder, out, declaration, body, declarations):
         )
     elif declaration.kind == "union":
         out.append(
-            builder.let("union_builder_" + key, builder.call(builder.field(builder.use("d"), "union"), builder.tuple()))
+            builder.let(
+                "union_builder_" + key, builder.call(builder.field(builder.use("definer"), "union"), builder.tuple())
+            )
         )
         for i, (name, type_in) in enumerate(declaration.members):
             payload = builder.tuple() if type_in is None else type_in(body)
@@ -114,7 +116,9 @@ def _declaration(builder, out, declaration, body, declarations):
             )
     elif declaration.kind == "interface":
         out.append(
-            builder.let("interface_builder_" + key, builder.call_method_no_argument(builder.use("d"), "interface"))
+            builder.let(
+                "interface_builder_" + key, builder.call_method_no_argument(builder.use("definer"), "interface")
+            )
         )
         out.append(builder.interface_implementation(builder.use("interface_builder_" + key), False))
         for name, type_in in declaration.members:
@@ -131,7 +135,7 @@ def _declaration(builder, out, declaration, body, declarations):
                 )
             )
     elif declaration.kind == "implementation":
-        out.append(builder.let("object_builder_" + key, builder.define_object(builder.use("d"), key)))
+        out.append(builder.let("object_builder_" + key, builder.define_object(builder.use("definer"), key)))
         out.append(builder.object_implementation(builder.use("object_builder_" + key), declaration.inner(body)))
         inner = Body(builder, INNER, declarations, {"inner": builder.use("inner")})
         methods = [(name, call(inner)) for name, call in declaration.members]
@@ -151,7 +155,7 @@ def program(builder, matrix_file, declarations, functions, statements):
     if declarations or functions:
         block_statements = [
             builder.let("matrix", builder.import_local("matrix", matrix_file)),
-            builder.let("d", builder.define()),
+            builder.let("definer", builder.define()),
         ]
         block_body = Body(builder, BLOCK, declarations_by_key)
         # Every struct is declared first, so any declaration can name it.
@@ -160,7 +164,7 @@ def program(builder, matrix_file, declarations, functions, statements):
                 block_statements.append(
                     builder.let(
                         "record_builder_" + declaration.key,
-                        builder.call_method(builder.use("d"), "record", builder.string(declaration.key)),
+                        builder.call_method(builder.use("definer"), "record", builder.string(declaration.key)),
                     )
                 )
                 block_statements.append(
@@ -173,7 +177,9 @@ def program(builder, matrix_file, declarations, functions, statements):
             _declaration(builder, block_statements, declaration, block_body, declarations_by_key)
         for function in functions:
             block_statements.append(
-                builder.let("function_builder_" + function.key, builder.define_function(builder.use("d"), function.key))
+                builder.let(
+                    "function_builder_" + function.key, builder.define_function(builder.use("definer"), function.key)
+                )
             )
         for function in functions:
             types = [type_in(block_body) for _, type_in in function.parameters]
@@ -201,7 +207,7 @@ def program(builder, matrix_file, declarations, functions, statements):
                     builder.stage(code),
                 )
             )
-        block_statements.append(builder.finish(builder.use("d")))
+        block_statements.append(builder.finish(builder.use("definer")))
         exported = [
             builder.entry(
                 "function_" + function.key, builder.field(builder.use("function_builder_" + function.key), "func")

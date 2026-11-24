@@ -97,7 +97,7 @@ def module(builder):
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec_system"), "data_key")))
     top.append(builder.let("lifetimes_ref", builder.field(builder.use("lifetimes"), "ref")))
     bind_value_aspects(builder, top)
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     inarybay_llvm_rt.types(builder, top)
     inarybay_llvm_rt.errors(builder, top)
@@ -105,14 +105,16 @@ def module(builder):
     for name in inarybay_llvm_gen.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
-                name + "_b",
-                builder.call_method(builder.use("d"), "const_func", builder.string("inarybay_llvm." + name)),
+                name + "_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string("inarybay_llvm." + name)),
             )
         )
     # the host functions are declared before any body (bodies capture the functions they lower when defined)
     for name in ["collect", "slots_of", "build_h"]:
-        top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), "inarybay_llvm." + name)))
-        top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+        top.append(
+            builder.let(name + "_definition", builder.define_function(builder.use("definer"), "inarybay_llvm." + name))
+        )
+        top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
     inarybay_llvm_gen.codec_object(builder, top)
     inarybay_llvm_gen.slots_object(builder, top)
     inarybay_llvm_gen.collect(builder, top)
@@ -124,7 +126,7 @@ def module(builder):
     inarybay_llvm_nodes.function_arguments(builder, top)
     inarybay_llvm_gen.tops(builder, top)
     inarybay_llvm_gen.sugar(builder, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     kinds = inarybay_llvm_rt.ERROR_KINDS
     top.append(
         builder.return_(
@@ -152,8 +154,8 @@ def module(builder):
                 ),
                 entry("ctx", builder.record(entry("type", builder.use("type_context")))),
                 entry("build_h", builder.use("build_h")),
-                entry("read", builder.field(builder.use("read_b"), "func")),
-                entry("write", builder.field(builder.use("write_b"), "func")),
+                entry("read", builder.field(builder.use("read_definition"), "func")),
+                entry("write", builder.field(builder.use("write_definition"), "func")),
             )
         )
     )

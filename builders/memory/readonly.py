@@ -218,27 +218,31 @@ def _under_drop(builder, out, object_name):
 
 def _holds(builder, inner):
     """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
-    `holder_m`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
+    `holder_interface`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
     return builder.field(
-        target_mb.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_m"), "__holder"), "is_some"
+        target_mb.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_interface"), "__holder"),
+        "is_some",
     )
 
 
 def _tracker_forwards(builder, out, object_name):
     """The borrow tracker's interfaces of the wrapper binding `object_name` over `inner`, forwarded to it (lifetimes.atz
-    scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_m` lists the
-    inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_m` is the inner's own
-    state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
+    scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_interface`
+    lists the inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_interface` is the
+    inner's own state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            object_type(builder, "holder_m"),
+            object_type(builder, "holder_interface"),
             entry(
                 "levels",
                 builder.if_else(
                     inner_field(builder, "holder"),
                     lowered_interface_call_no_argument(
-                        builder, "holder_m", "levels", reinterpret(builder, inner_field(builder, "inner"), "holder_m")
+                        builder,
+                        "holder_interface",
+                        "levels",
+                        reinterpret(builder, inner_field(builder, "inner"), "holder_interface"),
                     ),
                     builder.list_new(lower_use(builder, "level_holder_type")),
                 ),
@@ -248,11 +252,14 @@ def _tracker_forwards(builder, out, object_name):
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            object_type(builder, "root_m"),
+            object_type(builder, "root_interface"),
             entry(
                 "tracked",
                 lowered_interface_call_no_argument(
-                    builder, "root_m", "tracked", reinterpret(builder, inner_field(builder, "inner"), "root_m")
+                    builder,
+                    "root_interface",
+                    "tracked",
+                    reinterpret(builder, inner_field(builder, "inner"), "root_interface"),
                 ),
             ),
         )
@@ -945,12 +952,13 @@ def module(builder):
     out = []
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, out)
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     # The borrow tracker's interfaces (lifetimes.atz) a wrapper binding forwards to its inner: a root's state
-    # (`root_m`) and the levels a binding holds (`holder_m`, one as `level_holder_type`: the set and the level).
+    # (`root_interface`) and the levels a binding holds (`holder_interface`, one as `level_holder_type`: the set and the
+    # level).
     out.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
-    for name in ["root_m", "holder_m"]:
+    for name in ["root_interface", "holder_interface"]:
         out.append(builder.let(name, builder.record(entry("type", builder.field(builder.use("lifetimes"), name)))))
     out.append(
         builder.let(
@@ -1100,14 +1108,14 @@ def module(builder):
     )
     # The type factories as const functions (a constant type in, a constant type out); the host functions
     # (`host_type`, `host_sealed`) are for other libraries' host code.
-    target_mb.const_factory(builder, out, "readonly_b", "readonly.type", builder.use("host_readonly"), "type")
-    target_mb.const_factory(builder, out, "sealed_b", "readonly.sealed", builder.use("host_sealed"), "type")
-    out.append(builder.finish(builder.use("d")))
+    target_mb.const_factory(builder, out, "readonly_definition", "readonly.type", builder.use("host_readonly"), "type")
+    target_mb.const_factory(builder, out, "sealed_definition", "readonly.sealed", builder.use("host_sealed"), "type")
+    out.append(builder.finish(builder.use("definer")))
     out.append(
         builder.return_(
             builder.record(
-                entry("type", builder.field(builder.use("readonly_b"), "func")),
-                entry("sealed", builder.field(builder.use("sealed_b"), "func")),
+                entry("type", builder.field(builder.use("readonly_definition"), "func")),
+                entry("sealed", builder.field(builder.use("sealed_definition"), "func")),
                 entry("host_type", builder.use("host_readonly")),
                 entry("host_sealed", builder.use("host_sealed")),
             )

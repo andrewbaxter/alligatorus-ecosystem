@@ -11,8 +11,8 @@ def _value_type(builder):
 
 def module(builder):
     top = []
-    top.append(builder.let("d", builder.define()))
-    top.append(builder.let("value_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("definer", builder.define()))
+    top.append(builder.let("value_union", builder.call_method_no_argument(builder.use("definer"), "union")))
     for tag in VARIANTS:
         if tag == "str":
             type_ref = builder.module_builder.types_string()
@@ -38,7 +38,7 @@ def module(builder):
                 ),
             )
         )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     definitions = []
     definitions.append(builder.entry("value_t", _value_type(builder)))
     definitions.append(

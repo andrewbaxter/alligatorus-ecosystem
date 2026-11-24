@@ -436,7 +436,7 @@ def build(builder, library, top):
     def generated_body(name, *extra):
         return builder.stage(
             builder.call(
-                builder.lower(builder.lower(builder.field(builder.use(name + "_b"), "func"))),
+                builder.lower(builder.lower(builder.field(builder.use(name + "_definition"), "func"))),
                 builder.tuple(builder.lower(builder.use("built_codec")), lower_key(builder, "schema_scope"), *extra),
             )
         )

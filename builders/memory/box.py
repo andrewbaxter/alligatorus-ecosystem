@@ -114,7 +114,7 @@ GUARDS = [
 ]
 # What the handle type carries: the level floor, the element, the block and element pointer types, the element
 # dependency.
-FIELDS = ["floor", "element", "pv", "element_pointer", "dependency_element"]
+FIELDS = ["floor", "element", "pointer_void", "element_pointer", "dependency_element"]
 
 
 def _dependency_call(builder, name, argument_value, depth=BODY_HOST):
@@ -123,7 +123,7 @@ def _dependency_call(builder, name, argument_value, depth=BODY_HOST):
 
 
 def _count(builder, block):
-    """The count cell of the shared block `block` (a `pv`)."""
+    """The count cell of the shared block `block` (a `pointer_void`)."""
     return header_cell(builder, block, 0, "pointer_i32", BODY_MODULE)
 
 
@@ -158,8 +158,8 @@ def _element_body(builder, variant):
 
 
 def _new_body(builder, target, variant):
-    """new(value) -> pv: a block (the allocation traps when it fails), the count one (shared) or no borrows (cell),
-    `value` put in it."""
+    """new(value) -> pointer_void: a block (the allocation traps when it fails), the count one (shared) or no borrows
+    (cell), `value` put in it."""
     count_one = (
         [
             builder.module_builder.set(
@@ -218,8 +218,8 @@ def _free_body(builder, target, variant):
 
 
 def _clone_body(builder):
-    """clone(reference) -> pv: over a borrow of a shared value, one more count and the block (the owning constructor
-    over this dependency adopts it as another owner)."""
+    """clone(reference) -> pointer_void: over a borrow of a shared value, one more count and the block (the owning
+    constructor over this dependency adopts it as another owner)."""
     return builder.sequence(
         builder.let(
             "block",
@@ -285,7 +285,7 @@ def _guard_body(builder, kind):
                 builder,
                 lower_times(builder, builder.use("ptr_cast"), BODY_HOST),
                 builder.use("block"),
-                lower_times(builder, builder.use("pv"), BODY_MODULE),
+                lower_times(builder, builder.use("pointer_void"), BODY_MODULE),
             ),
         ),
         builder.return_(
@@ -334,7 +334,7 @@ def _handle(builder, out, object_name, description, kinds):
         fields,
         {},
         methods,
-        under="pv",
+        under="pointer_void",
         description_expression=builder.concatenate(
             builder.string(description + "("),
             type_description(builder, target_mb.inner_field(builder, "element")),
@@ -352,7 +352,7 @@ def _handle(builder, out, object_name, description, kinds):
         return unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "element_use_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_use_function")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
@@ -387,7 +387,7 @@ def _lowered(builder):
     """Host statements: the module's llvm bindings a dependency body uses, as host locals."""
     return [
         builder.let(name, builder.lower(builder.use(name)))
-        for name in ["pv", "pointer_i32", "void", "i32", "ptr_cast", "ptr_to_int"]
+        for name in ["pointer_void", "pointer_i32", "void", "i32", "ptr_cast", "ptr_to_int"]
     ]
 
 
@@ -465,7 +465,7 @@ def _declare(builder, variant, label):
                 "name",
                 "element",
                 ("block",),
-                _function_type(builder, [builder.use("pv")], builder.use("element_pointer")),
+                _function_type(builder, [builder.use("pointer_void")], builder.use("element_pointer")),
             ),
         )
     )
@@ -473,7 +473,11 @@ def _declare(builder, variant, label):
         builder.let(
             "dependency_free",
             _declared(
-                builder, "name", release, ("block",), _function_type(builder, [builder.use("pv")], builder.use("void"))
+                builder,
+                "name",
+                release,
+                ("block",),
+                _function_type(builder, [builder.use("pointer_void")], builder.use("void")),
             ),
         )
     )
@@ -508,7 +512,9 @@ def _declare(builder, variant, label):
                     builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                     builder.concatenate(builder.use("name"), builder.string("_clone")),
                     ("reference",),
-                    _function_type(builder, [builder.field(builder.use("owned_parts"), "ref")], builder.use("pv")),
+                    _function_type(
+                        builder, [builder.field(builder.use("owned_parts"), "ref")], builder.use("pointer_void")
+                    ),
                     builder.stage(_clone_body(builder)),
                 ),
             )
@@ -676,7 +682,7 @@ def _define(builder, target, variant, label):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.concatenate(builder.use("name"), builder.string("_new")),
                 ("value",),
-                _function_type(builder, [builder.use("element")], builder.use("pv")),
+                _function_type(builder, [builder.use("element")], builder.use("pointer_void")),
                 builder.stage(_new_body(builder, target, variant)),
             ),
         )
@@ -747,7 +753,7 @@ def _guards(builder, label, fail):
                     builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                     builder.concatenate(builder.use("name"), builder.string("_" + release)),
                     ("block",),
-                    _function_type(builder, [builder.use("pv")], builder.use("void")),
+                    _function_type(builder, [builder.use("pointer_void")], builder.use("void")),
                     builder.stage(_release_body(builder, kind)),
                 ),
             )
@@ -818,11 +824,11 @@ def module(builder, variant=BOX):
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     out.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     bind_value_aspects(builder, out)
-    out.append(builder.let("d", builder.define()))
+    out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     for name in ["i32", "u8", "void"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
-    for name, to in [("pv", "void"), ("pointer_i32", "i32"), ("pointer_u8", "u8")]:
+    for name, to in [("pointer_void", "void"), ("pointer_i32", "i32"), ("pointer_u8", "u8")]:
         out.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(to))))
     for name in ["ptr_cast", "ptr_to_int"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
@@ -950,17 +956,17 @@ def module(builder, variant=BOX):
     const_function(
         builder,
         out,
-        "box_b",
+        "box_definition",
         label,
         body(builder, *parts),
         result=("record", spec),
         argument_spec="type",
     )
-    out.append(builder.finish(builder.use("d")))
+    out.append(builder.finish(builder.use("definer")))
     out.append(
         builder.return_(
             builder.record(
-                entry("type", builder.field(builder.use("box_b"), "func")),
+                entry("type", builder.field(builder.use("box_definition"), "func")),
                 entry("h_declare", builder.use("h_declare")),
                 entry("h_define", builder.use("h_define")),
                 entry("bdecl", builder.record(entry("type", object_type(builder, "box_declaration")))),

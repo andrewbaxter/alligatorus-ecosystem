@@ -14,7 +14,7 @@ from ..llvm.app import AppTest, typed_func_dep
 def module(builder):
     app = AppTest(builder)
     app.prim("void")
-    app.ptr("t_pv", "t_void")
+    app.ptr("t_pointer_void", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
     app.block("count", "t_i32")
@@ -45,7 +45,7 @@ def module(builder):
         function_dependency(
             "destroy",
             ["pointer"],
-            ["t_pv"],
+            ["t_pointer_void"],
             "t_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
@@ -59,7 +59,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pv")),
+                    builder.entry("under", builder.use("t_pointer_void")),
                     builder.entry("destroy", builder.stage(builder.call(lower_use("destroy"), builder.use("self")))),
                 ),
             ),

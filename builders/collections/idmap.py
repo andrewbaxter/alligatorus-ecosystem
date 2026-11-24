@@ -540,7 +540,7 @@ def module(builder):
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
     statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
@@ -587,7 +587,7 @@ def module(builder):
         result=owner_result(("new", "wrapper")),
         argument_spec="type",
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(builder.record(entry("type", builder.field(builder.use("idmap_function"), "func"))))
     )

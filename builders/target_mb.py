@@ -1556,7 +1556,7 @@ def record_implementation_const_function(builder, out, target):
     const_function(
         builder,
         out,
-        "record_impl_b",
+        "record_impl_definition",
         target + ".record_impl",
         body(
             builder,
@@ -1784,7 +1784,7 @@ def spec_type(builder, spec):
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
-def const_function(builder, out, bind, name, body_expression, definer_name="d", result=None, argument_spec=None):
+def const_function(builder, out, bind, name, body_expression, definer_name="definer", result=None, argument_spec=None):
     """A const function (`define.const_func`): `body_expression` runs when the caller compiles, with `arg` = {xx, loc,
     argument} and an eresult(code_value) result, so staged code inside it sees the caller's values.
 
@@ -1800,7 +1800,7 @@ def const_function(builder, out, bind, name, body_expression, definer_name="d", 
     if result is not None:
         if argument_spec is None:
             raise ValueError("const_function: " + name + " has a result spec but no argument spec")
-        twin = (bind[:-2] if bind.endswith("_b") else bind) + "_fn"
+        twin = (bind[: -len("_definition")] if bind.endswith("_definition") else bind) + "_function"
         function_definition(
             builder,
             out,
@@ -2186,7 +2186,7 @@ def aspect_interface(builder, name):
     return builder.eval_builtin("aspect_" + name)
 
 
-def define_interface(builder, out, name, *methods, definer_name="d", id_name=None):
+def define_interface(builder, out, name, *methods, definer_name="definer", id_name=None):
     """An interface `name` (its aspect id bound as `id_name`, `<name>_id` by default) with `methods`: `(key, result)`
     for a method of no argument, `(key, argument, result)` with one."""
     out.append(builder.let(name, builder.call_method_no_argument(builder.use(definer_name), "interface")))
@@ -2210,7 +2210,7 @@ def define_interface(builder, out, name, *methods, definer_name="d", id_name=Non
         )
 
 
-def define_object(builder, out, name, description, inner_type, definer_name="d"):
+def define_object(builder, out, name, description, inner_type, definer_name="definer"):
     out.append(builder.let(name, builder.define_object(builder.use(definer_name), description)))
     out.append(builder.object_implementation(builder.use(name), inner_type))
 
@@ -2389,10 +2389,11 @@ def set_function(
     declare=True,
     fails=False,
 ):
-    """A function of the definition set `d` declared (as `name_b`, named `qualified_name.name`) and implemented in one
-    step, its value bound as `name`; `result_type` is None for one yielding nothing, `exception_type` its exception type
-    (None: it does not throw). `declare` false: `name_b` and `name` are bound already (declared ahead of their bodies).
-    `fails`: it returns `eresult(result_type)`, its body written in the failing style (`function_fails`)."""
+    """A function of the definition set `definer` declared (as `name_definition`, named `qualified_name.name`) and
+    implemented in one step, its value bound as `name`; `result_type` is None for one yielding nothing, `exception_type`
+    its exception type (None: it does not throw). `declare` false: `name_definition` and `name` are bound already
+    (declared ahead of their bodies). `fails`: it returns `eresult(result_type)`, its body written in the failing style
+    (`function_fails`)."""
     if fails:
         builder.fail_types[name] = (result_type, None)
         body_expression = builder.module_builder._node(
@@ -2407,19 +2408,27 @@ def set_function(
         else builder.option_type_none()
     )
     if declare:
-        out.append(builder.let(name + "_b", builder.define_function(builder.use("d"), qualified_name + "." + name)))
+        out.append(
+            builder.let(
+                name + "_definition", builder.define_function(builder.use("definer"), qualified_name + "." + name)
+            )
+        )
     out.append(
         builder.function_implementation(
-            builder.use(name + "_b"), argument_type, result_option, exception_option, builder.stage(body_expression)
+            builder.use(name + "_definition"),
+            argument_type,
+            result_option,
+            exception_option,
+            builder.stage(body_expression),
         )
     )
     if declare:
-        out.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+        out.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
 
 
 def function_definition(builder, out, target, name, argument_type, result_type):
-    out.append(builder.let(name + "_b", builder.define_function(builder.use("d"), target + "." + name)))
-    out.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
+    out.append(builder.let(name + "_definition", builder.define_function(builder.use("definer"), target + "." + name)))
+    out.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
     builder.function_signatures[name] = [
         argument_type,
         builder.option_type_some(result_type),
@@ -2444,7 +2453,7 @@ def function_implementation(builder, out, name, body_expression):
         )
     out.append(
         builder.function_implementation(
-            builder.use(name + "_b"), signature[0], signature[1], signature[2], builder.stage(body_expression)
+            builder.use(name + "_definition"), signature[0], signature[1], signature[2], builder.stage(body_expression)
         )
     )
 
@@ -2522,12 +2531,13 @@ def view_result(builder, code_value, type_):
 
 def callable_type(builder, out, object_name, description, fields, same, binding, statements, exception_type=None):
     """A library's callable object type `object_name` (a constructor, a converter) over `fields` (its own interface
-    `<object_name>_m`, every field exposed): described by `description` (a host string expression), its own type, equal
-    to another object of the interface when `same(other)` holds (`None`: any object of the interface), converting to and
-    from nothing, bound by the empty binding `binding`; its call runs the host statements `statements` (over `function`
-    and `argument`) and throws `exception_type` (an expression over the object's fields; none by default).
+    `<object_name>_interface`, every field exposed): described by `description` (a host string expression), its own
+    type, equal to another object of the interface when `same(other)` holds (`None`: any object of the interface),
+    converting to and from nothing, bound by the empty binding `binding`; its call runs the host statements `statements`
+    (over `function` and `argument`) and throws `exception_type` (an expression over the object's fields; none by
+    default).
     """
-    interface = object_name + "_m"
+    interface = object_name + "_interface"
     define_interface(builder, out, interface, *fields)
     define_object(builder, out, object_name, "callable", builder.record(*fields))
     out.append(
@@ -2931,8 +2941,8 @@ def as_object(builder, value):
 
 
 def receiver_of(builder):
-    """In a bound method's `call`: the receiver, the `recv` field (a code value) of the method value's type."""
-    return inner_field(builder, "recv")
+    """In a bound method's `call`: the receiver, the `receiver` field (a code value) of the method value's type."""
+    return inner_field(builder, "receiver")
 
 
 def aspect_of_type(builder, xx_, type_, interface_type):
@@ -3158,7 +3168,7 @@ def pointer_at_method(builder, out, object_name, interface, label):
     has no fields: a pointee's field is reached through its element, `pointer.at(0).field`. The result borrows from the
     receiver as the receiver does.
     """
-    method_object_name = object_name + "_at_meth"
+    method_object_name = object_name + "_at_method"
     method_type(
         builder,
         out,
@@ -3410,14 +3420,14 @@ def dependency_type(
     lowers to in a target body) calls the host function `host_function` with the stored `fields` (name first) after its
     identity `id` (a fresh unique the constructor mints: two dependencies are the same only when they are the same
     instance, never because their names agree), and the call's argument when `with_argument`. The interface
-    `<object_name>_m` reads every field, so a target can define the dependency without calling it (a function
+    `<object_name>_interface` reads every field, so a target can define the dependency without calling it (a function
     reference). `exception_type` is the function aspect's `exception_type` expression over the fields (what a call of
     the dependency throws, so the caller guards it; none by default). The fields named in `uncalled` are not given to
     `host_function` (what only the dependency's definition reads).
     """
     fields = [("id", unique_type(builder))] + list(fields)
     define_interface(
-        builder, out, object_name + "_m", *[entry(field_name, field_type) for field_name, field_type in fields]
+        builder, out, object_name + "_interface", *[entry(field_name, field_type) for field_name, field_type in fields]
     )
     define_object(
         builder,
@@ -3429,7 +3439,7 @@ def dependency_type(
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            object_type(builder, object_name + "_m"),
+            object_type(builder, object_name + "_interface"),
             *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in fields],
         )
     )
@@ -3439,7 +3449,9 @@ def dependency_type(
         object_name,
         builder.concatenate(builder.string(description + " "), inner_field(builder, "name")),
         builder.aspect_dispatch(
-            aspect_id(builder, "function"), aspect_id(builder, "bind"), lower_use(builder, object_name + "_m_id")
+            aspect_id(builder, "function"),
+            aspect_id(builder, "bind"),
+            lower_use(builder, object_name + "_interface_id"),
         ),
         no_cast_from(builder),
         cast_from_panic(builder),
@@ -3450,10 +3462,10 @@ def dependency_type(
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), object_name + "_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), object_name + "_interface"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), object_name + "_m", "id"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), object_name + "_interface", "id"),
                     ),
                 )
             ),
@@ -3601,7 +3613,10 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
             builder.let(
                 "body_cell",
                 interface_call_no_argument(
-                    builder, builder.lower(object_type(builder, object_name + "_m")), "cell", builder.use("dependency")
+                    builder,
+                    builder.lower(object_type(builder, object_name + "_interface")),
+                    "cell",
+                    builder.use("dependency"),
                 ),
             ),
             builder.if_only(
@@ -3624,7 +3639,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
                         builder.string(target + ": function dependency "),
                         interface_call_no_argument(
                             builder,
-                            builder.lower(object_type(builder, object_name + "_m")),
+                            builder.lower(object_type(builder, object_name + "_interface")),
                             "name",
                             builder.use("dependency"),
                         ),
@@ -3891,7 +3906,7 @@ def unit_iterator_methods(builder, out, object_name, label, unit_value):
         ("step", lambda: staged_in(builder, builder.boolean(True))),
         ("get", lambda: code_value_of(builder, code_none(builder, loc(builder)), unit_value())),
     ]:
-        method_object_name = object_name + "_" + name + "_meth"
+        method_object_name = object_name + "_" + name + "_method"
         method_type(builder, out, method_object_name, label + "." + name)
         out.append(
             builder.implement_interface(
@@ -3901,7 +3916,9 @@ def unit_iterator_methods(builder, out, object_name, label, unit_value):
                 entry("exception_type", builder.option_type_lowered_none()),
             )
         )
-    method_fields(builder, out, object_name, [(name, object_name + "_" + name + "_meth") for name in ITERATOR_METHODS])
+    method_fields(
+        builder, out, object_name, [(name, object_name + "_" + name + "_method") for name in ITERATOR_METHODS]
+    )
 
 
 def method_fields(builder, out, object_name, methods, when=None):
@@ -3924,7 +3941,7 @@ def method_fields(builder, out, object_name, methods, when=None):
                 method_object_name,
                 *(extra[0] if extra else ()),
                 entry(
-                    "recv",
+                    "receiver",
                     code_value_of(
                         builder, code_none(builder, loc(builder)), code_value_value(builder, argument(builder, "value"))
                     ),
@@ -3973,14 +3990,14 @@ def method_fields(builder, out, object_name, methods, when=None):
 
 
 def method_type(builder, out, object_name, description, fields=(), description_expression=None, tracked=False):
-    """A bound method's type `object_name`, one per method: a value of it is the method bound to its receiver `recv` (a
-    code value) beside the further `fields`; callable (its `function` aspect is the caller's to implement).
+    """A bound method's type `object_name`, one per method: a value of it is the method bound to its receiver `receiver`
+    (a code value) beside the further `fields`; callable (its `function` aspect is the caller's to implement).
     `description_expression` is the type's description when it is not the constant `description`. With `tracked`, the
     type also answers how the call borrows its receiver (values.atz's `method_kind_aspect`, the caller's to implement
     too).
     """
     define_object(
-        builder, out, object_name, description, builder.record(*fields, entry("recv", code_value_type(builder)))
+        builder, out, object_name, description, builder.record(*fields, entry("receiver", code_value_type(builder)))
     )
     no = builder.module_builder.as_(builder.boolean(False), bool_type(builder))
     self_type(
@@ -4077,7 +4094,7 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
 
 def method_object(object_name, name):
     """The name of the bound method type of `object_name`'s method `name` (`handle_type`)."""
-    return object_name + "_" + name + "_meth"
+    return object_name + "_" + name + "_method"
 
 
 def is_const_expression(expr):
@@ -4157,9 +4174,9 @@ def setter_get(builder, setter):
     )
 
 
-def self_value(builder, type_field="pv"):
-    """The handle value (the receiver `recv`) in a method body's staged code, as one of the handle's types."""
-    return builder.module_builder.as_(graft(builder, builder.use("recv")), builder.lower(builder.use(type_field)))
+def self_value(builder, type_field="pointer_void"):
+    """The handle value (the receiver `receiver`) in a method body's staged code, as one of the handle's types."""
+    return builder.module_builder.as_(graft(builder, builder.use("receiver")), builder.lower(builder.use(type_field)))
 
 
 def argument_holds_let(builder):
@@ -4606,7 +4623,7 @@ def handle_type(
     fields,
     places,
     methods,
-    under="pv",
+    under="pointer_void",
     from_under=True,
     description_expression=None,
     identity=None,
@@ -4629,10 +4646,10 @@ def handle_type(
     `field`, when given, is `(field body, keys)` replacing the field aspect made from `places` and `methods` (a
     handle whose members are not fixed when its type object is defined); `extra_dispatch` is further (aspect id,
     aspect value) pairs the type answers itself (values.atz's aspects, say) instead of through its representation;
-    Each method gets its own bound method type (`method_object(object_name, name)`, over the handle type `ht` and the
-    receiver; `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver, `(self,
-    result)` with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*`
-    kinds, answered through `method_kind_aspect`), else the methods are plain (their receiver is not tracked).
+    Each method gets its own bound method type (`method_object(object_name, name)`, over the handle type `handle_type`
+    and the receiver; `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver,
+    `(self, result)` with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and
+    `mr_*` kinds, answered through `method_kind_aspect`), else the methods are plain (their receiver is not tracked).
     `place_keys` maps a place's name to the expression of the constkey it is reached by instead of its name (a sys-only
     unique, say).
     """
@@ -4775,15 +4792,15 @@ def handle_type(
             ),
         ),
     )
-    handle_binding(builder, out, object_name + "_b", description + " binding")
-    handle_binds(builder, out, object_name, under, object_name + "_b", description)
+    handle_binding(builder, out, object_name + "_binding", description + " binding")
+    handle_binds(builder, out, object_name, under, object_name + "_binding", description)
     for method_name in methods:
         method_type(
             builder,
             out,
             method_object(object_name, method_name),
             description + "." + method_name,
-            fields=[entry("ht", eval_type(builder))],
+            fields=[entry("handle_type", eval_type(builder))],
             tracked=kinds is not None,
         )
         if kinds is not None:
@@ -4871,9 +4888,9 @@ def handle_type(
                                         construct(
                                             builder,
                                             method_object(object_name, method_name),
-                                            entry("ht", outer(builder)),
+                                            entry("handle_type", outer(builder)),
                                             entry(
-                                                "recv",
+                                                "receiver",
                                                 code_value_of(
                                                     builder,
                                                     code_none(builder, loc(builder)),
@@ -5694,11 +5711,13 @@ def handle_methods(
                     "call",
                     body(
                         builder,
-                        builder.let("recv", receiver_of(builder)),
+                        builder.let("receiver", receiver_of(builder)),
                         *[
                             builder.let(
                                 field_name,
-                                aspect_call(builder, xx(builder), inner_field(builder, "ht"), interface, field_name),
+                                aspect_call(
+                                    builder, xx(builder), inner_field(builder, "handle_type"), interface, field_name
+                                ),
                             )
                             for field_name, _ in fields
                         ],
@@ -6155,16 +6174,16 @@ def function_const_type(builder, library, parameters, return_type_name):
 
 
 def header_cell(builder, header, index, slot_type, depth, cast_depth=None):
-    """Cell `index` of the header at the pointer `header` (a `pv`), read through the pointer type bound as `slot_type`
-    (`pi32` for an i32 cell, `ppv` for a pointer slot); the pointer types are host locals `depth` stages up, as is
-    `ptr_cast` (or `cast_depth` up when it is bound elsewhere)."""
+    """Cell `index` of the header at the pointer `header` (a `pointer_void`), read through the pointer type bound as
+    `slot_type` (`pi32` for an i32 cell, `ppv` for a pointer slot); the pointer types are host locals `depth` stages up,
+    as is `ptr_cast` (or `cast_depth` up when it is bound elsewhere)."""
     cast_depth = depth if cast_depth is None else cast_depth
     return pointer_at(
         builder,
         convert(
             builder,
             lower_times(builder, builder.use("ptr_cast"), cast_depth),
-            builder.module_builder.as_(header, lower_times(builder, builder.use("pv"), depth)),
+            builder.module_builder.as_(header, lower_times(builder, builder.use("pointer_void"), depth)),
             lower_times(builder, builder.use(slot_type), depth),
         ),
         builder.number(index),
@@ -6237,13 +6256,17 @@ def const_function_library_module(builder, top, label, name, body_function, setu
     yields: llvm types, dependencies and coroutines, whose misuse is thrown to module-level code, so the function
     declares the module-level exception type; the record of the members, lowered, is its result), the module's
     record `{setup, <name>}`."""
-    top.append(builder.let("d", builder.define()))
+    top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    top.append(builder.let(name + "_b", builder.call_method(builder.use("d"), "const_func", builder.string(label))))
+    top.append(
+        builder.let(
+            name + "_definition", builder.call_method(builder.use("definer"), "const_func", builder.string(label))
+        )
+    )
     out, members = body_function(builder)
     top.append(
         builder.call_method(
-            builder.use(name + "_b"),
+            builder.use(name + "_definition"),
             "impl",
             builder.record(
                 entry(
@@ -6281,12 +6304,12 @@ def const_function_library_module(builder, top, label, name, body_function, setu
             ),
         )
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 entry("setup", builder.field(builder.use(setup_library), "setup")),
-                entry(name, builder.field(builder.use(name + "_b"), "func")),
+                entry(name, builder.field(builder.use(name + "_definition"), "func")),
             )
         )
     )
@@ -7461,7 +7484,7 @@ class TargetLlvm:
         for name in libraries:
             out.append(builder.let(name, builder.import_local(name, name + "-llvm.atz")))
 
-    def null(self, builder, depth, variable_name="null_v"):
+    def null(self, builder, depth, variable_name="null_pointer"):
         """The null pointer in target code: the reference bound as `variable_name` (`depth` up)."""
         return lower_times(builder, builder.use(variable_name), depth)
 
@@ -8312,7 +8335,7 @@ def element_view(builder, out):
                         ),
                     ),
                     builder.return_(
-                        _values_operation(builder, "element_use_fn", entry("cv", builder.use("field_place")))
+                        _values_operation(builder, "element_use_function", entry("cv", builder.use("field_place")))
                     ),
                 ),
             ),
@@ -8378,7 +8401,7 @@ def element_view(builder, out):
                         ),
                     ),
                     builder.return_(
-                        _values_operation(builder, "element_use_fn", entry("cv", builder.use("extracted")))
+                        _values_operation(builder, "element_use_function", entry("cv", builder.use("extracted")))
                     ),
                 ),
             ),
@@ -8419,9 +8442,10 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
     """The statements of a `set` aspect (yielding an eresult of code value; the module binds `values`) assigning `value`
     to `target`, the place of a value of a type that drops which holds one (an element in its container's storage, the
     place a mutable borrow points at): as Rust's `*p = v`, the target's code, the new value's, the old value taken out
-    of the place (values.atz's `element_take_fn`) and dropped, the new one put in (`element_put_fn`, which moves it).
-    `leave(value)` leaves the method with the result (a return by default; `return_method` inside a statement); the
-    method returns an eresult of `return_inner` (code value by default), which its errors leave it as."""
+    of the place (values.atz's `element_take_function`) and dropped, the new one put in (`element_put_function`, which
+    moves it). `leave(value)` leaves the method with the result (a return by default; `return_method` inside a
+    statement); the method returns an eresult of `return_inner` (code value by default), which its errors leave it
+    as."""
     leave = leave or builder.return_
     return_inner = return_inner or builder.module_builder.types_code_value()
     return [
@@ -8436,7 +8460,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
             "__replace_old",
             unwrap_method(
                 builder,
-                _values_operation(builder, "element_take_fn", entry("cv", builder.use("__replace_bare_place"))),
+                _values_operation(builder, "element_take_function", entry("cv", builder.use("__replace_bare_place"))),
                 return_inner,
             ),
         ),
@@ -8459,7 +8483,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
                 builder,
                 _values_operation(
                     builder,
-                    "element_put_fn",
+                    "element_put_function",
                     entry("place", builder.use("__replace_bare_place")),
                     entry(
                         "cv", code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, value))
@@ -8654,7 +8678,9 @@ def composite_element(builder, out, object_name):
                                         unwrap_code_value_method(
                                             builder,
                                             builder.call(
-                                                builder.lower(builder.field(builder.use("values"), "element_put_fn")),
+                                                builder.lower(
+                                                    builder.field(builder.use("values"), "element_put_function")
+                                                ),
                                                 builder.record(
                                                     entry("xx", xx(builder)),
                                                     entry("loc", loc(builder)),
