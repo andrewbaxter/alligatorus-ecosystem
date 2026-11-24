@@ -4,9 +4,9 @@ where it states them, are in the expected log), read back and written again; and
 overflowing length or int, a read ending early, an unknown tag) logged with the failing node and offset.
 tests/model/inarybay-dynamic-test.att compares the log."""
 
-from ..eco_mb import entry
-from . import iby_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic
-from .iby_mirror import Record, Variant
+from ..source_builder import entry
+from . import inarybay_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic
+from .inarybay_mirror import Record, Variant
 
 # (case, value, the bytes the crate states) per round trip
 ROUND_TRIPS = [
@@ -53,7 +53,7 @@ READS = [("short", "int_multibyte_le", [1, 2]), ("unknown_tag", "enum", [9, 0])]
 
 
 def setup(builder, cases, functions=None):
-    """The staged setup statements: the test's target functions (`functions`, an `iby_fns.Functions`: their
+    """The staged setup statements: the test's target functions (`functions`, an `inarybay_functions.Functions`: their
     own definition set), each case's model and schema, graph and codec; the record of what the tests use
     (`codec_<case>`, `graph_<case>`, the types and variant handles) is returned. Yields (statements, mirrors)."""
     block = [
@@ -72,7 +72,7 @@ def setup(builder, cases, functions=None):
     mirrors = {}
     exports = []
     for name, build in cases.items():
-        mirror = iby_mirror.Mirror(builder, name, None if functions is None else functions.names)
+        mirror = inarybay_mirror.Mirror(builder, name, None if functions is None else functions.names)
         block += mirror.run(build)
         block.append(
             builder.let(
@@ -94,7 +94,7 @@ def setup(builder, cases, functions=None):
         exports += [
             entry("codec_" + name, builder.use("codec_" + name)),
             entry("graph_" + name, builder.use("graph_" + name)),
-        ] + iby_mirror.exports(mirror)
+        ] + inarybay_mirror.exports(mirror)
         mirrors[name] = mirror
     block.append(builder.return_(builder.record(*exports)))
     return block, mirrors
@@ -293,7 +293,7 @@ def module(builder):
                 setup_record,
                 case,
                 case,
-                iby_mirror.value(mirror, setup_record, iby_mirror.root_type(mirror), value),
+                inarybay_mirror.value(mirror, setup_record, inarybay_mirror.root_type(mirror), value),
             )
         )
     for label, case, value in WRITES:
@@ -304,7 +304,7 @@ def module(builder):
                 setup_record,
                 label,
                 case,
-                iby_mirror.value(mirror, setup_record, iby_mirror.root_type(mirror), value),
+                inarybay_mirror.value(mirror, setup_record, inarybay_mirror.root_type(mirror), value),
             )
         )
     for label, case, bytes_ in READS:

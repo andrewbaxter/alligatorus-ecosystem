@@ -1,5 +1,5 @@
 """The inarybay crate's network protocol schemas (crate_tests_build/src/network.rs), over the mirror API
-(iby_mirror.py) and the helpers of inarybay_formats.py; custom code is the test module's target functions, named as
+(inarybay_mirror.py) and the helpers of inarybay_formats.py; custom code is the test module's target functions, named as
 the schema refers to them (see inarybay_network_test.py: a name starting with the schema's name is a function over
 that schema's model types). The crate's `boxed` (a Rust `Box` for recursive types) has no counterpart: the inner
 port is connected directly (a model's named refs are already indirect)."""

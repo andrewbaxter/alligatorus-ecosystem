@@ -58,10 +58,10 @@ Staging: a definition set function's body is host code one stage below the modul
 into it).
 """
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..memory import box
-from ..target_mb import (
+from ..target_builder import (
     Fail,
     argument,
     body,
@@ -247,7 +247,7 @@ def _information_new(builder, information, bind):
         builder.lower(builder.field(builder.use(information), "new")),
         builder.record(
             *[entry(part, builder.use(bind + "_" + part)) for part in types_],
-            *[entry(part, target_mb.wrapper_data(builder, builder.use(bind + "_" + part))) for part in values_],
+            *[entry(part, target_builder.wrapper_data(builder, builder.use(bind + "_" + part))) for part in values_],
         ),
     )
 
@@ -438,8 +438,8 @@ def _ref_functions(builder, top):
     """The failing host functions `type_of`, `list_of`, `option_of`, `map_of` (over `{xx, loc, graph, ref}`), then
     `box_of` and `implement` (over `{xx, loc, graph, handle}`)."""
     argument_type = builder.record(
-        entry("xx", target_mb.xx_type(builder)),
-        entry("loc", target_mb.loc_type(builder)),
+        entry("xx", target_builder.xx_type(builder)),
+        entry("loc", target_builder.loc_type(builder)),
         entry("graph", object_type(builder, "graph")),
         entry("ref", _themodel(builder, "ref", "type")),
     )
@@ -530,8 +530,8 @@ def _ref_functions(builder, top):
         "themodel_llvm",
         "option_of_type",
         builder.record(
-            entry("xx", target_mb.xx_type(builder)),
-            entry("loc", target_mb.loc_type(builder)),
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
             entry("graph", object_type(builder, "graph")),
             entry("type", builder.module_builder.eval_type()),
         ),
@@ -557,7 +557,7 @@ def _ref_functions(builder, top):
         return builder.module_builder.if_of(
             [
                 (
-                    target_mb.and_bool(
+                    target_builder.and_bool(
                         builder,
                         builder.equal(
                             builder.field(builder.use("__view"), "signed"),
@@ -675,8 +675,8 @@ def _ref_functions(builder, top):
 
 def _handle_argument_type(builder):
     return builder.record(
-        entry("xx", target_mb.xx_type(builder)),
-        entry("loc", target_mb.loc_type(builder)),
+        entry("xx", target_builder.xx_type(builder)),
+        entry("loc", target_builder.loc_type(builder)),
         entry("graph", object_type(builder, "graph")),
         entry("handle", _themodel(builder, "handle", "type")),
     )
@@ -949,8 +949,8 @@ def _build(builder, top):
         "themodel_llvm",
         "build_host",
         builder.record(
-            entry("xx", target_mb.xx_type(builder)),
-            entry("loc", target_mb.loc_type(builder)),
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
             entry("model", _themodel(builder, "model", "type")),
         ),
         object_type(builder, "graph"),
@@ -1147,7 +1147,7 @@ def _box(builder, top):
         label,
         body(
             builder,
-            *target_mb.tuple_elements(
+            *target_builder.tuple_elements(
                 builder, label + ": the argument is (graph, handle, value)", argument(builder, "argument"), "__tuple", 3
             ),
             *const_argument(
@@ -1213,7 +1213,7 @@ def _make(builder, top):
         label,
         body(
             builder,
-            *target_mb.tuple_elements(
+            *target_builder.tuple_elements(
                 builder,
                 label + ": the argument is (graph, variant, payload)",
                 argument(builder, "argument"),
@@ -1274,8 +1274,8 @@ def module(builder):
     top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "box_declaration", "type")))
     for name in ["declare", "define"]:
         top.append(builder.let("box_" + name, builder.field(builder.use("box"), "host_" + name)))
-    target_mb.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))
-    target_mb.fails_imported(builder, "box_define", builder.module_builder.eval_value())
+    target_builder.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))
+    target_builder.fails_imported(builder, "box_define", builder.module_builder.eval_value())
     gen.typeof_function(builder, top, "themodel_llvm")
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())

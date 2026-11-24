@@ -3,7 +3,7 @@ and `even`/`odd` call each other, declared (`function_declare`) before their bod
 (`function_implementation`); the exit status is `fact(4) + 100 * even(10)` = 124."""
 
 from ..llvm.app import AppTest
-from ..target_mb import library_function_implementation
+from ..target_builder import library_function_implementation
 
 
 def module(builder):

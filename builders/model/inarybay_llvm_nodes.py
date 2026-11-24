@@ -11,8 +11,8 @@ stream phase appends the segments to `__output` (regions placed at a position go
 element is not bindable.
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     and_bool,
     aspect_interface,
     is_equal,
@@ -46,7 +46,7 @@ from ..target_mb import (
     xx,
 )
 from .gen import by_constant_value, constant_function_implementation
-from .iby_snip import (
+from .inarybay_snippets import (
     constant_call,
     snippet,
     arguments,
@@ -62,7 +62,7 @@ from .iby_snip import (
     up,
     with_length,
 )
-from .inarybay_llvm_gen import (
+from .inarybay_llvm_codec import (
     READ,
     WRITE,
     llvm_binding,
@@ -90,7 +90,7 @@ from .inarybay_llvm_gen import (
     usize,
     wrap,
 )
-from .inarybay_llvm_rt import FIXUP_HEADER_SIZE
+from .inarybay_llvm_helpers import FIXUP_HEADER_SIZE
 
 # generate_arguments modes: what the node's function is called for
 ARGUMENT_MODES = {
@@ -773,13 +773,13 @@ def _host_loop(builder, label, condition, *statements):
 def node_function_eval(builder, top):
     """The host function `node_function{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies
     lowering it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`,
-    iby_llvm_fns; anything else is a compile error) applied to the code value `function_arguments` of its argument
-    record. The body is evaluated in a scope nested in the generator's where each field of the record is bound under its
-    key through its type's bind aspect (as `eval.scope_with`: pushed on the generator's scope, so the body's branches
-    fork and merge every live binding together and the tracker's generations stay one chain; a field that is the
-    constant `()`, the `context` or `inputs` of a node without ports, binds as an empty composite); the result's code is
-    the record's, the bindings', the body's and the bindings' drops (a lent value's borrow is released) in order, its
-    value the body's (none for a statement body)."""
+    inarybay_llvm_functions; anything else is a compile error) applied to the code value `function_arguments` of its
+    argument record. The body is evaluated in a scope nested in the generator's where each field of the record is bound
+    under its key through its type's bind aspect (as `eval.scope_with`: pushed on the generator's scope, so the body's
+    branches fork and merge every live binding together and the tracker's generations stay one chain; a field that is
+    the constant `()`, the `context` or `inputs` of a node without ports, binds as an empty composite); the result's
+    code is the record's, the bindings', the body's and the bindings' drops (a lent value's borrow is released) in
+    order, its value the body's (none for a statement body)."""
     constkey_type = builder.module_builder.types_constkey()
     code_value_type = builder.module_builder.types_code_value()
     function_definition(
@@ -948,8 +948,8 @@ def node_function_eval(builder, top):
 
 def _function_lets(builder, function_binding, function_expr, mode):
     """Host statements binding the node's function `function_binding` (`function_expr`: the schema's value, a staged
-    body: a constant `types.expr`, iby_llvm_fns) and `__field_value`, its code value over the argument record of `mode`
-    (`node_function`, `node_function_eval`)."""
+    body: a constant `types.expr`, inarybay_llvm_functions) and `__field_value`, its code value over the argument record
+    of `mode` (`node_function`, `node_function_eval`)."""
     return [
         builder.let(function_binding, function_expr),
         builder.let(

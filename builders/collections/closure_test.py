@@ -8,11 +8,11 @@ ERROR_<name> builds a callback that would outlive the closure it is made from, w
 fails): of a closure's binding not moved out (`callback_binding`: `callback_of(adding)`) and of a borrow of it
 (`callback_ref`: `callback_of(adding as callable_ref)`)."""
 
-from .. import target_mb
+from .. import target_builder
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory import destructor
-from ..target_mb import library_function_dependency, convert
+from ..target_builder import library_function_dependency, convert
 from . import closure
 from ..llvm.app import AppTest
 from ..root_mode import APP
@@ -40,7 +40,7 @@ def module(builder, mode=APP):
     top.append(builder.let("closure", builder.import_local("closure", closure.FILE)))
 
     def cell(pointer):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
             convert(builder, lower_use("pointer_cast"), pointer, lower_use("type_pointer_i32")),
             builder.number(0),
@@ -199,7 +199,7 @@ def module(builder, mode=APP):
     )
 
     def block_cell(name):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
             convert(
                 builder,

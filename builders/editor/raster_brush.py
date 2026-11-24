@@ -23,7 +23,7 @@ span, gaps not counted).
 """
 
 from .component import imports, record, import_names, vec
-from ..eco_mb import entry
+from ..source_builder import entry
 from .raster_tiles import TILE, to_index
 from . import component, editor_types, raster_color, raster_tiles
 from ..numeric import math_llvm, random

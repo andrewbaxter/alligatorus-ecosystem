@@ -24,7 +24,7 @@ ERROR_PART_DROP binds the level 1 view as a part of a tuple (the target's compos
 part) and moves `level_0_owner` out while it is alive, which must fail to compile (a set's release scans the parts of a
 composite). The error modes log the rendered IR instead of building."""
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import frame_dependency, module_function, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
@@ -124,9 +124,9 @@ def module(builder, mode):
     )
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),

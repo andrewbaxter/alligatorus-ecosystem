@@ -51,7 +51,7 @@ spline), the parameter refined past the preparation's steps. `spline_split(splin
 the curve at `u` of segment `i` (a Bézier segment keeps its curve).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .component import enum, imports, record, trap, import_names, vec
 from . import component, editor_types
 from ..numeric import math_llvm

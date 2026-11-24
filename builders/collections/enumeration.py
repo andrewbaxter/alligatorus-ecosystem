@@ -13,10 +13,10 @@ with `match`: the type implements `eval.aspect_union` (one variant per name, eac
 payload), whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked
 for exhaustiveness."""
 
-from .. import target_mb
+from .. import target_builder
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
     argument,
     aspect_call,
@@ -325,7 +325,7 @@ def _objects(builder, statements):
         "enumeration_type",
         builder.concatenate(
             builder.string("enum("),
-            target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+            target_builder.keys_joined(builder, inner_field(builder, "names"), "|"),
             builder.string(")"),
         ),
         builder.module_builder.if_of(
@@ -544,7 +544,7 @@ def _objects(builder, statements):
                     builder,
                     builder.let(
                         "variant_index",
-                        target_mb.member_index(builder, inner_field(builder, "names"), argument(builder, "key")),
+                        target_builder.member_index(builder, inner_field(builder, "names"), argument(builder, "key")),
                     ),
                     builder.if_only(
                         builder.not_(builder.equal(builder.use("variant_index"), builder.int_of(-1))),
@@ -564,7 +564,7 @@ def _objects(builder, statements):
                             loc(builder),
                             builder.concatenate(
                                 builder.string("enum: no variant "),
-                                target_mb.key_string(builder, argument(builder, "key")),
+                                target_builder.key_string(builder, argument(builder, "key")),
                             ),
                         )
                     ),

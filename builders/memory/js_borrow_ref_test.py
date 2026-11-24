@@ -17,11 +17,11 @@ through the borrow layer's replacement in place (the old value taken out of the 
 where the kept reference no longer reaches the place, the aspect's `is_place`).
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..core import values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..javascript.js_reference_test import _bytes_type, _js_define, _function_type, _js_field, _utf8
-from ..javascript.js_test_mb import log_number as _log
+from ..javascript.js_test_builder import log_number as _log
 
 TEST = "test"
 ERROR_BIND = "error_bind"
@@ -362,14 +362,14 @@ def module(builder, kind):
         _log(builder, "level", builder.field(builder.use("level_reference"), "x")),
     ]
     top.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
         )
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"), "render", builder.record(entry("frames", builder.string("frames.json")))
@@ -415,43 +415,48 @@ def generator_library(builder):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
-    target_mb.define_empty_binding(builder, out, "generator_binding", "js-borrow-ref-test generator binding")
+    target_builder.define_empty_binding(builder, out, "generator_binding", "js-borrow-ref-test generator binding")
 
     def take(index):
-        return target_mb.unwrap_or(
+        return target_builder.unwrap_or(
             builder,
-            builder.call_method(builder.use("elements"), "get", target_mb.index_key(builder, builder.int_of(index))),
-            target_mb.fail_return(builder),
+            builder.call_method(
+                builder.use("elements"), "get", target_builder.index_key(builder, builder.int_of(index))
+            ),
+            target_builder.fail_return(builder),
         )
 
     def piece(staged):
-        return target_mb.ok_code_value(builder, target_mb.staged_in(builder, staged))
+        return target_builder.ok_code_value(builder, target_builder.staged_in(builder, staged))
 
     def form_is(name):
-        return builder.equal(target_mb.inner_field(builder, "form"), builder.string(name))
+        return builder.equal(target_builder.inner_field(builder, "form"), builder.string(name))
 
-    borrow_parameter, value_parameter = target_mb.graft(builder, builder.use("borrow_parameter")), target_mb.graft(
-        builder, builder.use("value_parameter")
-    )
+    borrow_parameter, value_parameter = target_builder.graft(
+        builder, builder.use("borrow_parameter")
+    ), target_builder.graft(builder, builder.use("value_parameter"))
     fields = [
-        ("form", target_mb.string_type(builder)),
+        ("form", target_builder.string_type(builder)),
         ("callee", builder.module_builder.eval_value()),
-        ("kept", target_mb.eval_type(builder)),
+        ("kept", target_builder.eval_type(builder)),
     ]
-    target_mb.callable_type(
+    target_builder.callable_type(
         builder,
         out,
         "generator",
-        builder.concatenate(builder.string("js-borrow-ref-test generator "), target_mb.inner_field(builder, "form")),
+        builder.concatenate(
+            builder.string("js-borrow-ref-test generator "), target_builder.inner_field(builder, "form")
+        ),
         fields,
         lambda other: builder.equal(
-            target_mb.inner_field(builder, "form"),
-            target_mb.aspect_call(builder, target_mb.xx(builder), other, "generator_interface", "form"),
+            target_builder.inner_field(builder, "form"),
+            target_builder.aspect_call(builder, target_builder.xx(builder), other, "generator_interface", "form"),
         ),
         "generator_binding",
         [
             builder.let(
-                "elements", target_mb.composite_parts(builder, target_mb.argument(builder, "argument"), "record")
+                "elements",
+                target_builder.composite_parts(builder, target_builder.argument(builder, "argument"), "record"),
             ),
             builder.let("borrow_parameter", take(0)),
             builder.let("value_parameter", take(1)),
@@ -463,7 +468,7 @@ def generator_library(builder):
                         form_is("pass"),
                         piece(
                             builder.call(
-                                builder.lower(target_mb.inner_field(builder, "callee")),
+                                builder.lower(target_builder.inner_field(builder, "callee")),
                                 builder.tuple(borrow_parameter, value_parameter),
                             )
                         ),
@@ -473,7 +478,7 @@ def generator_library(builder):
                                     "kept_borrow",
                                     builder.module_builder.as_(
                                         builder.field(borrow_parameter, "x"),
-                                        builder.lower(target_mb.inner_field(builder, "kept")),
+                                        builder.lower(target_builder.inner_field(builder, "kept")),
                                     ),
                                 ),
                                 builder.module_builder.set(builder.use("kept_borrow"), value_parameter),
@@ -494,18 +499,18 @@ def generator_library(builder):
             builder.option_type_some(builder.module_builder.eval_value()),
             builder.module_builder.option_none_type(),
             builder.stage(
-                target_mb.body(
+                target_builder.body(
                     builder,
                     builder.return_(
                         builder.call(
                             builder.eval_builtin("value_empty"),
                             builder.module_builder.as_(
-                                target_mb.construct(
+                                target_builder.construct(
                                     builder,
                                     "generator",
-                                    *[entry(field, target_mb.argument(builder, field)) for field, _ in fields]
+                                    *[entry(field, target_builder.argument(builder, field)) for field, _ in fields]
                                 ),
-                                target_mb.eval_type(builder),
+                                target_builder.eval_type(builder),
                             ),
                         )
                     ),

@@ -35,7 +35,7 @@ position; an id, ascending; the entry may be gone),
 `store_changed_clear(store, section)`."""
 
 from .component import imports, map_, record, trap, import_names, vec
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import component, editor_json, editor_types
 from .editor_json import next_event
 from ..llvm.kit import library

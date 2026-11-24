@@ -8,7 +8,7 @@ module holds one `next` for the parser and one of each writer piece, shared by b
 """
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import function_const_type, int_as
+from ..target_builder import function_const_type, int_as
 
 PIECES = [
     "null",

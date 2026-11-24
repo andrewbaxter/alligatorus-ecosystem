@@ -6,7 +6,7 @@ which tests/llvm/llvm-wasm32-test-exports.sh checks on the built module beside t
 an indirect call through the function table (a function's pointer stored in a global, read back and called under its
 function type: wasm's `call_indirect`). The app exits with the number of failed checks (7)."""
 
-from .. import target_mb
+from .. import target_builder
 from .app import AppTest
 from .kit import Kit
 
@@ -87,7 +87,7 @@ def module(builder):
         check(builder.equal(memory_call("memory_size", kit.i32(0)), kit.add(use("before"), builder.number(1)))),
         builder.let(
             "fresh",
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 kit.lower_field("llvm", "integer_to_pointer"),
                 kit.multiply(use("before"), builder.number(PAGE)),

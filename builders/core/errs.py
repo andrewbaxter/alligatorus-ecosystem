@@ -7,13 +7,13 @@ result, and the code returns them together once all have run.
 - `add((collector, result))` (a const function) adds the errors of `result` (an `eresult(T)`) to `collector` when it
   failed.
 
-Host functions return the collected errors with `target_mb.fail_if_any` (in a failing host function or `as_er`) or
-as `eresult(T).errs(c)`; `target_mb.deferred`/`deferred_m` bind independent results that way. Module-level code
+Host functions return the collected errors with `target_builder.fail_if_any` (in a failing host function or `as_er`) or
+as `eresult(T).errs(c)`; `target_builder.deferred`/`deferred_m` bind independent results that way. Module-level code
 throws them (its top level declares `list(expr_err)`).
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     and_bool,
     aspect_interface,

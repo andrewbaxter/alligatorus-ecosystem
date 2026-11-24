@@ -47,7 +47,7 @@ operations (uv/tasks.py's `Http`): no formatting into scratch memory, no raw poi
 
 from ..core import values
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..http import http
 from . import tasks

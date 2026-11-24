@@ -5,7 +5,7 @@ literal of llvm values is an `llvm.tuple` value without a cast; the exit status 
 """
 
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import library_function_implementation
+from ..target_builder import library_function_implementation
 from .app import fails_check, llvm_setup
 
 

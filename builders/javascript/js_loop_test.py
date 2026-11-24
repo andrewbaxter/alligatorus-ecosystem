@@ -3,8 +3,8 @@ enclosing block, a valued return out of a loop, two returns of one block sharing
 the outer block, and a function returning from inside a loop (tests/javascript/js-loop-test.att runs it under node). The
 loops count in the module variables `counter` and `outer_count`."""
 
-from .. import target_mb
-from .js_test_mb import log_number as _log
+from .. import target_builder
+from .js_test_builder import log_number as _log
 
 
 def _bytes_type(builder):
@@ -106,7 +106,7 @@ def module(builder):
     )
     lowered_string = builder.lower(string)
     top.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -211,7 +211,7 @@ def module(builder):
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

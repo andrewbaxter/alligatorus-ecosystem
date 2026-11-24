@@ -2,7 +2,7 @@
 applying a level back, loading a document with a section no component registered, and the changed lists; its exit
 status is the index of the first failed check."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import wasi_test, editor_json, editor_state
 from .component import check_utf8
 

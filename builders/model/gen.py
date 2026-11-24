@@ -1,8 +1,8 @@
 """Pieces shared by the model generators (themodel-dynamic, themodel-js, themodel-llvm, model-json, inarybay-dynamic,
 inarybay-llvm)."""
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     body,
     cast_value,

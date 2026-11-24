@@ -4,7 +4,7 @@ and printed again; then each text of `FLOAT_PARSES` parsed and printed, or `none
 past the f64 range). A module of its own beside text-test: one module-level body per group keeps each within what the
 JVM root method holds."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from . import text_llvm
 from .text_test_llvm import app_main, line, string_constant

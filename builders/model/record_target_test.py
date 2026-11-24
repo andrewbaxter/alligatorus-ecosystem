@@ -1,4 +1,4 @@
-"""record-target-test.atz (an llvm app): target_mb's `record_target`, the record of dynamic values the model
+"""record-target-test.atz (an llvm app): target_builder's `record_target`, the record of dynamic values the model
 generators make (inarybay's procedure arguments and scope states, model-json's partial and assembled structs, the
 object nodes of gen.py), is the record literal's path, so its parts bind and drop as a literal's. A constant function
 `record_value(value)` makes `{element: value}` through `record_target`; beside each literal, the same record through
@@ -8,7 +8,7 @@ shared borrow element ends with the record, so the borrowed owner drops after it
 drop). The app exits 0 (tests/model/record-target-test.att)."""
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import argument, body, const_function, ok_code_value, record_target, return_method
+from ..target_builder import argument, body, const_function, ok_code_value, record_target, return_method
 
 
 def _lower_use(builder, name):

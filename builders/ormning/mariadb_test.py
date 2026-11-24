@@ -82,8 +82,8 @@ class Case:
         builder = self.builder
         _, custom_id, rust, base = operation
         base_type = builder.call(self.library("types", base[0]), builder.tuple())
-        for mod in base[1:]:
-            base_type = builder.call(self.library("types", mod), base_type)
+        for modifier in base[1:]:
+            base_type = builder.call(self.library("types", modifier), base_type)
         return [
             builder.let(
                 "custom_" + custom_id,
@@ -96,29 +96,30 @@ class Case:
             )
         ]
 
-    def field_modifier(self, field_type, mod):
+    def field_modifier(self, field_type, modifier):
         builder, module_builder = self.builder, self.module_builder
-        if mod == "opt":
+        if modifier == "opt":
             return builder.call(self.library("fields", "opt"), field_type)
-        if mod == "auto":
+        if modifier == "auto":
             return builder.call(self.library("fields", "auto_increment"), field_type)
-        if mod[0] == "default":
-            return builder.call(self.library("fields", "default"), builder.tuple(field_type, self.expr(mod[1])))
-        if mod[0] == "max_len":
+        if modifier[0] == "default":
+            return builder.call(self.library("fields", "default"), builder.tuple(field_type, self.expr(modifier[1])))
+        if modifier[0] == "max_len":
             return builder.call(
                 self.library("fields", "max_len"),
                 builder.tuple(
-                    field_type, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "uint"))
+                    field_type, module_builder.as_(builder.number(modifier[1]), module_builder.builtin("types", "uint"))
                 ),
             )
-        if mod[0] in ("precision", "scale"):
+        if modifier[0] in ("precision", "scale"):
             return builder.call(
-                self.library("fields", mod[0]),
+                self.library("fields", modifier[0]),
                 builder.tuple(
-                    field_type, module_builder.as_(builder.number(mod[1]), module_builder.builtin("types", "ubyte"))
+                    field_type,
+                    module_builder.as_(builder.number(modifier[1]), module_builder.builtin("types", "ubyte")),
                 ),
             )
-        raise ValueError(mod)
+        raise ValueError(modifier)
 
     def operation_pk(self, operation, bind):
         """`("pk", table, fields, renamed from)`: MariaDB's primary key is always `PRIMARY`."""

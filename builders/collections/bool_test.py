@@ -3,7 +3,7 @@ and `if` reads): `and` and `or` short-circuit (the right operand, a call countin
 left one does not decide), `not`, and a boolean bound, assigned and returned from a function. The app exits with the
 number of failed checks."""
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import AppTest
 
 
@@ -11,9 +11,9 @@ def _checks(builder, lower_use, check, bump):
     """The checks: `bump()` adds one to the cell and yields 1 (so `bump() == 1` is a true boolean with an effect)."""
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 lower_use("pointer_cast"),
                 builder.call(lower_use("count"), builder.tuple()),
@@ -61,9 +61,9 @@ def module(builder):
     app.function_type("bump_function_type", [], "type_i32")
     check = app.top_start()
     lower_use = app.lower_use
-    cell = target_mb.pointer_at(
+    cell = target_builder.pointer_at(
         builder,
-        target_mb.convert(
+        target_builder.convert(
             builder,
             lower_use("pointer_cast"),
             builder.call(lower_use("count"), builder.tuple()),

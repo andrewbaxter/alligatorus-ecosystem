@@ -2,7 +2,7 @@
 custom types) and the migration graph nodes (the crate's `sqlite::types`, `sqlite::schema`, `sqlite::graph` and the
 `Version` handles of `sqlite/mod.rs`)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import schema_common
 from .common import sorted_put
 from .schema_common import check_open, make_type, new_field

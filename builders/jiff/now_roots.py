@@ -10,8 +10,8 @@ The module giving `system_report` is the platform's now area:
   jiff-now-wasi.atz; the WASI one a command run by wasmtime);
 - js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..registry import TRIPLE_LINUX, TRIPLE_WASI
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native
@@ -76,7 +76,7 @@ def _native(builder, now_file):
         builder.lower(builder.field(use("libc"), "write")),
         builder.tuple(
             builder.module_builder.as_(builder.number(1), library_type("i32")),
-            target_mb.convert(builder, library_type("pointer_cast"), data, lower_use("type_void_pointer")),
+            target_builder.convert(builder, library_type("pointer_cast"), data, lower_use("type_void_pointer")),
             builder.field(use("out"), "len"),
         ),
     )
@@ -139,14 +139,14 @@ def _js(builder, now_file):
         builder.call(builder.lower(builder.field(use("jiff"), "system_report")), builder.tuple()),
     )
     statements.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder, builder.call_method(use("target_module"), "run", builder.stage(builder.sequence(body)))
         )
     )
     statements.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     use("target_module"), "render", builder.record(entry("frames", builder.string("frames.json")))

@@ -1,5 +1,5 @@
 """The inarybay crate's real-world format schemas (crate_tests_build/src/formats.rs), over the mirror API
-(iby_mirror.py); custom code is the test module's target functions, named as the schema refers to them (see
+(inarybay_mirror.py); custom code is the test module's target functions, named as the schema refers to them (see
 inarybay_formats_test.py). The crate's `boxed` (a Rust `Box` for recursive types) has no counterpart: a model's
 named refs are already indirect."""
 

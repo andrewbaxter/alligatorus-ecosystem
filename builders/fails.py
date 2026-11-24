@@ -1,5 +1,5 @@
 """Compile errors in host code are returned results, never thrown: a host function that can fail returns
-`eresult(T)` (`target_mb.function_fails`), and its body is written as if failures left it directly.
+`eresult(T)` (`target_builder.function_fails`), and its body is written as if failures left it directly.
 
 The builders mark, and this module resolves once the whole module is built (when every failing function is known):
 
@@ -142,7 +142,7 @@ class Resolver:
         }
 
     def _function_body(self, body_, target):
-        from .target_mb import returns_to
+        from .target_builder import returns_to
 
         kind, payload = _kind(body_)
         if kind == "labeled" and payload["label"] == "method" and _kind(payload["inner"])[0] == "seq":

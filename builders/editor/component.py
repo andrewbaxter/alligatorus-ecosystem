@@ -4,7 +4,7 @@ intrinsic. A component is one module level: every name it binds is reached from 
 """
 
 from ..collections import record as record_lib
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 
 RECORD_PARTS = ["type", "ref", "mut", "make"]

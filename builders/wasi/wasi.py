@@ -7,8 +7,8 @@ when this module is built, and the export record is built from the parsed names 
 compiler's expression constructors.
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     accessor,
     and_bool,

@@ -23,8 +23,8 @@ at least one), interpolated in linear light.
 
 import math
 
-from ..collections import iface as iface_lib
-from ..eco_mb import entry
+from ..collections import interface as iface_lib
+from ..source_builder import entry
 from . import component, editor_types
 from .component import trap
 from ..numeric import math_llvm

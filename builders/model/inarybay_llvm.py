@@ -61,7 +61,7 @@ graph's byte vec constructor (`new_bytes(())` is a new owned byte vec: what a fu
 
 Generation follows the crate as inarybay-dynamic.atz does: each pass is a traversal of each scope's nodes in
 `inarybay.order`, each node's code emitted once after its dependencies'. Each scope run keeps its state in a local
-record (inarybay_llvm_gen.py); a nested scope's code is a block inside its parent's, reading the input in place
+record (inarybay_llvm_codec.py); a nested scope's code is a block inside its parent's, reading the input in place
 (an isolated region, a sized or scanned one, bounds the input and is a stream root of its own), writing into a
 buffer of its own (its block's value), the regions placed at a position written last into the stream root's bytes.
 Values read are owned by the structure they end in (bytes copied out of the input); values written are read in
@@ -71,9 +71,9 @@ never moved out of it).
 
 from ..collections import vec
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import bind_value_aspects
-from . import inarybay, inarybay_llvm_gen, inarybay_llvm_nodes, inarybay_llvm_rt, themodel, themodel_llvm
+from ..source_builder import entry
+from ..target_builder import bind_value_aspects
+from . import inarybay, inarybay_llvm_codec, inarybay_llvm_nodes, inarybay_llvm_helpers, themodel, themodel_llvm
 
 FILE = "inarybay-llvm.atz"
 
@@ -98,10 +98,10 @@ def module(builder):
     bind_value_aspects(builder, top)
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    inarybay_llvm_rt.types(builder, top)
-    inarybay_llvm_rt.errors(builder, top)
-    inarybay_llvm_rt.dynamic_functions(builder, top)
-    for name in inarybay_llvm_gen.CONSTANT_FUNCTIONS:
+    inarybay_llvm_helpers.types(builder, top)
+    inarybay_llvm_helpers.errors(builder, top)
+    inarybay_llvm_helpers.dynamic_functions(builder, top)
+    for name in inarybay_llvm_codec.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
                 name + "_definition",
@@ -114,19 +114,19 @@ def module(builder):
             builder.let(name + "_definition", builder.define_function(builder.use("definer"), "inarybay_llvm." + name))
         )
         top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
-    inarybay_llvm_gen.codec_object(builder, top)
-    inarybay_llvm_gen.slots_object(builder, top)
-    inarybay_llvm_gen.collect(builder, top)
-    inarybay_llvm_gen.build(builder, top)
-    inarybay_llvm_gen.scopes(builder, top)
-    inarybay_llvm_gen.values(builder, top)
+    inarybay_llvm_codec.codec_object(builder, top)
+    inarybay_llvm_codec.slots_object(builder, top)
+    inarybay_llvm_codec.collect(builder, top)
+    inarybay_llvm_codec.build(builder, top)
+    inarybay_llvm_codec.scopes(builder, top)
+    inarybay_llvm_codec.values(builder, top)
     inarybay_llvm_nodes.node_function_eval(builder, top)
     inarybay_llvm_nodes.node(builder, top)
     inarybay_llvm_nodes.function_arguments(builder, top)
-    inarybay_llvm_gen.tops(builder, top)
-    inarybay_llvm_gen.sugar(builder, top)
+    inarybay_llvm_codec.tops(builder, top)
+    inarybay_llvm_codec.sugar(builder, top)
     top.append(builder.finish(builder.use("definer")))
-    kinds = inarybay_llvm_rt.ERROR_KINDS
+    kinds = inarybay_llvm_helpers.ERROR_KINDS
     top.append(
         builder.return_(
             builder.record(

@@ -11,7 +11,7 @@ string cannot key a map there.
 """
 
 from ..llvm.app import AppTest
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import fixture, themodel, themodel_llvm
 
 HANDLES = ["point", "circle", "polygon", "shape", "node", "a_", "b_"]

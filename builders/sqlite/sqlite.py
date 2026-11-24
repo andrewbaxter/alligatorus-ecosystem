@@ -55,9 +55,9 @@ through heap blocks (libc) owned for the call; an allocation that fails traps, a
 make.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm import scratch
-from ..target_mb import TargetLlvm, convert, library_function_dependency
+from ..target_builder import TargetLlvm, convert, library_function_dependency
 from . import sqlite_raw
 
 FILE = "sqlite-3.51.atz"

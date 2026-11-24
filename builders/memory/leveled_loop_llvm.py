@@ -11,7 +11,7 @@ reference, which must fail to compile (a level reference is a shared borrow of i
 it)."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 

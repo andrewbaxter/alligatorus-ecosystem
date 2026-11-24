@@ -24,14 +24,14 @@ owned value and the binding marks it moved; a binding's `.move()`); matched in p
 a record or a container), it hands the payload out as its under value (the raw form an owned type's borrow converts to),
 leaving the option as it is."""
 
-from .. import target_mb
+from .. import target_builder
 from . import tagged
 from ..core import elem_view, errs, values
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
 from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_implementation
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
     drop_aspect_id,
@@ -118,7 +118,7 @@ SOME = 0
 
 
 def _spool_type(builder):
-    return builder.call(builder.module_builder.types_option(), builder.list_type(target_mb.int_type(builder)))
+    return builder.call(builder.module_builder.types_option(), builder.list_type(target_builder.int_type(builder)))
 
 
 def _split(builder, code_value):
@@ -315,7 +315,7 @@ def _field(builder, read, field):
         "pooled": lambda: builder.list_new(
             _spool_type(builder),
             read("element_pooled"),
-            builder.option_none(builder.list_type(target_mb.int_type(builder))),
+            builder.option_none(builder.list_type(target_builder.int_type(builder))),
         ),
         "drops": lambda: builder.list_new(
             bool_type(builder), read("drops"), builder.module_builder.as_(builder.boolean(False), bool_type(builder))
@@ -339,7 +339,7 @@ def _shape():
         ),
         lambda builder, option_type, field: _field(
             builder,
-            lambda field_name: target_mb.lowered_interface_call_no_argument(
+            lambda field_name: target_builder.lowered_interface_call_no_argument(
                 builder,
                 "option_type_interface",
                 field_name,
@@ -414,11 +414,11 @@ def _objects(builder, statements):
                 ),
             ),
             # the option takes the converted element whole (what the conversion made it hold ends)
-            *target_mb.taken_whole(
+            *target_builder.taken_whole(
                 builder,
                 builder.use("converted"),
-                lambda errors: target_mb.return_method(
-                    builder, builder.eresult_errors(target_mb.code_value_type(builder), errors)
+                lambda errors: target_builder.return_method(
+                    builder, builder.eresult_errors(target_builder.code_value_type(builder), errors)
                 ),
             ),
             builder.let("split", _split(builder, builder.use("converted"))),
@@ -518,11 +518,11 @@ def _objects(builder, statements):
                     ),
                 ),
             ),
-            *target_mb.taken_whole(
+            *target_builder.taken_whole(
                 builder,
                 builder.use("element_value"),
-                lambda errors: target_mb.return_method(
-                    builder, builder.eresult_errors(target_mb.code_value_type(builder), errors)
+                lambda errors: target_builder.return_method(
+                    builder, builder.eresult_errors(target_builder.code_value_type(builder), errors)
                 ),
             ),
             builder.let("split", _split(builder, builder.use("element_value"))),
@@ -797,7 +797,7 @@ def _type_parts(builder, fail, inner_return_type):
             "element_pooled",
             builder.if_else(
                 is_equal(builder, xx(builder), builder.use("element"), builder.use("unit")),
-                builder.option_none(builder.list_type(target_mb.int_type(builder))),
+                builder.option_none(builder.list_type(target_builder.int_type(builder))),
                 _storage_spool(builder),
             ),
         ),
@@ -871,8 +871,8 @@ def _storage_spool(builder):
             builder.module_builder.return_to(
                 "__slot",
                 builder.option_some(
-                    builder.list_type(target_mb.int_type(builder)),
-                    builder.list_new(target_mb.int_type(builder), builder.int_of(0)),
+                    builder.list_type(target_builder.int_type(builder)),
+                    builder.list_new(target_builder.int_type(builder), builder.int_of(0)),
                 ),
             ),
         ),

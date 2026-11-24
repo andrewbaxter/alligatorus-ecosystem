@@ -6,7 +6,7 @@ returns 0, the frames finished, nothing destroyed twice. The exit status is the 
 check (every block freed at exit) sees anything a destroy missed."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 

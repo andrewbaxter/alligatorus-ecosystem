@@ -7,11 +7,11 @@ themodel-llvm)."""
 
 from ..llvm.app import AppTest
 from ..core import values
-from ..eco_mb import entry
-from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
-from .iby_llvm_check import setup_module
-from .iby_llvm_fns import LlvmFunctions
-from .iby_mirror import Record, Variant, data_of
+from ..source_builder import entry
+from . import inarybay_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
+from .inarybay_llvm_check import setup_module
+from .inarybay_llvm_functions import LlvmFunctions
+from .inarybay_mirror import Record, Variant, data_of
 
 CASES = inarybay_cases.CASES
 
@@ -179,7 +179,7 @@ def _mirrors(builder, cases):
     out = {}
     for name, build in CASES.items():
         if name in cases:
-            mirror = iby_mirror.Mirror(builder, name, None)
+            mirror = inarybay_mirror.Mirror(builder, name, None)
             out[name] = (mirror, mirror.run(build))
     return out
 
@@ -285,7 +285,7 @@ def module(builder, part="test"):
     checks = []
     for i, (case, value, hex_) in enumerate(ROUND_TRIPS):
         llvm_values = Values(builder, lower_use, case, mirrors[case])
-        value_code = llvm_values.of(iby_mirror.root_type(mirrors[case]), value)
+        value_code = llvm_values.of(inarybay_mirror.root_type(mirrors[case]), value)
         first_bytes, read_result, second_bytes = f"__bytes_1_{i}", f"__read_{i}", f"__bytes_2_{i}"
         checks.append(
             caught(
@@ -315,7 +315,7 @@ def module(builder, part="test"):
     for i, (case, value, hex_) in enumerate(WRITES):
         llvm_values = Values(builder, lower_use, f"{case}", mirrors[case])
         llvm_values.count = 1000 + 10 * i
-        value_code = llvm_values.of(iby_mirror.root_type(mirrors[case]), value)
+        value_code = llvm_values.of(inarybay_mirror.root_type(mirrors[case]), value)
         written_value, written_bytes = f"__written_value_{i}", f"__written_bytes_{i}"
         if hex_ is None:
             ok_check = check(module_builder.as_(builder.boolean(False), lower_use("type_i1")))

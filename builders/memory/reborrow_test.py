@@ -1,5 +1,5 @@
 """reborrow-test.atz: an llvm app checking that a borrow passed to a coroutine awaited in place (its `call`, llvm
-coro.py) is lent for the await: the caller uses its borrow again after it. The exit status is the number of failed
+coroutine.py) is lent for the await: the caller uses its borrow again after it. The exit status is the number of failed
 checks:
 - `bump(borrow)` (a mutable borrow of an i32) suspends once, then adds 1 through the borrow; `twice(borrow)` awaits
 `bump(borrow)`
@@ -47,7 +47,7 @@ it (`block_mutable_use(land(owned_block as mut), marker(owned_block))`: the land
 it is consumed), `field_twice` one field of a record borrow as both mutable borrows of `plain_pair`.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.app import fails_check, frame_dependency, module_function, llvm_setup, main_function
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish

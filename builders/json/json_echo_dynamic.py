@@ -6,7 +6,7 @@ json work is all done by the time that app is built. A malformed document makes 
 and the app exit with status 1.
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import function_types, llvm_setup, main_function
 from ..root_mode import APP, root_mode_finish
 from . import json_dynamic
@@ -22,7 +22,7 @@ def _host(builder):
     out.append(
         builder.let(
             "bytes",
-            target_mb.unsigned_bytes(
+            target_builder.unsigned_bytes(
                 builder,
                 builder.call_method(
                     builder.use("document"),

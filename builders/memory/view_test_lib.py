@@ -1,13 +1,13 @@
 """view-test-lib-llvm.atz: a test library (loans-test's): `view.of(b)`, for a constant borrow type `b`
-(lifetimes.atz), is a handle type over `b` (target_mb's `handle_type`, made from its representation) whose one place
-`number` is the field `number` of the borrowed record: the shape of a library state handle over a record's mutable
+(lifetimes.atz), is a handle type over `b` (target_builder's `handle_type`, made from its representation) whose one
+place `number` is the field `number` of the borrowed record: the shape of a library state handle over a record's mutable
 borrow (json-llvm.atz's parser places). A loaded borrow binding converts to it by its own conversion to `b` first, so
 the reservation its load holds ends there, and the handle ends the one the conversion's borrow holds (loans-test
 `view`)."""
 
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
     argument,
     body,

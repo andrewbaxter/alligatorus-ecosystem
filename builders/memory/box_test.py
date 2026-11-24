@@ -17,7 +17,7 @@ into a zeroed global. The app exits with 0, else the number of the first check t
 reader while a writer lives (`write_read`), two writers (`write_write`).
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -63,9 +63,9 @@ def module(builder, error=None):
     )
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),

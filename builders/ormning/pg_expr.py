@@ -9,7 +9,7 @@ type; the helper functions make the crate's rules, and a user implements the int
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .common import text, tokens_push_identifier, new_tokens, tokens_push
 from .expr_common import (
     PREFIX_OPERATORS,

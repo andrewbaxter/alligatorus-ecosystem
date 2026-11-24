@@ -4,8 +4,8 @@ tests/model/inarybay-unit-<case>.att expect the build to fail); `ok` builds the 
 codecs (validated and generated). The crate's `type_normalization` (Rust type text) has no counterpart: types are
 the model's."""
 
-from ..eco_mb import entry
-from ..target_mb import set_function
+from ..source_builder import entry
+from ..target_builder import set_function
 from . import inarybay, inarybay_dynamic, themodel, themodel_dynamic
 
 FAILING = [

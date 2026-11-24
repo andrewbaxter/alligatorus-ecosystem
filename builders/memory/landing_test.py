@@ -42,8 +42,8 @@ would outlive its root, dropped as the site leaves), and `catch_inner` yields th
 try's value (dropped as the body ends).
 """
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..llvm.app import fails_check, module_function, llvm_setup, main_function
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
@@ -118,7 +118,7 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "block_reference_unchecked",
-            target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref")),
+            target_builder.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref")),
         )
     )
     top.append(
@@ -198,7 +198,7 @@ def module(builder, mode=APP):
 
     def raw_ref(name):
         return builder.module_builder.as_(
-            target_mb.sys_raw(
+            target_builder.sys_raw(
                 builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "raw_key"))
             ),
             lower_use("block_reference_unchecked"),

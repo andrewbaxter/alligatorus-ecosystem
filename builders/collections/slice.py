@@ -14,11 +14,11 @@ values.atz's `element_aspect`: an owned type's is a mutable borrow); `sub((from,
 elements.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
     tuple_elements,
     argument,
@@ -111,7 +111,7 @@ def _dependencies(builder, target, out):
         out.append(
             builder.let(
                 local_name,
-                target_mb.function_dependency(
+                target_builder.function_dependency(
                     builder,
                     builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                     builder.string("slice_" + local_name),
@@ -284,7 +284,7 @@ def _objects(builder, statements, target):
                             "cv",
                             staged_in(
                                 builder,
-                                target_mb.pointer_at(
+                                target_builder.pointer_at(
                                     builder,
                                     data(),
                                     builder.call(

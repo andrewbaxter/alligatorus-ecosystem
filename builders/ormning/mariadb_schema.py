@@ -3,8 +3,8 @@ type relations of `mariadb::query::expr` that only look at types: `numeric_class
 `check_assignable`), the version builder (tables, fields, indices, constraints, custom types) and the migration
 graph nodes (`mariadb::schema`, `mariadb::graph`, the `Version` handles of `mariadb/mod.rs`)."""
 
-from ..eco_mb import entry
-from . import graphmigrate
+from ..source_builder import entry
+from . import graph_migrate
 from . import schema_common
 from .common import contains, find, sorted_put
 from .schema_common import (
@@ -1518,7 +1518,7 @@ def declare(library):
             ("version", "version"),
         ],
     )
-    graphmigrate.declare(library, ordering=True)
+    graph_migrate.declare(library, ordering=True)
 
     library.function(
         "node_table_new",

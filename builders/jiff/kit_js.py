@@ -22,7 +22,7 @@ The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `J
 TZif data's, and `index`, an `Int32Array` of four per name (jiff-tzdb.atz's flat lists: tzdb_module.flat_lets);
 `tzdb_bundled()` makes the record over them and a name or a zone's data is a `subarray` view, never a copy."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import kit, now_js, spec, tzdb_module
 
 FILE = "jiff-js.atz"

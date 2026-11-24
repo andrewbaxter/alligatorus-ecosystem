@@ -5,7 +5,7 @@ since jiff-dynamic.atz itself imports this module for its `tzdb_bundled`), flatt
 every kit reads (`flat_lets`: a constant list of primitives converts and embeds as one block of data, where a list
 of lists converts per element)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import kit_dynamic, zic_db
 
 FILE = "jiff-tzdb.atz"

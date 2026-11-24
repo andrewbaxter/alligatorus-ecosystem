@@ -2,7 +2,7 @@
 referential through options, mutually recursive), containers and union values made with `make`, built and read at
 compile time; tests/model/themodel-dynamic-test.att compares the log."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import fixture, themodel, themodel_dynamic
 
 

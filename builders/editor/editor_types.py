@@ -21,7 +21,7 @@ insert `n` at), `integers_add(sorted, n)` inserts `n` when absent (the vec's own
 or count; `option_f64` an optional number.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import component
 from ..llvm.kit import Kit, library
 

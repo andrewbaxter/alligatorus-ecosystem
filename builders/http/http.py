@@ -126,11 +126,11 @@ runs on the connection and the buffer positions searched for a terminator).
 """
 
 from ..core import values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..memory import box
 from ..model import inarybay_llvm, themodel, themodel_llvm
-from ..target_mb import (
+from ..target_builder import (
     TargetLlvm,
     const_function_library_module,
     const_argument,
@@ -140,7 +140,7 @@ from ..target_mb import (
     xx,
 )
 from ..uv import tasks
-from . import proto
+from . import protocol
 
 FILE = "http.atz"
 
@@ -306,7 +306,7 @@ def lib_body(builder, instrumented):
     library_statements.append(let("codec_error_type", builder.field(use("inarybay_llvm"), "error", "type")))
     library_statements.append(let("graph", builder.field(setup, "graph")))
     library_statements.append(let("codec", builder.field(setup, "codec")))
-    for name in proto.MODEL_TYPES:
+    for name in protocol.MODEL_TYPES:
         library_statements.append(
             let("type_" + name, builder.call_method(builder.field(setup, "types"), "get", builder.string(name)))
         )
@@ -2140,7 +2140,7 @@ def module(builder, instrumented=False):
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
     top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
 
-    top.append(builder.let("proto", builder.import_local("proto", proto.FILE)))
+    top.append(builder.let("proto", builder.import_local("proto", protocol.FILE)))
     label = "http_instrumented.library" if instrumented else "http.library"
     const_function_library_module(
         builder, top, label, "library", lambda inner_builder: lib_body(inner_builder, instrumented), "proto"

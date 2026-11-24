@@ -3,7 +3,7 @@ their builders (`pg/mod.rs`) and `build_query`, the query half of the crate's `g
 version yields its SQL text with `$N` parameters, the parameters (name and type, in placeholder order) and the result
 columns. Also the field migration default (`pg/graph/field.rs` create)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import query_common
 from .query_common import (
     add_returns,

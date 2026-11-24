@@ -3,7 +3,7 @@
 module's top level).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 
 def module(builder):

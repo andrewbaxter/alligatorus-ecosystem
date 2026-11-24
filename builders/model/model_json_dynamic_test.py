@@ -3,7 +3,7 @@
 each value, the JSON of the value read back from it (the same), and the codes of the errors malformed documents
 raise."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import fixture, model_json_dynamic, themodel, themodel_dynamic
 
 BAD = [

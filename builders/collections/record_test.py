@@ -9,10 +9,10 @@ heap balance: every record freed).
 `error_step="take_use"` (record-test-err-take-use.atz) uses the record after a take moved it: it must fail to build.
 """
 
-from .. import target_mb
+from .. import target_builder
 
-from ..eco_mb import entry
-from ..target_mb import convert
+from ..source_builder import entry
+from ..target_builder import convert
 from . import record
 from ..llvm.app import AppTest
 
@@ -53,7 +53,7 @@ def module(builder, error_step=None):
     lower_use = app.lower_use
 
     def cell(pointer):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
             convert(builder, lower_use("pointer_cast"), pointer, lower_use("type_pointer_i32")),
             builder.number(0),
@@ -180,7 +180,7 @@ def module(builder, error_step=None):
     top.append(builder.let("keyed_new", builder.field(builder.use("keyed"), "new")))
 
     def block_cell(name):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
             convert(
                 builder,
@@ -236,12 +236,12 @@ def module(builder, error_step=None):
             counted(1),
             check(
                 builder.equal(
-                    target_mb.pointer_at(
+                    target_builder.pointer_at(
                         builder,
                         convert(
                             builder,
                             lower_use("pointer_cast"),
-                            target_mb.sys_raw(
+                            target_builder.sys_raw(
                                 builder,
                                 builder.use("taken_block"),
                                 builder.lower(builder.field(builder.use("destructor"), "raw_key")),
@@ -306,12 +306,12 @@ def module(builder, error_step=None):
                 # the owned field's raw block (a reference to an owned field is not its plain under): the block's cell
                 check(
                     builder.equal(
-                        target_mb.pointer_at(
+                        target_builder.pointer_at(
                             builder,
                             convert(
                                 builder,
                                 lower_use("pointer_cast"),
-                                target_mb.sys_raw(
+                                target_builder.sys_raw(
                                     builder,
                                     field_of("record_value", "block"),
                                     builder.lower(builder.field(builder.use("destructor"), "raw_key")),

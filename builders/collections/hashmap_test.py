@@ -4,7 +4,7 @@ the key in, a present key drops the one passed, lookups take a borrow of the key
 unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
 of failed checks (37)."""
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import AppTest, option_pointer_value, typed_function_dependency
 from ..memory.counted import adopt_block, malloc_block
 
@@ -40,9 +40,9 @@ def module(builder):
             top.append(builder.let(type_name + "_" + member, builder.field(builder.use(type_name), member)))
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 lower_use("pointer_cast"),
                 builder.call(lower_use("count"), builder.tuple()),
@@ -82,7 +82,7 @@ def module(builder):
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
         builder.let(
-            "block_ref_raw", target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref"))
+            "block_ref_raw", target_builder.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref"))
         )
     )
     top.append(

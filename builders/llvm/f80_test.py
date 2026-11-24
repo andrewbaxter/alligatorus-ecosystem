@@ -18,7 +18,7 @@ The expected output comes from a C reference using `long double` and the same in
 from ..core import values
 from ..root_mode import APP, root_mode_finish
 from .app import llvm_setup, main_function
-from .. import target_mb
+from .. import target_builder
 from . import llvm_x86_64
 
 ERROR_PLAIN = "error_plain"
@@ -54,7 +54,9 @@ def _function_type(builder, llvm, parameter_types, result_type):
     return builder.call(
         builder.field(llvm, "function"),
         builder.record(
-            builder.entry("parameters", builder.tuple(*[builder.use(p) for p in parameter_types])),
+            builder.entry(
+                "parameters", builder.tuple(*[builder.use(parameter_type) for parameter_type in parameter_types])
+            ),
             builder.entry("return_type", builder.use(result_type)),
         ),
     )
@@ -117,7 +119,7 @@ def module(builder, mode=APP):
         declare(
             name,
             kind,
-            *target_mb.function_definition_fields(
+            *target_builder.function_definition_fields(
                 builder, builder.use("llvm_module"), name, params, builder.use(function_type), body_
             ),
         )
@@ -145,7 +147,7 @@ def module(builder, mode=APP):
         )
 
     def pointer(value, to):
-        return target_mb.convert(builder, _lower_use(builder, "pointer_cast"), value, _lower_use(builder, to))
+        return target_builder.convert(builder, _lower_use(builder, "pointer_cast"), value, _lower_use(builder, to))
 
     def f80(value):
         return builder.module_builder.as_(value, _lower_use(builder, "type_f80"))
@@ -182,7 +184,7 @@ def module(builder, mode=APP):
         builder.entry("element", builder.use("type_f80")),
         builder.entry(
             "values",
-            initializer("floats", builder.list_new(builder.types_double(), *[builder.number(v) for v in LIST])),
+            initializer("floats", builder.list_new(builder.types_double(), *[builder.number(value) for value in LIST])),
         ),
     )
     top.append(
@@ -217,7 +219,7 @@ def module(builder, mode=APP):
                 print_formatted(
                     "string_hex_byte",
                     builder.call(
-                        builder.field(target_mb.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
+                        builder.field(target_builder.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
                         _lower_use(builder, "type_i32"),
                     ),
                 )
@@ -367,7 +369,7 @@ def module(builder, mode=APP):
         body.append(
             print_formatted(
                 "string_hex_word",
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder, pointer(_lower_use(builder, "global_f32"), "type_pointer_u32"), builder.number(0)
                 ),
             )
@@ -394,7 +396,9 @@ def module(builder, mode=APP):
     for i in range(len(LIST)):
         show(
             "list " + str(i),
-            target_mb.pointer_at(builder, pointer(_lower_use(builder, "table"), "type_pointer_f80"), builder.number(i)),
+            target_builder.pointer_at(
+                builder, pointer(_lower_use(builder, "table"), "type_pointer_f80"), builder.number(i)
+            ),
         )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("size")))))
     body.append(
@@ -475,7 +479,7 @@ def module(builder, mode=APP):
     body.append(
         print_formatted(
             "string_hex_word",
-            target_mb.pointer_at(
+            target_builder.pointer_at(
                 builder, pointer(_lower_use(builder, "global_f32"), "type_pointer_u32"), builder.number(0)
             ),
         )

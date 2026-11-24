@@ -3,7 +3,7 @@ caller binding the result of a call through each and letting both drop; both ret
 type. The block's destroy counts into a global; the app exits with the count less the two expected destroys (0)."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import destructor
 

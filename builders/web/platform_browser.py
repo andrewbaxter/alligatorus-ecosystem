@@ -16,7 +16,7 @@ builtins (musl's `strtod` scans in `long double`, which wasm32's is f128, whose 
 arithmetic too), compiled from pinned sources (compiler_rt.py) rather than linked from the toolchain's archive, so
 the shipped module depends on no library path of the environment. The layer is composed (`layer`: the C runtime
 linked and the compile of the app's IR are its arguments): the heap check's layer (platform-browser-heapcheck.atz,
-platform_browser_heapcheck.py) links crt-browser-heapcheck.atz instead and compiles the IR through `opt` and `llc`.
+platform_browser_heap_check.py) links crt-browser-heapcheck.atz instead and compiles the IR through `opt` and `llc`.
 The module has no entry (the loader calls `__wasm_call_ctors`, the static constructors wasm-ld gathers, then
 `_start`); its imports are the host's alone (the `webidl` ones), the function table exported
 (`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libraries`) reaches
@@ -37,13 +37,13 @@ of line 0 or ending a sequence ends a range), strips the DWARF and names the map
 section, in the build step itself.
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..platform import driver
-from ..core import srcmap_wasm
+from ..core import source_map_wasm
 from ..llvm.llvm_ir import render_type
 from . import crt_browser, webidl_hooks
 from .webidl_js import host_members, js_constant_call
-from ..target_mb import argument, errors_type, module_must, parameter_field, string_type, eval_type
+from ..target_builder import argument, errors_type, module_must, parameter_field, string_type, eval_type
 
 HTML = """<!doctype html>
 <html>
@@ -191,7 +191,7 @@ def _run_link(builder, body, triple, app_compile):
         builder.foreach(
             builder.field(builder.use("arg"), "libraries"),
             "library",
-            target_mb.push(
+            target_builder.push(
                 builder, builder.use("arguments"), builder.concatenate(builder.string("-l"), builder.use("library"))
             ),
         )
@@ -375,7 +375,7 @@ def _glue(builder, body):
     body.append(builder.let("any", builder.lower(builder.field(builder.use("js"), "any"))))
     body.append(builder.let("string", builder.lower(builder.field(builder.use("js"), "string"))))
     body.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -415,7 +415,7 @@ def _glue(builder, body):
         ),
     )
     # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
-    body.append(target_mb.gather_let(builder, "__glue_errors"))
+    body.append(target_builder.gather_let(builder, "__glue_errors"))
     body.append(
         builder.foreach(
             builder.call(
@@ -521,7 +521,7 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(builder.let("target", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl-js.atz")))
-    top.append(builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", srcmap_wasm.FILE)))
+    top.append(builder.let("srcmap_wasm", builder.import_local("srcmap_wasm", source_map_wasm.FILE)))
     top.append(builder.let("crt", builder.import_local("crt", crt_file)))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
@@ -531,15 +531,15 @@ def layer(builder, triple, crt_file, app_compile):
         builder.entry("type", eval_type(builder)),
         builder.entry("body", builder.module_builder.types_expr()),
     ]
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder, top, "web", "main_function", builder.record(*function_fields), builder.module_builder.eval_value()
     )
-    target_mb.function_module_throws(builder, "main_function")
-    target_mb.function_implementation(
+    target_builder.function_module_throws(builder, "main_function")
+    target_builder.function_implementation(
         builder,
         top,
         "main_function",
-        target_mb.body(
+        target_builder.body(
             builder,
             builder.return_(
                 builder.call(
@@ -561,7 +561,7 @@ def layer(builder, triple, crt_file, app_compile):
     _glue(builder, body)
     body.append(builder.let("ready", _ready(builder, "ready", ["source"], [], [], builder.tuple())))
     body.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -587,7 +587,7 @@ def layer(builder, triple, crt_file, app_compile):
     body.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),
@@ -788,7 +788,7 @@ def layer(builder, triple, crt_file, app_compile):
     module_body.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

@@ -4,7 +4,7 @@ condition, an undeclared global's type, a `throw` in a function declaring no exc
 value out of its element type's range.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 
 def _js_field(builder, name):
@@ -103,12 +103,12 @@ def module(builder, case):
             builder.module_builder.as_(builder.string("x"), builder.lower(string)),
         )
     top.append(
-        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

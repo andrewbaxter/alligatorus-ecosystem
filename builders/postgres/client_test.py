@@ -8,7 +8,7 @@ two fields, its one row of two columns, its tag); closing; a cleartext password 
 `server` with SQLSTATE 28P01."""
 
 from ..llvm.app import AppTest
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import client
 
 TEXTS = [

@@ -7,10 +7,10 @@ constants) only. `struct{name, fields}` is a user struct type, declared in the s
 spells it (`glsl_module.ir`); a record with exactly its fields converts to it.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..core import errs, values
-from ..target_mb import (
+from ..target_builder import (
     bind_value_aspects,
     eresult_string_type,
     bind_fresh_implementation,
@@ -231,7 +231,7 @@ BUILTINS = [
 
 
 def _function_definition(builder, out, name, argument_type, return_type):
-    return target_mb.function_definition(builder, out, TARGET, name, argument_type, return_type)
+    return target_builder.function_definition(builder, out, TARGET, name, argument_type, return_type)
 
 
 def _glsl_module_type(builder):
@@ -290,7 +290,7 @@ def _fresh(builder, module_):
 
 
 def _current_module(builder, return_inner=None):
-    return target_mb.current_module_of(builder, "glsl_target", return_inner)
+    return target_builder.current_module_of(builder, "glsl_target", return_inner)
 
 
 def _operand(builder, xx_, loc_, type_, code_value):
@@ -346,7 +346,7 @@ def _vector_type(builder, kind, count):
 def _host_operator(builder, host_function, operator_text, *operands):
     """An operator's body: the host function `host_function` over the module, the operation `operator_text` and the
     `operands`."""
-    return target_mb.host_operator_code_value(
+    return target_builder.host_operator_code_value(
         builder,
         host_function,
         _current_module(builder),
@@ -1114,7 +1114,7 @@ def _set_implementation(builder, out, object_name):
 
 def _construct(builder, code_value):
     """Constructs a value of the type (`outer`) from `code_value`: a glsl value, a constant or a tuple of them."""
-    return target_mb.host_operator_code_value(
+    return target_builder.host_operator_code_value(
         builder,
         "host_construct",
         _current_module(builder),
@@ -1131,7 +1131,7 @@ def _constructible(builder, from_type):
         or_bool(
             builder,
             has_aspect(builder, xx(builder), from_type, "aspect_glsl_type"),
-            builder.field(target_mb.tuple_types(builder, xx(builder), from_type), "is_some"),
+            builder.field(target_builder.tuple_types(builder, xx(builder), from_type), "is_some"),
         ),
     )
 
@@ -1178,7 +1178,7 @@ def _conversion_methods(builder, out):
         `converts(receiver_kind, target_kind)` is whether the operation converts the receiver kind
         `receiver_kind` to the target kind `target_kind`."""
         object_name = "conversion_" + operation
-        target_mb.method_type(builder, out, object_name, "glsl conversion " + operation)
+        target_builder.method_type(builder, out, object_name, "glsl conversion " + operation)
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
@@ -1187,7 +1187,7 @@ def _conversion_methods(builder, out):
                     "call",
                     body(
                         builder,
-                        *target_mb.const_type_argument(
+                        *target_builder.const_type_argument(
                             builder, "glsl conversion", argument(builder, "argument"), "target_type"
                         ),
                         builder.let(
@@ -1195,7 +1195,7 @@ def _conversion_methods(builder, out):
                             code_value_of(
                                 builder,
                                 code_value_code(builder, argument(builder, "function")),
-                                code_value_value(builder, target_mb.receiver_of(builder)),
+                                code_value_value(builder, target_builder.receiver_of(builder)),
                             ),
                         ),
                         builder.let("receiver_value_type", code_value_value_type(builder, builder.use("receiver"))),
@@ -1316,7 +1316,7 @@ def _conversion_methods(builder, out):
             return builder.equal(kind, builder.string("float"))
         return kind_in(kind, "int", "uint", "float")
 
-    target_mb.method_fields(
+    target_builder.method_fields(
         builder,
         out,
         "type_scalar",
@@ -1356,7 +1356,7 @@ def _swizzle_statements(builder, fail):
     return [
         builder.let(
             "swizzle",
-            target_mb.key_name(
+            target_builder.key_name(
                 builder,
                 argument(builder, "key"),
                 fail,
@@ -1928,8 +1928,8 @@ def _define_types(builder, out):
                 "field",
                 body(
                     builder,
-                    target_mb.gather_let(builder, "__field_collector"),
-                    target_mb.part_option(
+                    target_builder.gather_let(builder, "__field_collector"),
+                    target_builder.part_option(
                         builder,
                         "__field_collector",
                         "vector_value",
@@ -1937,7 +1937,7 @@ def _define_types(builder, out):
                         lambda fail: [
                             builder.let(
                                 "vector_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder, _operand_eresult(builder, outer(builder), argument(builder, "value")), fail
                                 ),
                             )
@@ -1949,16 +1949,16 @@ def _define_types(builder, out):
                             builder.entry("length", builder.int_of(0)), builder.entry("invalid", builder.int_of(0))
                         ),
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__field_collector",
                         "swizzle",
                         string_type(builder),
                         lambda fail: _swizzle_statements(builder, fail),
                     ),
-                    target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "vector_value"),
-                    target_mb.part_value(builder, "swizzle"),
+                    target_builder.fail_gathered(builder, "__field_collector", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "vector_value"),
+                    target_builder.part_value(builder, "swizzle"),
                     builder.let(
                         "result_type",
                         builder.if_else(
@@ -2104,7 +2104,7 @@ def _member_identifier(builder, keys, key):
     return builder.module_builder.labeled(
         "__member_identifier",
         builder.sequence(
-            builder.let("__member_index", target_mb.member_index(builder, keys, key)),
+            builder.let("__member_index", target_builder.member_index(builder, keys, key)),
             builder.if_only(
                 builder.equal(builder.use("__member_index"), builder.int_of(-1)),
                 builder.module_builder.panic(builder.string("glsl: no such struct field")),
@@ -2126,18 +2126,18 @@ def _struct_record(builder, out):
         builder.implement_interface(
             builder.use("type_struct"),
             aspect_interface(builder, "record"),
-            builder.entry("field_types", target_mb.member_types(builder, keys, elements)),
+            builder.entry("field_types", target_builder.member_types(builder, keys, elements)),
             builder.entry(
                 "take_fields",
                 builder.sequence(
                     builder.let(
                         "field_results",
                         builder.map_new(
-                            builder.module_builder.types_constkey(), target_mb.eresult_code_value_type(builder)
+                            builder.module_builder.types_constkey(), target_builder.eresult_code_value_type(builder)
                         ),
                     ),
                     builder.let("struct_value", reinterpret(builder, argument(builder, "value"), "glsl_value")),
-                    target_mb.zip_lists(
+                    target_builder.zip_lists(
                         builder,
                         keys,
                         elements,
@@ -2225,7 +2225,7 @@ def _define_struct(builder, out):
                     builder.if_only(
                         builder.not_(
                             builder.field(
-                                target_mb.member_type(
+                                target_builder.member_type(
                                     builder,
                                     inner_field(builder, "keys"),
                                     inner_field(builder, "elements"),
@@ -2256,17 +2256,17 @@ def _define_struct(builder, out):
             builder.let("module", _current_module(builder)),
             builder.let(
                 "record_fields",
-                target_mb.composite_parts(builder, argument(builder, "cv"), "record"),
+                target_builder.composite_parts(builder, argument(builder, "cv"), "record"),
             ),
             builder.let("out", instructions_new(builder)),
             _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
             builder.let("expressions", builder.list_new(string_type(builder))),
             # every field is converted before any failure leaves: the errors of all of them are the cast's
-            *target_mb.parts_each(
+            *target_builder.parts_each(
                 builder,
-                target_mb.fail_return(builder),
+                target_builder.fail_return(builder),
                 "struct_field",
-                lambda part: target_mb.zip_lists(
+                lambda part: target_builder.zip_lists(
                     builder,
                     inner_field(builder, "keys"),
                     inner_field(builder, "elements"),
@@ -2276,12 +2276,12 @@ def _define_struct(builder, out):
                     part.block(
                         builder.let(
                             "field_value",
-                            target_mb.unwrap_or(
+                            target_builder.unwrap_or(
                                 builder,
                                 _operand_eresult(
                                     builder,
                                     builder.use("field_type"),
-                                    target_mb.unwrap_or(
+                                    target_builder.unwrap_or(
                                         builder,
                                         builder.call_method(
                                             builder.use("record_fields"), "get", builder.use("field_key")
@@ -2373,8 +2373,8 @@ def _define_struct(builder, out):
                 body(
                     builder,
                     builder.let("key", argument(builder, "key")),
-                    target_mb.gather_let(builder, "__field_collector"),
-                    target_mb.part_option(
+                    target_builder.gather_let(builder, "__field_collector"),
+                    target_builder.part_option(
                         builder,
                         "__field_collector",
                         "struct_value",
@@ -2382,13 +2382,13 @@ def _define_struct(builder, out):
                         lambda fail: [
                             builder.let(
                                 "struct_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder, _operand_eresult(builder, outer(builder), argument(builder, "value")), fail
                                 ),
                             )
                         ],
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__field_collector",
                         "field_type",
@@ -2396,7 +2396,7 @@ def _define_struct(builder, out):
                         lambda fail: [
                             builder.let(
                                 "field_type_found",
-                                target_mb.member_type(
+                                target_builder.member_type(
                                     builder,
                                     inner_field(builder, "keys"),
                                     inner_field(builder, "elements"),
@@ -2410,16 +2410,16 @@ def _define_struct(builder, out):
                                         builder.string("glsl: "),
                                         inner_field(builder, "name"),
                                         builder.string(" has no field "),
-                                        target_mb.key_string(builder, builder.use("key")),
+                                        target_builder.key_string(builder, builder.use("key")),
                                     )
                                 ),
                             ),
                             builder.let("field_type", builder.field(builder.use("field_type_found"), "value")),
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "struct_value"),
-                    target_mb.part_value(builder, "field_type"),
+                    target_builder.fail_gathered(builder, "__field_collector", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "struct_value"),
+                    target_builder.part_value(builder, "field_type"),
                     builder.return_(
                         ok_code_value(
                             builder,
@@ -2572,8 +2572,8 @@ def _define_references(builder, out):
                     builder.let("out", instructions_new(builder)),
                     # the callee, the argument count and every argument are converted before any failure
                     # leaves: the errors of all of them are the call's
-                    target_mb.gather_let(builder, "__call_collector"),
-                    target_mb.part_option(
+                    target_builder.gather_let(builder, "__call_collector"),
+                    target_builder.part_option(
                         builder,
                         "__call_collector",
                         "callee",
@@ -2581,7 +2581,7 @@ def _define_references(builder, out):
                         lambda fail: [
                             builder.let(
                                 "callee",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     _operand_eresult(builder, outer(builder), argument(builder, "function")),
                                     fail,
@@ -2607,14 +2607,14 @@ def _define_references(builder, out):
                                     builder.list_new(
                                         builder.module_builder.types_code_value(), argument(builder, "argument")
                                     ),
-                                    target_mb.unwrap_or(
+                                    target_builder.unwrap_or(
                                         builder,
                                         as_eresult(
                                             builder,
                                             _elements(builder, argument(builder, "argument")),
                                             builder.list_type(builder.module_builder.types_code_value()),
                                         ),
-                                        target_mb.fail_collect(
+                                        target_builder.fail_collect(
                                             builder,
                                             "__call_collector",
                                             builder.module_builder.return_label("__call_arguments"),
@@ -2644,7 +2644,7 @@ def _define_references(builder, out):
                                         builder.field(builder.use("parameter_count"), "value"),
                                     )
                                 ),
-                                target_mb.fail_collect(
+                                target_builder.fail_collect(
                                     builder, "__call_collector", builder.module_builder.return_label("__call_arguments")
                                 )(
                                     builder.concatenate(
@@ -2682,7 +2682,7 @@ def _define_references(builder, out):
                                         builder.sequence(
                                             builder.let(
                                                 "argument_value",
-                                                target_mb.unwrap_or(
+                                                target_builder.unwrap_or(
                                                     builder,
                                                     _operand_eresult(
                                                         builder,
@@ -2695,7 +2695,7 @@ def _define_references(builder, out):
                                                         ),
                                                         builder.use("element"),
                                                     ),
-                                                    target_mb.fail_collect(
+                                                    target_builder.fail_collect(
                                                         builder,
                                                         "__call_collector",
                                                         builder.module_builder.return_label("__call_argument"),
@@ -2719,8 +2719,8 @@ def _define_references(builder, out):
                             ),
                         ),
                     ),
-                    target_mb.fail_gathered(builder, "__call_collector", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "callee"),
+                    target_builder.fail_gathered(builder, "__call_collector", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "callee"),
                     builder.let(
                         "call",
                         builder.concatenate(
@@ -3086,7 +3086,7 @@ def _define_references(builder, out):
                     builder.let("key", argument(builder, "key")),
                     builder.let(
                         "found_field",
-                        target_mb.member_find(
+                        target_builder.member_find(
                             builder,
                             inner_field(builder, "fields"),
                             lowered_object_type(builder, "glsl_block_field"),
@@ -3130,7 +3130,7 @@ def _define_references(builder, out):
                                 builder.string("glsl: block "),
                                 inner_field(builder, "name"),
                                 builder.string(" has no field "),
-                                target_mb.key_string(builder, builder.use("key")),
+                                target_builder.key_string(builder, builder.use("key")),
                             ),
                         )
                     ),
@@ -3189,14 +3189,14 @@ def _define_module(builder, out):
             builder.increment(inner_field(builder, "counter")),
             builder.return_(
                 builder.concatenate(
-                    target_mb.identifier_of(builder, builder.use("arg")),
+                    target_builder.identifier_of(builder, builder.use("arg")),
                     builder.string("_"),
                     to_string(builder, builder.use("counter")),
                 )
             ),
         ),
     )
-    target_mb.module_definitions_lookup(builder, out, "glsl_module", "glsl_definition")
+    target_builder.module_definitions_lookup(builder, out, "glsl_module", "glsl_definition")
     # A type's glsl spelling. A struct is declared once per identity, on first use: its field types first (a
     # nested struct's declaration precedes it), then `struct <name> { .. };` under a name minted from its hint.
     context = inner_field(builder, "xx", "value")
@@ -3219,13 +3219,13 @@ def _define_module(builder, out):
                 ),
             ),
             builder.return_(
-                target_mb.define_once(
+                target_builder.define_once(
                     builder,
                     outer(builder),
                     aspect_call(builder, context, builder.use("arg"), "aspect_struct", "id"),
                     builder.sequence(
                         builder.let("parts", builder.list_new(string_type(builder))),
-                        target_mb.zip_lists(
+                        target_builder.zip_lists(
                             builder,
                             aspect_call(builder, context, builder.use("arg"), "aspect_struct", "keys"),
                             aspect_call(builder, context, builder.use("arg"), "aspect_struct", "elements"),
@@ -3752,7 +3752,7 @@ def _define_module(builder, out):
 def _if_branch_statements(builder, code_value_variable, collector, label):
     """An `if` arm's accounting over its result `code_value_variable`, a block labeled `label`: its errors are added to
     the expr_err list `collector` and leave the block."""
-    fail = target_mb.fail_collect(builder, collector, builder.module_builder.return_label(label))
+    fail = target_builder.fail_collect(builder, collector, builder.module_builder.return_label(label))
     valued = and_bool(
         builder,
         code_value_has_value(builder, builder.use(code_value_variable)),
@@ -3769,17 +3769,17 @@ def _if_branch_statements(builder, code_value_variable, collector, label):
                 ),
                 fail("if branches must yield glsl values"),
             ),
-            target_mb.arms_branch(
+            target_builder.arms_branch(
                 builder,
                 code_value_variable,
                 valued,
                 [
-                    target_mb.arms_first_valued(
+                    target_builder.arms_first_valued(
                         builder, code_value_value_type(builder, builder.use(code_value_variable))
                     ),
                     builder.let(
                         "branch_value",
-                        target_mb.unwrap_or(
+                        target_builder.unwrap_or(
                             builder,
                             _operand_eresult(
                                 builder,
@@ -3960,7 +3960,7 @@ def _define_target(builder, out):
             structural_exits(builder)[1],
             # A glsl value is carried to the block's landing (its result variable), a global as the value it holds
             # (its held type's); a constant is the result itself.
-            target_mb.exit_value_hook(
+            target_builder.exit_value_hook(
                 builder,
                 lambda code_value: _is_glsl(builder, xx(builder), code_value),
                 lambda code_value: builder.if_else(
@@ -4054,13 +4054,13 @@ def _define_target(builder, out):
                     builder,
                     builder.let("module", _current_module(builder)),
                     builder.let("out", instructions_new(builder)),
-                    target_mb.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
+                    target_builder.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
                     count_let(builder, "condition_count"),
                     count_loop(builder, "condition_count", argument(builder, "conditions")),
                     builder.let("condition_index", builder.record(builder.entry("value", builder.int_of(0)))),
                     # every arm's value is converted before any failure leaves: the errors of all of them are the
                     # if's (a condition arrives converted to `bool` by the `condition` hook, as it was evaluated)
-                    target_mb.gather_let(builder, "__if_collector"),
+                    target_builder.gather_let(builder, "__if_collector"),
                     builder.foreach(
                         argument(builder, "conditions"),
                         "branch",
@@ -4111,10 +4111,10 @@ def _define_target(builder, out):
                             push(builder, builder.use("out"), control_instruction(builder, "close", "}")),
                         ),
                     ),
-                    target_mb.fail_gathered(builder, "__if_collector", target_mb.fail_return(builder)),
+                    target_builder.fail_gathered(builder, "__if_collector", target_builder.fail_return(builder)),
                     builder.if_only(
                         builder.not_(builder.field(argument(builder, "else"), "is_some")),
-                        target_mb.arms_no_else(builder),
+                        target_builder.arms_no_else(builder),
                     ),
                     builder.let(
                         "depth",
@@ -4145,7 +4145,7 @@ def _define_target(builder, out):
                             ),
                         ),
                     ),
-                    *target_mb.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
+                    *target_builder.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
                     builder.let("all", instructions_new(builder)),
                     push(
                         builder,
@@ -4216,9 +4216,9 @@ def _want_list(builder, *keys):
 
 def _fail_function(builder):
     """The `fail` of a failing host function (`function_fails`): its errors leave it."""
-    return target_mb.Fail(
+    return target_builder.Fail(
         lambda message: fail_error(builder, loc(builder), message),
-        lambda errors: target_mb.fail_errors(builder, errors),
+        lambda errors: target_builder.fail_errors(builder, errors),
         True,
     )
 
@@ -4226,7 +4226,7 @@ def _fail_function(builder):
 def _field_fail(builder, label):
     """The `fail` of one part of `host_fields`: its errors are added to `__fields_collector` and it leaves the block
     `label`."""
-    return target_mb.fail_collect(builder, "__fields_collector", builder.module_builder.return_label(label))
+    return target_builder.fail_collect(builder, "__fields_collector", builder.module_builder.return_label(label))
 
 
 def _define_hooks(builder, out):
@@ -4318,7 +4318,7 @@ def _define_hooks(builder, out):
             builder.let("fields", builder.list_new(lowered_object_type(builder, "glsl_block_field"))),
             builder.let("pairs", _elements(builder, argument(builder, "cv"))),
             # every field is checked before any failure leaves: the errors of all of them are the block's
-            target_mb.gather_let(builder, "__fields_collector"),
+            target_builder.gather_let(builder, "__fields_collector"),
             builder.foreach(
                 builder.use("pairs"),
                 "pair_code",
@@ -4327,7 +4327,7 @@ def _define_hooks(builder, out):
                     builder.sequence(
                         builder.let(
                             "pair",
-                            target_mb.unwrap_or(
+                            target_builder.unwrap_or(
                                 builder,
                                 as_eresult(
                                     builder,
@@ -4483,7 +4483,7 @@ def _define_hooks(builder, out):
                     ),
                 ),
             ),
-            target_mb.fail_gathered(builder, "__fields_collector", _fail_function(builder)),
+            target_builder.fail_gathered(builder, "__fields_collector", _fail_function(builder)),
             builder.return_(builder.use("fields")),
         ),
     )
@@ -4499,7 +4499,7 @@ def _definition_functions(builder, out):
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
 
     def wrap(object_name, *fields):
-        return target_mb.lower_wrapper(builder, construct(builder, object_name, *fields))
+        return target_builder.lower_wrapper(builder, construct(builder, object_name, *fields))
 
     def module_context():
         return builder.call_method(argument(builder, "module"), "xx", builder.tuple())
@@ -4723,7 +4723,7 @@ def _definition_functions(builder, out):
             ),
             builder.module_builder.eval_value(),
         )
-        target_mb.function_module_throws(builder, "core_" + kind)
+        target_builder.function_module_throws(builder, "core_" + kind)
         function_implementation(
             builder,
             out,
@@ -4771,7 +4771,7 @@ def _definition_functions(builder, out):
                 ),
                 builder.let(
                     "symbol",
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder,
                         builder.call_method(
                             argument(builder, "module"),
@@ -4837,7 +4837,7 @@ def _declaration_functions(builder, out):
             ],
         ),
     ]:
-        target_mb.function_definition(
+        target_builder.function_definition(
             builder,
             out,
             "glsl",
@@ -4847,7 +4847,7 @@ def _declaration_functions(builder, out):
         )
         if kind in ("internal_function", "export_function"):
             # Their bodies compile at the call: the errors are thrown to the module's top level.
-            target_mb.function_module_throws(builder, kind)
+            target_builder.function_module_throws(builder, kind)
         arguments = [
             builder.entry(
                 name,
@@ -4859,7 +4859,7 @@ def _declaration_functions(builder, out):
             )
             for name, _ in fields
         ]
-        target_mb.function_implementation(
+        target_builder.function_implementation(
             builder,
             out,
             kind,
@@ -5046,8 +5046,8 @@ def _define_builtins(builder, out):
         builder.aspect_dispatch(
             lower_use(builder, "aspect_builtin_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
         ),
-        target_mb.no_cast_from(builder),
-        target_mb.cast_from_panic(builder),
+        target_builder.no_cast_from(builder),
+        target_builder.cast_from_panic(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
         body(
@@ -5071,12 +5071,12 @@ def _define_builtins(builder, out):
             builder.entry("name", inner_field(builder, "name")),
         )
     )
-    target_mb.define_empty_binding(builder, out, "glsl_empty_binding", "glsl empty value binding")
+    target_builder.define_empty_binding(builder, out, "glsl_empty_binding", "glsl empty value binding")
     out.append(
         builder.implement_interface(
             builder.use("type_builtin"),
             builder.module_builder.eval_aspect_bind(),
-            builder.entry("bind", target_mb.bind_empty(builder, "glsl_empty_binding")),
+            builder.entry("bind", target_builder.bind_empty(builder, "glsl_empty_binding")),
         )
     )
     out.append(
@@ -5093,9 +5093,9 @@ def _define_builtins(builder, out):
                         "descriptors", builder.list_new(lowered_object_type(builder, "argument_descriptor_union"))
                     ),
                     # every argument is checked before any failure leaves: the errors of all of them are the call's
-                    *target_mb.parts_each(
+                    *target_builder.parts_each(
                         builder,
-                        target_mb.fail_return(builder),
+                        target_builder.fail_return(builder),
                         "builtin_descriptor",
                         lambda part: builder.foreach(
                             builder.use("elements"),
@@ -5326,9 +5326,9 @@ def _define_builtins(builder, out):
                         "return_type", builder.record(builder.entry("value", builder.option_type_lowered_none()))
                     ),
                     # every argument is converted before any failure leaves: the errors of all of them are the call's
-                    *target_mb.parts_each(
+                    *target_builder.parts_each(
                         builder,
-                        target_mb.fail_return(builder),
+                        target_builder.fail_return(builder),
                         "builtin_operand",
                         lambda part: builder.foreach(
                             builder.use("parts"),
@@ -5366,7 +5366,7 @@ def _define_builtins(builder, out):
                                                     part.block(
                                                         builder.let(
                                                             "element_value",
-                                                            target_mb.unwrap_or(
+                                                            target_builder.unwrap_or(
                                                                 builder,
                                                                 _operand_eresult(
                                                                     builder,
@@ -5526,7 +5526,7 @@ def module(builder):
                 construct(
                     builder,
                     "type_struct",
-                    builder.entry("id", target_mb.fresh_unique(builder)),
+                    builder.entry("id", target_builder.fresh_unique(builder)),
                     builder.entry("name", argument(builder, "name")),
                     builder.entry("keys", builder.use("keys")),
                     builder.entry("elements", builder.use("elements")),
@@ -5684,7 +5684,7 @@ def module(builder):
         builtins.append(
             builder.entry(
                 row[0],
-                target_mb.lower_wrapper(
+                target_builder.lower_wrapper(
                     builder,
                     lowered_type_instance(
                         builder, "type_builtin", builder.record(builder.entry("name", builder.string(row[0])))
@@ -5813,7 +5813,7 @@ def _define_data(builder, out):
         builder,
         out,
         "aspect_struct",
-        builder.entry("id", target_mb.unique_type(builder)),
+        builder.entry("id", target_builder.unique_type(builder)),
         builder.entry("name", string_type(builder)),
         builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
         builder.entry("elements", builder.list_type(eval_type(builder))),
@@ -5928,15 +5928,15 @@ def _define_data(builder, out):
             builder.use("glsl_value"),
             builder.module_builder.eval_value(),
             builder.entry("type", inner_field(builder, "type")),
-            builder.entry("artifact_exporter", target_mb.artifact_exporter_implementation(builder, "glsl_value")),
+            builder.entry("artifact_exporter", target_builder.artifact_exporter_implementation(builder, "glsl_value")),
         )
     )
-    target_mb.define_record(
+    target_builder.define_record(
         builder,
         out,
         "glsl_definition",
         "glsl definition",
-        [("id", target_mb.unique_type(builder)), ("ref", target_mb.string_type(builder))],
+        [("id", target_builder.unique_type(builder)), ("ref", target_builder.string_type(builder))],
     )
     define_object(
         builder,
@@ -6005,7 +6005,7 @@ def _define_data(builder, out):
         "type_struct",
         "glsl struct type",
         builder.record(
-            builder.entry("id", target_mb.unique_type(builder)),
+            builder.entry("id", target_builder.unique_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
             builder.entry("elements", builder.list_type(eval_type(builder))),
@@ -6266,13 +6266,13 @@ def _define_helpers(builder, out):
                 fail_error(builder, loc(builder), "argument has no value"),
             ),
             builder.let(
-                "tuple_parts", target_mb.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))
+                "tuple_parts", target_builder.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))
             ),
             builder.if_else(
                 builder.field(builder.use("tuple_parts"), "is_some"),
                 # every element is taken before any failure leaves: the errors of all of them are the tuple's
                 builder.sequence(
-                    *target_mb.parts_each(
+                    *target_builder.parts_each(
                         builder,
                         _fail_function(builder),
                         "host_element",
@@ -6283,7 +6283,7 @@ def _define_helpers(builder, out):
                                 push(
                                     builder,
                                     builder.use("elements"),
-                                    target_mb.unwrap_or(builder, builder.use("element_result"), part.fail),
+                                    target_builder.unwrap_or(builder, builder.use("element_result"), part.fail),
                                 )
                             ),
                         ),

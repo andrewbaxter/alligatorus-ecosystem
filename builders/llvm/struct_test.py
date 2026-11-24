@@ -3,7 +3,7 @@
 a byte), fields sit at C offsets (by alignment, in canonical key order), a nested record and a tuple field are
 places too, and a tuple field assigns whole. The app exits with the number of failed checks (19)."""
 
-from .. import target_mb
+from .. import target_builder
 from .app import AppTest
 
 BLOCKS = [
@@ -16,12 +16,12 @@ BLOCKS = [
 
 def _types(builder, app):
     """The record types and the pointer types."""
-    lib = app.target_use()
-    app.let("pointer_cast", builder.field(lib, "pointer_cast"))
+    library = app.target_use()
+    app.let("pointer_cast", builder.field(library, "pointer_cast"))
     app.let(
         "scalars_type",
         builder.call(
-            builder.field(lib, "record"),
+            builder.field(library, "record"),
             builder.record(
                 builder.entry("flag", builder.use("type_i1")),
                 builder.entry("integer", builder.use("type_i32")),
@@ -33,7 +33,7 @@ def _types(builder, app):
     app.let(
         "nested_type",
         builder.call(
-            builder.field(lib, "record"),
+            builder.field(library, "record"),
             builder.record(
                 builder.entry("inner", builder.use("scalars_type")), builder.entry("outer", builder.use("type_i32"))
             ),
@@ -41,12 +41,12 @@ def _types(builder, app):
     )
     app.let(
         "pair_type",
-        builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("type_i32"), builder.use("type_i32"))),
+        builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("type_i32"), builder.use("type_i32"))),
     )
     app.let(
         "tuple_field_type",
         builder.call(
-            builder.field(lib, "record"),
+            builder.field(library, "record"),
             builder.record(
                 builder.entry("pair", builder.use("pair_type")), builder.entry("word", builder.use("type_i32"))
             ),
@@ -63,10 +63,10 @@ def _checks(builder, lower_use, check):
         return builder.module_builder.field(base, builder.string(name))
 
     def element_at(base, index):
-        return target_mb.pointer_at(builder, base, builder.number(index))
+        return target_builder.pointer_at(builder, base, builder.number(index))
 
     def block(name, to):
-        return target_mb.convert(
+        return target_builder.convert(
             builder, lower_use("pointer_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to)
         )
 

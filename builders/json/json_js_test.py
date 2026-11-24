@@ -3,7 +3,7 @@ echoed compactly through the parser and writer (nesting, escapes both ways, a su
 kept as their text), malformed documents (their error codes), and the writer's own number pieces (`int`, and a
 bigint beyond a double's exact range)."""
 
-from .. import target_mb
+from .. import target_builder
 from . import json_js
 
 # (document, what the echo prints)
@@ -172,14 +172,14 @@ def module(builder):
         ),
     ]
     top.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*staged)))
         )
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

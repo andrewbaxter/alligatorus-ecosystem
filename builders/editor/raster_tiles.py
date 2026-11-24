@@ -22,7 +22,7 @@ yields that rectangle). `image_rgb8_row(image, color, y, out)` writes row `y` as
 is)."""
 
 from .component import imports, record, import_names, vec
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import component, editor_types, raster_color
 from ..llvm.kit import Kit, library
 

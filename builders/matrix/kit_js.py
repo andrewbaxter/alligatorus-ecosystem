@@ -204,7 +204,9 @@ def _declaration(builder, out, declaration, top_body):
 
 
 def program(builder, matrix_file, declarations, functions, statements):
-    from .. import target_mb  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+    from .. import (
+        target_builder,
+    )  # the registry imports the kits: target_builder (through source_builder) imports the registry
 
     top = []
     top.append(builder.let("matrix", builder.import_local("matrix", matrix_file)))
@@ -278,7 +280,7 @@ def program(builder, matrix_file, declarations, functions, statements):
             )
         )
     top.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"), "run", builder.stage(builder.sequence(*statements(Body(builder))))
@@ -288,7 +290,7 @@ def program(builder, matrix_file, declarations, functions, statements):
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

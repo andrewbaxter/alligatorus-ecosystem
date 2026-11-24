@@ -4,11 +4,11 @@ pointer argument (`ptr(void)`: a reader yielding the end of input, a sink droppi
 calls it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
 
 from ..llvm.app import coverage_app
-from ..eco_mb import entry
+from ..source_builder import entry
 
 
 def module(builder):
-    lib = builder.use("llvm")
+    library = builder.use("llvm")
     return coverage_app(
         builder,
         [("json", "json-llvm.atz")],
@@ -19,7 +19,7 @@ def module(builder):
                 "coverage_read",
                 _dependency(
                     builder,
-                    lib,
+                    library,
                     "coverage_read",
                     ["context"],
                     "read_type",
@@ -32,7 +32,7 @@ def module(builder):
             ),
             (
                 "coverage_write",
-                _dependency(builder, lib, "coverage_write", ["context", "byte"], "write_type", builder.sequence()),
+                _dependency(builder, library, "coverage_write", ["context", "byte"], "write_type", builder.sequence()),
             ),
             (
                 "parser",
@@ -60,10 +60,10 @@ def module(builder):
     )
 
 
-def _dependency(builder, lib, name, parameters, function_type, body_):
+def _dependency(builder, library, name, parameters, function_type, body_):
     """A function dependency `name` of the type binding `function_type` (a reader's or a sink's)."""
     return builder.call(
-        builder.field(lib, "function_dependency"),
+        builder.field(library, "function_dependency"),
         builder.record(
             entry("name", builder.string(name)),
             entry("parameters", builder.tuple(*[builder.string(name) for name in parameters])),

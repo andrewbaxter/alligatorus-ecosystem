@@ -28,12 +28,12 @@ An app of a triple (an entry whose builder ends it through root_mode.py) runs on
 layer (`PLATFORMS`), with no check of the run (`platform_of`).
 
 This module imports data alone (the tables of the jiff, matrix, model and ormning projects import no builder): the
-builders import it (eco_mb.py), and a builder's import of it must not come back here."""
+builders import it (source_builder.py), and a builder's import of it must not come back here."""
 
 from .jiff import table as jiff_table
 from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
-from .model import iby_llvm_cases
+from .model import inarybay_llvm_cases
 from .ormning import sqlite_db_spec
 
 # How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
@@ -65,9 +65,9 @@ PLATFORMS = {
 # (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check),
 # the layer of every app of the triple but the production apps (`PRODUCTION`). Its builder takes the triple.
 PLATFORMS_TEST = {
-    TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
-    TRIPLE_WASI: ("platform", "platform-wasi-heapcheck.atz", "wasi_heapcheck"),
-    TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heapcheck"),
+    TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heap_check"),
+    TRIPLE_WASI: ("platform", "platform-wasi-heapcheck.atz", "wasi_heap_check"),
+    TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heap_check"),
 }
 
 # The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
@@ -97,7 +97,7 @@ SYS_IMPORTERS = (
             "reborrow_test",
             "owned_returns",
             "loans_test",
-            "recv_test_lib",
+            "receiver_test_library",
             "leveled_test",
             "leveled_loop_llvm",
             "tracker_body_llvm",
@@ -114,25 +114,25 @@ SYS_IMPORTERS = (
             "option",
             "union",
             "record",
-            "iface",
-            "iface_tagged",
+            "interface",
+            "interface_tagged",
             "closure_test",
-            "iface_test",
+            "interface_test",
             "owned_test",
             "owned_tree_test",
             "hashmap_test",
-            "orec_test",
+            "owned_record_test",
             "option_test",
             "record_test",
-            "iface_tagged_test",
+            "interface_tagged_test",
         ]
     }
     | {
         ("llvm", "scratch"),
-        ("llvm", "llvm_coro_test"),
-        ("llvm", "llvm_coro_dep_test"),
-        ("llvm", "llvm_exc_test"),
-        ("javascript", "js_exc_test"),
+        ("llvm", "llvm_coroutine_test"),
+        ("llvm", "llvm_coroutine_dependency_test"),
+        ("llvm", "llvm_exception_test"),
+        ("javascript", "js_exception_test"),
         ("web", "webidl_hooks"),
         ("pipewire", "pipewire"),
         ("uv", "executor"),
@@ -153,9 +153,9 @@ SYS_IMPORTERS = (
         # through vec's `data_key`
         ("jiff", "now_linux"),
         ("jiff", "now_wasi"),
-        # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
-        # here as the one place the editors hand raw memory to a host; it imports no sys-only module
-        ("editor", "editor_mem"),
+        # the editor protocol's raw-buffer boundary (editor_memory.py: buffers the ide host fills across calls),
+        # declared here as the one place the editors hand raw memory to a host; it imports no sys-only module
+        ("editor", "editor_memory"),
         # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's
         # `data_key`
         ("editor", "editor_ui"),
@@ -175,15 +175,15 @@ FREE = {
     ],
     "javascript": [
         ("js-es2020.atz", "js", ()),
-        ("js-srcmap-test.atz", "js_srcmap_test", ()),
+        ("js-srcmap-test.atz", "js_source_map_test", ()),
         ("js-loop-test.atz", "js_loop_test", ()),
         ("js-types-test.atz", "js_types_test", ()),
         ("js-reference-test.atz", "js_reference_test", ("test",)),
         ("js-fail-reference.atz", "js_reference_test", ("fail",)),
         ("js-data-test.atz", "js_data_test", ()),
-        ("js-exc-test.atz", "js_exc_test", ()),
-        ("js-decls-test.atz", "js_decls_test", ("declarations",)),
-        ("js-decls-app-test.atz", "js_decls_test", (APP,)),
+        ("js-exc-test.atz", "js_exception_test", ()),
+        ("js-decls-test.atz", "js_declarations_test", ("declarations",)),
+        ("js-decls-app-test.atz", "js_declarations_test", (APP,)),
         ("js-fail-member.atz", "js_fail_test", ("member",)),
         ("js-fail-arg.atz", "js_fail_test", ("argument",)),
         ("js-fail-union.atz", "js_fail_test", ("union",)),
@@ -223,9 +223,9 @@ FREE = {
     ],
     "core": [
         ("meta.atz", "meta", ()),
-        ("srcmap.atz", "srcmap", ()),
-        ("srcmap-wasm.atz", "srcmap_wasm", ()),
-        ("srcmap-wasm-test.atz", "srcmap_wasm_test", ()),
+        ("srcmap.atz", "source_map", ()),
+        ("srcmap-wasm.atz", "source_map_wasm", ()),
+        ("srcmap-wasm-test.atz", "source_map_wasm_test", ()),
         ("values.atz", "values", ()),
         ("elem-view.atz", "elem_view", ()),
         ("errs.atz", "errs", ()),
@@ -331,7 +331,7 @@ LIBS = {
         ("shared-llvm.atz", "box", ("shared",), (ARCH_X86_64, ARCH_WASM32)),
         ("cell-llvm.atz", "box", ("cell",), (ARCH_X86_64, ARCH_WASM32)),
         ("view-test-lib-llvm.atz", "view_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
-        ("recv-test-lib-llvm.atz", "recv_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("recv-test-lib-llvm.atz", "receiver_test_library", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "jiff": [
         ("jiff-llvm.atz", "kit_native", (), (ARCH_X86_64, ARCH_WASM32)),
@@ -345,19 +345,19 @@ LIBS = {
         ("vec-llvm.atz", "vec", (), (ARCH_X86_64, ARCH_WASM32)),
         ("vec-llvm-sys.atz", "vec", ("sys",), (ARCH_X86_64, ARCH_WASM32)),
         ("union-llvm.atz", "union", (), (ARCH_X86_64, ARCH_WASM32)),
-        ("iface-tagged-llvm.atz", "iface_tagged", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("iface-tagged-llvm.atz", "interface_tagged", (), (ARCH_X86_64, ARCH_WASM32)),
         ("enum-llvm.atz", "enumeration", (), (ARCH_X86_64, ARCH_WASM32)),
         ("handle-llvm.atz", "handle", (), (ARCH_X86_64, ARCH_WASM32)),
         ("map-llvm.atz", "hashmap", (True,), (ARCH_X86_64, ARCH_WASM32)),
         ("set-llvm.atz", "hashmap", (False,), (ARCH_X86_64, ARCH_WASM32)),
         ("idmap-llvm.atz", "idmap", (), (ARCH_X86_64, ARCH_WASM32)),
-        ("iface-llvm.atz", "iface", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("iface-llvm.atz", "interface", (), (ARCH_X86_64, ARCH_WASM32)),
         ("record-llvm.atz", "record", (), (ARCH_X86_64, ARCH_WASM32)),
         ("closure-llvm.atz", "closure", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "editor": [
         ("editor-types.atz", "editor_types", (), (ARCH_X86_64, ARCH_WASM32)),
-        ("editor-mem.atz", "editor_mem", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("editor-mem.atz", "editor_memory", (), (ARCH_X86_64, ARCH_WASM32)),
         ("editor-json.atz", "editor_json", (), (ARCH_X86_64, ARCH_WASM32)),
         ("editor-state.atz", "editor_state", (), (ARCH_X86_64, ARCH_WASM32)),
         ("vector-spline.atz", "vector_spline", (), (ARCH_X86_64, ARCH_WASM32)),
@@ -386,14 +386,14 @@ HEAP_BALANCE_APPS = [
 # jiff's llvm kit's.
 LLVM_TESTS = [
     ("struct-test.atz", "struct_test", ()),
-    ("struct-decl-test.atz", "struct_decl_test", ()),
+    ("struct-decl-test.atz", "struct_declaration_test", ()),
     ("llvm-record-test.atz", "llvm_record_test", ()),
-    ("llvm-coro-test.atz", "llvm_coro_test", ()),
-    ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
-    ("llvm-coro-dep-lib.atz", "llvm_coro_dep_test", ("library",)),
-    ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", (APP,)),
-    ("llvm-exc-test.atz", "llvm_exc_test", ()),
-    ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
+    ("llvm-coro-test.atz", "llvm_coroutine_test", ()),
+    ("llvm-coro-test-ir.atz", "llvm_coroutine_test", (IR,)),
+    ("llvm-coro-dep-lib.atz", "llvm_coroutine_dependency_test", ("library",)),
+    ("llvm-coro-dep-test.atz", "llvm_coroutine_dependency_test", (APP,)),
+    ("llvm-exc-test.atz", "llvm_exception_test", ()),
+    ("llvm-exc-test-ir.atz", "llvm_exception_test", (IR,)),
     ("llvm-data-test.atz", "llvm_data_test", ()),
     ("llvm-strict-ref-test.atz", "llvm_strict_ref_test", ()),
     ("llvm-strict-ref-test-ir.atz", "llvm_strict_ref_test", (IR,)),
@@ -406,8 +406,8 @@ NUMERIC_TESTS = [
     ("random-test.atz", "random_test", ()),
 ]
 COLLECTIONS_COVERAGE = [
-    ("coverage-" + lib + ".atz", "coverage_test", (lib,))
-    for lib in ["vec", "slice", "option", "idmap", "map", "set", "record", "box", "shared", "cell"]
+    ("coverage-" + library + ".atz", "coverage_test", (library,))
+    for library in ["vec", "slice", "option", "idmap", "map", "set", "record", "box", "shared", "cell"]
 ]
 JSON_TESTS = [
     ("json-echo.atz", "json_echo", ()),
@@ -423,8 +423,8 @@ MODEL_TESTS = [
     ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
     ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
     ("record-target-test.atz", "record_target_test", ()),
-    *iby_llvm_cases.FORMATS.entries(),
-    *iby_llvm_cases.NETWORK.entries(),
+    *inarybay_llvm_cases.FORMATS.entries(),
+    *inarybay_llvm_cases.NETWORK.entries(),
 ]
 JIFF_LLVM_TESTS = [
     *jiff_table.entries([jiff_table.KIT_LLVM]),
@@ -439,8 +439,8 @@ LINUX = {
     "numeric": NUMERIC_TESTS,
     "llvm": [
         *LLVM_TESTS,
-        ("struct-decl-err.atz", "struct_decl_test", ("error",)),
-        ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("error_thrown_use",)),
+        ("struct-decl-err.atz", "struct_declaration_test", ("error",)),
+        ("llvm-exc-test-err-thrown-use.atz", "llvm_exception_test", ("error_thrown_use",)),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("error_plain",)),
@@ -452,12 +452,12 @@ LINUX = {
         ("socket-test.atz", "socket_test", ()),
     ],
     "postgres": [
-        ("postgres-proto.atz", "proto", ()),
+        ("postgres-proto.atz", "protocol", ()),
         ("postgres.atz", "client", ()),
         ("postgres-test.atz", "client_test", ()),
     ],
     "http": [
-        ("http-proto.atz", "proto", ()),
+        ("http-proto.atz", "protocol", ()),
         ("http.atz", "http", ()),
         ("http-instrumented.atz", "http", (True,)),
         ("http-test.atz", "test_app", ()),
@@ -536,9 +536,9 @@ LINUX = {
         ("leveled-arr-test-err-floor.atz", "leveled_loop_llvm", ("error_array_floor",)),
         ("leveled-test-err-set.atz", "leveled_loop_llvm", ("error_set",)),
         ("loans-test.atz", "loans_test", ()),
-        ("recv-test.atz", "recv_test", (APP,)),
-        ("recv-test-err.atz", "recv_test", ("error",)),
-        ("recv-test-err-borrow.atz", "recv_test", ("error_borrow",)),
+        ("recv-test.atz", "receiver_test", (APP,)),
+        ("recv-test-err.atz", "receiver_test", ("error",)),
+        ("recv-test-err-borrow.atz", "receiver_test", ("error_borrow",)),
         ("loans-test-err-move.atz", "loans_test", ("error_move",)),
         ("loans-test-err-set.atz", "loans_test", ("error_set",)),
         ("loans-test-err-mut.atz", "loans_test", ("error_mut",)),
@@ -637,34 +637,34 @@ LINUX = {
     ],
     "collections": [
         *COLLECTIONS_COVERAGE,
-        ("orec-test.atz", "orec_test", ()),
-        ("orec-test-err-ouse.atz", "orec_test", ("error_use_after_move",)),
-        ("orec-test-err-pm2.atz", "orec_test", ("error_field_move_twice",)),
-        ("orec-test-err-fmv2.atz", "orec_test", ("error_option_move_twice",)),
-        ("orec-test-err-fmvbr1.atz", "orec_test", ("error_option_move_one_branch",)),
-        ("orec-test-err-fmvw.atz", "orec_test", ("error_option_move_whole_use",)),
-        ("orec-test-err-bwmv.atz", "orec_test", ("error_whole_borrow_move",)),
-        ("orec-test-err-bpmv.atz", "orec_test", ("error_borrowed_parameter_move",)),
-        ("orec-test-err-pmw.atz", "orec_test", ("error_field_move_whole_use",)),
-        ("orec-test-err-br1.atz", "orec_test", ("error_field_move_one_branch",)),
-        ("orec-test-err-umuse.atz", "orec_test", ("error_union_move_use",)),
-        ("orec-test-err-vbind.atz", "orec_test", ("error_vec_element_bind",)),
-        ("orec-test-err-lftwo.atz", "orec_test", ("error_lifetime_two_mutable",)),
-        ("orec-test-err-lfset.atz", "orec_test", ("error_lifetime_owner_set",)),
-        ("orec-test-err-lfbad.atz", "orec_test", ("error_lifetime_local_returned",)),
-        ("orec-test-err-lfnest2.atz", "orec_test", ("error_lifetime_nested_use",)),
-        ("orec-test-err-lftwoin2.atz", "orec_test", ("error_lifetime_two_inputs_set",)),
-        ("orec-test-err-lfrefmut.atz", "orec_test", ("error_lifetime_shared_as_mutable",)),
-        ("orec-test-err-lfchain.atz", "orec_test", ("error_lifetime_chain_use",)),
-        ("orec-test-err-ptmp.atz", "orec_test", ("error_temporary_to_borrow_parameter",)),
-        ("orec-test-err-ubwmv.atz", "orec_test", ("error_union_whole_borrow_move",)),
-        ("orec-test-err-ubfmv.atz", "orec_test", ("error_union_borrow_field_move",)),
-        ("orec-test-err-upmv.atz", "orec_test", ("error_payload_borrow_move",)),
-        ("orec-test-err-upfmv.atz", "orec_test", ("error_payload_borrow_field_move",)),
-        ("orec-test-err-uppush.atz", "orec_test", ("error_payload_borrow_push",)),
-        ("orec-test-err-uprm.atz", "orec_test", ("error_payload_borrow_remove",)),
-        ("orec-test-err-upout.atz", "orec_test", ("error_payload_borrow_vec_move",)),
-        ("orec-test-err-upshset.atz", "orec_test", ("error_payload_shared_set",)),
+        ("orec-test.atz", "owned_record_test", ()),
+        ("orec-test-err-ouse.atz", "owned_record_test", ("error_use_after_move",)),
+        ("orec-test-err-pm2.atz", "owned_record_test", ("error_field_move_twice",)),
+        ("orec-test-err-fmv2.atz", "owned_record_test", ("error_option_move_twice",)),
+        ("orec-test-err-fmvbr1.atz", "owned_record_test", ("error_option_move_one_branch",)),
+        ("orec-test-err-fmvw.atz", "owned_record_test", ("error_option_move_whole_use",)),
+        ("orec-test-err-bwmv.atz", "owned_record_test", ("error_whole_borrow_move",)),
+        ("orec-test-err-bpmv.atz", "owned_record_test", ("error_borrowed_parameter_move",)),
+        ("orec-test-err-pmw.atz", "owned_record_test", ("error_field_move_whole_use",)),
+        ("orec-test-err-br1.atz", "owned_record_test", ("error_field_move_one_branch",)),
+        ("orec-test-err-umuse.atz", "owned_record_test", ("error_union_move_use",)),
+        ("orec-test-err-vbind.atz", "owned_record_test", ("error_vec_element_bind",)),
+        ("orec-test-err-lftwo.atz", "owned_record_test", ("error_lifetime_two_mutable",)),
+        ("orec-test-err-lfset.atz", "owned_record_test", ("error_lifetime_owner_set",)),
+        ("orec-test-err-lfbad.atz", "owned_record_test", ("error_lifetime_local_returned",)),
+        ("orec-test-err-lfnest2.atz", "owned_record_test", ("error_lifetime_nested_use",)),
+        ("orec-test-err-lftwoin2.atz", "owned_record_test", ("error_lifetime_two_inputs_set",)),
+        ("orec-test-err-lfrefmut.atz", "owned_record_test", ("error_lifetime_shared_as_mutable",)),
+        ("orec-test-err-lfchain.atz", "owned_record_test", ("error_lifetime_chain_use",)),
+        ("orec-test-err-ptmp.atz", "owned_record_test", ("error_temporary_to_borrow_parameter",)),
+        ("orec-test-err-ubwmv.atz", "owned_record_test", ("error_union_whole_borrow_move",)),
+        ("orec-test-err-ubfmv.atz", "owned_record_test", ("error_union_borrow_field_move",)),
+        ("orec-test-err-upmv.atz", "owned_record_test", ("error_payload_borrow_move",)),
+        ("orec-test-err-upfmv.atz", "owned_record_test", ("error_payload_borrow_field_move",)),
+        ("orec-test-err-uppush.atz", "owned_record_test", ("error_payload_borrow_push",)),
+        ("orec-test-err-uprm.atz", "owned_record_test", ("error_payload_borrow_remove",)),
+        ("orec-test-err-upout.atz", "owned_record_test", ("error_payload_borrow_vec_move",)),
+        ("orec-test-err-upshset.atz", "owned_record_test", ("error_payload_shared_set",)),
         ("vec-test.atz", "vec_test", (APP,)),
         ("vec-test-err-cast.atz", "vec_test", ("error_cast",)),
         ("vec-test-err-set.atz", "vec_test", ("error_set",)),
@@ -676,7 +676,7 @@ LINUX = {
         ("vec-usize-err-i32.atz", "vec_usize_test", ("error_i32",)),
         ("tuple-test.atz", "tuple_test", ()),
         ("option-test.atz", "option_test", ()),
-        ("iface-tagged-test.atz", "iface_tagged_test", ()),
+        ("iface-tagged-test.atz", "interface_tagged_test", ()),
         ("union-test.atz", "union_test", ()),
         ("union-test-err-dropbr.atz", "union_test", ("error_drop_borrowed",)),
         ("union-test-err-dropuse.atz", "union_test", ("error_drop_use",)),
@@ -700,7 +700,7 @@ LINUX = {
         ("owned-test-err-alias.atz", "owned_test", ("error_alias",)),
         ("owned-test-err-temp.atz", "owned_test", ("error_temporary",)),
         ("owned-test-err-recv.atz", "owned_test", ("error_receiver",)),
-        ("iface-test.atz", "iface_test", ()),
+        ("iface-test.atz", "interface_test", ()),
         ("record-test.atz", "record_test", ()),
         ("record-test-err-take-use.atz", "record_test", ("take_use",)),
         ("closure-test.atz", "closure_test", ()),
@@ -746,7 +746,7 @@ WASI = {
         ("owned-returns-test.atz", "owned_returns", ()),
         ("lifetimes-test.atz", "lifetimes_test", (APP,)),
         ("readonly-test.atz", "readonly_test", (APP,)),
-        ("recv-test.atz", "recv_test", (APP,)),
+        ("recv-test.atz", "receiver_test", (APP,)),
         ("reborrow-test.atz", "reborrow_test", ()),
         ("local-test.atz", "local_test", ()),
         ("escape-test.atz", "escape_test", ()),
@@ -774,11 +774,11 @@ WASI = {
         ("enum-test-err-set.atz", "enum_test", ("error_set",)),
         ("handle-test.atz", "handle_test", ()),
         ("handle-test-err.atz", "handle_test", ("error",)),
-        ("iface-test.atz", "iface_test", ()),
+        ("iface-test.atz", "interface_test", ()),
         ("closure-test.atz", "closure_test", ()),
         ("hashmap-test.atz", "hashmap_test", ()),
-        ("iface-tagged-test.atz", "iface_tagged_test", ()),
-        ("orec-test.atz", "orec_test", ()),
+        ("iface-tagged-test.atz", "interface_tagged_test", ()),
+        ("orec-test.atz", "owned_record_test", ()),
         ("owned-test.atz", "owned_test", ()),
         ("record-test.atz", "record_test", ()),
         ("union-test.atz", "union_test", ()),
@@ -822,7 +822,7 @@ BROWSER = {
     ],
     "web": [
         ("crt-browser.atz", "crt_browser", ()),
-        ("crt-browser-heapcheck.atz", "crt_browser_heapcheck", ()),
+        ("crt-browser-heapcheck.atz", "crt_browser_heap_check", ()),
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("hello-web.atz", "hello_web", ()),

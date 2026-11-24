@@ -1,5 +1,5 @@
 """The inarybay crate's basic test schemas (crate_tests_build/src/lib.rs), written over the mirror API
-(iby_mirror.py) as the crate writes them; `CASES` maps each case to its schema builder."""
+(inarybay_mirror.py) as the crate writes them; `CASES` maps each case to its schema builder."""
 
 BIG = "big"
 LITTLE = "little"

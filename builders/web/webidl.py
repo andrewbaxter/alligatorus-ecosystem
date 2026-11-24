@@ -14,9 +14,9 @@ table meeting at `Event`; an event type the data lacks, or one whose declaration
 checks the argument (a synthetic `dispatchEvent` of another interface under the type throws a TypeError before reaching
 wasm: webidl-js.atz)."""
 
-from .. import target_mb
+from .. import target_builder
 from ..core import values
-from ..target_mb import (
+from ..target_builder import (
     argument,
     accessor,
     and_bool,
@@ -296,7 +296,7 @@ SPEC_EVENT_FILES = [
 
 
 def _function_definition(builder, out, name, argument_type, return_type):
-    return target_mb.function_definition(builder, out, "webidl", name, argument_type, return_type)
+    return target_builder.function_definition(builder, out, "webidl", name, argument_type, return_type)
 
 
 def _function_implementation_void(builder, out, name, body_expression):
@@ -491,7 +491,7 @@ def _event_interface_body(builder):
             "common",
             builder.record(
                 builder.entry("value", builder.list_new(string_type(builder))),
-                builder.entry("first", target_mb.bool_true(builder)),
+                builder.entry("first", target_builder.bool_true(builder)),
             ),
         ),
         builder.foreach(
@@ -554,7 +554,7 @@ def _event_interface_body(builder):
                                         builder.equal(builder.use("chain_interface"), builder.use("common_interface")),
                                         builder.module_builder.set(
                                             builder.field(builder.use("included"), "value"),
-                                            target_mb.bool_true(builder),
+                                            target_builder.bool_true(builder),
                                         ),
                                     ),
                                 ),
@@ -662,7 +662,9 @@ def _events_body(builder):
                         builder.call(
                             json_dynamic_constructor("reader"),
                             builder.record(
-                                builder.entry("bytes", target_mb.unsigned_bytes(builder, builder.use("event_file"))),
+                                builder.entry(
+                                    "bytes", target_builder.unsigned_bytes(builder, builder.use("event_file"))
+                                ),
                                 builder.entry("position", builder.int_of(0)),
                             ),
                         ),
@@ -712,7 +714,7 @@ def _events_body(builder):
                                 "key",
                                 builder.sequence(
                                     builder.let(
-                                        "key", target_mb.unsigned_string(builder, builder.use("event"), "webidl")
+                                        "key", target_builder.unsigned_string(builder, builder.use("event"), "webidl")
                                     ),
                                     builder.if_only(
                                         depth_is(1), builder.module_builder.set(state("section"), builder.use("key"))
@@ -729,7 +731,7 @@ def _events_body(builder):
                                     builder.sequence(
                                         builder.let(
                                             "string_value",
-                                            target_mb.unsigned_string(builder, builder.use("event"), "webidl"),
+                                            target_builder.unsigned_string(builder, builder.use("event"), "webidl"),
                                         ),
                                         builder.if_only(
                                             builder.equal(state("event_key"), builder.string("type")),
@@ -751,28 +753,30 @@ def _events_body(builder):
     )
 
 
-def _idl_type(builder, name, nullable, args):
+def _idl_type(builder, name, nullable, arguments):
     return construct(
         builder,
         "idl_type",
         builder.entry("name", name),
         builder.entry("nullable", nullable),
-        builder.entry("args", args),
+        builder.entry("args", arguments),
     )
 
 
-def _idl_member(builder, kind, name, type_, args, readonly, static_, special):
-    return _idl_member_value(builder, kind, name, type_, args, readonly, static_, special, builder.string_constant(""))
+def _idl_member(builder, kind, name, type_, arguments, readonly, static_, special):
+    return _idl_member_value(
+        builder, kind, name, type_, arguments, readonly, static_, special, builder.string_constant("")
+    )
 
 
-def _idl_member_value(builder, kind, name, type_, args, readonly, static_, special, value):
+def _idl_member_value(builder, kind, name, type_, arguments, readonly, static_, special, value):
     return construct(
         builder,
         "idl_member",
         builder.entry("kind", kind),
         builder.entry("name", name),
         builder.entry("type", type_),
-        builder.entry("args", args),
+        builder.entry("args", arguments),
         builder.entry("readonly", readonly),
         builder.entry("static_", static_),
         builder.entry("special", special),
@@ -3368,7 +3372,7 @@ def module(builder):
             builder.let(
                 "state",
                 builder.record(
-                    builder.entry("ok", target_mb.bool_true(builder)),
+                    builder.entry("ok", target_builder.bool_true(builder)),
                     builder.entry("error", builder.string_constant("")),
                     builder.entry("interface", argument(builder, "interface")),
                     builder.entry("member", argument(builder, "member")),
@@ -3636,7 +3640,7 @@ def module(builder):
                                     ),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("event"), "on"), target_mb.bool_true(builder)
+                                    builder.field(builder.use("event"), "on"), target_builder.bool_true(builder)
                                 ),
                                 builder.module_builder.set(
                                     builder.field(builder.use("event"), "interface"), builder.use("event_interface")
@@ -4131,7 +4135,8 @@ def module(builder):
             builder.let(
                 "callback_match",
                 builder.record(
-                    builder.entry("matches", target_mb.bool_true(builder)), builder.entry("index", builder.int_of(0))
+                    builder.entry("matches", target_builder.bool_true(builder)),
+                    builder.entry("index", builder.int_of(0)),
                 ),
             ),
             builder.let("callback_rest", builder.list_new(builder.module_builder.types_byte())),

@@ -4,7 +4,7 @@ state as an f64 in [0, 1) (its top 24 bits over 2^24). The caller keeps the stat
 dependencies a module gets on first use.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 
 FILE = "random-llvm.atz"

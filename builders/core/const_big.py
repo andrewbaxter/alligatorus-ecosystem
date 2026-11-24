@@ -7,7 +7,7 @@ dynamic list type twice per round of a two-round loop, checking lengths and sums
 conversion must not see the push (every conversion makes a fresh dynamic value, nested lists included), nor a read of
 the constant itself (`len`, `get` and a foreach on the byte list, each round). A difference panics."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 BYTES = 600000
 ROWS = 1000
@@ -97,7 +97,7 @@ def _test(builder):
     module_builder = builder.module_builder
     byte_type = module_builder.types_byte()
     bytes_type = builder.list_type(byte_type)
-    lib = builder.import_local("lib", LIB)
+    library = builder.import_local("lib", LIB)
     bytes_sum = sum(i % 100 for i in range(BYTES))
     rows_sum = sum((row + column) % 100 for row in range(ROWS) for column in range(COLUMNS))
     lib_bytes = lambda: builder.field(builder.use("lib"), "bytes")  # noqa: E731
@@ -164,7 +164,7 @@ def _test(builder):
         ),
         builder.push(builder.use("rows"), builder.list_new(byte_type)),
     ]
-    top = [builder.let("lib", lib)]
+    top = [builder.let("lib", library)]
     top += _count(builder, "rounds", "round", builder.int_of(2), round_)
     return top
 
@@ -276,11 +276,11 @@ def _kinds_test(builder):
     module_builder = builder.module_builder
     bytes_type = builder.list_type(module_builder.types_byte())
     box_type = module_builder.types_int_box()
-    lib = lambda name: builder.field(builder.use("lib"), name)  # noqa: E731
+    library = lambda name: builder.field(builder.use("lib"), name)  # noqa: E731
     round_ = [
         builder.let(
             "string_map",
-            module_builder.as_(lib("string_map"), builder.map_type(module_builder.types_string(), bytes_type)),
+            module_builder.as_(library("string_map"), builder.map_type(module_builder.types_string(), bytes_type)),
         ),
         _length_check(
             builder, builder.call_method(builder.use("string_map"), "get", builder.string("first")), 1, "map first"
@@ -298,7 +298,9 @@ def _kinds_test(builder):
             "put",
             builder.tuple(builder.string("z"), builder.list_new(module_builder.types_byte())),
         ),
-        builder.let("primitive_map", module_builder.as_(lib("primitive_map"), builder.map_type(box_type, box_type))),
+        builder.let(
+            "primitive_map", module_builder.as_(library("primitive_map"), builder.map_type(box_type, box_type))
+        ),
         _check(
             builder,
             module_builder.operator_ne(
@@ -329,7 +331,7 @@ def _kinds_test(builder):
         ),
         builder.let(
             "some_bytes",
-            module_builder.as_(lib("some_bytes"), module_builder.call(module_builder.types_option(), bytes_type)),
+            module_builder.as_(library("some_bytes"), module_builder.call(module_builder.types_option(), bytes_type)),
         ),
         builder.match_of(
             builder.use("some_bytes"),
@@ -340,7 +342,9 @@ def _kinds_test(builder):
         ),
         builder.let(
             "result_bytes",
-            module_builder.as_(lib("result_bytes"), module_builder.call(module_builder.types_eresult(), bytes_type)),
+            module_builder.as_(
+                library("result_bytes"), module_builder.call(module_builder.types_eresult(), bytes_type)
+            ),
         ),
         builder.match_eresult(
             builder.use("result_bytes"),
@@ -349,7 +353,7 @@ def _kinds_test(builder):
             module_builder.panic(builder.string("errs")),
         ),
         builder.let(
-            "records", module_builder.as_(lib("records"), builder.list_type(builder.lower(_record_type(builder))))
+            "records", module_builder.as_(library("records"), builder.list_type(builder.lower(_record_type(builder))))
         ),
         _check(
             builder,
@@ -365,7 +369,7 @@ def _kinds_test(builder):
         builder.let(
             "bytes_tuple",
             module_builder.as_(
-                lib("bytes_tuple"),
+                library("bytes_tuple"),
                 builder.lower(
                     module_builder.call(
                         module_builder.builtin("types", "tuple"),

@@ -5,7 +5,7 @@ reads the `Int32Array` in its own body too (tests/javascript/js-const-app-test.a
 each array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
 (js_fail_test.py) is a value out of its element type's range."""
 
-from .. import target_mb
+from .. import target_builder
 
 BYTES = [1, 2, 250]
 INTS = [-5, 70000, 2147483647, -2147483648]
@@ -156,12 +156,12 @@ def module(builder, part):
         ),
     )
     top.append(
-        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

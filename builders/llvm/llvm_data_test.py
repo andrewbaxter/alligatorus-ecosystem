@@ -4,7 +4,7 @@ read and written in memory, byte, unsigned byte, integer, float and pointer list
 pointer, an array zeroed, a null pointer; a constant's declaration is a pointer to its data, a global's the data in
 memory. The exit status is the number of failed checks."""
 
-from .. import target_mb
+from .. import target_builder
 
 from ..root_mode import APP, root_mode_finish
 from .app import fails_check, llvm_setup
@@ -173,7 +173,7 @@ def module(builder):
 
     def at(value, to, index):
         """Element `i` of the data `value` points to, as `to` (a pointer type binding)."""
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
             builder.call(
                 lower_use("pointer_cast"),
@@ -199,7 +199,7 @@ def module(builder):
         check(builder.equal(at(lower_use("constant_floats"), "pointer_f64", 1), builder.number(2.5))),
         check(
             builder.equal(
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder, at(lower_use("constant_pointers"), "pointer_pointer_i32", 0), builder.number(0)
                 ),
                 builder.number(8),
@@ -208,7 +208,7 @@ def module(builder):
         check(builder.equal(at(lower_use("constant_point"), "pointer_i32", 0), builder.number(9))),
         check(
             builder.equal(
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder, at(lower_use("constant_point"), "pointer_pointer_i32", 1), builder.number(0)
                 ),
                 builder.number(8),

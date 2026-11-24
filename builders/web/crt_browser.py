@@ -1,7 +1,7 @@
 """crt-browser.atz: the browser's C runtime, the libc-core.atz contract a browser module links (allocation, memory and
 string functions, `strtod`, libm) with no import at all, as the files its objects are built from.
 platform-browser.atz builds them beside the app's IR. The module is composed (`Crt`): crt-browser-heapcheck.atz
-(crt_browser_heapcheck.py) is the same runtime with the heap balance check's counting added.
+(crt_browser_heap_check.py) is the same runtime with the heap balance check's counting added.
 
 What LLVM lowers to wasm instructions is llvm code (the module `ir`, its own translation unit: libc-core.atz's
 externs are declared in the app's): `memcpy`, `memmove` and `memset` (LLVM's memory intrinsics: wasm's bulk
@@ -31,8 +31,8 @@ app's are one ABI, and the link takes nothing from outside the build.
 The module is wasm32's alone (the browser's), so it hard-codes ILP32 (`BITS`: `long`, `size_t` and pointers 32 bits
 wide, `long long` 64) in the generated musl headers and in the llvm code (the memory intrinsics' length type)."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..libc import libc_core
 from ..llvm.extern import Extern
 from ..llvm.kit import Kit
@@ -297,7 +297,7 @@ class Crt:
             ]
 
         def minus_one():
-            return target_mb.convert(
+            return target_builder.convert(
                 builder,
                 kit.lower_field("llvm", "integer_to_pointer"),
                 kit.number(-1, "type_isize"),
@@ -381,7 +381,7 @@ class Crt:
                     kit.return_(minus_one()),
                 ),
                 kit.return_(
-                    target_mb.convert(
+                    target_builder.convert(
                         builder,
                         kit.lower_field("llvm", "integer_to_pointer"),
                         kit.multiply(use("previous_pages"), builder.number(PAGE)),
@@ -466,7 +466,8 @@ class Crt:
             )
         top.append(
             builder.let(
-                "render", target_mb.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render"))
+                "render",
+                target_builder.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
             )
         )
         utf8 = builder.module_builder.eval_str_utf8()

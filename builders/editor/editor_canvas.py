@@ -45,12 +45,12 @@ millimetres: 96 dpi). The grid's step is 1, 2 or 5 times a power of ten millimet
 pixels.
 """
 
-from .. import target_mb
+from .. import target_builder
 
-from ..collections import closure as closure_lib, iface as iface_lib
-from ..eco_mb import entry
+from ..collections import closure as closure_lib, interface as iface_lib
+from ..source_builder import entry
 from .component import constant, record, trap, import_names
-from . import component, editor_mem, editor_types, editor_ui
+from . import component, editor_memory, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import library
 
@@ -626,7 +626,7 @@ def module(builder):
         )
     statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
     statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
-    statements.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "canvas", FIELDS)
     # the child, shared apart from the state: a pointer closure computes the pointer record under the state's guard,
     # then calls the child with the state released (the child reaches the canvas again)
@@ -1439,10 +1439,10 @@ def module(builder):
         """A double attribute `value` the DOM gave as an option: none when it is NaN (an attribute the device or the
         browser does not have). A valued block: the attribute is read once, then the option is the block's return.
         """
-        return target_mb.body(
+        return target_builder.body(
             builder,
             builder.let("raw", value),
-            target_mb.return_method(
+            target_builder.return_method(
                 builder,
                 kit.if_else(
                     kit.not_equal(use("raw"), use("raw")),

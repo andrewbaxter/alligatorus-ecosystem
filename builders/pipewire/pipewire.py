@@ -12,7 +12,7 @@ array), so callers never cast to `ptr(void)`."""
 
 from collections import namedtuple
 
-from .. import target_mb
+from .. import target_builder
 from ..memory import destructor
 from . import spa_pod
 from ..llvm.extern import Extern, bind_types, llvm_field_accessor
@@ -585,12 +585,12 @@ def module(builder):
     body.append(
         builder.let(
             "stream_new_raw",
-            target_mb.function_dependency(
+            target_builder.function_dependency(
                 builder,
                 builder.lower(llvm("host_function_dependency")),
                 builder.string("pipewire_stream_new_owned"),
                 ["loop", "name", "owned_properties", "events", "data"],
-                target_mb.function_type_of(
+                target_builder.function_type_of(
                     builder,
                     builder.lower(builder.use("llvm")),
                     [
@@ -608,7 +608,7 @@ def module(builder):
                         builder.tuple(
                             builder.use("loop"),
                             builder.use("name"),
-                            target_mb.sys_forget(
+                            target_builder.sys_forget(
                                 builder,
                                 builder.use("owned_properties"),
                                 builder.lower(builder.lower(builder.field(builder.use("destructor"), "forget_key"))),
@@ -708,7 +708,7 @@ def module(builder):
             builder.option_type_some(builder.field(builder.use("pipewire_object"), "type")),
             # a definition function: the types it builds (destructor's factories) throw their compile errors to the
             # module's top level
-            builder.module_builder.option_some_type(target_mb.errors_type(builder)),
+            builder.module_builder.option_some_type(target_builder.errors_type(builder)),
             builder.stage(builder.module_builder.sequence(body)),
         )
     )

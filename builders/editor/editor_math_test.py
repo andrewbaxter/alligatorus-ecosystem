@@ -4,7 +4,7 @@ functions; it prints the index of the first failed check (exit status 1)."""
 import math
 
 from ..numeric import math_llvm
-from . import wasi_test, editor_mem
+from . import wasi_test, editor_memory
 
 # (function, arguments, expected): the libm values, to about one ulp.
 MATH_CASES = [
@@ -67,4 +67,4 @@ def module(builder):
             ],
         ]
 
-    return wasi_test.module(builder, [("math", math_llvm.FILE), ("memory", editor_mem.FILE)], checks)
+    return wasi_test.module(builder, [("math", math_llvm.FILE), ("memory", editor_memory.FILE)], checks)

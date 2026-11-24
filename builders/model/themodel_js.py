@@ -28,8 +28,8 @@ A model this target cannot express (a map keyed by anything but a bool, int, flo
 the model's own misuse does.
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     aspect_interface,
     interface_call,
@@ -286,7 +286,7 @@ def _graph_object(builder, top):
             _panic(builder, builder.string(what + " is not of this graph's model")),
         )
 
-    for name, arg, map_name, what in [
+    for name, argument_name, map_name, what in [
         ("type", _themodel(builder, "handle", "type"), "types", "the type"),
         ("variant_type", _themodel(builder, "variant", "type"), "variants", "the variant"),
         ("union_of", _themodel(builder, "variant", "type"), "unions", "the variant"),
@@ -296,7 +296,7 @@ def _graph_object(builder, top):
             top,
             "graph",
             name,
-            arg,
+            argument_name,
             builder.module_builder.eval_type(),
             lookup_in(map_name, builder.call_method_no_argument(builder.use("arg"), "id"), what),
         )

@@ -62,10 +62,10 @@ compile, the error at the hand-written entry: the hand-written definition is to 
 the spec gives no grammar fails to match, and the error names that type.
 """
 
-from ..core import srcmap, values
-from ..eco_mb import entry
+from ..core import source_map, values
+from ..source_builder import entry
 from ..memory import borrows
-from ..target_mb import (
+from ..target_builder import (
     argument,
     aspect_call,
     accessor,
@@ -491,10 +491,10 @@ def _declare_throws(builder):
             if name not in throwing and _body_throws(body_, throwing):
                 throwing.add(name)
                 changed = True
-    for name, _, exc in _FUNCTION_BODIES:
+    for name, _, exception_type in _FUNCTION_BODIES:
         if name in throwing:
-            exc.clear()
-            exc.update(builder.module_builder.option_some_type(errors_type(builder)))
+            exception_type.clear()
+            exception_type.update(builder.module_builder.option_some_type(errors_type(builder)))
     _FUNCTION_BODIES.clear()
     return throwing
 
@@ -5341,7 +5341,7 @@ EXPORTED_FUNCTIONS = [
 def _upper(builder):
     statements = []
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
-    statements.append(builder.let("srcmap", builder.import_local("srcmap", srcmap.FILE)))
+    statements.append(builder.let("srcmap", builder.import_local("srcmap", source_map.FILE)))
     _spec(builder, statements)
     _hand_written(builder, statements)
     statements.append(builder.let("definer", builder.define()))

@@ -11,7 +11,7 @@ does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup
-from .. import target_mb
+from .. import target_builder
 
 ERROR = "error"
 ERROR_LOAN = "error_loan"
@@ -270,7 +270,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
                     ),
                     "ir",
@@ -319,7 +319,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
                     ),
                     "ir",
@@ -384,7 +384,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
                     ),
                     "ir",
@@ -424,7 +424,7 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
                     ),
                     "ir",

@@ -13,7 +13,7 @@ What the architecture offers beyond the target is its extension's (llvm-x86_64.a
 from collections import namedtuple
 
 from ..registry import ARCH_WASM32, ARCH_X86_64
-from ..target_mb import int_fields, int_spec
+from ..target_builder import int_fields, int_spec
 
 FILE = "llvm-arch.atz"
 

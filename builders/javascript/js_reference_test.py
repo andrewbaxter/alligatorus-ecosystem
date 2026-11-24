@@ -6,8 +6,8 @@ written through it is seen through the binding (`field 11`). js-fail-reference.a
 binding is refused (build_fail).
 """
 
-from .. import target_mb
-from .js_test_mb import log_number as _log
+from .. import target_builder
+from .js_test_builder import log_number as _log
 
 TEST = "test"
 FAIL = "fail"
@@ -96,14 +96,14 @@ def module(builder, kind):
         _log(builder, "field", builder.field(builder.use("point_value"), "x")),
     ]
     top.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
         )
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

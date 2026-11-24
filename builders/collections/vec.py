@@ -32,11 +32,11 @@
   for a growable string.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..memory import destructor, readonly
 from ..core import errs, values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory.destructor import (
     refuse_borrow_part,
     floor_none,
@@ -44,7 +44,7 @@ from ..memory.destructor import (
     levels_dispatch,
     levels_implementation,
 )
-from ..target_mb import (
+from ..target_builder import (
     bind_value_aspects,
     fresh_unique,
     drop_aspect,
@@ -384,7 +384,7 @@ def _push_body(builder, target):
         ),
         _put(
             builder,
-            target_mb.pointer_at(
+            target_builder.pointer_at(
                 builder,
                 _data(builder, builder.use("vec")),
                 _cell(builder, builder.use("vec"), LENGTH_CELL, module_depth),
@@ -414,7 +414,7 @@ def _pop_body(builder, target, module_depth, host_depth):
             ),
             builder.module_builder.return_to(
                 "pop",
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder,
                     _data(builder, builder.use("vec"), module_depth, host_depth),
                     _cell(builder, builder.use("vec"), LENGTH_CELL, module_depth),
@@ -458,7 +458,7 @@ def _insert_body(builder, target):
     length = _cell(builder, builder.use("vec"), LENGTH_CELL, module_depth)
 
     def at(index):
-        return target_mb.pointer_at(builder, _data(builder, builder.use("vec")), index)
+        return target_builder.pointer_at(builder, _data(builder, builder.use("vec")), index)
 
     return builder.sequence(
         builder.if_only(
@@ -499,7 +499,7 @@ def _remove_body(builder, target):
     length = _cell(builder, builder.use("vec"), LENGTH_CELL, module_depth)
 
     def at(index):
-        return target_mb.pointer_at(builder, _data(builder, builder.use("vec")), index)
+        return target_builder.pointer_at(builder, _data(builder, builder.use("vec")), index)
 
     return builder.sequence(
         builder.if_only(
@@ -654,7 +654,7 @@ def _drop_elements(builder, target, module_depth, host_depth):
                             "__dropped",
                             _take(
                                 builder,
-                                target_mb.pointer_at(
+                                target_builder.pointer_at(
                                     builder,
                                     _data(builder, builder.use("vec"), module_depth, host_depth),
                                     builder.use("__index"),
@@ -877,7 +877,7 @@ def _setup(builder, target, out):
     label = "vec.type"
     for name in ["pointer_void", "pointer_usize", "pointer_pointer", "void"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
-    out += target_mb.macros_deferred(
+    out += target_builder.macros_deferred(
         builder,
         label,
         (
@@ -954,7 +954,7 @@ def _setup(builder, target, out):
         )
     )
     out.append(
-        target_mb.const_result(
+        target_builder.const_result(
             builder,
             *[(field_name, builder.field(builder.use("owned"), field_name)) for field_name in ["type", "ref", "mut"]],
             ("new", builder.field(builder.use("owned"), "new")),
@@ -991,18 +991,18 @@ def _vec_handle_type(builder, statements):
     ]
     places = {
         "len": lambda self_as: builder.module_builder.as_(
-            target_mb.pointer_at(builder, self_as("pointer_usize"), builder.number(LENGTH_CELL)),
+            target_builder.pointer_at(builder, self_as("pointer_usize"), builder.number(LENGTH_CELL)),
             builder.lower(inner_field(builder, "readonly_usize")),
         ),
         "cap": lambda self_as: builder.module_builder.as_(
-            target_mb.pointer_at(builder, self_as("pointer_usize"), builder.number(CAPACITY_CELL)),
+            target_builder.pointer_at(builder, self_as("pointer_usize"), builder.number(CAPACITY_CELL)),
             builder.lower(inner_field(builder, "readonly_usize")),
         ),
         "data": lambda self_as: builder.module_builder.as_(
             convert(
                 builder,
                 builder.lower(builder.use("pointer_cast")),
-                target_mb.pointer_at(builder, self_as("pointer_pointer"), builder.number(0)),
+                target_builder.pointer_at(builder, self_as("pointer_pointer"), builder.number(0)),
                 builder.lower(inner_field(builder, "pointer_element")),
             ),
             builder.lower(inner_field(builder, "readonly_pointer_element")),
@@ -1064,7 +1064,7 @@ def _vec_handle_type(builder, statements):
                             "cv",
                             staged_in(
                                 builder,
-                                target_mb.pointer_at(
+                                target_builder.pointer_at(
                                     builder,
                                     builder.call(
                                         dependency(kind),
@@ -1181,7 +1181,7 @@ def module(builder, variant="public"):
     statements.append(
         builder.let(
             "header_size",
-            builder.module_builder.operator_mul(target_mb.pointer_bytes(builder), builder.int_of(HEADER_CELLS)),
+            builder.module_builder.operator_mul(target_builder.pointer_bytes(builder), builder.int_of(HEADER_CELLS)),
         )
     )
     for name in ["pointer_cast", "pointer_to_integer"]:
@@ -1219,23 +1219,23 @@ def module(builder, variant="public"):
         ),
         *const_type_argument(builder, "vec.type", builder.use("argument_value"), "element"),
         # the element type's borrow and size checks: both errors together
-        target_mb.gather_let(builder, "__type_checks"),
+        target_builder.gather_let(builder, "__type_checks"),
         refuse_borrow_part(
             builder,
             "vec.type",
             builder.string("the element type"),
             builder.use("element"),
-            target_mb.fail_collect(builder, "__type_checks", builder.sequence()),
+            target_builder.fail_collect(builder, "__type_checks", builder.sequence()),
         ),
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__type_checks",
             "element_size",
-            target_mb.int_type(builder),
+            target_builder.int_type(builder),
             lambda fail: size_of(builder, "vec.type", builder.use("element"), "element_size", fail),
         ),
-        target_mb.fail_gathered(builder, "__type_checks", fail_return(builder)),
-        target_mb.part_value(builder, "element_size"),
+        target_builder.fail_gathered(builder, "__type_checks", fail_return(builder)),
+        target_builder.part_value(builder, "element_size"),
         builder.let(
             "floor", floor_join(builder, floor_none(builder), builder.use("element"), code_value_type(builder))
         ),

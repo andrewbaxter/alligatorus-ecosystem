@@ -3,7 +3,7 @@ three buttons: one moves C first, one removes B, one adds and removes a layer CH
 handles that left behind (the rooting check: 0). A row's visibility and opacity write the document as undo levels
 (tests/editor/editor-layers-test.att)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import editor_layers
 from .app import App
 from .editor_json import written

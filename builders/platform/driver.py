@@ -16,10 +16,10 @@ target's (the architecture's):
 A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
 `main_definitions` (statements of `main_function`'s body, before the entry point's export, `module` its argument's)."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..llvm.llvm_ir import render_type
-from ..target_mb import argument, int_type, string_type, eval_type
+from ..target_builder import argument, int_type, string_type, eval_type
 
 
 def ir_of(builder, triple, data_layout, ir):
@@ -55,7 +55,7 @@ def module(
         entry("type", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder,
         inner_statements,
         "platform",
@@ -63,12 +63,12 @@ def module(
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "main_function")
-    target_mb.function_implementation(
+    target_builder.function_module_throws(builder, "main_function")
+    target_builder.function_implementation(
         builder,
         inner_statements,
         "main_function",
-        target_mb.body(
+        target_builder.body(
             builder,
             *main_definitions,
             builder.return_(
@@ -110,7 +110,7 @@ def module(
                 builder.foreach(
                     argument(builder, "libraries"),
                     "library",
-                    target_mb.push(
+                    target_builder.push(
                         builder,
                         builder.use(argument_list),
                         builder.concatenate(builder.string("-l"), builder.use("library")),
@@ -118,7 +118,7 @@ def module(
                 )
             )
             statements += [
-                target_mb.push(builder, builder.use(argument_list), builder.string("-l" + library))
+                target_builder.push(builder, builder.use(argument_list), builder.string("-l" + library))
                 for library in c_runtime_libraries
             ]
         statements.append(

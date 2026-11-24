@@ -30,8 +30,8 @@ by the exported functions), and a `sink` is a `type_byte_vector_mutable`, the ca
 appended (it points into the buffer: read it before the buffer grows again; a printer writes UTF-8 only); the kit's
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from . import core, kit, spec, table, tzdb_module
 
 # the kit's name (spec.KITS)
@@ -607,7 +607,7 @@ def _text_to_string(builder, body):
     """The body of `text_to_string(t)`: `t` itself when its bytes are UTF-8, else `text_invalid_utf8`."""
     printer_result = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
     error_union = lambda: body.union("error")  # noqa: E731
-    zero = target_mb.integer_constant(builder, 0, lambda: body.primitive("i64"))
+    zero = target_builder.integer_constant(builder, 0, lambda: body.primitive("i64"))
     valid = builder.call(
         body.function("tzif_utf8_valid"),
         builder.tuple(builder.use("text"), zero, builder.call(body.function("text_length"), builder.use("text"))),

@@ -8,7 +8,7 @@ functions: an expression body is the function's return value, a block body retur
 negative case's rejected forms are exported as `<name>_bad`."""
 
 from ..json.json import ops_module
-from ..target_mb import graft
+from ..target_builder import graft
 from . import keys, spec
 
 FILE = "matrix.atz"

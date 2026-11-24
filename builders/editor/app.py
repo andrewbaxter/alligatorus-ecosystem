@@ -37,21 +37,21 @@ the closures, the method dependencies and the interface implementations (an impl
 taking its child), then the exports.
 """
 
-from ..collections import closure as closure_lib, iface as iface_lib, record as record_lib
-from ..eco_mb import entry
+from ..collections import closure as closure_lib, interface as iface_lib, record as record_lib
+from ..source_builder import entry
 from ..memory import destructor
 from ..merman.merman_editor import FILE as EDITOR_FILE
-from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
+from . import component, editor_json, editor_memory, editor_state, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import Kit
-from .. import target_mb
+from .. import target_builder
 from ..root_mode import platform_let
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
 
 LIBRARIES = [
     ("math", math_llvm.FILE),
-    ("memory", editor_mem.FILE),
+    ("memory", editor_memory.FILE),
     ("json", editor_json.FILE),
     ("state", editor_state.FILE),
     ("ui", editor_ui.FILE),
@@ -72,7 +72,7 @@ FUNCTION_TYPES = {
 
 # The editor-ui and editor-types names the app and its code bind by name.
 UI_TYPES = editor_ui.TYPE_EXPORTS + ["type_pointer_u8"]
-TYPES_NAMES = [n for n in editor_types.EXPORTS if n not in UI_TYPES]
+TYPES_NAMES = [name for name in editor_types.EXPORTS if name not in UI_TYPES]
 # The record's own fields before the editor's: the root element and the document's copy for merman (`doc_ptr`);
 # the handlers follow the editor's fields (whose listeners borrow them), and the store comes last (the components
 # borrow it).
@@ -541,7 +541,7 @@ class App:
             builder.return_(
                 builder.call(
                     builder.field(builder.use("editor"), "build"),
-                    target_mb.module_must(
+                    target_builder.module_must(
                         builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
                     ),
                 )

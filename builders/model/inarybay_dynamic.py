@@ -8,7 +8,7 @@ returns. For every top-level scope with `read`, `read_<prefix>(reader)` reads th
 `procedure_read_<id>({reader, offset, <parameters>})` -> {value, offset} and `procedure_write_<id>({writer, value,
 <parameters>})`. They throw `error.type`: `{kind, node, offset}`, `node` the id of the failing node, `offset` the
 byte offset where it started reading (none for a write error), `kind` a union (`error.kind_type`) of what failed,
-each variant carrying what that failure knows (inarybay_dyn_rt.ERROR_KINDS): `eof {needed}`, `unterminated`,
+each variant carrying what that failure knows (inarybay_dynamic_helpers.ERROR_KINDS): `eof {needed}`, `unterminated`,
 `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed, length}`,
 `not_found` when reading; `range {value, bits}`, `length {length, expected}`, `count {length, expected}`,
 `inconsistent`, `region {length, room}` when writing; `custom {detail}` a custom node's function's own failure
@@ -34,21 +34,28 @@ Custom nodes' functions (target functions, called by the generated code) take on
   inputs) when reading; `computed`: check `{node_context, inputs, context}` when reading, compute `{node_context,
   context}` -> the inputs when writing.
 
-Generation follows the crate (see inarybay_dyn_code.py for the two write phases): each pass is a traversal of each
+Generation follows the crate (see inarybay_dynamic_code.py for the two write phases): each pass is a traversal of each
 scope's nodes in `inarybay.order`, each node's code emitted once after its dependencies'. Values live in per-scope
-states (inarybay_dyn_gen.py); a fixed range's sub-ports read and write its buffer in place; ints are assembled from
-their bytes by endianness and width (a bit field from its bits, either order) and sign-extended when signed; floats
-are the IEEE 754 bits of their bytes; alignment pads to the next multiple from the scope's start; a value written
-to a fixed byte range of another length is a range error (the crate's `[u8; N]` makes it impossible there).
-Equality (`assert_eq`, derived values that must agree) compares ints, floats, bools, text and bytes; other values
-cannot be compared, a schema error.
+states (inarybay_dynamic_codec.py); a fixed range's sub-ports read and write its buffer in place; ints are assembled
+from their bytes by endianness and width (a bit field from its bits, either order) and sign-extended when signed; floats
+are the IEEE 754 bits of their bytes; alignment pads to the next multiple from the scope's start; a value written to a
+fixed byte range of another length is a range error (the crate's `[u8; N]` makes it impossible there). Equality
+(`assert_eq`, derived values that must agree) compares ints, floats, bools, text and bytes; other values cannot be
+compared, a schema error.
 """
 
-from ..eco_mb import entry
-from ..target_mb import object_type
-from . import inarybay, inarybay_dyn_code, inarybay_dyn_gen, inarybay_dyn_nodes, inarybay_dyn_rt, inarybay_dyn_top
+from ..source_builder import entry
+from ..target_builder import object_type
+from . import (
+    inarybay,
+    inarybay_dynamic_code,
+    inarybay_dynamic_codec,
+    inarybay_dynamic_nodes,
+    inarybay_dynamic_helpers,
+    inarybay_dynamic_top,
+)
 from . import themodel, themodel_dynamic
-from .iby import Library
+from .inarybay_shorthands import Library
 
 FILE = "inarybay-dynamic.atz"
 
@@ -61,7 +68,7 @@ def module(builder):
     top.append(builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    inarybay_dyn_rt.records(builder, library, top)
+    inarybay_dynamic_helpers.records(builder, library, top)
     library.record(top, "slot")
     library.implement(
         top,
@@ -70,30 +77,30 @@ def module(builder):
         entry("type", builder.module_builder.eval_type()),
     )
     # every function is declared before any body (bodies capture the functions they lower when defined)
-    names = inarybay_dyn_rt.FUNCTIONS + inarybay_dyn_gen.HOST_FUNCTIONS
+    names = inarybay_dynamic_helpers.FUNCTIONS + inarybay_dynamic_codec.HOST_FUNCTIONS
     assert len(names) == len(set(names))
     for name in names:
         library.declare(top, name)
-    for name in inarybay_dyn_gen.CONSTANT_FUNCTIONS:
+    for name in inarybay_dynamic_codec.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
                 name + "_definition",
                 builder.call_method(builder.use("definer"), "const_func", builder.string("inarybay_dynamic." + name)),
             )
         )
-    inarybay_dyn_rt.objects(builder, library, top)
-    inarybay_dyn_gen.codec_object(builder, library, top)
-    inarybay_dyn_rt.functions(builder, library, top)
-    inarybay_dyn_gen.host(builder, library, top)
-    inarybay_dyn_gen.values(builder, library, top)
-    inarybay_dyn_code.scopes(builder, library, top)
-    inarybay_dyn_nodes.read_node(builder, library, top)
-    inarybay_dyn_nodes.write_node(builder, library, top)
-    inarybay_dyn_nodes.stream_node(builder, library, top)
-    inarybay_dyn_nodes.function_arguments(builder, library, top)
-    inarybay_dyn_top.tops(builder, library, top)
-    inarybay_dyn_top.build(builder, library, top)
-    inarybay_dyn_top.read_write(builder, library, top)
+    inarybay_dynamic_helpers.objects(builder, library, top)
+    inarybay_dynamic_codec.codec_object(builder, library, top)
+    inarybay_dynamic_helpers.functions(builder, library, top)
+    inarybay_dynamic_codec.host(builder, library, top)
+    inarybay_dynamic_codec.values(builder, library, top)
+    inarybay_dynamic_code.scopes(builder, library, top)
+    inarybay_dynamic_nodes.read_node(builder, library, top)
+    inarybay_dynamic_nodes.write_node(builder, library, top)
+    inarybay_dynamic_nodes.stream_node(builder, library, top)
+    inarybay_dynamic_nodes.function_arguments(builder, library, top)
+    inarybay_dynamic_top.tops(builder, library, top)
+    inarybay_dynamic_top.build(builder, library, top)
+    inarybay_dynamic_top.read_write(builder, library, top)
     top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(

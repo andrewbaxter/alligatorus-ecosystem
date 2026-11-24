@@ -59,10 +59,10 @@ ownership back (`v as own`); `owned_interface` is the owned types' interface (`u
 type of one.
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..core import elem_view, values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     aspect_of,
     bind_value_aspects,
     drop_aspect,
@@ -207,7 +207,7 @@ FILE_SYS = "destructor-sys.atz"
 # The sys-only surface: making owned types over a raw under (`type`, `owning`, their host forms, `owned_of`,
 # `owning_of`, each with the adopting type `own`), adopting (`adopt`), an owned type's adopting and under types
 # (`owner_parts`: what a library's owned type keeps to itself, for the sys layer holding its values), and the keys of a
-# reference's `raw` and `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb
+# reference's `raw` and `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_builder
 # `sys_raw`/`sys_forget`).
 PUBLIC_EXPORTS = [
     "local",
@@ -604,7 +604,7 @@ def _assign_checks(builder, owned, under):
     value, bound and consumed) and `bound` (its binding result, whose code runs first)."""
     # the value's checks and the under's bind and set are independent: the errors of all of them are the
     # assignment's
-    check_fail = target_mb.fail_collect(builder, "__assign_errors", builder.sequence())
+    check_fail = target_builder.fail_collect(builder, "__assign_errors", builder.sequence())
 
     def value_statements(fail):
         return [
@@ -641,7 +641,7 @@ def _assign_checks(builder, owned, under):
             ),
             builder.let(
                 "new_value",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder,
                     builder.if_else(
                         is_equal(builder, xx(builder), owned, builder.use("value_type")),
@@ -660,8 +660,8 @@ def _assign_checks(builder, owned, under):
             "bind_aspect", aspect_lookup(builder, xx(builder), under, builder.module_builder.eval_aspect_bind())
         ),
         builder.let("set_aspect", aspect_lookup(builder, xx(builder), under, builder.module_builder.eval_aspect_set())),
-        target_mb.gather_let(builder, "__assign_errors"),
-        target_mb.part_option(builder, "__assign_errors", "new_value", code_value_type(builder), value_statements),
+        target_builder.gather_let(builder, "__assign_errors"),
+        target_builder.part_option(builder, "__assign_errors", "new_value", code_value_type(builder), value_statements),
         builder.if_only(
             builder.not_(builder.field(builder.use("bind_aspect"), "is_some")),
             check_fail("owned value cannot be stored"),
@@ -670,8 +670,8 @@ def _assign_checks(builder, owned, under):
             builder.not_(builder.field(builder.use("set_aspect"), "is_some")),
             check_fail("owned value is not assignable"),
         ),
-        target_mb.fail_gathered(builder, "__assign_errors", target_mb.fail_return(builder)),
-        target_mb.part_value(builder, "new_value"),
+        target_builder.fail_gathered(builder, "__assign_errors", target_builder.fail_return(builder)),
+        target_builder.part_value(builder, "new_value"),
         builder.let(
             "bound",
             unwrap_method(
@@ -1138,7 +1138,7 @@ def _levels_release(builder, levels, state, fail):
             ),
             builder.let(
                 "__released",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder,
                     builder.call_method(
                         builder.field(builder.use("__level_record"), "set"),
@@ -1158,7 +1158,7 @@ def _levels_release(builder, levels, state, fail):
 
 def _level_find(builder, levels, set_, bind):
     """Statements binding `bind.found` to the record (an option) of `levels` in exactly `set_`."""
-    return target_mb.find_in(
+    return target_builder.find_in(
         builder,
         levels,
         lambda: lower_use(builder, "level_record_type"),
@@ -1261,7 +1261,7 @@ def _levels_merge_candidate(builder, tag, fail):
                     "__candidate_held",
                     builder.if_only(
                         builder.not_(
-                            target_mb.any_of(
+                            target_builder.any_of(
                                 builder,
                                 builder.use("__merge_held"),
                                 "__merge_existing",
@@ -1377,7 +1377,7 @@ def _owned_binding_implementation(builder, out):
                     # the level's release, the tracker's drop check, the destroy and the inner drop are independent:
                     # the errors of all of them are the drop's (the release first: it ends the borrow of itself a
                     # level holds, which the drop check must not see)
-                    target_mb.gather_let(builder, "__drop_errors"),
+                    target_builder.gather_let(builder, "__drop_errors"),
                     _loans_release(builder, inner_field(builder, "owned")),
                     builder.module_builder.labeled(
                         "__drop_level_release",
@@ -1385,7 +1385,7 @@ def _owned_binding_implementation(builder, out):
                             builder,
                             inner_field(builder, "level_records"),
                             state(),
-                            target_mb.fail_collect(
+                            target_builder.fail_collect(
                                 builder, "__drop_errors", builder.module_builder.return_label("__drop_level_release")
                             ),
                         ),
@@ -1395,7 +1395,7 @@ def _owned_binding_implementation(builder, out):
                         builder.sequence(
                             builder.let(
                                 "__root_drop",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     root_drop_eresult(
                                         builder,
@@ -1406,7 +1406,7 @@ def _owned_binding_implementation(builder, out):
                                             builder.string(")"),
                                         ),
                                     ),
-                                    target_mb.fail_collect(
+                                    target_builder.fail_collect(
                                         builder,
                                         "__drop_errors",
                                         builder.module_builder.return_label("__drop_root_drop"),
@@ -1420,7 +1420,7 @@ def _owned_binding_implementation(builder, out):
                     builder.let(
                         "hold", construct(builder, "binding_cell", entry("value", inner_field(builder, "inner")))
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__drop_errors",
                         "destroy_code",
@@ -1428,7 +1428,7 @@ def _owned_binding_implementation(builder, out):
                         lambda fail: [
                             builder.let(
                                 "consumed_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     consume_through_cell(builder, inner_field(builder, "inner"), builder.use("hold")),
                                     fail,
@@ -1436,7 +1436,7 @@ def _owned_binding_implementation(builder, out):
                             ),
                             builder.let(
                                 "destroy_code",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     _destroy_eresult(
                                         builder, inner_field(builder, "owned"), builder.use("consumed_value")
@@ -1446,7 +1446,7 @@ def _owned_binding_implementation(builder, out):
                             ),
                         ],
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__drop_errors",
                         "inner_drop_code",
@@ -1454,7 +1454,7 @@ def _owned_binding_implementation(builder, out):
                         lambda fail: [
                             builder.let(
                                 "inner_drop_code",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     interface_call(
                                         builder,
@@ -1468,9 +1468,9 @@ def _owned_binding_implementation(builder, out):
                             )
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__drop_errors", fail_result(builder, code_type(builder))),
-                    target_mb.part_value(builder, "destroy_code"),
-                    target_mb.part_value(builder, "inner_drop_code"),
+                    target_builder.fail_gathered(builder, "__drop_errors", fail_result(builder, code_type(builder))),
+                    target_builder.part_value(builder, "destroy_code"),
+                    target_builder.part_value(builder, "inner_drop_code"),
                     builder.return_(
                         builder.eresult_ok(
                             code_type(builder),
@@ -1485,7 +1485,7 @@ def _owned_binding_implementation(builder, out):
                 "fork",
                 _owned_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "owned"),
                     inner_field(builder, "moved"),
                     state_copy(builder, state()),
@@ -1499,7 +1499,7 @@ def _owned_binding_implementation(builder, out):
                     builder,
                     # the branches' moved states, their levels and the inner merge are independent: the errors of
                     # all of them (the first disagreement of each) are the merge's
-                    target_mb.gather_let(builder, "__merge_errors"),
+                    target_builder.gather_let(builder, "__merge_errors"),
                     branch_check(
                         builder,
                         "__merge_errors",
@@ -1569,7 +1569,7 @@ def _owned_binding_implementation(builder, out):
                             inner_field(builder, "owned"),
                         ),
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__merge_errors",
                         "merged_levels",
@@ -1579,9 +1579,11 @@ def _owned_binding_implementation(builder, out):
                         ),
                     ),
                     inner_merge(builder, "__merge_errors"),
-                    target_mb.fail_gathered(builder, "__merge_errors", fail_result(builder, binding_type(builder))),
-                    target_mb.part_value(builder, "merged_levels"),
-                    target_mb.part_value(builder, "merged"),
+                    target_builder.fail_gathered(
+                        builder, "__merge_errors", fail_result(builder, binding_type(builder))
+                    ),
+                    target_builder.part_value(builder, "merged_levels"),
+                    target_builder.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
                             binding_type(builder),
@@ -1789,7 +1791,7 @@ def _owned(builder, out):
         builder.implement_interface(
             builder.use("owned"),
             builder.module_builder.eval_aspect_set(),
-            entry("set", target_mb.raw_place_refused(builder, outer(builder))),
+            entry("set", target_builder.raw_place_refused(builder, outer(builder))),
         )
     )
     # An owned value as the element of a compiler container (a dynamic list, array or map) has no owner binding to
@@ -1947,7 +1949,7 @@ def _owned(builder, out):
                                 builder,
                                 builder.module_builder.eval_aspect_bind(),
                                 "bind",
-                                target_mb.aspect_of_type(
+                                target_builder.aspect_of_type(
                                     builder, xx(builder), outer(builder), builder.module_builder.eval_aspect_bind()
                                 ),
                                 record_xx_loc(builder, entry("cv", argument(builder, "cv"))),
@@ -2744,7 +2746,7 @@ def _owned_reference(builder, out):
                             ),
                         )
                         if key == "forget"
-                        else target_mb.key_equals(builder, argument(builder, "key"), key)
+                        else target_builder.key_equals(builder, argument(builder, "key"), key)
                     ),
                     return_method(
                         builder,
@@ -2792,7 +2794,7 @@ def _owned_reference(builder, out):
                     builder.let(
                         "__current_binding",
                         builder.match_of(
-                            target_mb.setter_get(builder, inner_field(builder, "setter")),
+                            target_builder.setter_get(builder, inner_field(builder, "setter")),
                             "__got_binding",
                             None,
                             entry(
@@ -2826,7 +2828,7 @@ def _owned_reference(builder, out):
                                 builder,
                                 builder.call_method(builder.use("__current_binding"), "level_records", builder.tuple()),
                                 builder.use("__state"),
-                                target_mb.fail_return(builder),
+                                target_builder.fail_return(builder),
                             ),
                         ),
                     ),
@@ -3223,7 +3225,7 @@ def floor_join(builder, accumulated, type_, result_inner_type):
         ),
     )
     if result_inner_type is None:
-        return target_mb.must_ok(builder, result)
+        return target_builder.must_ok(builder, result)
     return unwrap_method(builder, result, result_inner_type)
 
 
@@ -3277,7 +3279,7 @@ def _owning(builder, out):
         "owning_constructor",
         builder.concatenate(
             builder.string("owning "),
-            type_description(builder, target_mb.wrapper_type(builder, inner_field(builder, "inner"))),
+            type_description(builder, target_builder.wrapper_type(builder, inner_field(builder, "inner"))),
         ),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         no_cast_from(builder),
@@ -3295,8 +3297,8 @@ def _owning(builder, out):
                         is_equal(
                             builder,
                             xx(builder),
-                            target_mb.wrapper_type(builder, inner_field(builder, "inner")),
-                            target_mb.wrapper_type(
+                            target_builder.wrapper_type(builder, inner_field(builder, "inner")),
+                            target_builder.wrapper_type(
                                 builder,
                                 aspect_call(
                                     builder,
@@ -3456,7 +3458,7 @@ def _leveled_function(builder, out):
         return [
             builder.let(
                 "set_value",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder,
                     builder.call(
                         builder.module_builder.reinterpret(),
@@ -3471,7 +3473,7 @@ def _leveled_function(builder, out):
             ),
             builder.let(
                 "level_set",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder,
                     builder.call(
                         builder.module_builder.reinterpret(),
@@ -3497,32 +3499,32 @@ def _leveled_function(builder, out):
         ]
 
     parts += [
-        target_mb.gather_let(builder, "__leveled_errors"),
-        target_mb.part_option(
+        target_builder.gather_let(builder, "__leveled_errors"),
+        target_builder.part_option(
             builder,
             "__leveled_errors",
             "owned_type",
             eval_type(builder),
             field_statements(builder, "destructor.leveled", "type", type_statements),
         ),
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__leveled_errors",
             "level_set",
             lower_use(builder, "lifetime_set_type"),
             field_statements(builder, "destructor.leveled", "set", set_statements),
         ),
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__leveled_errors",
             "level_code_value",
             code_value_type(builder),
             field_statements(builder, "destructor.leveled", "level", level_statements),
         ),
-        target_mb.fail_gathered(builder, "__leveled_errors", target_mb.fail_return(builder)),
-        target_mb.part_value(builder, "owned_type"),
-        target_mb.part_value(builder, "level_set"),
-        target_mb.part_value(builder, "level_code_value"),
+        target_builder.fail_gathered(builder, "__leveled_errors", target_builder.fail_return(builder)),
+        target_builder.part_value(builder, "owned_type"),
+        target_builder.part_value(builder, "level_set"),
+        target_builder.part_value(builder, "level_code_value"),
     ]
     parts.append(
         builder.let(
@@ -3617,7 +3619,7 @@ def _leveled_function(builder, out):
             ),
         )
     )
-    parts.append(target_mb.const_result(builder, ("type", builder.use("__leveled_type"))))
+    parts.append(target_builder.const_result(builder, ("type", builder.use("__leveled_type"))))
     const_function(
         builder,
         out,
@@ -3862,36 +3864,36 @@ def _constructor_const_functions(builder, out):
     """`destructor.type` and `destructor.owning` as const functions over `host_type`/`host_owning`: constants in (the
     under type, the staged destroy body, the constructor's lowering wrapper), constants out.
     """
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         out,
         "owned_type_definition",
         "destructor.type",
         builder.use("host_type"),
         ("record", [("under", "type"), ("destroy", "expr")]),
-        result=target_mb.owner_result(("own", "type")),
+        result=target_builder.owner_result(("own", "type")),
     )
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         out,
         "owning_definition",
         "destructor.owning",
         builder.use("host_owning"),
         ("record", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
-        result=target_mb.owner_result(("own", "type"), ("new", "wrapper")),
+        result=target_builder.owner_result(("own", "type"), ("new", "wrapper")),
     )
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         out,
         "local_definition",
         "destructor.local",
         builder.use("host_local"),
         "type",
-        result=target_mb.owner_result(("own", "type")),
+        result=target_builder.owner_result(("own", "type")),
         check=lambda plain_type: [
             builder.if_only(
                 has_aspect_type(builder, xx(builder), plain_type, drop_aspect(builder)),
-                target_mb.fail_return(builder)(
+                target_builder.fail_return(builder)(
                     builder.concatenate(
                         builder.string("destructor.local: "),
                         type_description(builder, plain_type),
@@ -3915,7 +3917,7 @@ def _owner_parts(builder, out):
         label,
         body(
             builder,
-            *target_mb.const_type_argument(builder, label, argument(builder, "argument"), "owned_type"),
+            *target_builder.const_type_argument(builder, label, argument(builder, "argument"), "owned_type"),
             builder.if_only(
                 builder.not_(has_aspect(builder, xx(builder), builder.use("owned_type"), "owned_interface")),
                 return_method(
@@ -3930,7 +3932,7 @@ def _owner_parts(builder, out):
                     ),
                 ),
             ),
-            target_mb.const_result(
+            target_builder.const_result(
                 builder,
                 (
                     "own",

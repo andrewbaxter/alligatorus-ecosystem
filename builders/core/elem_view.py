@@ -10,10 +10,17 @@ in its container: its fields are used, or it is moved out through the container'
 nothing (it has no drop aspect). Every target's composites use it; lifetimes.atz's borrows take one as their own place.
 """
 
-from .. import target_mb
+from .. import target_builder
 from . import values
-from ..eco_mb import entry
-from ..target_mb import bind_value_aspects, body, function_definition, function_implementation, construct, eval_type
+from ..source_builder import entry
+from ..target_builder import (
+    bind_value_aspects,
+    body,
+    function_definition,
+    function_implementation,
+    construct,
+    eval_type,
+)
 
 FILE = "elem-view.atz"
 
@@ -24,7 +31,7 @@ def module(builder):
     bind_value_aspects(builder, statements)
     statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
-    target_mb.element_view(builder, statements)
+    target_builder.element_view(builder, statements)
     function_definition(builder, statements, "elem_view", "of", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,

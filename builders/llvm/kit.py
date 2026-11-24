@@ -4,11 +4,11 @@ dependencies at their top level and export them (`library`); app modules build a
 too. Heap structs are reached through typed pointers (`Kit.field` on a `ptr(struct)`), opaque memory is `ptr(void)`
 retagged with `Kit.cast`."""
 
-from .. import target_mb
+from .. import target_builder
 
 from .app import lifetime_function_dependencies
-from ..eco_mb import entry
-from ..target_mb import convert, library_function_dependency
+from ..source_builder import entry
+from ..target_builder import convert, library_function_dependency
 from .extern import bind_types, llvm_field_accessor
 
 
@@ -21,7 +21,7 @@ class Kit:
         self.depth = depth
 
     def lowered(self, expr, depth=None):
-        return target_mb.lower_times(self.builder, expr, self.depth if depth is None else depth)
+        return target_builder.lower_times(self.builder, expr, self.depth if depth is None else depth)
 
     def host(self, name):
         """A local of the host function the staged code is in (`depth` 2)."""
@@ -50,7 +50,7 @@ class Kit:
         return builder.call(
             self.llvm("function"),
             builder.record(
-                entry("parameters", builder.tuple(*[builder.use(n) for n in parameters])),
+                entry("parameters", builder.tuple(*[builder.use(name) for name in parameters])),
                 entry("return_type", builder.use(result)),
             ),
         )
@@ -60,9 +60,10 @@ class Kit:
         builder = self.builder
         field_types = [
             builder.call(
-                self.llvm("field"), builder.record(entry("key", builder.string(k)), entry("type", builder.use(t)))
+                self.llvm("field"),
+                builder.record(entry("key", builder.string(key)), entry("type", builder.use(type_name))),
             )
-            for k, t in fields
+            for key, type_name in fields
         ]
         return builder.call(
             self.llvm("struct"),
@@ -117,12 +118,15 @@ class Kit:
     def tuple_type(self, names):
         """A tuple type over type binding names (`type_f64`, ...)."""
         builder = self.builder
-        return builder.call(self.llvm("tuple"), builder.tuple(*[builder.use(n) for n in names]))
+        return builder.call(self.llvm("tuple"), builder.tuple(*[builder.use(name) for name in names]))
 
     def record_type(self, fields):
         """A value record type of `(key, type binding)` fields."""
         builder = self.builder
-        return builder.call(self.llvm("record"), builder.record(*[entry(f, builder.use(t)) for f, t in fields]))
+        return builder.call(
+            self.llvm("record"),
+            builder.record(*[entry(field_name, builder.use(type_name)) for field_name, type_name in fields]),
+        )
 
     def global_zeroed(self, out, name, type_name):
         """A zeroed global of the type binding `type_name`, a dependency bound under `name` (`global_pointer(name)` its
@@ -184,10 +188,10 @@ class Kit:
 
     def number(self, value, type_name):
         """`value` (a Python number or an expression) as the type binding `type_name`; an int past what a literal holds
-        exactly (`target_mb.LITERAL_MAX`) is built from two halves (`target_mb.integer_constant`)."""
+        exactly (`target_builder.LITERAL_MAX`) is built from two halves (`target_builder.integer_constant`)."""
         builder = self.builder
         if isinstance(value, int):
-            return target_mb.integer_constant(builder, value, lambda: self.lower_use(type_name))
+            return target_builder.integer_constant(builder, value, lambda: self.lower_use(type_name))
         if isinstance(value, float):
             value = builder.number(value)
         return builder.module_builder.as_(value, self.lower_use(type_name))
@@ -207,7 +211,8 @@ class Kit:
         """A record literal of the record type bound as `type_name`, its fields by keyword."""
         builder = self.builder
         return builder.module_builder.as_(
-            builder.record(*[entry(f, val) for f, val in fields.items()]), self.lower_use(type_name)
+            builder.record(*[entry(field_name, value) for field_name, value in fields.items()]),
+            self.lower_use(type_name),
         )
 
     def string_of(self, pointer, length):
@@ -361,7 +366,7 @@ class Kit:
         builder = self.builder
         if isinstance(index, int):
             index = builder.number(index)
-        return target_mb.pointer_at(builder, pointer, index)
+        return target_builder.pointer_at(builder, pointer, index)
 
     def field(self, pointer, *names):
         """The place of field `names[0]` of the struct `pointer` points at, then on through each further field."""
@@ -503,7 +508,8 @@ def library(builder, statements, type_exports, exports):
         builder.call(builder.field(builder.use("llvm"), "dependencies_check"), builder.tuple()),
         builder.return_(
             builder.record(
-                *[entry(n, builder.use(n)) for n in type_exports], *[entry(n, builder.use(n)) for n in exports]
+                *[entry(name, builder.use(name)) for name in type_exports],
+                *[entry(name, builder.use(name)) for name in exports]
             )
         ),
     ]

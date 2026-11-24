@@ -48,7 +48,7 @@ into no room (`invalid`). It prints `client done <failed checks>`, `peer done <f
 
 from ..collections import vec
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
 from . import http

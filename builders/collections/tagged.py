@@ -16,8 +16,8 @@ end, or now by the reference's `.drop()`), the payload of each active variant th
 its parts and dropped under the test of the tag. Matching, taking, assigning and dropping it are uses checked against
 the borrows of it."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..memory.borrows import (
     borrow_kind,
     cast_held,
@@ -38,7 +38,7 @@ from ..memory.borrows import (
     tracker,
     use_in_method,
 )
-from ..target_mb import (
+from ..target_builder import (
     drop_aspect_id,
     argument,
     aspect_call,
@@ -112,9 +112,9 @@ def component(builder, pair_code_value, index_expr, return_type):
     return unwrap_method(
         builder,
         builder.call_method(
-            target_mb.composite_parts(builder, pair_code_value, "record"),
+            target_builder.composite_parts(builder, pair_code_value, "record"),
             "get",
-            target_mb.index_key(builder, index_expr),
+            target_builder.index_key(builder, index_expr),
         ),
         return_type,
     )
@@ -177,7 +177,7 @@ def payload_of(builder, shape, tagged_type, pair_code_value, variant_index, retu
             builder.module_builder.labeled(
                 "__payload",
                 builder.sequence(
-                    builder.let("__pair_parts", target_mb.composite_parts(builder, pair_code_value, "record")),
+                    builder.let("__pair_parts", target_builder.composite_parts(builder, pair_code_value, "record")),
                     builder.let("__payload_parts", builder.list_new(code_value_type(builder))),
                     builder.foreach(
                         builder.use("__pooled"),
@@ -189,7 +189,7 @@ def payload_of(builder, shape, tagged_type, pair_code_value, variant_index, retu
                                 builder.call_method(
                                     builder.use("__pair_parts"),
                                     "get",
-                                    target_mb.index_key(
+                                    target_builder.index_key(
                                         builder,
                                         builder.module_builder.operator_add(
                                             builder.use("__part_index"), builder.int_of(1)
@@ -287,12 +287,12 @@ def _union_binding_get(builder, return_type):
         builder.let(
             "union_binding",
             builder.match_of(
-                target_mb.setter_get(builder, inner_field(builder, "setter")),
+                target_builder.setter_get(builder, inner_field(builder, "setter")),
                 "__found",
                 None,
                 entry(
                     "none",
-                    target_mb.return_method(
+                    target_builder.return_method(
                         builder,
                         builder.eresult_error(
                             return_type,
@@ -312,7 +312,7 @@ def _union_binding_mark(builder, active, moved, drop_modified):
     referenced binding as it is now (`current_binding`): its active variants `active(current_binding)` and moved flags
     `moved(current_binding)`, the storage binding kept."""
     return builder.match_of(
-        target_mb.setter_get(builder, inner_field(builder, "setter")),
+        target_builder.setter_get(builder, inner_field(builder, "setter")),
         "__found",
         None,
         entry("none", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
@@ -503,12 +503,12 @@ def bound(builder, shape, statements):
             entry("id", int_type(builder)),
         ),
     )
-    target_mb.accessor(builder, statements, "union_binding", "tagged_type", eval_type(builder))
-    target_mb.accessor(builder, statements, "union_binding", "pair", binding_interface)
-    target_mb.accessor(builder, statements, "union_binding", "active", ints_type)
-    target_mb.accessor(builder, statements, "union_binding", "moved", bools_type)
-    target_mb.accessor(builder, statements, "union_binding", "state", root_state_type(builder, module=True))
-    target_mb.accessor(builder, statements, "union_binding", "id", int_type(builder))
+    target_builder.accessor(builder, statements, "union_binding", "tagged_type", eval_type(builder))
+    target_builder.accessor(builder, statements, "union_binding", "pair", binding_interface)
+    target_builder.accessor(builder, statements, "union_binding", "active", ints_type)
+    target_builder.accessor(builder, statements, "union_binding", "moved", bools_type)
+    target_builder.accessor(builder, statements, "union_binding", "state", root_state_type(builder, module=True))
+    target_builder.accessor(builder, statements, "union_binding", "id", int_type(builder))
     statements.append(
         builder.implement_interface(
             builder.use("union_binding"),
@@ -526,7 +526,7 @@ def bound(builder, shape, statements):
             entry(
                 "get",
                 builder.match_of(
-                    target_mb.setter_get(builder, inner_field(builder, "setter")),
+                    target_builder.setter_get(builder, inner_field(builder, "setter")),
                     "__found",
                     None,
                     entry("none", builder.option_none(binding_interface)),
@@ -545,7 +545,7 @@ def bound(builder, shape, statements):
             entry(
                 "set",
                 builder.match_of(
-                    target_mb.setter_get(builder, inner_field(builder, "setter")),
+                    target_builder.setter_get(builder, inner_field(builder, "setter")),
                     "__found",
                     None,
                     entry("none", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
@@ -603,7 +603,7 @@ def bound(builder, shape, statements):
         return builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), *fields)
 
     def has_int(list_, value, label):
-        return target_mb.any_of(
+        return target_builder.any_of(
             builder, list_, label + "_item", builder.equal(builder.use(label + "_item"), value), label
         )
 
@@ -659,14 +659,14 @@ def bound(builder, shape, statements):
                                                 builder.field(builder.use("moved_flag"), "value"),
                                             )
                                         ),
-                                        target_mb.return_method(
+                                        target_builder.return_method(
                                             builder,
                                             builder.eresult_error(
                                                 binding_interface,
                                                 loc(builder),
                                                 builder.concatenate(
                                                     builder.string("owned payload "),
-                                                    target_mb.key_string(
+                                                    target_builder.key_string(
                                                         builder,
                                                         builder.call_method(
                                                             shape.field(
@@ -755,7 +755,7 @@ def bound(builder, shape, statements):
                 _union_binding_new(
                     builder,
                     inner_field(builder, "tagged_type"),
-                    target_mb.fork_inner(builder, binding_interface, inner_field(builder, "pair")),
+                    target_builder.fork_inner(builder, binding_interface, inner_field(builder, "pair")),
                     inner_field(builder, "active"),
                     inner_field(builder, "moved"),
                     state_copy(builder, inner_field(builder, "state")),
@@ -767,7 +767,7 @@ def bound(builder, shape, statements):
                 body(
                     builder,
                     builder.let(
-                        "other_bindings", builder.list_new(target_mb.lowered_object_type(builder, "union_binding"))
+                        "other_bindings", builder.list_new(target_builder.lowered_object_type(builder, "union_binding"))
                     ),
                     builder.let("other_pairs", builder.list_new(binding_interface)),
                     builder.let("merged_active", builder.list_new(int_type(builder))),
@@ -937,14 +937,14 @@ def _refuse_moved(builder, shape, union_binding, return_type, what):
             builder.call_method(
                 builder.call_method(union_binding, "moved", builder.tuple()), "get", builder.use("active_variant")
             ),
-            target_mb.return_method(
+            target_builder.return_method(
                 builder,
                 builder.eresult_error(
                     return_type,
                     loc(builder),
                     builder.concatenate(
                         builder.string("the payload of "),
-                        target_mb.key_string(
+                        target_builder.key_string(
                             builder,
                             builder.call_method(
                                 shape.field(builder, tagged_type, "names"), "get", builder.use("active_variant")
@@ -1158,7 +1158,7 @@ def raw_set_implementation(builder, shape, statements):
         builder.implement_interface(
             builder.use(shape.object_name),
             builder.module_builder.eval_aspect_set(),
-            entry("set", target_mb.raw_place_refused(builder, outer(builder))),
+            entry("set", target_builder.raw_place_refused(builder, outer(builder))),
         )
     )
 
@@ -1251,7 +1251,7 @@ def _bound_ref(builder, shape, statements):
             builder.option_none(builder.module_builder.types_aspect()),
         ),
         builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
-        target_mb.cast_from_panic(builder),
+        target_builder.cast_from_panic(builder),
         # taken as the union itself (a parameter, a return, a store): loaded whole; as a borrow type over what the
         # union reads as (its tuple: lifetimes' `owner_interface`): borrowed in place
         or_bool(
@@ -1265,7 +1265,7 @@ def _bound_ref(builder, shape, statements):
                 is_equal(builder, xx(builder), tagged_type, argument(builder, "dest_type")),
                 builder.sequence(
                     *_union_reference_take(builder, shape, code_value_type(builder)),
-                    target_mb.return_method(builder, ok_code_value(builder, builder.use("union_value"))),
+                    target_builder.return_method(builder, ok_code_value(builder, builder.use("union_value"))),
                 ),
             ),
             builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
@@ -1368,14 +1368,14 @@ def _bound_ref(builder, shape, statements):
     )
     # `move()`: the union taken whole as itself (the cast a parameter, a return or a store makes: the binding ends
     # moved), wherever the reference was reached (a binding, or a field of a record)
-    target_mb.define_object(
+    target_builder.define_object(
         builder,
         statements,
         "union_move",
         "union move",
         builder.record(entry("ref", eval_type(builder)), entry("self", code_value_type(builder))),
     )
-    target_mb.call_object(
+    target_builder.call_object(
         builder,
         statements,
         "union_move",
@@ -1406,8 +1406,8 @@ def _bound_ref(builder, shape, statements):
                 body(
                     builder,
                     builder.if_only(
-                        target_mb.key_equals(builder, argument(builder, "key"), "move"),
-                        target_mb.return_method(
+                        target_builder.key_equals(builder, argument(builder, "key"), "move"),
+                        target_builder.return_method(
                             builder,
                             ok_code_value(
                                 builder,
@@ -1753,14 +1753,14 @@ def _bound_ref(builder, shape, statements):
                                 builder.use("extracted_variant"),
                             ),
                         ),
-                        target_mb.return_method(
+                        target_builder.return_method(
                             builder,
                             builder.eresult_error(
                                 code_value_type(builder),
                                 loc(builder),
                                 builder.concatenate(
                                     builder.string("owned payload "),
-                                    target_mb.key_string(
+                                    target_builder.key_string(
                                         builder,
                                         builder.call_method(
                                             shape.field(builder, tagged_type, "names"),

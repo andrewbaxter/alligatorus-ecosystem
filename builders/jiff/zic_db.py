@@ -7,7 +7,7 @@ panics naming the file."""
 import json
 import pathlib
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import kit_dynamic
 
 TZ_REPOSITORY = "https://github.com/eggert/tz"

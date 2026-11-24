@@ -37,8 +37,8 @@ branches and not others would join. Only the matrix's standard forms are used, s
 target."""
 
 from ..json.json import ops_module
-from ..target_mb import graft, integer_constant
-from ..eco_mb import SourceBuilder
+from ..target_builder import graft, integer_constant
+from ..source_builder import SourceBuilder
 from . import spec
 
 

@@ -16,7 +16,7 @@ from ..sqlite.sqlite import FILE as SQLITE_FILE
 from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE
 from . import sqlite
 from . import sqlite_db_spec as spec
-from ..eco_mb import entry
+from ..source_builder import entry
 from .sqlite_test import Case
 
 

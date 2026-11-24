@@ -9,7 +9,7 @@ property takes only lengths, `error_prose` a value a prose-defined type refuses 
 `error_description` a property inside `@font-face` (not one of its descriptors).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 
 def _css(builder, name):

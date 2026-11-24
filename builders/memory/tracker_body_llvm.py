@@ -7,7 +7,7 @@ while the borrow is alive, which must fail to compile: the borrow is main's, on 
 compile did meanwhile."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 

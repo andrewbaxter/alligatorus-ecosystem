@@ -1,7 +1,7 @@
 """inarybay-test.atz: the crate's test schemas (inarybay_cases.py) built and validated at compile time, each
 described by `schema_text`; tests/model/inarybay-test.att compares the logged descriptions."""
 
-from . import iby_mirror, inarybay, inarybay_cases, themodel
+from . import inarybay_mirror, inarybay, inarybay_cases, themodel
 
 
 def module(builder):
@@ -10,7 +10,7 @@ def module(builder):
         builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
     ]
     for name, build in inarybay_cases.CASES.items():
-        mirror = iby_mirror.Mirror(builder, name)
+        mirror = inarybay_mirror.Mirror(builder, name)
         top += mirror.run(build)
         top.append(
             builder.call(builder.field(builder.use("inarybay"), "validate_schema"), builder.use(name + "_schema"))

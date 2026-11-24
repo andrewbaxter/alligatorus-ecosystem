@@ -69,7 +69,7 @@ binding takes a level when a reference to it converts to `L<i>` (once), or at bi
 
 import functools
 
-from .. import target_mb
+from .. import target_builder
 
 from ..core import elem_view, values
 from . import borrows
@@ -91,8 +91,8 @@ from .borrows import (
     setter_set_inner,
     setter_type,
 )
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
     drop_aspect_id,
@@ -216,7 +216,7 @@ def _path_description(builder, path):
                 builder.concatenate(
                     builder.field(builder.use("__description"), "text"),
                     builder.string("."),
-                    target_mb.key_string(builder, builder.use("__key")),
+                    target_builder.key_string(builder, builder.use("__key")),
                 ),
             ),
         ),
@@ -225,7 +225,7 @@ def _path_description(builder, path):
 
 def _error_add(builder, errors, location, message):
     """Statement: the compile error `message` at `location` added to the expr_err list named `errors`
-    (`target_mb.gather_let`)."""
+    (`target_builder.gather_let`)."""
     return builder.match_eresult(
         builder.eresult_error(builder.module_builder.types_int_box(), location, message),
         "__errors",
@@ -476,7 +476,7 @@ def _set_borrow_methods(builder, out):
             builder.let(
                 bind,
                 builder.match_of(
-                    target_mb.setter_get(builder, argument(builder, "root", "setter")),
+                    target_builder.setter_get(builder, argument(builder, "root", "setter")),
                     "__root_binding",
                     None,
                     entry("none", builder.option_none(root_state_type(builder))),
@@ -520,7 +520,7 @@ def _set_borrow_methods(builder, out):
 
     def stake_of(stake_list, id_, bind):
         """Statements binding `bind.found` to the stake of reservation `id_` in `stake_list`, an option."""
-        return target_mb.find_in(
+        return target_builder.find_in(
             builder,
             stake_list,
             lambda: stake_type(builder),
@@ -547,7 +547,7 @@ def _set_borrow_methods(builder, out):
                     builder.not_(
                         or_bool(
                             builder,
-                            target_mb.any_of(
+                            target_builder.any_of(
                                 builder,
                                 excepts,
                                 excepted_variable,
@@ -556,7 +556,7 @@ def _set_borrow_methods(builder, out):
                                 ),
                                 excepted_variable + "_list",
                             ),
-                            target_mb.any_of(
+                            target_builder.any_of(
                                 builder,
                                 via,
                                 via_variable,
@@ -624,7 +624,7 @@ def _set_borrow_methods(builder, out):
                 ),
             ),
         )
-        return [target_mb.gather_let(builder, errors_variable), loop, _errors_leave(builder, errors_variable)]
+        return [target_builder.gather_let(builder, errors_variable), loop, _errors_leave(builder, errors_variable)]
 
     def stake_put(state, path, kind, id_, location, how):
         """Statements: reservation `id_` has a stake of `kind` on `path` of the root whose state is `state` (no conflict
@@ -1134,7 +1134,7 @@ def _set_borrow_methods(builder, out):
         builder.module_builder.labeled(
             "method",
             builder.sequence(
-                target_mb.gather_let(builder, "__activation_errors"),
+                target_builder.gather_let(builder, "__activation_errors"),
                 builder.foreach(
                     inner_field(builder, "activations"),
                     "activation",
@@ -1248,7 +1248,7 @@ def _set_borrow_methods(builder, out):
         builder.module_builder.labeled(
             "method",
             builder.sequence(
-                target_mb.gather_let(builder, "__root_drop_errors"),
+                target_builder.gather_let(builder, "__root_drop_errors"),
                 builder.foreach(
                     builder.field(argument(builder, "state"), "stakes"),
                     "stake",
@@ -1345,7 +1345,7 @@ def _set_object(builder, out):
         builder.module_builder.labeled(
             "method",
             builder.sequence(
-                target_mb.gather_let(builder, "__release_errors"),
+                target_builder.gather_let(builder, "__release_errors"),
                 # the scope's bindings, each composite's parts appended as it is reached (a worklist: parts nest)
                 builder.let("__worklist", builder.list_new(builder.module_builder.eval_binding())),
                 builder.foreach(
@@ -1378,7 +1378,7 @@ def _set_object(builder, out):
                             builder.increment(builder.field(builder.use("__worklist_index"), "value")),
                             builder.let(
                                 "__parts",
-                                target_mb.reinterpret_option(
+                                target_builder.reinterpret_option(
                                     builder,
                                     builder.use("__scope_binding"),
                                     _binding_parts_interface(builder),
@@ -1401,7 +1401,7 @@ def _set_object(builder, out):
                             ),
                             builder.let(
                                 "__holder",
-                                target_mb.reinterpret_option(
+                                target_builder.reinterpret_option(
                                     builder,
                                     builder.use("__scope_binding"),
                                     lowered_object_type(builder, "holder_interface"),
@@ -1738,7 +1738,7 @@ def _owner_binding_implementation(builder, out):
                     builder,
                     # the level's release, the tracker's drop check and the inner drop are independent: the errors
                     # of all of them are the drop's
-                    target_mb.gather_let(builder, "__drop_errors"),
+                    target_builder.gather_let(builder, "__drop_errors"),
                     builder.if_only(
                         builder.field(inner_field(builder, "level"), "is_some"),
                         builder.module_builder.labeled(
@@ -1746,12 +1746,12 @@ def _owner_binding_implementation(builder, out):
                             builder.sequence(
                                 builder.let(
                                     "__released",
-                                    target_mb.unwrap_or(
+                                    target_builder.unwrap_or(
                                         builder,
                                         _release_eresult(
                                             builder, set_(), builder.field(inner_field(builder, "level"), "value")
                                         ),
-                                        target_mb.fail_collect(
+                                        target_builder.fail_collect(
                                             builder,
                                             "__drop_errors",
                                             builder.module_builder.return_label("__drop_level_release"),
@@ -1766,7 +1766,7 @@ def _owner_binding_implementation(builder, out):
                         builder.sequence(
                             builder.let(
                                 "__root_dropped",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     borrows.root_drop_eresult(
                                         builder,
@@ -1777,7 +1777,7 @@ def _owner_binding_implementation(builder, out):
                                             builder.string(")"),
                                         ),
                                     ),
-                                    target_mb.fail_collect(
+                                    target_builder.fail_collect(
                                         builder,
                                         "__drop_errors",
                                         builder.module_builder.return_label("__drop_root_drop"),
@@ -1786,7 +1786,7 @@ def _owner_binding_implementation(builder, out):
                             )
                         ),
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__drop_errors",
                         "inner_drop",
@@ -1794,7 +1794,7 @@ def _owner_binding_implementation(builder, out):
                         lambda fail: [
                             builder.let(
                                 "inner_drop",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     interface_call(
                                         builder,
@@ -1808,8 +1808,10 @@ def _owner_binding_implementation(builder, out):
                             )
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__drop_errors", borrows.fail_result(builder, code_type(builder))),
-                    target_mb.part_value(builder, "inner_drop"),
+                    target_builder.fail_gathered(
+                        builder, "__drop_errors", borrows.fail_result(builder, code_type(builder))
+                    ),
+                    target_builder.part_value(builder, "inner_drop"),
                     builder.return_(builder.eresult_ok(code_type(builder), builder.use("inner_drop"))),
                 ),
             ),
@@ -1817,7 +1819,7 @@ def _owner_binding_implementation(builder, out):
                 "fork",
                 _owner_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "owner_type"),
                     inner_field(builder, "level"),
                     set_(),
@@ -1831,7 +1833,7 @@ def _owner_binding_implementation(builder, out):
                     builder,
                     # the branches' levels and the inner merge are independent: the errors of both (the first
                     # disagreement of the levels) are the merge's
-                    target_mb.gather_let(builder, "__merge_errors"),
+                    target_builder.gather_let(builder, "__merge_errors"),
                     borrows.branch_check(
                         builder,
                         "__merge_errors",
@@ -1851,10 +1853,10 @@ def _owner_binding_implementation(builder, out):
                         builder, state(), argument(builder, "others"), "lifetime_owner_binding", "merged_state"
                     ),
                     borrows.inner_merge(builder, "__merge_errors"),
-                    target_mb.fail_gathered(
+                    target_builder.fail_gathered(
                         builder, "__merge_errors", borrows.fail_result(builder, binding_type(builder))
                     ),
-                    target_mb.part_value(builder, "merged"),
+                    target_builder.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
                             binding_type(builder),
@@ -2114,7 +2116,7 @@ def _owner_reference_object(builder, out):
                     builder.let(
                         "__current",
                         builder.match_of(
-                            target_mb.setter_get(builder, inner_field(builder, "setter")),
+                            target_builder.setter_get(builder, inner_field(builder, "setter")),
                             "__current_binding",
                             None,
                             entry(
@@ -2135,20 +2137,20 @@ def _owner_reference_object(builder, out):
                     ),
                     # the drop check, the under's set and the value are independent: the errors of all of them are
                     # the assignment's
-                    target_mb.gather_let(builder, "__set_errors"),
+                    target_builder.gather_let(builder, "__set_errors"),
                     builder.module_builder.labeled(
                         "__set_root_drop",
                         builder.sequence(
                             builder.let(
                                 "__root_dropped",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     borrows.root_drop_eresult(
                                         builder,
                                         builder.call_method(builder.use("__current"), "state", builder.tuple()),
                                         "reassigned",
                                     ),
-                                    target_mb.fail_collect(
+                                    target_builder.fail_collect(
                                         builder, "__set_errors", builder.module_builder.return_label("__set_root_drop")
                                     ),
                                 ),
@@ -2157,17 +2159,17 @@ def _owner_reference_object(builder, out):
                     ),
                     builder.let(
                         "under_set",
-                        target_mb.aspect_lookup(
+                        target_builder.aspect_lookup(
                             builder, xx(builder), under(), builder.module_builder.eval_aspect_set()
                         ),
                     ),
                     builder.if_only(
                         builder.not_(builder.field(builder.use("under_set"), "is_some")),
-                        target_mb.fail_collect(builder, "__set_errors", builder.sequence())(
+                        target_builder.fail_collect(builder, "__set_errors", builder.sequence())(
                             "lifetime owner: the value is not assignable"
                         ),
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__set_errors",
                         "new_value",
@@ -2179,7 +2181,7 @@ def _owner_reference_object(builder, out):
                             ),
                             builder.let(
                                 "owner_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     cast_value(
                                         builder,
@@ -2193,7 +2195,7 @@ def _owner_reference_object(builder, out):
                             ),
                             builder.let(
                                 "new_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     as_eresult(
                                         builder,
@@ -2205,8 +2207,8 @@ def _owner_reference_object(builder, out):
                             ),
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__set_errors", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "new_value"),
+                    target_builder.fail_gathered(builder, "__set_errors", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "new_value"),
                     builder.return_(
                         interface_call(
                             builder,
@@ -2345,7 +2347,7 @@ def _level_type_object(builder, out):
         return body(
             builder,
             builder.if_only(
-                target_mb.any_of(
+                target_builder.any_of(
                     builder,
                     argument(builder, "others"),
                     "__join_arrival",
@@ -2684,14 +2686,14 @@ def _level_type_object(builder, out):
                         ),
                     ),
                     builder.return_(
-                        target_mb.const_eval_in(
+                        target_builder.const_eval_in(
                             builder,
                             xx(builder),
                             loc(builder),
                             builder.stage(
                                 builder.module_builder.set(
-                                    target_mb.graft(builder, builder.use("target_reference")),
-                                    target_mb.graft(builder, builder.use("stored_reference")),
+                                    target_builder.graft(builder, builder.use("target_reference")),
+                                    target_builder.graft(builder, builder.use("stored_reference")),
                                 )
                             ),
                         )
@@ -2887,7 +2889,7 @@ def _level_type_object(builder, out):
                 "fork",
                 _level_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "level_type"),
                     level_set(),
                     inner_field(builder, "level"),
@@ -3040,7 +3042,7 @@ def _at_factory(builder, out):
             ),
         ),
     )
-    fail = target_mb.fail_return(builder)
+    fail = target_builder.fail_return(builder)
 
     def at_check(factory_argument):
         index = builder.field(factory_argument, "index")
@@ -3070,7 +3072,7 @@ def _at_factory(builder, out):
             ),
         ]
 
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         out,
         "at_definition",
@@ -3287,8 +3289,8 @@ def module(builder, variant="public"):
     _set_borrow_methods(builder, set_statements)
     # The set and type factories as const functions (constants in, constants out); the host functions (`host_set`...)
     # are for host code.
-    fail = target_mb.fail_return(builder)
-    target_mb.const_factory(
+    fail = target_builder.fail_return(builder)
+    target_builder.const_factory(
         builder,
         set_statements,
         "set_definition",
@@ -3379,7 +3381,7 @@ def module(builder, variant="public"):
             ),
         ),
     )
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         out,
         "own_definition",

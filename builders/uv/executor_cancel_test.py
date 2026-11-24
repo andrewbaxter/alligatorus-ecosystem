@@ -17,7 +17,7 @@ The exit status is the failed checks. ERROR_PENDING_STREAM moves a stream out wh
 fail to compile."""
 
 from ..collections import vec
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks

@@ -23,7 +23,7 @@ block (dropped at its end), an owned local i32 (`block_local`), an owned block (
 local record (`block_field`), a reborrow through a borrow binding of the block's owned local (`block_through_owned`).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.app import fails_check, module_function, lifetime_function_dependencies, llvm_setup, main_function
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish

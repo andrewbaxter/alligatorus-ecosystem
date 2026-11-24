@@ -11,10 +11,10 @@ is a compile-time state of the binding, so a binding sealed in some branches but
 Both have the dynamic representation of `T` (retagged values).
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
     has_aspect_type,
@@ -220,7 +220,7 @@ def _holds(builder, inner):
     """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
     `holder_interface`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
     return builder.field(
-        target_mb.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_interface"), "__holder"),
+        target_builder.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_interface"), "__holder"),
         "is_some",
     )
 
@@ -301,7 +301,7 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
             entry(
                 "fork",
                 make(
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "holder"),
                 ),
             ),
@@ -566,7 +566,7 @@ def _sealed(builder, out):
                 "fork",
                 _sealed_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "sealed"),
                     inner_field(builder, "done"),
                     inner_field(builder, "holder"),
@@ -578,7 +578,7 @@ def _sealed(builder, out):
                     builder,
                     # the branches' sealed states and the inner merge are independent: the errors of both (the
                     # first disagreement of the states) are the merge's
-                    target_mb.gather_let(builder, "__merge_collector"),
+                    target_builder.gather_let(builder, "__merge_collector"),
                     borrows.branch_check(
                         builder,
                         "__merge_collector",
@@ -593,10 +593,10 @@ def _sealed(builder, out):
                     ),
                     *borrows.inners_let(builder, argument(builder, "others"), "sealed_binding"),
                     borrows.inner_merge(builder, "__merge_collector"),
-                    target_mb.fail_gathered(
+                    target_builder.fail_gathered(
                         builder, "__merge_collector", borrows.fail_result(builder, binding_type(builder))
                     ),
-                    target_mb.part_value(builder, "merged"),
+                    target_builder.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
                             binding_type(builder),
@@ -734,7 +734,7 @@ def _sealed(builder, out):
         "the value has no fields",
         prelude=[
             builder.if_only(
-                target_mb.key_equals(builder, argument(builder, "key"), "seal"),
+                target_builder.key_equals(builder, argument(builder, "key"), "seal"),
                 return_method(
                     builder,
                     ok_code_value(
@@ -767,10 +767,10 @@ def _sealed(builder, out):
                     builder,
                     # the seal, the under's set, the value and the target are independent: the errors of all of
                     # them are the assignment's
-                    target_mb.gather_let(builder, "__set_collector"),
+                    target_builder.gather_let(builder, "__set_collector"),
                     builder.if_only(
                         inner_field(builder, "done"),
-                        target_mb.fail_collect(builder, "__set_collector", builder.sequence())(
+                        target_builder.fail_collect(builder, "__set_collector", builder.sequence())(
                             builder.concatenate(
                                 builder.string("sealed "),
                                 type_description(builder, reference_under()),
@@ -786,11 +786,11 @@ def _sealed(builder, out):
                     ),
                     builder.if_only(
                         builder.not_(builder.field(builder.use("set_aspect"), "is_some")),
-                        target_mb.fail_collect(builder, "__set_collector", builder.sequence())(
+                        target_builder.fail_collect(builder, "__set_collector", builder.sequence())(
                             "the value is not assignable"
                         ),
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__set_collector",
                         "new_value",
@@ -802,7 +802,7 @@ def _sealed(builder, out):
                             ),
                             builder.let(
                                 "new_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
                                     cast_value(
                                         builder,
@@ -816,7 +816,7 @@ def _sealed(builder, out):
                             ),
                         ],
                     ),
-                    target_mb.part_option(
+                    target_builder.part_option(
                         builder,
                         "__set_collector",
                         "target_value",
@@ -824,9 +824,9 @@ def _sealed(builder, out):
                         lambda fail: [
                             builder.let(
                                 "target_value",
-                                target_mb.unwrap_or(
+                                target_builder.unwrap_or(
                                     builder,
-                                    target_mb.as_eresult(
+                                    target_builder.as_eresult(
                                         builder,
                                         borrows.retag(builder, argument(builder, "target"), reference_under()),
                                         code_value_type(builder),
@@ -836,9 +836,9 @@ def _sealed(builder, out):
                             )
                         ],
                     ),
-                    target_mb.fail_gathered(builder, "__set_collector", target_mb.fail_return(builder)),
-                    target_mb.part_value(builder, "new_value"),
-                    target_mb.part_value(builder, "target_value"),
+                    target_builder.fail_gathered(builder, "__set_collector", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "new_value"),
+                    target_builder.part_value(builder, "target_value"),
                     builder.return_(
                         interface_call(
                             builder,
@@ -1108,8 +1108,12 @@ def module(builder):
     )
     # The type factories as const functions (a constant type in, a constant type out); the host functions
     # (`host_type`, `host_sealed`) are for other libraries' host code.
-    target_mb.const_factory(builder, out, "readonly_definition", "readonly.type", builder.use("host_readonly"), "type")
-    target_mb.const_factory(builder, out, "sealed_definition", "readonly.sealed", builder.use("host_sealed"), "type")
+    target_builder.const_factory(
+        builder, out, "readonly_definition", "readonly.type", builder.use("host_readonly"), "type"
+    )
+    target_builder.const_factory(
+        builder, out, "sealed_definition", "readonly.sealed", builder.use("host_sealed"), "type"
+    )
     out.append(builder.finish(builder.use("definer")))
     out.append(
         builder.return_(

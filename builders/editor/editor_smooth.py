@@ -43,14 +43,14 @@ from .component import (
     vec,
     with_entry,
 )
-from ..eco_mb import entry
+from ..source_builder import entry
 from .editor_json import expect, read_object, written
 from .vector_spline import draw_segments
 from . import (
     component,
     editor_canvas,
     editor_json,
-    editor_mem,
+    editor_memory,
     editor_record,
     editor_state,
     editor_types,
@@ -194,7 +194,7 @@ def module(builder):
     vec(builder, statements, "fits", "fit_type", library="idmap")
     statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
     statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
-    statements.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "smooth", STATE_FIELDS)
     component.shared_cell(builder, statements, "change", "event_callable_type")
     record(builder, statements, "smooth_component", COMPONENT_FIELDS)

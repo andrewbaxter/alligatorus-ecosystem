@@ -3,8 +3,8 @@ awaits, buffers of constant text and stdout writes (`Io`); and what a server ove
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
-from ..eco_mb import entry
-from ..target_mb import convert
+from ..source_builder import entry
+from ..target_builder import convert
 
 # the handler address that ignores a signal (SIG_IGN)
 SIG_IGN = 1

@@ -3,7 +3,7 @@ dialects' `query/*.rs` ports have in common, parameterized by the dialect where 
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .common import contains, text, tokens_push_identifier, new_tokens, tokens_push
 from .expr_common import build, built, empty_binding, empty_built, path_push
 

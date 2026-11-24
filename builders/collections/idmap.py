@@ -15,9 +15,9 @@ position `i` (a `usize`) (traps outside the order). The methods are dependencies
 `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..core import errs, values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory import destructor, readonly
 from ..memory.destructor import (
     floor_join,
@@ -26,7 +26,7 @@ from ..memory.destructor import (
     levels_implementation,
     refuse_borrow_part,
 )
-from ..target_mb import (
+from ..target_builder import (
     TargetLlvm,
     argument,
     bind_value_aspects,
@@ -278,7 +278,7 @@ def _setup(builder, out, target):
     label = "idmap.type"
     for name in ["i32", "usize", "i1", "index_result_type", "void", "pointer_cast", "pointer_to_integer"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
-    out += target_mb.macros_deferred(
+    out += target_builder.macros_deferred(
         builder,
         label,
         (
@@ -306,7 +306,7 @@ def _setup(builder, out, target):
         ),
     )
     # the idmap's storage: a record of the owned map and the owned order
-    out += target_mb.macro_types(
+    out += target_builder.macro_types(
         builder,
         label,
         builder.field(builder.use("record"), "over"),
@@ -418,7 +418,7 @@ def _setup(builder, out, target):
         )
     )
     out.append(
-        target_mb.const_result(
+        target_builder.const_result(
             builder,
             *[
                 (field_name, builder.field(builder.use("owned"), field_name))

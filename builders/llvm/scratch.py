@@ -17,9 +17,9 @@ binding) with the staged statement `destroy()` over `self`.
 
 from ..collections import vec
 from ..core import values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory import destructor
-from ..target_mb import TargetLlvm, convert
+from ..target_builder import TargetLlvm, convert
 from .kit import Kit
 from .extern import bind_types, llvm_field_accessor
 

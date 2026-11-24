@@ -22,9 +22,9 @@ no type expression names); `make((graph, variant, payload))` is the constant fun
 for a variant without one); the result is typed by the variant's union.
 """
 
-from .. import target_mb
-from ..eco_mb import entry
-from ..target_mb import (
+from .. import target_builder
+from ..source_builder import entry
+from ..target_builder import (
     errors_type,
     argument,
     aspect_interface,
@@ -590,25 +590,25 @@ def tuple_arguments(builder, label, shape, specs):
     in its errors). Every constant part is read before any failure leaves: the errors of all of them are the
     call's."""
     out = tuple_elements(builder, shape, argument(builder, "argument"), "__tuple", len(specs))
-    out.append(target_mb.gather_let(builder, "__tuple_collector"))
+    out.append(target_builder.gather_let(builder, "__tuple_collector"))
     for i, (bind, spec, shown) in enumerate(specs):
         code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
             out.append(builder.let(bind, code_value))
         else:
             out.append(
-                target_mb.part_option(
+                target_builder.part_option(
                     builder,
                     "__tuple_collector",
                     bind,
-                    target_mb.spec_type(builder, spec),
+                    target_builder.spec_type(builder, spec),
                     lambda fail, code_value=code_value, spec=spec, bind=bind, shown=shown: const_argument(
                         builder, label, code_value, spec, bind, shown, fail
                     ),
                 )
             )
-    out.append(target_mb.fail_gathered(builder, "__tuple_collector", target_mb.fail_return(builder)))
-    out += [target_mb.part_value(builder, bind) for bind, spec, _ in specs if spec is not None]
+    out.append(target_builder.fail_gathered(builder, "__tuple_collector", target_builder.fail_return(builder)))
+    out += [target_builder.part_value(builder, bind) for bind, spec, _ in specs if spec is not None]
     return out
 
 

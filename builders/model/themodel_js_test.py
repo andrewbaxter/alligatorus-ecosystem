@@ -4,8 +4,8 @@ referential through options, mutually recursive), an option made with its constr
 `set`, `get`), bytes (a `Uint8Array`, indexed), 64-bit ints as bigints, and union values made with the graph's
 constructors and with `make`, read with `match`."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from . import fixture, themodel, themodel_js
 
 
@@ -321,12 +321,12 @@ def module(builder):
         shape_text(builder.use("shape_3")),
     )
     top.append(
-        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
     )
     top.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"), "render", builder.record(entry("frames", builder.string("frames.json")))

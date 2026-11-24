@@ -1,15 +1,15 @@
-"""inarybay-llvm-network-<case>.atz (one app per case, iby_llvm_cases.NETWORK; tests/model's .att files from
+"""inarybay-llvm-network-<case>.atz (one app per case, inarybay_llvm_cases.NETWORK; tests/model's .att files from
 `python3 -m builders.model`) and the setup module inarybay-llvm-network-test-setup.atz: the crate's network
 protocol tests (crate_tests/src/network.rs) and its tests over real captured traffic (crate_tests/src/real.rs) over
 the schemas of inarybay_network.py on the llvm target: the dynamic target's case scripts
 (inarybay_network_test.network_cases, real_cases: the same vectors, captures, values and assertions) over llvm cases
-(iby_llvm_check.Case and Checks mirror iby_check.Case and the dynamic test's Checks), each case an llvm app silent
-when it passes (iby_llvm_check). The custom nodes' code is the constant functions of the setup module
-(iby_llvm_fns.LlvmFunctions).
+(inarybay_llvm_check.Case and Checks mirror inarybay_check.Case and the dynamic test's Checks), each case an llvm app
+silent when it passes (inarybay_llvm_check). The custom nodes' code is the constant functions of the setup module
+(inarybay_llvm_functions.LlvmFunctions).
 
 A crate test comparing whole values (`read(write(v)) == v`) is ported as the dynamic test does: the value read back
 from the written bytes writes the same bytes again. The dynamic test's `dns_name` (a name followed through
-compression pointers at run time) walks the message's bytes at build time here (iby_llvm_check.Checks.dns_name):
+compression pointers at run time) walks the message's bytes at build time here (inarybay_llvm_check.Checks.dns_name):
 the labels checked in place, a pointer's offset checked and the name at that offset read by the name procedure's
 own reader (the `dns_name` schema). Error cases check the error's kind, node id and offset (a write error's offset
 is -1).
@@ -22,11 +22,11 @@ Not ported: `http_request` and `http_response` (their node functions are text pr
 vecs for strings and no text helper library yet), and, as the dynamic test, the crate's async test and its codegen
 variants (simple errors, unbuffered writes)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import inarybay_network, inarybay_network_test
-from .iby_llvm_cases import NETWORK
-from .iby_llvm_check import Checks, Suite, check_labels, setup_module
-from .iby_llvm_fns import DERIVE, READ, WRITE, LlvmFunctions
+from .inarybay_llvm_cases import NETWORK
+from .inarybay_llvm_check import Checks, Suite, check_labels, setup_module
+from .inarybay_llvm_functions import DERIVE, READ, WRITE, LlvmFunctions
 
 QUALIFIER = "inarybay_llvm_network_test"
 SETUP_FILE = NETWORK.setup_file

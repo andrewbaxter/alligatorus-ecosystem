@@ -28,9 +28,9 @@ The NUL-terminated copy of a host name and the address blocks are heap blocks ow
 fails traps.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm import scratch
-from ..target_mb import TargetLlvm, convert, library_function_dependency
+from ..target_builder import TargetLlvm, convert, library_function_dependency
 from . import socket_raw
 
 FILE = "socket.atz"

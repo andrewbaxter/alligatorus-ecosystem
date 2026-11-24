@@ -37,14 +37,14 @@ complete element. `type(element)` is `host_declare` with the element's floor fol
 type.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from . import destructor
 from ..core import values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..collections.vec import size_of
 from .destructor import floor_join, floor_none, levels_dispatch, levels_implementation, refuse_borrow_part
-from ..target_mb import (
+from ..target_builder import (
     Fail,
     TargetLlvm,
     argument,
@@ -133,7 +133,7 @@ def _element_place(builder, block):
     """The element's place in the block `block` (through the element dependency), as the defined element type
     (`defined_element_pointer`: the declared element's pointer cast to it)."""
     cast = lower_times(builder, builder.use("pointer_cast"), BODY_HOST)
-    return target_mb.pointer_at(
+    return target_builder.pointer_at(
         builder,
         convert(
             builder,
@@ -225,7 +225,7 @@ def _clone_body(builder):
     return builder.sequence(
         builder.let(
             "block",
-            target_mb.sys_raw(
+            target_builder.sys_raw(
                 builder,
                 builder.use("reference"),
                 lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
@@ -245,7 +245,7 @@ def _count_body(builder):
         builder.return_(
             _count(
                 builder,
-                target_mb.sys_raw(
+                target_builder.sys_raw(
                     builder,
                     builder.use("reference"),
                     lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
@@ -270,7 +270,7 @@ def _guard_body(builder, kind):
     return builder.sequence(
         builder.let(
             "block",
-            target_mb.sys_raw(
+            target_builder.sys_raw(
                 builder,
                 builder.use("cell"),
                 lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
@@ -339,7 +339,7 @@ def _handle(builder, out, object_name, description, kinds):
         under="pointer_void",
         description_expression=builder.concatenate(
             builder.string(description + "("),
-            type_description(builder, target_mb.inner_field(builder, "element")),
+            type_description(builder, target_builder.inner_field(builder, "element")),
             builder.string(")"),
         ),
         identity="element",
@@ -362,7 +362,7 @@ def _handle(builder, out, object_name, description, kinds):
                         "cv",
                         staged_in(
                             builder,
-                            target_mb.pointer_at(
+                            target_builder.pointer_at(
                                 builder,
                                 builder.call(builder.lower(builder.use("dependency_element")), self_value(builder)),
                                 builder.number(0),
@@ -568,27 +568,27 @@ def _define(builder, target, variant, label):
     ]
     # the element type's borrow, size, alignment and floor checks: all errors together
     out += [
-        target_mb.gather_let(builder, "__type_checks"),
+        target_builder.gather_let(builder, "__type_checks"),
         refuse_borrow_part(
             builder,
             label,
             builder.string("the element type"),
             builder.use("element"),
-            target_mb.fail_collect(builder, "__type_checks", builder.sequence()),
+            target_builder.fail_collect(builder, "__type_checks", builder.sequence()),
         ),
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__type_checks",
             "element_size",
-            target_mb.int_type(builder),
+            target_builder.int_type(builder),
             lambda part_fail: size_of(builder, label, builder.use("element"), "element_size", part_fail),
         ),
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__type_checks",
             "element_alignment",
-            target_mb.int_type(builder),
-            lambda part_fail: target_mb.layout_of(
+            target_builder.int_type(builder),
+            lambda part_fail: target_builder.layout_of(
                 builder,
                 label,
                 builder.use("element"),
@@ -605,15 +605,15 @@ def _define(builder, target, variant, label):
                 builder.not_(builder.field(builder.call_method_no_argument(declaration, "floor"), "is_some")),
                 builder.field(floor_join(builder, floor_none(builder), builder.use("element"), None), "is_some"),
             ),
-            target_mb.fail_collect(builder, "__type_checks", builder.sequence())(
+            target_builder.fail_collect(builder, "__type_checks", builder.sequence())(
                 builder.string(
                     label + ": the element type holds lifetime levels, but the box was declared without (h_declare)"
                 )
             ),
         ),
-        target_mb.fail_gathered(builder, "__type_checks", fail),
-        target_mb.part_value(builder, "element_size"),
-        target_mb.part_value(builder, "element_alignment"),
+        target_builder.fail_gathered(builder, "__type_checks", fail),
+        target_builder.part_value(builder, "element_size"),
+        target_builder.part_value(builder, "element_alignment"),
     ]
     out += [
         builder.let(field, builder.call_method_no_argument(declaration, field))
@@ -634,7 +634,8 @@ def _define(builder, target, variant, label):
     if variant != BOX:
         out.append(
             builder.let(
-                "offset", target_mb.round_up(builder, builder.int_of(COUNT_BYTES), builder.use("element_alignment"))
+                "offset",
+                target_builder.round_up(builder, builder.int_of(COUNT_BYTES), builder.use("element_alignment")),
             )
         )
     else:
@@ -734,7 +735,7 @@ def _guards(builder, label, fail):
             "cell_input_code_value",
             must_ok(
                 builder,
-                target_mb.macro_result(
+                target_builder.macro_result(
                     builder,
                     builder.field(builder.use("lifetimes"), "input"),
                     builder.record(
@@ -802,7 +803,7 @@ def _guards(builder, label, fail):
                     builder,
                     must_ok(
                         builder,
-                        target_mb.macro_result(
+                        target_builder.macro_result(
                             builder,
                             builder.field(builder.use("lifetimes"), "call_of"),
                             builder.record(
@@ -848,7 +849,7 @@ def module(builder, variant=BOX):
     )
     for field, field_type in _declaration_parts(builder, variant):
         accessor(builder, out, "box_declaration", field, field_type)
-    xx_loc_fields = [entry("xx", target_mb.xx_type(builder)), entry("loc", target_mb.loc_type(builder))]
+    xx_loc_fields = [entry("xx", target_builder.xx_type(builder)), entry("loc", target_builder.loc_type(builder))]
     floor_type = builder.field(builder.use("destructor"), "floor_type")
     set_function(
         builder,
@@ -951,7 +952,7 @@ def module(builder, variant=BOX):
                 code_value_type(builder),
             ),
         ),
-        target_mb.const_result(builder, *results),
+        target_builder.const_result(builder, *results),
     ]
     spec = [("type", "type"), ("ref", "type"), ("mut", "type"), ("new", "wrapper")]
     spec += [("clone", "wrapper"), ("count", "wrapper")] if variant == SHARED else []

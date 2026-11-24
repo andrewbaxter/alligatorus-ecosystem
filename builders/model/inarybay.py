@@ -96,9 +96,9 @@ streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved
 scope and an indented one per node.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import inarybay_graph, inarybay_nodes, inarybay_plan, themodel
-from .iby import Library
+from .inarybay_shorthands import Library
 
 FILE = "inarybay.atz"
 

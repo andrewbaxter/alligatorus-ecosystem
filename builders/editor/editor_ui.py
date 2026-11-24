@@ -53,7 +53,7 @@ forgets the handler."""
 
 from ..collections import vec
 from ..collections import closure as closure_lib
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import component, editor_types
 from .component import record
 from ..numeric import text_llvm
@@ -209,11 +209,15 @@ SHARED_TYPES = (
         "bytes_new",
         "rgb_type",
     ]
-    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "type", "ref", "mut"]]
-    + [cb + "_" + f for cb, _ in CALLABLES for f in ["type", "ref"]]
+    + [pre + "_" + suffix for pre, _ in HANDLES for suffix in ["raw", "type", "ref", "mut"]]
+    + [cb + "_" + suffix for cb, _ in CALLABLES for suffix in ["type", "ref"]]
 )
 WIDGETS = [("button", "element_type"), ("input_widget", "input_type"), ("select_widget", "select_type")]
-TYPE_EXPORTS = SHARED_TYPES + ["listener_type"] + [w + "_" + f for w, _ in WIDGETS for f in ["type", "ref", "mut"]]
+TYPE_EXPORTS = (
+    SHARED_TYPES
+    + ["listener_type"]
+    + [widget + "_" + suffix for widget, _ in WIDGETS for suffix in ["type", "ref", "mut"]]
+)
 EXPORTS = [
     "init",
     "style",
@@ -365,9 +369,11 @@ def module(builder):
             builder.call(builder.field(builder.use("option"), "type"), builder.use("frame_state_type")),
         )
     )
-    for part, g in [("type", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
+    for part, field_name in [("type", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
         statements.append(
-            builder.let("frame_state_option_" + part, builder.field(builder.use("frame_state_option_definition"), g))
+            builder.let(
+                "frame_state_option_" + part, builder.field(builder.use("frame_state_option_definition"), field_name)
+            )
         )
     statements.append(
         builder.let(
@@ -451,7 +457,7 @@ def module(builder):
 
     # The widget records and the dependencies; a listener's callback hook per event (`h_listener_<event>`: the
     # event typed as its static interface).
-    for bind, kind, iface, member in HOOKS + [
+    for bind, kind, interface, member in HOOKS + [
         ("host_listener_" + event_name, "callback", "EventListener", event_name) for event_name in LISTEN_EVENTS
     ]:
         statements.append(
@@ -459,7 +465,7 @@ def module(builder):
                 bind,
                 builder.call(
                     builder.field(builder.use("webidl"), kind),
-                    builder.record(entry("iface", builder.string(iface)), entry("member", builder.string(member))),
+                    builder.record(entry("iface", builder.string(interface)), entry("member", builder.string(member))),
                 ),
             )
         )

@@ -18,10 +18,10 @@ alone: a plain `.raw()` call is refused). The hooks `host_use`, `host_wrap`, `ho
 that build calls to them are shared with destructor.atz, which binds the same names from this module's exports for its
 owned root references."""
 
-from .. import target_mb
+from .. import target_builder
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     drop_aspect,
     drop_aspect_id,
     argument,
@@ -96,7 +96,7 @@ def setter_type(builder):
 
 def must(builder, result):
     """Unwraps an eresult inside a failing host function, its errors leaving it."""
-    return target_mb.must_ok(builder, result)
+    return target_builder.must_ok(builder, result)
 
 
 def record_xx_loc(builder, *fields):
@@ -329,7 +329,7 @@ def _setter_current(builder, setter, object_, none, some):
     """The wrapper the parent handle `setter` leads to now (as `get` finds it, an object of type `object_`): `some(it)`,
     or `none` where the parent leads nowhere."""
     return builder.match_of(
-        target_mb.setter_get(builder, setter),
+        target_builder.setter_get(builder, setter),
         "__current",
         None,
         entry("none", none),
@@ -684,7 +684,7 @@ def loans_add(builder, into, loans, variable_name):
         variable_name,
         builder.if_only(
             builder.not_(
-                target_mb.any_of(
+                target_builder.any_of(
                     builder,
                     into,
                     variable_name + "_existing",
@@ -1003,9 +1003,9 @@ OPERATORS = [
 
 def is_operator_key(builder, key):
     """Whether the aspect key `key` is an operator's."""
-    result = builder.equal(key, target_mb.operator_id(builder, OPERATORS[0]))
+    result = builder.equal(key, target_builder.operator_id(builder, OPERATORS[0]))
     for operator in OPERATORS[1:]:
-        result = or_bool(builder, result, builder.equal(key, target_mb.operator_id(builder, operator)))
+        result = or_bool(builder, result, builder.equal(key, target_builder.operator_id(builder, operator)))
     return result
 
 
@@ -1339,7 +1339,8 @@ def wrap_in_method(builder, access_result, capability, origin, path, key, held, 
 
 def branch_check(builder, collector, others, object_, differs, message):
     """Statement of a binding's `merge` (the `others` being `object_` bindings): the first branch `o` (the other
-    binding) for which `differs(o)` adds the error `message` to the expr_err list `collector` (`target_mb.gather_let`).
+    binding) for which `differs(o)` adds the error `message` to the expr_err list `collector`
+    (`target_builder.gather_let`).
     """
     label = collector + "_branch_check"
     return builder.module_builder.labeled(
@@ -1350,7 +1351,9 @@ def branch_check(builder, collector, others, object_, differs, message):
                 "other",
                 builder.if_only(
                     differs(reinterpret(builder, builder.use("other"), object_)),
-                    target_mb.fail_collect(builder, collector, builder.module_builder.return_label(label))(message),
+                    target_builder.fail_collect(builder, collector, builder.module_builder.return_label(label))(
+                        message
+                    ),
                 ),
             ),
         ),
@@ -1359,10 +1362,10 @@ def branch_check(builder, collector, others, object_, differs, message):
 
 def inner_merge(builder, collector):
     """The statement of a binding's `merge` merging its inner binding with `inners` (`inners_let`): `merged`, a part of
-    the expr_err list `collector` (`target_mb.part_option`; read it by `target_mb.part_value` after
-    `target_mb.fail_gathered`).
+    the expr_err list `collector` (`target_builder.part_option`; read it by `target_builder.part_value` after
+    `target_builder.fail_gathered`).
     """
-    return target_mb.part_option(
+    return target_builder.part_option(
         builder,
         collector,
         "merged",
@@ -1370,7 +1373,7 @@ def inner_merge(builder, collector):
         lambda fail: [
             builder.let(
                 "merged",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder,
                     interface_call(
                         builder,
@@ -1402,14 +1405,14 @@ def inners_let(builder, others, object_):
 
 
 def field_statements(builder, label, name, read):
-    """The statements of a const function's argument field part (`target_mb.part_option`): `<name>_code_value`, the
+    """The statements of a const function's argument field part (`target_builder.part_option`): `<name>_code_value`, the
     field `name` of `fields`, which must have a value, then `read(fail)`; `label` names the function in the errors."""
 
     def statements(fail):
         return [
             builder.let(
                 name + "_code_value",
-                target_mb.unwrap_or(
+                target_builder.unwrap_or(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail
                 ),
             ),
@@ -1425,7 +1428,7 @@ def field_statements(builder, label, name, read):
 
 def fail_result(builder, result_inner_type):
     """The `fail` of a method body (label `method`) returning an eresult of `result_inner_type`: its error result."""
-    return target_mb.Fail(
+    return target_builder.Fail(
         lambda message: return_method(
             builder,
             builder.eresult_error(
@@ -2142,7 +2145,7 @@ def _host_functions(builder, out):
         """Statement (in host_wrap): the error for an owned result (`result_type` its owner type) that is not a place (a
         borrow-result method's body yielding an owned value by value, a temporary): a borrow needs a place. Asked
         (`reference_is_place`) before `make`, whose own errors are then the target's refusals."""
-        return target_mb.fail_error(
+        return target_builder.fail_error(
             builder,
             loc(builder),
             builder.concatenate(
@@ -2418,7 +2421,7 @@ def _host_functions(builder, out):
                         ),
                     ),
                 ),
-                target_mb.fail_error(
+                target_builder.fail_error(
                     builder,
                     loc(builder),
                     builder.concatenate(
@@ -2985,7 +2988,7 @@ def _borrow_type_implementation(builder, out):
         return body(
             builder,
             builder.if_only(
-                target_mb.any_of(
+                target_builder.any_of(
                     builder,
                     argument(builder, "others"),
                     "__arrival",
@@ -3012,7 +3015,7 @@ def _borrow_type_implementation(builder, out):
             builder.let(
                 "__join_kind",
                 builder.if_else(
-                    target_mb.any_of(
+                    target_builder.any_of(
                         builder,
                         builder.use("__arrivals"),
                         "__kind_arrival",
@@ -4225,7 +4228,7 @@ def _borrow_type_implementation(builder, out):
                     builder.if_only(
                         has_owned(builder, inner_field(builder, "owned")),
                         builder.sequence(
-                            *target_mb.replace_in_place(
+                            *target_builder.replace_in_place(
                                 builder,
                                 retag_in_method(
                                     builder,
@@ -4247,7 +4250,7 @@ def _borrow_type_implementation(builder, out):
                     builder.if_only(
                         has_aspect_type(builder, xx(builder), under(), drop_aspect(builder)),
                         builder.sequence(
-                            *target_mb.replace_in_place(
+                            *target_builder.replace_in_place(
                                 builder,
                                 reference_read_in_method(
                                     builder,
@@ -4493,7 +4496,7 @@ def _borrow_type_implementation(builder, out):
             ),
         )
     )
-    # Passed to a call: the loans end once the call has its arguments (target_mb's `fn_call_impl`).
+    # Passed to a call: the loans end once the call has its arguments (target_builder's `fn_call_impl`).
     out.append(
         builder.implement_interface(
             builder.use("borrow_type"),
@@ -4761,7 +4764,7 @@ def _borrow_binding_implementation(builder, out):
             entry(
                 "fork",
                 borrow_binding(
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     state_copy(builder, inner_field(builder, "state")),
                 ),
             ),
@@ -4952,7 +4955,7 @@ def _payload_borrow_binding_implementation(builder, out):
                 "fork",
                 _payload_borrow_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     state_copy(builder, inner_field(builder, "state")),
                     inner_field(builder, "ids"),
                 ),
@@ -5434,7 +5437,7 @@ def _derive_functions(builder, out):
         )
     for name, mutable in [("ref_type", False), ("mut_type", True)]:
         label = "lifetimes." + name
-        target_mb.const_function(
+        target_builder.const_function(
             builder,
             out,
             name + "_definition",
@@ -5446,19 +5449,19 @@ def _derive_functions(builder, out):
                     builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
                     return_method(builder, error_code_value(builder, loc(builder), label + ": argument has no value")),
                 ),
-                *target_mb.const_type_argument(builder, label, builder.use("argument_value"), "under"),
+                *target_builder.const_type_argument(builder, label, builder.use("argument_value"), "under"),
                 builder.return_(
                     ok_code_value(
                         builder,
                         unwrap_code_value_method(
                             builder,
-                            target_mb.const_eval_in(
+                            target_builder.const_eval_in(
                                 builder,
                                 xx(builder),
                                 loc(builder),
                                 builder.stage(
                                     builder.lower(
-                                        target_mb.host_call_record(
+                                        target_builder.host_call_record(
                                             builder,
                                             "host_mutable" if mutable else "host_reference",
                                             entry("xx", xx(builder)),
@@ -5644,10 +5647,10 @@ def definitions(builder, out):
 def build(builder, out):
     """The hooks, the borrow types' aspects and `ref`/`mut` (`host_reference`/`host_mutable`); after `definitions` and
     the `tracker` let."""
-    target_mb.method(
+    target_builder.method(
         builder, out, "binding_cell", "get", builder.tuple(), binding_type(builder), inner_field(builder, "value")
     )
-    target_mb.method(
+    target_builder.method(
         builder,
         out,
         "binding_cell",
@@ -5742,9 +5745,9 @@ def bind_exports(builder, out, library):
     for name in VALUE_EXPORTS:
         out.append(builder.let(name, builder.field(library, name)))
     # The host functions among them fail (fn_fails in `_host_functions`): their calls here are unwrapped too.
-    target_mb.fails_imported(builder, "host_concatenate", code_type(builder))
-    target_mb.fails_imported(builder, "host_use", int_type(builder), boxed=builder.module_builder.types_int_box())
-    target_mb.fails_imported(builder, "host_wrap", code_value_type(builder))
+    target_builder.fails_imported(builder, "host_concatenate", code_type(builder))
+    target_builder.fails_imported(builder, "host_use", int_type(builder), boxed=builder.module_builder.types_int_box())
+    target_builder.fails_imported(builder, "host_wrap", code_value_type(builder))
     for name in TYPE_EXPORTS + SYS_TYPE_EXPORTS:
         out.append(builder.let(name, builder.record(entry("type", builder.field(library, name)))))
     for name in NEW_EXPORTS:
@@ -5855,7 +5858,7 @@ def function_builder(builder, out):
                         builder.sequence(
                             builder.let(
                                 "tuple_parts",
-                                target_mb.tuple_parts(
+                                target_builder.tuple_parts(
                                     builder, xx(builder), loc(builder), argument(builder, "argument")
                                 ),
                             ),
@@ -5903,10 +5906,10 @@ def function_builder(builder, out):
                     ),
                     builder.let("fields", builder.map_new(builder.module_builder.types_constkey(), eresult_type)),
                     builder.let("index", builder.record(entry("value", builder.int_of(0)))),
-                    # each converted argument borrow is held for the call (target_mb's `fn_call_impl` alike): all of
-                    # the call's argument borrows coexist, so overlapping ones (a mutable one and any other of a
+                    # each converted argument borrow is held for the call (target_builder's `fn_call_impl` alike): all
+                    # of the call's argument borrows coexist, so overlapping ones (a mutable one and any other of a
                     # related path) are refused; the holds end once the call has its arguments
-                    target_mb.argument_holds_let(builder),
+                    target_builder.argument_holds_let(builder),
                     builder.foreach(
                         inner_field(builder, "parameters"),
                         "parameter_type",
@@ -5928,7 +5931,7 @@ def function_builder(builder, out):
                                     ),
                                 ),
                             ),
-                            *target_mb.argument_hold_statements(
+                            *target_builder.argument_hold_statements(
                                 builder,
                                 "argument_code_value",
                                 lambda errors: return_method(
@@ -6030,14 +6033,14 @@ def function_builder(builder, out):
                                 builder.use("fields"),
                                 "put",
                                 builder.tuple(
-                                    target_mb.index_key(builder, builder.field(builder.use("index"), "value")),
+                                    target_builder.index_key(builder, builder.field(builder.use("index"), "value")),
                                     ok_code_value(builder, builder.use("argument_code_value")),
                                 ),
                             ),
                             builder.increment(builder.field(builder.use("index"), "value")),
                         ),
                     ),
-                    target_mb.argument_holds_release(builder),
+                    target_builder.argument_holds_release(builder),
                     # no `loans_end` over the arguments here (unlike `fn_call_impl`): a borrow argument's loans stay
                     # the result's, carried into the converted type (`release_to` keeps them: the parameter is an
                     # input, not an output) and registered anew below with the result's own ids
@@ -6048,7 +6051,7 @@ def function_builder(builder, out):
                             unwrap_code_value_method(
                                 builder,
                                 builder.call_method(
-                                    builder.use("fields"), "get", target_mb.index_key(builder, builder.int_of(0))
+                                    builder.use("fields"), "get", target_builder.index_key(builder, builder.int_of(0))
                                 ),
                             ),
                             interface_call(
@@ -6069,7 +6072,7 @@ def function_builder(builder, out):
                         "result",
                         unwrap_code_value_method(
                             builder,
-                            target_mb.const_eval_in(
+                            target_builder.const_eval_in(
                                 builder,
                                 xx(builder),
                                 loc(builder),
@@ -6236,21 +6239,23 @@ def function_builder(builder, out):
                 builder,
                 unwrap_code_value_method(
                     builder,
-                    target_mb.const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(value))),
+                    target_builder.const_eval_in(
+                        builder, xx(builder), loc(builder), builder.stage(builder.lower(value))
+                    ),
                 ),
             )
         )
 
     for name, output in [("input", False), ("output", True)]:
         label = "lifetimes." + name
-        target_mb.const_function(
+        target_builder.const_function(
             builder,
             out,
             name + "_definition",
             label,
             body(
                 builder,
-                *target_mb.const_argument(
+                *target_builder.const_argument(
                     builder,
                     label,
                     argument(builder, "argument"),
@@ -6289,14 +6294,14 @@ def function_builder(builder, out):
             result="type",
             argument_spec=LEVELED_SPECIFICATION,
         )
-    target_mb.const_function(
+    target_builder.const_function(
         builder,
         out,
         "call_of_definition",
         "lifetimes.call_of",
         body(
             builder,
-            *target_mb.const_argument(
+            *target_builder.const_argument(
                 builder,
                 "lifetimes.call_of",
                 argument(builder, "argument"),
@@ -6305,7 +6310,7 @@ def function_builder(builder, out):
             ),
             builder.let(
                 "function_wrapper",
-                target_mb.lower_wrapper(
+                target_builder.lower_wrapper(
                     builder,
                     construct(
                         builder,

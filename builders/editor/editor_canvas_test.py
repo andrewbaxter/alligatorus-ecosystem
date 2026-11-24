@@ -5,7 +5,7 @@ world coordinates, and the fit handler (an event body) takes the child itself an
 (tests/editor/editor-canvas-test.att). The app record owns the canvas, the texture and the four listeners on the canvas
 element."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .app import App
 from .editor_json import written
 from . import editor_canvas

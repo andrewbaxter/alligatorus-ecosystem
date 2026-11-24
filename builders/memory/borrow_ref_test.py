@@ -15,7 +15,7 @@ number of the first check that failed:
    memory/leveled-test-err-set).
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -54,9 +54,9 @@ def module(builder):
     )
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
@@ -195,12 +195,14 @@ def module(builder):
 
     def marker(block):
         """The first i32 of the block `block` (a load of an owned binding)."""
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
-                target_mb.sys_raw(builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
+                target_builder.sys_raw(
+                    builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))
+                ),
                 _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),

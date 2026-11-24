@@ -1,4 +1,4 @@
-"""Writes tests/model's test files for the per-case llvm suites (iby_llvm_cases.SUITES: one app per case, exiting 0
+"""Writes tests/model's test files for the per-case llvm suites (inarybay_llvm_cases.SUITES: one app per case, exiting 0
 and printing nothing when it passes), one per build of each app (registry.py: a file per triple), removing stale
 ones of theirs: `python3 -m builders.model [--check]` (att_files)."""
 
@@ -7,7 +7,7 @@ import pathlib
 
 from ..att_files import main
 from ..registry import builds_of, file_of
-from .iby_llvm_cases import SUITES
+from .inarybay_llvm_cases import SUITES
 
 TESTS_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "model"
 

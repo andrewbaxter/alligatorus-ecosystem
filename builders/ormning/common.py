@@ -16,8 +16,8 @@ Bodies are labeled `method`: a value leaves a body only by `library.return_value
 innermost sequence).
 """
 
-from ..eco_mb import entry
-from . import textfmt
+from ..source_builder import entry
+from . import text_format
 
 PRIMITIVES = {
     "str": lambda module_builder: module_builder.types_string(),
@@ -864,7 +864,7 @@ def module(builder, name, quote, escape_quote, declares, exports):
     library = Library(builder, name)
     string_functions(library)
     string_debug_function(library)
-    textfmt.declare(library)
+    text_format.declare(library)
     tokens_object(library, quote, escape_quote)
     errors_object(library)
     for declare in declares:

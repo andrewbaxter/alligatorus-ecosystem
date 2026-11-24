@@ -5,7 +5,7 @@ order) and the result columns."""
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .query_common import (
     add_returns,
     build_query,

@@ -4,7 +4,7 @@ undo level; the document's values are shown back in the controls (tests/editor/e
 the widgets (and so their listeners and elements) and the byte buffer the entries are written through.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .app import App
 from .editor_json import written
 

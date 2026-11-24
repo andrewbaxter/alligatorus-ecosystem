@@ -14,7 +14,7 @@ a kit's `Body`, which gives each op's value where the body is staged:
     param(name)         a parameter of the function the body belongs to
     core(area)          the core module of the area (core.file_of)"""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import core, spec, table
 
 

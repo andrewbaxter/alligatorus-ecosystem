@@ -4,7 +4,7 @@ module's SipHash key block (`module.siphash_key()`) with that key, hashes the me
 the hash equals the vector's low 32 bits, else 1 (values-test-ir.atz logs the rendered IR instead).
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..root_mode import APP, platform_let, root_mode_finish
 
@@ -38,9 +38,9 @@ def _i64(builder, high, low):
 
 def _seed_and_hash(builder, hash_function):
     def key_cell(i):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "key"), builder.tuple()),

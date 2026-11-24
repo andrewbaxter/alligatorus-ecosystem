@@ -507,7 +507,7 @@ class QueryRenderer:
         if name == "nullif":
             return "fn_nullif(%s, %s)" % (self.expr(arguments[0]), self.expr(arguments[1]))
         if name == "if":
-            return "fn_if(%s, %s, %s)" % tuple(self.expr(a) for a in arguments[:3])
+            return "fn_if(%s, %s, %s)" % tuple(self.expr(argument) for argument in arguments[:3])
         if name == "str_to_str":
             return "fn_str_to_str(%s, %s)" % (rust_string(arguments[0]), self.expr(arguments[1]))
         if name == "fixed":

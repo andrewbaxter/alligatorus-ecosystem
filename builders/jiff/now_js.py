@@ -6,7 +6,7 @@ nor file is read (no file system). The cache cell (jiff's `CACHE`) is the realm'
 `globalThis.jiff_system_cache`, undefined while empty (never set: there is no monotonic clock, so every entry has
 expired; memory is managed)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 # the global holding the cache entry
 CACHE_GLOBAL = "globalThis.jiff_system_cache"

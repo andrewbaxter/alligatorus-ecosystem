@@ -27,7 +27,7 @@ argument borrows coexist (each is held for the call, as every target's call hold
 (`twice`), is refused, while two blocks passed to `pair` build and run (`pair2`).
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import lifetime_function_dependencies, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
@@ -115,9 +115,9 @@ def module(builder, mode=APP):
     )
 
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
@@ -206,7 +206,7 @@ def module(builder, mode=APP):
                     builder.record(
                         builder.entry(
                             "pointer",
-                            target_mb.sys_raw(
+                            target_builder.sys_raw(
                                 builder,
                                 block_borrow,
                                 builder.lower(builder.field(builder.use("destructor"), "raw_key")),

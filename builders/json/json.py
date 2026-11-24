@@ -50,7 +50,7 @@ value and never touched again by the caller):
     write_object_begin, write_object_end, write_array_begin, write_array_end   {write, writer}
 """
 
-from ..target_mb import (
+from ..target_builder import (
     argument,
     aspect_interface,
     interface_call,

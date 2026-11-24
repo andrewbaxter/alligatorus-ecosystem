@@ -34,8 +34,8 @@ union itself) so that a generator can lower it into the code it makes.
 type and one indented line per field or variant, in declaration order: what a test logs and a reader checks.
 """
 
-from ..eco_mb import entry
-from ..target_mb import body, return_method, set_function, object_type
+from ..source_builder import entry
+from ..target_builder import body, return_method, set_function, object_type
 
 FILE = "themodel.atz"
 

@@ -12,7 +12,7 @@ length, one too many or too few trap.
 """
 
 from .component import imports, record, trap, import_names
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import component, editor_types
 from ..llvm.kit import Kit, library
 

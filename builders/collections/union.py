@@ -33,13 +33,13 @@ borrowed, or one held in a record or a container), it hands the payload out as a
 access (shared or mutable, tied to the place's root by lifetimes.atz: a payload whose parts drop is bound as that
 borrow, never moved out), leaving the union as it is."""
 
-from .. import target_mb
+from .. import target_builder
 from ..core import elem_view, values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
 from ..memory.destructor import floor_none, levels_implementation, refuse_borrow_part
-from ..target_mb import (
+from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
     drop_aspect_id,
@@ -150,7 +150,9 @@ def _leave(builder, label, value):
 
 def _staged(builder, expr, fail):
     """The code value of `expr` staged in, its errors leaving by `fail` (a `Fail`)."""
-    return target_mb.unwrap_or(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), fail)
+    return target_builder.unwrap_or(
+        builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), fail
+    )
 
 
 def _codes(builder, *codes):
@@ -173,7 +175,7 @@ def _pair_of(builder):
             builder.module_builder.panic(
                 builder.concatenate(
                     builder.string("union: "),
-                    target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+                    target_builder.keys_joined(builder, inner_field(builder, "names"), "|"),
                     builder.string(" is declared but its payloads are not given"),
                 )
             ),
@@ -268,11 +270,11 @@ def _objects(builder, statements):
                                 ),
                             ),
                             # the union takes the converted payload whole (what the conversion made it hold ends)
-                            *target_mb.taken_whole(
+                            *target_builder.taken_whole(
                                 builder,
                                 builder.use("converted"),
-                                lambda errors: target_mb.return_method(
-                                    builder, builder.eresult_errors(target_mb.code_value_type(builder), errors)
+                                lambda errors: target_builder.return_method(
+                                    builder, builder.eresult_errors(target_builder.code_value_type(builder), errors)
                                 ),
                             ),
                             _leave(
@@ -329,7 +331,7 @@ def _objects(builder, statements):
                         builder.module_builder.panic(
                             builder.concatenate(
                                 builder.string("union: "),
-                                target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+                                target_builder.keys_joined(builder, inner_field(builder, "names"), "|"),
                                 builder.string(" is implemented twice"),
                             )
                         ),
@@ -352,7 +354,7 @@ def _objects(builder, statements):
         "union_type",
         builder.concatenate(
             builder.string("union("),
-            target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+            target_builder.keys_joined(builder, inner_field(builder, "names"), "|"),
             builder.string(")"),
         ),
         builder.module_builder.if_of(
@@ -594,7 +596,7 @@ def _constructor_stored(builder, cell):
                     "stored_value",
                     code_value_of(
                         builder,
-                        target_mb.code_none(builder, loc(builder)),
+                        target_builder.code_none(builder, loc(builder)),
                         code_value_value(builder, builder.field(builder.use("stored_payload"), "value")),
                     ),
                 ),
@@ -611,13 +613,13 @@ def _constructor_stored(builder, cell):
                     builder,
                     builder.if_else(
                         builder.field(builder.use("payload"), "is_some"),
-                        target_mb.code_none(builder, loc(builder)),
+                        target_builder.code_none(builder, loc(builder)),
                         code_value_code(builder, argument(builder, "argument")),
                     ),
                     builder.if_else(
                         builder.field(builder.use("stored_payload"), "is_some"),
                         code_value_code(builder, builder.field(builder.use("stored_payload"), "value")),
-                        target_mb.code_none(builder, loc(builder)),
+                        target_builder.code_none(builder, loc(builder)),
                     ),
                     code_value_code(builder, builder.use("pair_value")),
                 ),
@@ -710,9 +712,9 @@ def _implementation_parts(builder, fail):
     `mutable_type`, `view_type` and `make`. Past the union's own check, every error (implemented twice, the payload
     count, each variant's payload) is gathered in `implement_errors` and they leave by `fail` together."""
     # an independent check: its error is gathered and the checks go on
-    check_fail = target_mb.fail_collect(builder, "implement_errors", builder.sequence())
+    check_fail = target_builder.fail_collect(builder, "implement_errors", builder.sequence())
     # a variant's checks: its first error is gathered and the variant left
-    variant_fail = target_mb.fail_collect(
+    variant_fail = target_builder.fail_collect(
         builder, "implement_errors", builder.module_builder.return_label("implement_payload")
     )
     return [
@@ -730,7 +732,7 @@ def _implementation_parts(builder, fail):
         builder.let(
             "names", aspect_call(builder, xx(builder), builder.use("view_type"), "union_type_interface", "names")
         ),
-        target_mb.gather_let(builder, "implement_errors"),
+        target_builder.gather_let(builder, "implement_errors"),
         builder.if_only(
             aspect_call(builder, xx(builder), builder.use("view_type"), "union_type_interface", "implemented"),
             check_fail(
@@ -776,7 +778,7 @@ def _implementation_parts(builder, fail):
                         variant_fail(
                             builder.concatenate(
                                 builder.string("union.implement: no payload for the variant "),
-                                target_mb.key_string(builder, builder.use("name")),
+                                target_builder.key_string(builder, builder.use("name")),
                             )
                         ),
                     ),
@@ -793,7 +795,7 @@ def _implementation_parts(builder, fail):
                         variant_fail(
                             builder.concatenate(
                                 builder.string("union.implement: the payload of "),
-                                target_mb.key_string(builder, builder.use("name")),
+                                target_builder.key_string(builder, builder.use("name")),
                                 builder.string(", "),
                                 type_description(builder, builder.use("payload_type")),
                                 builder.string(
@@ -806,14 +808,14 @@ def _implementation_parts(builder, fail):
                         builder,
                         "union.implement",
                         builder.concatenate(
-                            builder.string("the payload of "), target_mb.key_string(builder, builder.use("name"))
+                            builder.string("the payload of "), target_builder.key_string(builder, builder.use("name"))
                         ),
                         builder.use("payload_type"),
                         variant_fail,
                     ),
                     builder.module_builder.set(
                         builder.field(builder.use("floor_accumulator"), "value"),
-                        target_mb.unwrap_or(
+                        target_builder.unwrap_or(
                             builder,
                             builder.call(
                                 builder.lower(builder.field(builder.use("destructor"), "floor_join")),
@@ -838,7 +840,7 @@ def _implementation_parts(builder, fail):
                 ),
             ),
         ),
-        target_mb.fail_gathered(builder, "implement_errors", fail),
+        target_builder.fail_gathered(builder, "implement_errors", fail),
         *_storage(builder),
         # The tuple type the union is a view of: the tag, then the parts.
         builder.let("component_types", builder.list_new(eval_type(builder), builder.use("i32"))),
@@ -1007,7 +1009,7 @@ def _shape():
     return tagged.Shape(
         "union_type",
         lambda builder, union_type, field: aspect_call(builder, xx(builder), union_type, "union_type_interface", field),
-        lambda builder, union_type, field: target_mb.lowered_interface_call_no_argument(
+        lambda builder, union_type, field: target_builder.lowered_interface_call_no_argument(
             builder,
             "union_type_interface",
             field,
@@ -1124,6 +1126,6 @@ def module(builder):
 
 def _any_drops(builder):
     """Inside a union type method: whether a payload drops."""
-    return target_mb.any_of(
+    return target_builder.any_of(
         builder, inner_field(builder, "drops"), "__drops_item", builder.use("__drops_item"), "any_drops"
     )

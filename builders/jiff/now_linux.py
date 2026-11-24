@@ -3,8 +3,8 @@
 to bind one on the stack); the platform's zone is the file `/etc/localtime`; a link is `readlink` into a buffer
 doubling from 256 bytes until the target fits (Rust's `fs::read_link`), its first bytes copied out."""
 
-from ..eco_mb import entry
-from ..target_mb import pointer_at
+from ..source_builder import entry
+from ..target_builder import pointer_at
 from . import now_native
 
 CLOCK_REALTIME = 0

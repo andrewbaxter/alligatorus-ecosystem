@@ -43,7 +43,7 @@ id order: `spline_editor_count(spline_editor)`, `spline_editor_id(spline_editor,
 does). `spline_editor_draw(spline_editor, canvas, alpha)`."""
 
 from ..collections import closure as closure_lib
-from ..eco_mb import entry
+from ..source_builder import entry
 from .component import (
     white,
     constant,
@@ -60,7 +60,7 @@ from . import (
     component,
     editor_canvas,
     editor_json,
-    editor_mem,
+    editor_memory,
     editor_smooth,
     editor_state,
     editor_types,
@@ -194,7 +194,7 @@ def module(builder):
         ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
-        ("memory", editor_mem.FILE),
+        ("memory", editor_memory.FILE),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
     # the selection: a stroke id and a node index, none when nothing is selected

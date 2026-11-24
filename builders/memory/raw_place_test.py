@@ -14,7 +14,7 @@ tracks whether the place holds a value, so it could neither drop the old value n
 the struct's `block` field through the raw place of the struct (`pointer.at(0).block = value`).
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -53,9 +53,9 @@ def module(builder, error=None):
     top.append(builder.let("count", static("destroy_count", "type_i32")))
 
     def at_0(block, pointer_type):
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, block), builder.tuple()),

@@ -17,7 +17,7 @@ from decimal import Decimal, getcontext
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .common import text, tokens_push_identifier, new_tokens, tokens_push
 from .expr_common import (
     any_optional,

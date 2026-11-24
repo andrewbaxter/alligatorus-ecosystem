@@ -49,8 +49,8 @@ declared type to compact JSON text and parse one back (`codec`, `ops` and `handl
 caller's code); a layer offers them without the ops.
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     interface_call,
     body,

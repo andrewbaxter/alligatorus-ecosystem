@@ -1,7 +1,7 @@
 """inarybay.atz, part two: the schema-building functions (the crate's `Schema`, `Scope`, `Serial`, `Range` and node
 constructors). See inarybay.py for the module's description."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .inarybay_graph import ROLE_NONE, ROLE_READER, ROLE_WRITER, constraint, kind, port_type_value, ref_of, store
 
 EXPORTED = [

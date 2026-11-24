@@ -11,21 +11,21 @@ message text (the error's code, node and offset are compared instead)."""
 
 import zlib
 
-from ..eco_mb import entry
-from ..target_mb import body, return_method
+from ..source_builder import entry
+from ..target_builder import body, return_method
 from . import (
-    iby_fns,
-    iby_mirror,
+    inarybay_functions,
+    inarybay_mirror,
     inarybay,
     inarybay_dynamic,
     inarybay_formats,
     themodel,
     themodel_dynamic,
 )
-from .iby import Library
-from .iby_check import Case
-from .iby_fns import Functions
-from .iby_mirror import Record, Variant
+from .inarybay_shorthands import Library
+from .inarybay_check import Case
+from .inarybay_functions import Functions
+from .inarybay_mirror import Record, Variant
 
 QUALIFIER = "inarybay_formats_test"
 
@@ -332,8 +332,8 @@ def cases(builder, setup, mirrors):
 
 
 def scripts(case):
-    """The crate's assertions as case scripts over `case(schema, label)` (a Case of either target: iby_check.Case,
-    iby_llvm_check.Case)."""
+    """The crate's assertions as case scripts over `case(schema, label)` (a Case of either target: inarybay_check.Case,
+    inarybay_llvm_check.Case)."""
     test_case = case("mqtt", "mqtt")
     test_case.round_trip("packet", MQTT_CONNECT)
     test_case.check("packet", ["flags"], 0)
@@ -822,8 +822,8 @@ def setup(builder, functions):
     ]
     mirrors = {}
     for name, build in inarybay_formats.CASES.items():
-        mirror = iby_mirror.Mirror(builder, name, functions.names)
-        head, schema = iby_mirror.run_parts(mirror, build)
+        mirror = inarybay_mirror.Mirror(builder, name, functions.names)
+        head, schema = inarybay_mirror.run_parts(mirror, build)
         block += head
         block.append(
             builder.let(
@@ -851,18 +851,18 @@ def setup(builder, functions):
         exports += [
             entry("codec_" + name, builder.use("codec_" + name)),
             entry("graph_" + name, builder.use("graph_" + name)),
-        ] + iby_mirror.exports(mirror)
+        ] + inarybay_mirror.exports(mirror)
     block.append(builder.return_(builder.record(*exports)))
     return block, mirrors
 
 
 def module(builder):
-    return iby_fns.test_module(builder, functions(builder), setup, cases)
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
 
 
 def expected_text(builder):
     """The expected log: the lines the crate's assertions call for."""
-    return iby_fns.expected_log(builder, functions(builder), setup, cases)
+    return inarybay_functions.expected_log(builder, functions(builder), setup, cases)
 
 
 def _websocket_cases(case):

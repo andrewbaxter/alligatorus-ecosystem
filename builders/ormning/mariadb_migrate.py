@@ -2,7 +2,7 @@
 half of the crate's `generate` (good-ormning's `mariadb/mod.rs`: the per-version field/key checks, the graph
 migration, the statement hash that lets an interrupted migration resume, the version table SQL)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import migrate_common
 from .common import contains, find, sorted_put
 from .mariadb_schema import TEMPORAL

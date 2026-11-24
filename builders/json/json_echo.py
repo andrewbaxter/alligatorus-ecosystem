@@ -6,10 +6,10 @@ writer of json-llvm.atz over them, and a loop matching each event of the documen
 document prints `json error <code>` and `main` returns 1 (what it holds dropped).
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..root_mode import APP, platform_let, root_mode_finish
-from ..target_mb import library_function_dependency
+from ..target_builder import library_function_dependency
 
 ERROR_TEXT = "json error "
 PIECES = [
@@ -132,7 +132,9 @@ def module(builder, mode=APP):
     setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("type_i32", builder.field(builder.use("llvm"), "i32")))
-    setup.append(builder.let("main_function_type", target_mb.library_function_type(builder, "llvm", [], "type_i32")))
+    setup.append(
+        builder.let("main_function_type", target_builder.library_function_type(builder, "llvm", [], "type_i32"))
+    )
     setup.append(builder.let("null", builder.call_method(builder.use("llvm_module"), "null", builder.tuple())))
     setup.append(builder.let("read_type", builder.field(builder.use("json"), "read_type")))
     setup.append(builder.let("write_type", builder.field(builder.use("json"), "write_type")))

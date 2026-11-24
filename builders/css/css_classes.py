@@ -11,8 +11,8 @@ different prefixes; nothing else names a class. The rule is an ordinary rule of 
 further rules (`css.rule((sheet, "." + name + ":hover", declarations))`).
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     argument,
     accessor,
     body,

@@ -14,8 +14,8 @@ reference, an owned handle through the borrow layer's replacement in place (the 
 new one put in: refused where the kept reference no longer reaches the place, the aspect's `is_place`).
 """
 
-from ..eco_mb import entry
-from ..target_mb import argument
+from ..source_builder import entry
+from ..target_builder import argument
 
 TEST = "test"
 FIELD = "field"

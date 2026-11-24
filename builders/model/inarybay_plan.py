@@ -2,7 +2,7 @@
 emission): the nodes and nets of a scope, a node's dependencies in a pass, the order its code runs in, which
 streams a scope reads, and the schema's validation. See inarybay.py for the module's description."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .inarybay_graph import ROLE_READER, ROLE_WRITER, is_kind, match_kind
 
 FUNCTIONS = [

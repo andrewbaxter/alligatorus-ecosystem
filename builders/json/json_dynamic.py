@@ -19,7 +19,7 @@ Mutable state across calls lives in an object's fields (a value lowered into a f
 snapshot). The parser's `next` and the writer's pieces stage json.atz's logic once each, in the methods here.
 """
 
-from ..target_mb import set_function, object_type
+from ..target_builder import set_function, object_type
 from . import json
 
 FILE = "json-dynamic.atz"

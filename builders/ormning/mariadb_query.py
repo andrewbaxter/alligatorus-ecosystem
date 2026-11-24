@@ -5,7 +5,7 @@ crate's `rust_args`) and the result columns."""
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .query_common import (
     table_ref_debug,
     unknown_table,

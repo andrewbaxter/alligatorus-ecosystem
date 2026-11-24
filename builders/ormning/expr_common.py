@@ -3,7 +3,7 @@ builders the dialects' `expr.rs` ports have in common, parameterized by the dial
 
 from functools import partial
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .common import text, tokens_push_identifier, new_tokens, tokens_push
 from .schema_common import SEPARATOR
 

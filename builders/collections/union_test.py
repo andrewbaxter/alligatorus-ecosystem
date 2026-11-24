@@ -12,7 +12,7 @@ variants lay out differently, each variant read back bound and through a functio
 failed checks. The `ERROR_*` apps must fail to compile.
 """
 
-from .. import target_mb
+from .. import target_builder
 from ..llvm.app import typed_function_dependency
 from ..memory.counted import owned_block
 from ..root_mode import APP
@@ -183,9 +183,9 @@ def _bump_body(builder, lower_use):
 
 def _owned(builder, lower_use, check, mode):
     def cell():
-        return target_mb.pointer_at(
+        return target_builder.pointer_at(
             builder,
-            target_mb.convert(
+            target_builder.convert(
                 builder,
                 lower_use("pointer_cast"),
                 builder.call(lower_use("count"), builder.tuple()),

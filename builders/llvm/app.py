@@ -8,7 +8,7 @@ setup's statements continued: one level, the setup's bindings are the module's).
 
 import itertools
 
-from .. import target_mb
+from .. import target_builder
 from ..root_mode import APP, platform_let, root_mode_finish
 
 
@@ -180,7 +180,7 @@ def llvm_check(builder, printf, lowered):
 
 def llvm_finish(builder, top, checks):
     """The `main` export running `checks` (statements over `fails`) and returning the count, then the app."""
-    llvm_entry(builder, top, llvm_fails_body(builder, checks, lambda n: builder.lower(builder.use(n))))
+    llvm_entry(builder, top, llvm_fails_body(builder, checks, lambda name: builder.lower(builder.use(name))))
 
 
 def llvm_fails_body(builder, checks, lowered):
@@ -283,7 +283,7 @@ def option_pointer_value(builder, lowered, option):
         option,
         "p",
         None,
-        builder.entry("some", target_mb.pointer_at(builder, builder.use("p"), builder.number(0))),
+        builder.entry("some", target_builder.pointer_at(builder, builder.use("p"), builder.number(0))),
         builder.entry("none", builder.module_builder.as_(builder.number(-1), lowered("type_i32"))),
     )
 

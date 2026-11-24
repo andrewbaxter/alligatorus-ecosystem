@@ -19,9 +19,9 @@ only, so a module built for another triple cannot import it.
   grow (both `isize`)."""
 
 from ..core import meta
-from ..eco_mb import entry
-from .. import target_mb
-from ..target_mb import argument, string_type, eval_type
+from ..source_builder import entry
+from .. import target_builder
+from ..target_builder import argument, string_type, eval_type
 
 FILE = "llvm-wasm32.atz"
 # the `other` metadata type of an import
@@ -63,14 +63,14 @@ def module(builder):
             ),
         ),
     )
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder, statements, "llvm_wasm32", "c_import_type", _import_type(builder), eval_type(builder)
     )
-    target_mb.function_implementation(
+    target_builder.function_implementation(
         builder,
         statements,
         "c_import_type",
-        target_mb.body(
+        target_builder.body(
             builder,
             builder.return_(
                 builder.call(
@@ -105,7 +105,7 @@ def module(builder):
             ),
         ),
     )
-    target_mb.const_factory(
+    target_builder.const_factory(
         builder,
         statements,
         "import_type_definition",
@@ -114,7 +114,7 @@ def module(builder):
         ("record", [("module", "string"), ("name", "string"), ("type", "type")]),
         result="type",
     )
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder,
         statements,
         "llvm_wasm32",
@@ -122,11 +122,11 @@ def module(builder):
         _import_type(builder),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_implementation(
+    target_builder.function_implementation(
         builder,
         statements,
         "import_function",
-        target_mb.body(
+        target_builder.body(
             builder,
             builder.return_(
                 builder.call(
@@ -143,7 +143,7 @@ def module(builder):
         entry("type", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder,
         statements,
         "llvm_wasm32",
@@ -151,18 +151,18 @@ def module(builder):
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "export_host_function")
-    target_mb.function_implementation(
+    target_builder.function_module_throws(builder, "export_host_function")
+    target_builder.function_implementation(
         builder,
         statements,
         "export_host_function",
-        target_mb.body(
+        target_builder.body(
             builder,
             builder.return_(
                 builder.call(
                     lowered("llvm", "export_attributes_function"),
                     builder.record(
-                        *[entry(k, argument(builder, k)) for k, _ in function_fields],
+                        *[entry(key, argument(builder, key)) for key, _ in function_fields],
                         entry(
                             "attributes",
                             builder.concatenate(
@@ -186,7 +186,7 @@ def module(builder):
             ("str", builder.use("text_value")),
         )
 
-    target_mb.function_definition(
+    target_builder.function_definition(
         builder,
         statements,
         "llvm_wasm32",
@@ -194,7 +194,7 @@ def module(builder):
         builder.list_type(builder.field(builder.use("llvm"), "metadata_type")),
         builder.list_type(_host_import_type(builder)),
     )
-    target_mb.function_implementation(
+    target_builder.function_implementation(
         builder,
         statements,
         "host_imports",
@@ -220,7 +220,7 @@ def module(builder):
                                 malformed,
                                 (
                                     "map",
-                                    target_mb.push(
+                                    target_builder.push(
                                         builder,
                                         builder.use("out"),
                                         builder.record(entry("module", text("module")), entry("name", text("name"))),

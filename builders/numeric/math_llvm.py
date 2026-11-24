@@ -4,7 +4,7 @@ runtime has it, a browser's included) `math_sin`, `math_cos`, `math_exp`, `math_
 underflows in between), and the dependencies `math_clamp(value, low, high)` (libm's `fmax` then `fmin`) and
 `math_lerp(start, end, fraction)`, which a module gets on first use."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 
 FILE = "math-llvm.atz"

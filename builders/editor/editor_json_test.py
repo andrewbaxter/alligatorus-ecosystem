@@ -5,7 +5,7 @@ copied back in (the number text conversions need the browser's intrinsics
 and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import editor_json, wasi_test
 from .component import check_utf8
 from .editor_json import next_event

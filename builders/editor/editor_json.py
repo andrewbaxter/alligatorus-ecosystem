@@ -24,7 +24,7 @@ but empty for `null` (a JSON value's text is never empty). A malformed document 
 are its own.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .component import imports, trap, import_names
 from . import component, editor_types
 from ..numeric import text_llvm

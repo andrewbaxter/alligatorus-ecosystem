@@ -1,7 +1,7 @@
 """good-ormning-sqlite.atz, migration part: the node operations of `sqlite/graph/*.rs` and `migrate`, the
 migration half of the crate's `generate` (good-ormning's `sqlite/mod.rs`)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import migrate_common
 from .common import find
 from .schema_common import GRAPH_ID_FIELD, GRAPH_ID_TABLE, SEPARATOR, graph_id

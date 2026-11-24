@@ -3,7 +3,7 @@ captured traffic (crate_tests/src/real.rs) over the schemas of inarybay_network.
 and captures read and written back byte for byte, the crate's assertions on the values read, its modified values
 written and read back, its write and read error cases. The custom nodes' code is the target functions defined here
 (the crate's `quote!` closures, as the generator's calling convention takes them: inarybay_dynamic.py); functions
-over a schema's model types are defined after its model's graph is built, before its schema (iby_mirror.run_parts).
+over a schema's model types are defined after its model's graph is built, before its schema (inarybay_mirror.run_parts).
 The captures are the crate's (crate_tests/captures, copied to inarybay_captures/), read when building.
 
 A crate test comparing whole values (`read(write(v)) == v`) is ported as: the value read back from the written
@@ -17,20 +17,20 @@ tests/model/inarybay-network-test.att compares the log with the lines the crate'
 import itertools
 import os
 
-from ..eco_mb import entry
-from ..target_mb import body, return_method
+from ..source_builder import entry
+from ..target_builder import body, return_method
 from . import (
-    iby_fns,
-    iby_mirror,
+    inarybay_functions,
+    inarybay_mirror,
     inarybay,
     inarybay_dynamic,
     inarybay_network,
     themodel,
     themodel_dynamic,
 )
-from .iby_check import Case, _path_text, text_of
-from .iby_fns import Functions
-from .iby_mirror import Record, Variant
+from .inarybay_check import Case, _path_text, text_of
+from .inarybay_functions import Functions
+from .inarybay_mirror import Record, Variant
 
 QUALIFIER = "inarybay_network_test"
 
@@ -1160,8 +1160,8 @@ def setup(builder, functions):
     mirrors = {}
     tails = []
     for name, build in inarybay_network.CASES.items():
-        mirror = iby_mirror.Mirror(builder, name, functions.names)
-        head, tail = iby_mirror.run_parts(mirror, build)
+        mirror = inarybay_mirror.Mirror(builder, name, functions.names)
+        head, tail = inarybay_mirror.run_parts(mirror, build)
         block += head
         block.append(
             builder.let(
@@ -1198,14 +1198,14 @@ def setup(builder, functions):
         exports += [
             entry("codec_" + name, builder.use("codec_" + name)),
             entry("graph_" + name, builder.use("graph_" + name)),
-        ] + iby_mirror.exports(mirrors[name])
+        ] + inarybay_mirror.exports(mirrors[name])
     block.append(builder.return_(builder.record(*exports)))
     return block, mirrors
 
 
 class Checks:
-    """Checks beyond iby_check.Case's, over a case's statements: variants, whole lists, values found in lists, whole
-    values compared by their bytes, values updated deep inside, a byte list built from a value."""
+    """Checks beyond inarybay_check.Case's, over a case's statements: variants, whole lists, values found in lists,
+    whole values compared by their bytes, values updated deep inside, a byte list built from a value."""
 
     def __init__(self, builder, setup):
         self.builder = builder
@@ -1296,7 +1296,7 @@ class Checks:
         variant `variant`, or `none` (`expected` the value, as `Case.check` takes it)."""
         builder = self.builder
         list_value, list_type = self.at(test_case, var, path)
-        element_type = iby_mirror.data_of(list_type[1])
+        element_type = inarybay_mirror.data_of(list_type[1])
         payload_type = dict(test_case.mirror.unions[element_type[1]])[variant]
         exit_label, element, payload = self.fresh("find_exit"), self.fresh("find_element"), self.fresh("find_payload")
         expr, type_ = test_case._at(builder.use(payload), payload_type, sub)
@@ -1330,15 +1330,15 @@ class Checks:
         int `value` (`expected` True or False), `none` without one (`expected` None)."""
         builder = self.builder
         list_value, list_type = self.at(test_case, var, path)
-        element_type = iby_mirror.data_of(iby_mirror.data_of(list_type)[1])
-        payload_type = iby_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])[variant])
+        element_type = inarybay_mirror.data_of(inarybay_mirror.data_of(list_type)[1])
+        payload_type = inarybay_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])[variant])
         exit_label, element, payload, payload_element = (
             self.fresh("contains_exit"),
             self.fresh("contains_element"),
             self.fresh("contains_payload"),
             self.fresh("contains_payload_element"),
         )
-        value_type = iby_mirror.type_expr(test_case.mirror, self.setup, payload_type[1])
+        value_type = inarybay_mirror.type_expr(test_case.mirror, self.setup, payload_type[1])
         test_case._log(
             builder.concatenate(
                 builder.string(label + " = "),
@@ -1384,14 +1384,14 @@ class Checks:
         """Logs whether the list at `path` contains the ServerExtension `SelectedVersion(value)`."""
         builder = self.builder
         list_value, list_type = self.at(test_case, var, path)
-        element_type = iby_mirror.data_of(list_type[1])
-        payload_type = iby_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])["SelectedVersion"])
+        element_type = inarybay_mirror.data_of(list_type[1])
+        payload_type = inarybay_mirror.data_of(dict(test_case.mirror.unions[element_type[1]])["SelectedVersion"])
         exit_label, element, payload = (
             self.fresh("selected_exit"),
             self.fresh("selected_element"),
             self.fresh("selected_payload"),
         )
-        value_type = iby_mirror.type_expr(test_case.mirror, self.setup, payload_type)
+        value_type = inarybay_mirror.type_expr(test_case.mirror, self.setup, payload_type)
         test_case._log(
             builder.concatenate(
                 builder.string(f"selected version {value:04x} = "),
@@ -1438,7 +1438,7 @@ class Checks:
 
     def _updated(self, test_case, expr, type_, path, leaf):
         builder, mirror, setup = self.builder, test_case.mirror, self.setup
-        type_ = iby_mirror.data_of(type_)
+        type_ = inarybay_mirror.data_of(type_)
         if not path:
             return leaf(expr, type_)
         step, rest = path[0], path[1:]
@@ -1466,7 +1466,7 @@ class Checks:
             return builder.module_builder.labeled(
                 exit_label,
                 builder.sequence(
-                    builder.let(out, builder.list_new(iby_mirror.type_expr(mirror, setup, element_type))),
+                    builder.let(out, builder.list_new(inarybay_mirror.type_expr(mirror, setup, element_type))),
                     builder.let(i, builder.int_of(0)),
                     builder.foreach(
                         expr,
@@ -1503,7 +1503,7 @@ class Checks:
 
     def to(self, test_case, value):
         """The mirror value `value`."""
-        return lambda expr, type_: iby_mirror.value(test_case.mirror, self.setup, type_, value)
+        return lambda expr, type_: inarybay_mirror.value(test_case.mirror, self.setup, type_, value)
 
     def rebuild(self, test_case, keep, extra_before=None, extra_after=()):
         """A list rebuilt: the elements `keep(element)` (an expression) holds for (all for None), the mirror values
@@ -1526,7 +1526,7 @@ class Checks:
                         builder.equal(builder.use(i), builder.int_of(extra_before[0])),
                         builder.push(
                             builder.use(out),
-                            iby_mirror.value(test_case.mirror, self.setup, element_type, extra_before[1]),
+                            inarybay_mirror.value(test_case.mirror, self.setup, element_type, extra_before[1]),
                         ),
                     )
                 )
@@ -1536,14 +1536,14 @@ class Checks:
                 exit_label,
                 builder.sequence(
                     builder.let(
-                        out, builder.list_new(iby_mirror.type_expr(test_case.mirror, self.setup, element_type))
+                        out, builder.list_new(inarybay_mirror.type_expr(test_case.mirror, self.setup, element_type))
                     ),
                     builder.let(i, builder.int_of(0)),
                     builder.foreach(expr, element, builder.sequence(*statements)),
                     *[
                         builder.push(
                             builder.use(out),
-                            iby_mirror.value(test_case.mirror, self.setup, element_type, value),
+                            inarybay_mirror.value(test_case.mirror, self.setup, element_type, value),
                         )
                         for value in extra_after
                     ],
@@ -1568,7 +1568,7 @@ class Checks:
                 exit_label,
                 builder.sequence(
                     builder.let(
-                        out, builder.list_new(iby_mirror.type_expr(test_case.mirror, self.setup, element_type))
+                        out, builder.list_new(inarybay_mirror.type_expr(test_case.mirror, self.setup, element_type))
                     ),
                     builder.foreach(
                         expr,
@@ -1853,7 +1853,7 @@ def shared(test_case, mirror, label):
 
 def network_cases(mirrors, checks, case):
     """The crate's network.rs assertions as case scripts over `case(schema, label)` and the checks `checks` (either
-    target's: `Checks` here, iby_llvm_check.Checks)."""
+    target's: `Checks` here, inarybay_llvm_check.Checks)."""
 
     if "ethernet" in mirrors:
         # Each layer is its own reader: the crate's assertions on a frame, made layer by layer (each layer's payload
@@ -2304,9 +2304,9 @@ def cases(builder, setup, mirrors):
 
 
 def module(builder):
-    return iby_fns.test_module(builder, functions(builder), setup, cases)
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
 
 
 def expected_text(builder):
     """The expected log: the lines the crate's assertions call for."""
-    return iby_fns.expected_log(builder, functions(builder), setup, cases)
+    return inarybay_functions.expected_log(builder, functions(builder), setup, cases)

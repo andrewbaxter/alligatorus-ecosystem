@@ -5,8 +5,8 @@ is no platform zone and no link (jiff's fallback `sys`). A file is opened under 
 (wasi-libc's `open`, as Rust's `fs::read` there); wasi-libc's `O_RDONLY` is `O_READ` (0x04000000), its `O_CLOEXEC`
 0, its `EINTR` WASI's errno `intr`."""
 
-from ..eco_mb import entry
-from ..target_mb import pointer_at
+from ..source_builder import entry
+from ..target_builder import pointer_at
 from . import now_native
 
 CLOCK_REALTIME = 0

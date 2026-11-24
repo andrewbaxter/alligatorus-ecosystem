@@ -42,10 +42,10 @@ shared block), where a failed allocation traps.
 
 from ..llvm.app import module_function as func_fn
 from ..collections import vec
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.extern import bind_types, llvm_field_accessor
 from ..memory import box, destructor
-from ..target_mb import (
+from ..target_builder import (
     TargetLlvm,
     convert,
     errors_type,

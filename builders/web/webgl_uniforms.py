@@ -6,9 +6,9 @@ code `block.<field> = ...` stores a scalar, vector or matrix field, `block.<fiel
 `block.pointer` the block's address and `block.size` its byte size (for `bufferData`). `glsl_block {module, name,
 fields}` declares the same block in a shader (std140)."""
 
-from .. import target_mb
+from .. import target_builder
 from ..core import values
-from ..target_mb import (
+from ..target_builder import (
     argument,
     aspect_call,
     and_bool,
@@ -72,7 +72,7 @@ def _staged(builder, expr):
 
 
 def _function_definition(builder, out, name, arg_type, return_type):
-    return target_mb.function_definition(builder, out, TARGET, name, arg_type, return_type)
+    return target_builder.function_definition(builder, out, TARGET, name, arg_type, return_type)
 
 
 def _int_code_value(builder, value):
@@ -126,7 +126,7 @@ def _place(builder, self_code_value, kind, byte_offset):
                     xx(builder),
                     loc(builder),
                     builder.stage(
-                        target_mb.convert(
+                        target_builder.convert(
                             builder,
                             builder.lower(builder.use("__pointer_cast")),
                             graft(builder, builder.use("__global_value")),
@@ -148,7 +148,7 @@ def _place(builder, self_code_value, kind, byte_offset):
                     xx(builder),
                     loc(builder),
                     builder.stage(
-                        target_mb.pointer_at(
+                        target_builder.pointer_at(
                             builder,
                             graft(builder, builder.use("__pointer_value")),
                             graft(builder, builder.use("__index")),
@@ -171,9 +171,9 @@ def module(builder):
     out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "pointer_cast")))
     out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
-    target_mb.define_interface(builder, out, "aspect_uniform_field")
-    target_mb.define_interface(builder, out, "aspect_uniform_block", builder.entry("name", string_type(builder)))
-    target_mb.define_interface(
+    target_builder.define_interface(builder, out, "aspect_uniform_field")
+    target_builder.define_interface(builder, out, "aspect_uniform_block", builder.entry("name", string_type(builder)))
+    target_builder.define_interface(
         builder,
         out,
         "aspect_uniform_vector",
@@ -182,7 +182,7 @@ def module(builder):
         builder.entry("dimension", int_type(builder)),
         builder.entry("matrix", bool_type(builder)),
     )
-    target_mb.define_object(
+    target_builder.define_object(
         builder,
         out,
         "uniform_field",
@@ -196,13 +196,13 @@ def module(builder):
             builder.entry("matrix", bool_type(builder)),
         ),
     )
-    target_mb.accessor(builder, out, "uniform_field", "key", builder.module_builder.types_constkey())
-    target_mb.accessor(builder, out, "uniform_field", "kind", string_type(builder))
+    target_builder.accessor(builder, out, "uniform_field", "key", builder.module_builder.types_constkey())
+    target_builder.accessor(builder, out, "uniform_field", "kind", string_type(builder))
     for field in ["offset", "dimension"]:
-        target_mb.accessor(builder, out, "uniform_field", field, int_type(builder))
-    target_mb.accessor(builder, out, "uniform_field", "type", eval_type(builder))
-    target_mb.accessor(builder, out, "uniform_field", "matrix", bool_type(builder))
-    target_mb.marker_type(
+        target_builder.accessor(builder, out, "uniform_field", field, int_type(builder))
+    target_builder.accessor(builder, out, "uniform_field", "type", eval_type(builder))
+    target_builder.accessor(builder, out, "uniform_field", "matrix", bool_type(builder))
+    target_builder.marker_type(
         builder,
         out,
         "uniform_field",
@@ -211,7 +211,7 @@ def module(builder):
         builder.aspect_dispatch(lower_use(builder, "aspect_uniform_field_id")),
     )
     out.append(builder.implement_interface(builder.use("uniform_field"), object_type(builder, "aspect_uniform_field")))
-    target_mb.define_object(
+    target_builder.define_object(
         builder,
         out,
         "type_uniform_block",
@@ -223,7 +223,7 @@ def module(builder):
             builder.entry("fields", builder.list_type(object_type(builder, "uniform_field"))),
         ),
     )
-    target_mb.define_object(
+    target_builder.define_object(
         builder,
         out,
         "type_uniform_vector",
@@ -299,14 +299,14 @@ def module(builder):
                 fail_error(builder, loc(builder), "argument has no value"),
             ),
             builder.let(
-                "tuple_parts", target_mb.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))
+                "tuple_parts", target_builder.tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv"))
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 fail_error(builder, loc(builder), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
             # every element's errors are the call's
-            target_mb.gather_let(builder, "__element_errors"),
+            target_builder.gather_let(builder, "__element_errors"),
             builder.foreach(
                 builder.field(builder.use("tuple_parts"), "value"),
                 "element_result",
@@ -323,7 +323,7 @@ def module(builder):
             ),
             builder.if_only(
                 builder.not_(builder.equal(builder.field(builder.use("__element_errors"), "len"), builder.int_of(0))),
-                target_mb.fail_errors(builder, builder.use("__element_errors")),
+                target_builder.fail_errors(builder, builder.use("__element_errors")),
             ),
             builder.return_(builder.use("elements")),
         ),
@@ -462,20 +462,20 @@ def module(builder):
                 body(
                     builder,
                     builder.if_only(
-                        target_mb.key_equals(builder, argument(builder, "key"), "pointer"),
+                        target_builder.key_equals(builder, argument(builder, "key"), "pointer"),
                         return_method(
                             builder, ok_code_value(builder, _block_pointer(builder, argument(builder, "value")))
                         ),
                     ),
                     builder.if_only(
-                        target_mb.key_equals(builder, argument(builder, "key"), "size"),
+                        target_builder.key_equals(builder, argument(builder, "key"), "size"),
                         return_method(
                             builder, ok_code_value(builder, _int_code_value(builder, inner_field(builder, "size")))
                         ),
                     ),
                     builder.let(
                         "found_field",
-                        target_mb.member_find(
+                        target_builder.member_find(
                             builder,
                             inner_field(builder, "fields"),
                             lowered_object_type(builder, "uniform_field"),
@@ -568,7 +568,7 @@ def module(builder):
                                 builder.string("uniforms: block "),
                                 inner_field(builder, "name"),
                                 builder.string(" has no field "),
-                                target_mb.key_string(builder, argument(builder, "key")),
+                                target_builder.key_string(builder, argument(builder, "key")),
                             ),
                         )
                     ),
@@ -673,14 +673,14 @@ def module(builder):
                                                     loc(builder),
                                                     builder.concatenate(
                                                         builder.string("uniforms: no component "),
-                                                        target_mb.key_string(builder, argument(builder, "key")),
+                                                        target_builder.key_string(builder, argument(builder, "key")),
                                                     ),
                                                 ),
                                             ),
                                         ),
                                         builder.if_only(
                                             builder.equal(
-                                                target_mb.index_key(
+                                                target_builder.index_key(
                                                     builder, builder.field(builder.use("component_counter"), "value")
                                                 ),
                                                 argument(builder, "key"),
@@ -752,7 +752,7 @@ def module(builder):
                     builder.let("out", builder.list_new(code_value_type(builder))),
                     builder.let("index_counter", builder.record(builder.entry("value", builder.int_of(0)))),
                     # every component is set before any failure leaves: the errors of all of them are the set's
-                    target_mb.gather_let(builder, "__set_errors"),
+                    target_builder.gather_let(builder, "__set_errors"),
                     builder.foreach(
                         builder.use("elements"),
                         "component",
@@ -771,7 +771,7 @@ def module(builder):
                                     push(
                                         builder,
                                         builder.use("out"),
-                                        target_mb.unwrap_or(
+                                        target_builder.unwrap_or(
                                             builder,
                                             interface_call(
                                                 builder,
@@ -790,7 +790,7 @@ def module(builder):
                                                     builder.entry("value", builder.use("component")),
                                                 ),
                                             ),
-                                            target_mb.fail_collect(
+                                            target_builder.fail_collect(
                                                 builder,
                                                 "__set_errors",
                                                 builder.module_builder.return_label("__set_component"),
@@ -802,7 +802,7 @@ def module(builder):
                             builder.increment(builder.field(builder.use("index_counter"), "value")),
                         ),
                     ),
-                    target_mb.fail_gathered(builder, "__set_errors", target_mb.fail_return(builder)),
+                    target_builder.fail_gathered(builder, "__set_errors", target_builder.fail_return(builder)),
                     # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the
                     # literal's), then each component's store
                     builder.let(
@@ -908,13 +908,13 @@ def module(builder):
                 ),
             ),
             builder.return_(
-                target_mb.lower_wrapper(
+                target_builder.lower_wrapper(
                     builder,
                     construct(
                         builder,
                         "type_uniform_block",
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("allocation", target_mb.wrapper_type(builder, builder.use("allocation"))),
+                        builder.entry("allocation", target_builder.wrapper_type(builder, builder.use("allocation"))),
                         builder.entry("size", builder.field(builder.use("layout"), "size")),
                         builder.entry("fields", builder.field(builder.use("layout"), "fields")),
                     ),

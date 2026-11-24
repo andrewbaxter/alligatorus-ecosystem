@@ -14,7 +14,7 @@ document is `calligraphy.json` next to this module. The app record owns the list
 the layer list, the clear button and the canvas."""
 
 from .app import App
-from ..eco_mb import entry
+from ..source_builder import entry
 from . import (
     editor_canvas,
     editor_layers,

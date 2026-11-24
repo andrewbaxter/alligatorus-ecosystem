@@ -29,14 +29,14 @@ editor writes it, then calls `raster_written(raster, status)`). `raster_draw(ras
 image."""
 
 from ..collections import closure as closure_lib
-from ..eco_mb import entry
+from ..source_builder import entry
 from .component import constant, imports, record, trap, import_names, vec, with_entry
 from .editor_json import expect, read_array, read_object, written
 from . import (
     component,
     editor_canvas,
     editor_json,
-    editor_mem,
+    editor_memory,
     editor_spline,
     editor_state,
     editor_types,
@@ -232,7 +232,7 @@ def module(builder):
         ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
-        ("memory", editor_mem.FILE),
+        ("memory", editor_memory.FILE),
         ("webidl", "webidl-llvm.atz"),
         ("union", "union-llvm.atz"),
     )

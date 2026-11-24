@@ -1,7 +1,7 @@
 """inarybay.atz, part one: the graph's records and unions, and the graph primitives (ids, scopes, nodes, ports,
 nets, `connect`). See inarybay.py for the module's description."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 # Node kinds: tag -> payload fields (name, spec). Specs: int, long, bool, str, ubytes, handle (a themodel type
 # handle), scope, value (a target function value), constant_value.

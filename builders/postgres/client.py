@@ -57,16 +57,16 @@ Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `authe
 requests (the backend key data is dropped).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..model import inarybay_llvm, themodel, themodel_llvm
 from ..net import socket
-from ..target_mb import (
+from ..target_builder import (
     TargetLlvm,
     const_function_library_module,
     const_argument,
     library_function_dependency,
 )
-from . import proto
+from . import protocol
 
 FILE = "postgres.atz"
 
@@ -233,9 +233,9 @@ def _call(builder, name, *arguments):
     return builder.call(_lower_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
 
-def _slice(builder, v):
+def _slice(builder, value):
     """The vec `v` (an expression) as a socket byte slice (the vec's slice: the same slice type)."""
-    return builder.call(builder.field(v, "slice"), builder.tuple())
+    return builder.call(builder.field(value, "slice"), builder.tuple())
 
 
 def _new_buffer(builder, name):
@@ -265,7 +265,7 @@ def _next_statement(builder):
 
 def _is_message(builder, type_byte, name):
     """Whether the type byte binding `type_byte` is the backend message `name`'s (proto.BACKEND)."""
-    return builder.equal(builder.use(type_byte), _u8(builder, proto.BACKEND[name]))
+    return builder.equal(builder.use(type_byte), _u8(builder, protocol.BACKEND[name]))
 
 
 def _message_loop(builder, label, arms, otherwise):
@@ -533,19 +533,19 @@ def _functions(builder):
                                             builder,
                                             "password",
                                             builder.use("password_value"),
-                                            _u8(builder, proto.FRONTEND["password"]),
+                                            _u8(builder, protocol.FRONTEND["password"]),
                                         ),
                                     ),
                                     _call(
                                         builder,
                                         "send",
                                         builder.use("client_socket"),
-                                        _u8(builder, proto.FRONTEND["password"]),
+                                        _u8(builder, protocol.FRONTEND["password"]),
                                         builder.use("password_bytes"),
                                     ),
                                 ),
                             ),
-                            ("md5_password", _error(builder, "authentication", code=_i32(builder, proto.AUTH_MD5))),
+                            ("md5_password", _error(builder, "authentication", code=_i32(builder, protocol.AUTH_MD5))),
                             (
                                 "other",
                                 _error(builder, "authentication", code=builder.field(builder.use("__payload"), "code")),
@@ -591,13 +591,14 @@ def _functions(builder):
             ),
         ),
         builder.let(
-            "query_bytes", _write(builder, "query", builder.use("query_value"), _u8(builder, proto.FRONTEND["query"]))
+            "query_bytes",
+            _write(builder, "query", builder.use("query_value"), _u8(builder, protocol.FRONTEND["query"])),
         ),
         _call(
             builder,
             "send",
             builder.use("client_socket"),
-            _u8(builder, proto.FRONTEND["query"]),
+            _u8(builder, protocol.FRONTEND["query"]),
             builder.use("query_bytes"),
         ),
         builder.let("fields", _new_fields(builder)),
@@ -716,7 +717,7 @@ def _functions(builder):
             builder,
             "send",
             builder.use("client_socket"),
-            _u8(builder, proto.FRONTEND["terminate"]),
+            _u8(builder, protocol.FRONTEND["terminate"]),
             builder.use("empty"),
         ),
     )
@@ -730,7 +731,7 @@ def module(builder):
     top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
-    top.append(builder.let("protocol", builder.import_local("protocol", proto.FILE)))
+    top.append(builder.let("protocol", builder.import_local("protocol", protocol.FILE)))
     const_function_library_module(builder, top, "postgres.client", "client", client_body, "protocol")
     return top
 

@@ -24,8 +24,8 @@ goes with the layer); `layers_visible(layers, id)`, `layers_opacity(layers, id)`
 `layers_sync(layers)` follows the document."""
 
 from ..collections import closure as closure_lib
-from ..eco_mb import entry
-from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
+from ..source_builder import entry
+from . import component, editor_json, editor_memory, editor_state, editor_types, editor_ui
 from .component import imports, record, trap, import_names, vec
 from .editor_json import expect, read_object, written
 from ..llvm.kit import Kit, library
@@ -135,7 +135,7 @@ def module(builder):
     vec(builder, statements, "listener_rows", "listener_row_type")
     statements.append(builder.let("shared", builder.import_local("shared", "shared-llvm.atz")))
     statements.append(builder.let("cell", builder.import_local("cell", "cell-llvm.atz")))
-    statements.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     component.shared_record(builder, statements, "layers", STATE_FIELDS)
     component.shared_cell(builder, statements, "change", "event_callable_type")
     record(builder, statements, "layers_component", COMPONENT_FIELDS)

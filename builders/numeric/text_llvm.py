@@ -22,7 +22,7 @@ library's own `slice(u8)`, `vec(u8)` and options are equal to them (they compare
 dependency a module gets on first use.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from . import text_digits
 from .text_digits import LIMBS

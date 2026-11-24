@@ -8,9 +8,9 @@ hands bytes in at what `alloc` returns (editor-mem.atz's `memory_allocate`: the 
 declared sys layer for it), each buffer the module's to free (`memory_free`): a level's at once (its bytes are not
 read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
 
-from .. import target_mb
+from .. import target_builder
 from ..collections import record as record_lib
-from ..editor import editor_mem
+from ..editor import editor_memory
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
 from .merman_editor import FILE as EDITOR_FILE
@@ -40,7 +40,7 @@ def module(builder):
     top.append(platform_let(builder))
     top.append(builder.let("editor", builder.import_local("editor", EDITOR_FILE)))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl-llvm.atz")))
-    top.append(builder.let("memory", builder.import_local("memory", editor_mem.FILE)))
+    top.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     top.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument
@@ -327,7 +327,7 @@ def module(builder):
         )
     )
     for name, parameters, type_name, body_ in exports:
-        fields = target_mb.function_definition_fields(
+        fields = target_builder.function_definition_fields(
             builder, use("llvm_module"), name, parameters, use(type_name), builder.sequence(body_)
         )
         top.append(builder.call(builder.field(use("wasm32"), "export_host_function"), builder.record(*fields)))
@@ -335,7 +335,7 @@ def module(builder):
         builder.return_(
             builder.call(
                 builder.field(use("editor"), "build"),
-                target_mb.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
+                target_builder.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
             )
         )
     )

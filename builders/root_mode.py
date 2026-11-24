@@ -2,7 +2,7 @@
 (APP) or log the rendered IR (IR). An app binds its platform's layer (`platform_let`): the layer defines the app's C
 entry point (`main_function`) and builds the rendered module (`build`)."""
 
-from . import target_mb
+from . import target_builder
 from .registry import APP, IR
 
 
@@ -17,12 +17,14 @@ def root_mode_finish(mode, builder, platform, llvm_module):
         return builder.return_(
             builder.call(
                 builder.field(platform, "build"),
-                target_mb.module_must(builder, builder.call_method_no_argument(llvm_module, "render")),
+                target_builder.module_must(builder, builder.call_method_no_argument(llvm_module, "render")),
             )
         )
     if mode == IR:
         return builder.call(
             builder.module_builder.log(),
-            builder.field(target_mb.module_must(builder, builder.call_method_no_argument(llvm_module, "render")), "ir"),
+            builder.field(
+                target_builder.module_must(builder, builder.call_method_no_argument(llvm_module, "render")), "ir"
+            ),
         )
     raise AssertionError(mode)

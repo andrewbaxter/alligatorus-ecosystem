@@ -96,13 +96,13 @@ loop's time in milliseconds (for deadlines).
 """
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
 from .libuv import SOCKADDR_STORAGE
-from .. import target_mb
-from ..target_mb import errors_type, loc_type, module_fail
+from .. import target_builder
+from ..target_builder import errors_type, loc_type, module_fail
 
 FILE = "executor-uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
@@ -472,7 +472,7 @@ def module(builder):
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return target_mb.sys_raw(builder, owned, kit.lower_field("destructor", "raw_key"))
+        return target_builder.sys_raw(builder, owned, kit.lower_field("destructor", "raw_key"))
 
     def size_of(pointer_type):
         return kit.size_of(kit.lower_use(pointer_type))
@@ -486,8 +486,8 @@ def module(builder):
         return kit.if_(kit.less(status, builder.number(0)), trap())
 
     def allocate(size):
-        """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
-        return target_mb.allocate_or_trap(
+        """`size` bytes from libc, or a trap when the allocation fails (target_builder's one allocate-or-trap)."""
+        return target_builder.allocate_or_trap(
             builder,
             libc_call("malloc", size),
             kit.lower_field("llvm", "pointer_to_integer"),
@@ -1639,7 +1639,7 @@ def module(builder):
         "operation_type",
         let(
             "forgotten_buffer",
-            target_mb.sys_forget(builder, use("buffer"), kit.lower_field("destructor", "forget_key")),
+            target_builder.sys_forget(builder, use("buffer"), kit.lower_field("destructor", "forget_key")),
         ),
         let("base", span(use("forgotten_buffer"), kit.number(0, "type_usize"), use("length"))),
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
@@ -2786,7 +2786,7 @@ def module(builder):
     spawn_body = builder.sequence(
         let(
             "frame_copy",
-            target_mb.allocate_or_trap(
+            target_builder.allocate_or_trap(
                 builder,
                 host_kit.library_call("libc", "malloc", host_kit.size_of(frame_pointer_type)),
                 host_kit.lower_field("llvm", "pointer_to_integer"),

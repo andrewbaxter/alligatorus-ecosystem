@@ -10,8 +10,8 @@ thing (a store's section) is told apart from every other integer, and from the h
 results (each call mints an identity)."""
 
 from ..core import values
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
     lower_wrapper,
     retag_values,

@@ -18,7 +18,7 @@ to `set_i32`, and `plain_parameter` a plain parameter to `set_i32`. Its builder 
 """
 
 from ..llvm.app import fails_check, module_function, llvm_setup, main_function
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, root_mode_finish
 
 ERROR_MODES = ["twice", "outlive", "plain_mut", "plain_ref", "plain_record", "plain_field", "plain_parameter"]

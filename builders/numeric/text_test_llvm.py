@@ -2,7 +2,7 @@
 results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_parse` of "42", "-9", "", "-", "1x",
 "007", "2147483648", "-2147483648" and "-2147483649" (the value's text, or `none`: out of range is none)."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import text_llvm

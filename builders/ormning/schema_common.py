@@ -5,8 +5,8 @@ custom types) and the migration graph nodes (the crate's `<dialect>::types`, `<d
 
 import functools
 
-from ..eco_mb import entry
-from . import graphmigrate
+from ..source_builder import entry
+from . import graph_migrate
 from .common import contains, find, sorted_put
 
 GRAPH_ID_CONSTRAINT = "0"
@@ -728,7 +728,7 @@ def declare_nodes(library, node_constraint_extra):
             ("version", "version"),
         ],
     )
-    graphmigrate.declare(library)
+    graph_migrate.declare(library)
 
     library.function(
         "node_table_new",

@@ -16,9 +16,9 @@ bytes are read through an array of numbers (`Uint8Array.from`) and written from 
 themodel-js's `Map`s, iterated through `Array.from` as `[key, value]` pairs.
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..json import json_js
-from ..target_mb import (
+from ..target_builder import (
     errors_type,
     argument,
     as_object,

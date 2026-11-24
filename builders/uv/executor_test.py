@@ -10,7 +10,7 @@ spawns a coroutine handed a mutable borrow of a local of `main` (its frame by va
 address of the local past it: refused there): each must fail to compile."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 

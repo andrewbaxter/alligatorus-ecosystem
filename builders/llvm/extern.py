@@ -1,6 +1,6 @@
 """LLVM extern declarations (C functions) and the primitive type bindings they reference."""
 
-from ..eco_mb import entry
+from ..source_builder import entry
 
 # The primitive types every module binds as `t_<name>` (`bind_types`; with `type_pointer_void` = ptr(void),
 # `type_pointer_u8` = ptr(u8)).

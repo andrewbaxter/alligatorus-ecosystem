@@ -16,8 +16,8 @@ outside its integer type's range a `range` error; maps hold boxed primitives (th
 when read; bytes are a `list(ubyte)`.
 """
 
-from ..eco_mb import entry
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     errors_type,
     as_object,
     graft,

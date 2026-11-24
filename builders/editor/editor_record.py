@@ -24,7 +24,7 @@ does), `recorder_has(recorder, id)`; a stroke itself is borrowed through the rec
 `stroke` (an `option_f64_type`).
 """
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from .component import white, constant, enum, imports, record, import_names, vec, with_entry
 from .editor_json import expect, next_event, read_array, read_object, written
 from . import (

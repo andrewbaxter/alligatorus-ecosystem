@@ -4,8 +4,8 @@
 
 Writes each module whose JSON changed (unchanged files are left untouched). With `--check`, writes nothing and
 exits non-zero if any file's JSON differs from what the builders produce, if the sys gate admits a builder outside
-the sys layers to a sys-only module (`eco_mb.sys_gate_check`), or if the builders hold duplicate functions
-(`dupcheck`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
+the sys layers to a sys-only module (`source_builder.sys_gate_check`), or if the builders hold duplicate functions
+(`duplicate_check`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
 whose builder package is not present (a project kept outside the repository) is skipped.
 """
 
@@ -15,9 +15,9 @@ import pathlib
 import subprocess
 import sys
 
-from . import dupcheck, fails
-from .eco_mb import SourceBuilder, sys_gate_check
-from .mb import module_json
+from . import duplicate_check, fails
+from .source_builder import SourceBuilder, sys_gate_check
+from .module_builder import module_json
 from .registry import modules
 
 ZSTD_LEVEL = 19
@@ -60,7 +60,7 @@ def main():
     parser.add_argument("files", nargs="*")
     arguments = parser.parse_args()
     if arguments.dups:
-        dupcheck.main()
+        duplicate_check.main()
         return
     known = {file for _, file, _, _, _, _ in modules()}
     unknown = [file_name for file_name in arguments.files if file_name not in known]
@@ -88,4 +88,4 @@ def main():
         sys.exit(1)
     if arguments.check:
         sys_gate_check()
-        dupcheck.main()
+        duplicate_check.main()

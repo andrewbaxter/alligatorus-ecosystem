@@ -1,12 +1,12 @@
 """synth-midi-sine.atz / synth-midi-sine-ir.atz: PipeWire MIDI-driven sine synth (llvm app)."""
 
-from .. import target_mb
+from .. import target_builder
 
 import math
 
 from ..pipewire import pipewire
 from ..root_mode import platform_let, root_mode_finish
-from ..target_mb import int_as
+from ..target_builder import int_as
 
 TWO_PI = 2.0 * math.pi
 AMPLITUDE = 0.2
@@ -16,7 +16,7 @@ RATE = 48000.0
 def _pointer_field(builder, pointer, *names):
     """Field `names[0]` of the C struct `pointer` points at, then on through each further pointer field."""
     for name in names:
-        pointer = builder.field(target_mb.pointer_at(builder, pointer, builder.number(0)), name)
+        pointer = builder.field(target_builder.pointer_at(builder, pointer, builder.number(0)), name)
     return pointer
 
 
@@ -532,7 +532,7 @@ def module(builder, mode):
                                         ),
                                         _set(
                                             builder,
-                                            target_mb.pointer_at(builder, builder.use("out"), builder.use("i")),
+                                            target_builder.pointer_at(builder, builder.use("out"), builder.use("i")),
                                             builder.call(
                                                 builder.field(builder.use("sample"), "to_float"),
                                                 builder.lower(_type(builder, _references_top(builder), "type_f32")),
@@ -597,7 +597,7 @@ def module(builder, mode):
                     _convert(
                         builder,
                         "type_u32",
-                        target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(0)),
+                        target_builder.pointer_at(builder, builder.use("message_bytes"), builder.number(0)),
                     ),
                     builder.number(240),
                 ),
@@ -606,14 +606,18 @@ def module(builder, mode):
                 builder,
                 builder.use("note"),
                 _convert(
-                    builder, "type_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(1))
+                    builder,
+                    "type_u32",
+                    target_builder.pointer_at(builder, builder.use("message_bytes"), builder.number(1)),
                 ),
             ),
             _set(
                 builder,
                 builder.use("velocity"),
                 _convert(
-                    builder, "type_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(2))
+                    builder,
+                    "type_u32",
+                    target_builder.pointer_at(builder, builder.use("message_bytes"), builder.number(2)),
                 ),
             ),
             _set(builder, builder.use("has_event"), builder.number(1)),
@@ -623,7 +627,7 @@ def module(builder, mode):
             builder.sequence(
                 builder.let(
                     "word",
-                    target_mb.pointer_at(
+                    target_builder.pointer_at(
                         builder, _pointer_field(builder, builder.use("control"), "words"), builder.number(0)
                     ),
                 ),
@@ -738,7 +742,7 @@ def module(builder, mode):
                                 builder.sequence(
                                     builder.let(
                                         "end",
-                                        target_mb.convert(
+                                        target_builder.convert(
                                             builder,
                                             _lower_use(builder, "pointer_cast"),
                                             _pointer_field(builder, builder.use("sequence_pointer"), "next"),

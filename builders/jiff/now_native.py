@@ -16,11 +16,11 @@ platform's libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `
 
 from collections import namedtuple
 
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..collections import vec
 from ..core import values
 from ..llvm.app import typed_function_dependency
-from ..target_mb import convert, pointer_at
+from ..target_builder import convert, pointer_at
 from . import core, kit_native, spec
 
 # A platform libc's constants: `open`'s flags and `EINTR`.

@@ -4,7 +4,7 @@ fragment shader). The frame callback is a closure (closure-llvm.atz) without cap
 (`callback_of` moves it in); the window, context and callback handles live in the one global, a static block holding
 an option of the owned state record (none until `_start` sets it; the page keeps it for its lifetime)."""
 
-from ..target_mb import int_as
+from ..target_builder import int_as
 from ..collections import closure as closure_library
 from ..collections import record as record_library
 from ..llvm.kit import Kit

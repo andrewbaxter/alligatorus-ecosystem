@@ -19,8 +19,8 @@ see nothing.
 - `uv`: a name resolved on libuv's thread pool (`executor.resolve`, its address list dropped), the executor run to
   completion but not torn down: what libuv keeps until `executor.teardown` (its thread pool) stays live."""
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
@@ -36,7 +36,7 @@ def module(builder, route):
     use = builder.use
 
     def forget(name):
-        return target_mb.sys_forget(builder, use(name), kit.lower_field("destructor", "forget_key"))
+        return target_builder.sys_forget(builder, use(name), kit.lower_field("destructor", "forget_key"))
 
     def i32(number):
         return kit.number(number, "type_i32")

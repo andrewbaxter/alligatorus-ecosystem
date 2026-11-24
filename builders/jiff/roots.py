@@ -10,8 +10,8 @@ oracle (checks.py).
 import functools
 import json
 
-from .. import target_mb
-from ..eco_mb import entry
+from .. import target_builder
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
@@ -541,7 +541,7 @@ def js(builder, area):
         bodies,
     )
     module_statements.append(
-        target_mb.module_must(
+        target_builder.module_must(
             builder,
             builder.call_method(
                 builder.use("target_module"),
@@ -557,7 +557,7 @@ def js(builder, area):
     module_statements.append(
         builder.let(
             "out",
-            target_mb.module_must(
+            target_builder.module_must(
                 builder,
                 builder.call_method(
                     builder.use("target_module"),

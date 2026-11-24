@@ -26,11 +26,11 @@ it. Memory comes from libc; an allocation that fails traps, as does a capacity w
 `usize`.
 """
 
-from .. import target_mb
+from .. import target_builder
 
 from ..memory import destructor, readonly
 from ..core import errs, values
-from ..eco_mb import entry
+from ..source_builder import entry
 from ..memory.destructor import (
     refuse_borrow_part,
     floor_none,
@@ -38,7 +38,7 @@ from ..memory.destructor import (
     levels_dispatch,
     levels_implementation,
 )
-from ..target_mb import (
+from ..target_builder import (
     bool_type,
     bind_value_aspects,
     construct,
@@ -165,7 +165,7 @@ def _as_plain_pointer(builder, pointer, depth):
 
 
 def _pointer_cell(builder, header, index):
-    return target_mb.pointer_at(
+    return target_builder.pointer_at(
         builder,
         convert(
             builder,
@@ -178,7 +178,7 @@ def _pointer_cell(builder, header, index):
 
 
 def _size_cell(builder, header, index):
-    return target_mb.pointer_at(
+    return target_builder.pointer_at(
         builder,
         convert(
             builder,
@@ -225,13 +225,16 @@ def _probe(builder, target, layout, header, key, depth, on_found, on_empty, labe
         target.loop(builder, depth),
         "_",
         builder.sequence(
-            builder.let("state", target_mb.pointer_at(builder, builder.use("states"), builder.use("index"))),
+            builder.let("state", target_builder.pointer_at(builder, builder.use("states"), builder.use("index"))),
             builder.if_only(builder.equal(builder.use("state"), builder.number(EMPTY)), on_empty(builder.use("index"))),
             builder.if_only(
                 builder.equal(builder.use("state"), builder.number(FULL)),
                 builder.if_only(
                     _equal(
-                        builder, target_mb.pointer_at(builder, builder.use("keys"), builder.use("index")), key, depth
+                        builder,
+                        target_builder.pointer_at(builder, builder.use("keys"), builder.use("index")),
+                        key,
+                        depth,
                     ),
                     on_found(builder.use("index")),
                 ),
@@ -281,7 +284,8 @@ def _insert_body(builder, target, layout, header, key, depth, key_drops):
                             "_",
                             builder.sequence(
                                 builder.let(
-                                    "state", target_mb.pointer_at(builder, builder.use("states"), builder.use("index"))
+                                    "state",
+                                    target_builder.pointer_at(builder, builder.use("states"), builder.use("index")),
                                 ),
                                 builder.if_only(
                                     builder.not_(builder.equal(builder.use("state"), builder.number(FULL))),
@@ -311,13 +315,13 @@ def _insert_body(builder, target, layout, header, key, depth, key_drops):
                 ),
             ),
             builder.module_builder.set(
-                target_mb.pointer_at(builder, builder.use("states"), builder.use("slot")), builder.number(FULL)
+                target_builder.pointer_at(builder, builder.use("states"), builder.use("slot")), builder.number(FULL)
             ),
             (
-                _put(builder, target_mb.pointer_at(builder, builder.use("keys"), builder.use("slot")), key)
+                _put(builder, target_builder.pointer_at(builder, builder.use("keys"), builder.use("slot")), key)
                 if key_drops
                 else builder.module_builder.set(
-                    target_mb.pointer_at(builder, builder.use("keys"), builder.use("slot")), key
+                    target_builder.pointer_at(builder, builder.use("keys"), builder.use("slot")), key
                 )
             ),
             builder.module_builder.set(
@@ -428,12 +432,12 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
         copy_value = [
             _put(
                 builder,
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder,
                     _typed(builder, _pointer_cell(builder, header, layout.values), "pointer_value"),
                     builder.use("new_index"),
                 ),
-                _take(builder, target_mb.pointer_at(builder, builder.use("old_values"), builder.use("old_index"))),
+                _take(builder, target_builder.pointer_at(builder, builder.use("old_values"), builder.use("old_index"))),
             )
         ]
     return builder.sequence(
@@ -467,7 +471,7 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                     ),
                     builder.if_only(
                         builder.equal(
-                            target_mb.pointer_at(builder, builder.use("old_states"), builder.use("old_index")),
+                            target_builder.pointer_at(builder, builder.use("old_states"), builder.use("old_index")),
                             builder.number(FULL),
                         ),
                         builder.sequence(
@@ -477,7 +481,7 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                                         "moved_key",
                                         _take(
                                             builder,
-                                            target_mb.pointer_at(
+                                            target_builder.pointer_at(
                                                 builder, builder.use("old_keys"), builder.use("old_index")
                                             ),
                                         ),
@@ -496,7 +500,7 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                                     (
                                         builder.use("moved_key")
                                         if key_drops
-                                        else target_mb.pointer_at(
+                                        else target_builder.pointer_at(
                                             builder, builder.use("old_keys"), builder.use("old_index")
                                         )
                                     ),
@@ -659,7 +663,7 @@ def _remove_body(builder, target, layout, with_values):
                         _drop_value_at(builder, layout, header, index) if drops else builder.sequence(),
                         _drop_key_at(builder, layout, header, index) if key_drops else builder.sequence(),
                         builder.module_builder.set(
-                            target_mb.pointer_at(
+                            target_builder.pointer_at(
                                 builder,
                                 _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8"),
                                 index,
@@ -712,7 +716,7 @@ def _clear_body(builder, target, layout, with_values):
                         ),
                         builder.if_only(
                             builder.equal(
-                                target_mb.pointer_at(builder, builder.use("states"), builder.use("__index")),
+                                target_builder.pointer_at(builder, builder.use("states"), builder.use("__index")),
                                 builder.number(FULL),
                             ),
                             builder.sequence(
@@ -840,7 +844,7 @@ def _put_body(builder, target, layout):
             ),
             _put(
                 builder,
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder,
                     _typed(builder, _pointer_cell(builder, builder.use("table"), layout.values), "pointer_value"),
                     builder.use("index"),
@@ -860,7 +864,7 @@ def _drop_value_at(builder, layout, header, index):
             "__dropped_value",
             _take(
                 builder,
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder, _typed(builder, _pointer_cell(builder, header, layout.values), "pointer_value"), index
                 ),
             ),
@@ -875,7 +879,7 @@ def _drop_key_at(builder, layout, header, index):
             "__dropped_key",
             _take(
                 builder,
-                target_mb.pointer_at(
+                target_builder.pointer_at(
                     builder, _typed(builder, _pointer_cell(builder, header, layout.keys), "pointer_key"), index
                 ),
             ),
@@ -1062,7 +1066,7 @@ def _setup(builder, target, layout, with_values, out):
     """
     label = "map.type" if with_values else "set.type"
     # The places' type: read-only, so a user cannot desynchronize the length and capacity.
-    out += target_mb.macros_deferred(
+    out += target_builder.macros_deferred(
         builder,
         label,
         (
@@ -1133,7 +1137,7 @@ def _setup(builder, target, layout, with_values, out):
         )
     )
     out.append(
-        target_mb.const_result(
+        target_builder.const_result(
             builder,
             *[(field_name, builder.field(builder.use("owned"), field_name)) for field_name in ["type", "ref", "mut"]],
             ("new", builder.field(builder.use("owned"), "new")),
@@ -1168,11 +1172,11 @@ def _table_handle_type(builder, statements, target, layout, with_values):
     label = "map" if with_values else "set"
     places = {
         "len": lambda self_as: builder.module_builder.as_(
-            target_mb.pointer_at(builder, self_as("pointer_usize"), builder.number(layout.length)),
+            target_builder.pointer_at(builder, self_as("pointer_usize"), builder.number(layout.length)),
             builder.lower(inner_field(builder, "readonly_usize")),
         ),
         "cap": lambda self_as: builder.module_builder.as_(
-            target_mb.pointer_at(builder, self_as("pointer_usize"), builder.number(layout.capacity)),
+            target_builder.pointer_at(builder, self_as("pointer_usize"), builder.number(layout.capacity)),
             builder.lower(inner_field(builder, "readonly_usize")),
         ),
     }
@@ -1264,7 +1268,7 @@ def _value_pointer_handle_type(builder, statements):
     )
 
     def method_body(kind):
-        place = target_mb.pointer_at(
+        place = target_builder.pointer_at(
             builder,
             convert(
                 builder,
@@ -1333,7 +1337,7 @@ def module(builder, with_values):
     statements.append(
         builder.let(
             "header_size",
-            builder.module_builder.operator_mul(target_mb.pointer_bytes(builder), builder.int_of(layout.count)),
+            builder.module_builder.operator_mul(target_builder.pointer_bytes(builder), builder.int_of(layout.count)),
         )
     )
     statements.append(
@@ -1384,9 +1388,9 @@ def module(builder, with_values):
             tuple_elements(builder, full + ": argument must be a tuple of 2", builder.use("argument_value"), "parts", 2)
         )
         # the key and value types, each with its checks: the errors of both together
-        parts.append(target_mb.gather_let(builder, "__key_value_checks"))
+        parts.append(target_builder.gather_let(builder, "__key_value_checks"))
         parts.append(
-            target_mb.part_option(
+            target_builder.part_option(
                 builder,
                 "__key_value_checks",
                 "key",
@@ -1397,7 +1401,7 @@ def module(builder, with_values):
             )
         )
         parts.append(
-            target_mb.part_option(
+            target_builder.part_option(
                 builder,
                 "__key_value_checks",
                 "value",
@@ -1414,9 +1418,9 @@ def module(builder, with_values):
                 ],
             )
         )
-        parts.append(target_mb.fail_gathered(builder, "__key_value_checks", fail_return(builder)))
-        parts.append(target_mb.part_value(builder, "key"))
-        parts.append(target_mb.part_value(builder, "value"))
+        parts.append(target_builder.fail_gathered(builder, "__key_value_checks", fail_return(builder)))
+        parts.append(target_builder.part_value(builder, "key"))
+        parts.append(target_builder.part_value(builder, "value"))
         parts.append(
             builder.let(
                 "floor",
@@ -1443,15 +1447,15 @@ def module(builder, with_values):
         parts.append(builder.let("value_size", builder.int_of(0)))
         parts.append(builder.let("value_drops", builder.module_builder.as_(builder.boolean(False), bool_type(builder))))
     # the key type's checks: all their errors together
-    key_fail = target_mb.fail_collect(builder, "__key_checks", builder.sequence())
-    parts.append(target_mb.gather_let(builder, "__key_checks"))
+    key_fail = target_builder.fail_collect(builder, "__key_checks", builder.sequence())
+    parts.append(target_builder.gather_let(builder, "__key_checks"))
     parts.append(refuse_borrow_part(builder, full, builder.string("the key type"), builder.use("key"), key_fail))
     parts.append(
-        target_mb.part_option(
+        target_builder.part_option(
             builder,
             "__key_checks",
             "key_size",
-            target_mb.int_type(builder),
+            target_builder.int_type(builder),
             lambda fail: size_of(builder, full, builder.use("key"), "key_size", fail),
         )
     )
@@ -1494,8 +1498,8 @@ def module(builder, with_values):
                 ),
             )
         )
-    parts.append(target_mb.fail_gathered(builder, "__key_checks", fail_return(builder)))
-    parts.append(target_mb.part_value(builder, "key_size"))
+    parts.append(target_builder.fail_gathered(builder, "__key_checks", fail_return(builder)))
+    parts.append(target_builder.part_value(builder, "key_size"))
     name_parts = [builder.string(label + "_"), identifier_of(builder, type_description(builder, builder.use("key")))]
     if with_values:
         name_parts += [builder.string("_"), identifier_of(builder, type_description(builder, builder.use("value")))]
@@ -1555,7 +1559,7 @@ def module(builder, with_values):
         )
 
     # find's result: the index when the key is present
-    parts += target_mb.macro_types(
+    parts += target_builder.macro_types(
         builder,
         full,
         builder.field(builder.use("option"), "type"),
