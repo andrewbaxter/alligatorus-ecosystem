@@ -2763,10 +2763,10 @@ def coroutine_result_type(builder):
 def dependency_definitions(builder, statements):
     """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
     library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
-    into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
-    splits it; each of its five functions is a function dependency (`type_function_dependency`) over its own cell
-    holding that unit, named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a
-    spawn, an await, a frame allocation) links that unit and, through its needs, the frame type. The result is
+    into a builder of the dependency's identity (`siphash_cell` the module's SipHash cell, as `func_dep`), split as
+    `coro_at` splits it; each of its five functions is a function dependency (`type_function_dependency`) over its own
+    cell holding that unit, named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them
+    (a spawn, an await, a frame allocation) links that unit and, through its needs, the frame type. The result is
     `coro_fn`'s record (`coroutine_result_type`); the body's compile errors are the module's (`fn_module_throws`)."""
     llvm_ir._function_definition(
         builder,
@@ -2777,7 +2777,7 @@ def dependency_definitions(builder, statements):
             entry("params", builder.list_type(string_type(builder))),
             entry("ty", eval_type(builder)),
             entry("body", builder.module_builder.types_expr()),
-            entry("sip", object_type(builder, "dependency_cell")),
+            entry("siphash_cell", object_type(builder, "dependency_cell")),
             entry("fails", object_type(builder, "failed_dependencies")),
         ),
         coroutine_result_type(builder),
@@ -2830,7 +2830,7 @@ def dependency_definitions(builder, statements):
                     entry("ty", builder.field(builder.use("split"), part + "_type")),
                     entry("strict", builder.boolean(False)),
                     entry("cell", builder.use(cell_name)),
-                    entry("sip", argument(builder, "sip")),
+                    entry("siphash_cell", argument(builder, "siphash_cell")),
                     entry("fails", argument(builder, "fails")),
                 ),
             ),
@@ -2844,7 +2844,9 @@ def dependency_definitions(builder, statements):
         body(
             builder,
             builder.let("function_identity", target_mb.fresh_unique(builder)),
-            *llvm_ir._llvm_module_new_statements(builder, builder.use("function_identity"), argument(builder, "sip")),
+            *llvm_ir._llvm_module_new_statements(
+                builder, builder.use("function_identity"), argument(builder, "siphash_cell")
+            ),
             builder.let(
                 "sym", target_mb.symbol_of(builder, argument(builder, "name"), builder.use("function_identity"))
             ),

@@ -730,7 +730,7 @@ def deferred_method(builder, return_inner, *items, collector="__error_collector"
 
 
 def cast_parts_deferred(builder, operand, push_value):
-    """Statements of a register target's `h_cast_parts` (in a host function declaring `list(expr_err)`, binding
+    """Statements of a register target's `host_cast_parts` (in a host function declaring `list(expr_err)`, binding
     `out`, `own` and `held`): each part of `parts` converted to its slot's type (a held part cast as a value, a slot
     part made an operand by `operand(type, code_value)`), all of them before any is read, so every part's errors are
     thrown together; then their code appended in order and each slot part's value taken by the composite
@@ -1549,9 +1549,9 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
 
 
 def record_implementation_const_function(builder, out, target):
-    """The const function `<target>.record_impl({rec, fields})` over the host function `c_record_impl`: gives a
-    declared record its fields; its result is `()`. Dynamic arguments (a declaration and field types host code made
-    dynamically) are served too, as the other factories' are."""
+    """The const function `<target>.record_impl({rec, fields})` over the host function `c_record_impl`:
+    gives a declared record its fields; its result is `()`. Dynamic arguments (a declaration and field types host code
+    made dynamically) are served too, as the other factories' are."""
     spec = ("record", [("rec", "type"), ("fields", ("keyed", "type"))])
     const_function(
         builder,
@@ -3492,13 +3492,14 @@ def dependency_type(
 
 
 def dependency_declare_implementation(builder, out, object_name, target, declare_fields, compile_body, declare_args=()):
-    """The host functions `c_func_declare{name, params, ty}` (the function dependency `object_name` without its body, as
-    its lowering wrapper) and `c_func_impl{dep, body}` (its body given once, compiled then into the dependency's
-    cell; the completed dependency, `dep` the wrapper; a second body is an error at it). A dependency used while
-    unimplemented is found at assembly. `declare_fields` are the target's further fields of the dependency (its
-    `cell` among them), as `c_func_declare` sets them; `compile_body(builder, field)` the target's statements compiling
-    the body into the cell, over the dependency's fields `field(name)` (`body` the one given); `declare_args` the
-    target's further (name, type) arguments of `c_func_declare` (what `declare_fields` read with `argument`)."""
+    """The host functions `c_func_declare{name, params, ty}` (the function dependency `object_name` without its
+    body, as its lowering wrapper) and `c_func_impl{dep, body}` (its body given once, compiled then
+    into the dependency's cell; the completed dependency, `dep` the wrapper; a second body is an error at it). A
+    dependency used while unimplemented is found at assembly. `declare_fields` are the target's further fields of the
+    dependency (its `cell` among them), as `c_func_declare` sets them; `compile_body(builder, field)` the
+    target's statements compiling the body into the cell, over the dependency's fields `field(name)` (`body` the one
+    given); `declare_args` the target's further (name, type) arguments of `c_func_declare` (what `declare_fields`
+    read with `argument`)."""
     method(
         builder,
         out,
@@ -5200,7 +5201,7 @@ def function_call_implementation(
     argument_fail = fail_collect(builder, "__aec", builder.module_builder.return_label("__argument_part"))
     varargs_boolean = bool_false(builder) if varargs is None else varargs
     # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
-    # calls has no `h_ssa`
+    # calls has no `host_ssa`
     extra_argument = (
         []
         if varargs is None
@@ -5408,9 +5409,9 @@ def boundary_argument(builder, argument_value, fail=None):
 
 
 def ssa(builder, xx_, loc_, module, code_value):
-    """The target's `h_ssa` on the code value `code_value`: its value as a fresh ssa value of the module `module`."""
+    """The target's `host_ssa` on the code value `code_value`: its value as a fresh ssa value of the module `module`."""
     return host_call_record(
-        builder, "h_ssa", entry("xx", xx_), entry("loc", loc_), entry("mod", module), entry("cv", code_value)
+        builder, "host_ssa", entry("xx", xx_), entry("loc", loc_), entry("mod", module), entry("cv", code_value)
     )
 
 
@@ -5847,7 +5848,7 @@ def parts_new(builder):
 
 
 def append_code(builder, out, code):
-    return host_call_record(builder, "h_append", builder.entry("out", out), builder.entry("code", code))
+    return host_call_record(builder, "host_append", builder.entry("out", out), builder.entry("code", code))
 
 
 def retag_code_value(builder, code_value, type_, module):
@@ -5855,7 +5856,7 @@ def retag_code_value(builder, code_value, type_, module):
         builder,
         host_call_record(
             builder,
-            "h_retag",
+            "host_retag",
             builder.entry("loc", loc(builder)),
             builder.entry("mod", module),
             builder.entry("cv", code_value),
@@ -5912,11 +5913,13 @@ def host_operator_body(builder, host_function, operator_name, module, *extra):
 
 
 def binary_operator_body(builder, operator_name, module):
-    return host_operator_body(builder, "h_binop", operator_name, module, builder.entry("res", outer(builder)))
+    return host_operator_body(
+        builder, "host_binary_operator", operator_name, module, builder.entry("res", outer(builder))
+    )
 
 
 def compare_body(builder, operator_name, module):
-    return host_operator_body(builder, "h_cmp", operator_name, module)
+    return host_operator_body(builder, "host_compare", operator_name, module)
 
 
 IntSpec = namedtuple("IntSpec", ["name", "bits", "signed", "min", "max"])
@@ -6326,12 +6329,12 @@ def loaded_as(builder, base_type, code_value, make):
 
 
 def host_set_whole(builder, module):
-    """The set aspect's result storing the value whole into the target (the target's `h_set`, `mod` its module)."""
+    """The set aspect's result storing the value whole into the target (the target's `host_set`, `mod` its module)."""
     return as_eresult(
         builder,
         host_call_record(
             builder,
-            "h_set",
+            "host_set",
             builder.entry("xx", xx(builder)),
             builder.entry("loc", loc(builder)),
             builder.entry("mod", module),
@@ -6488,9 +6491,9 @@ def reference_value_implementation(builder, out, object_name, slot, label, is_pl
 
 
 def bind_implementation(builder, out, object_name, module, binding):
-    """The bind aspect storing the value into a fresh slot (`h_store_new`): `module(result_type)` is the target's module
-    expression for a method whose result holds `result_type`, `binding(stored_code_value)` the target's binding object
-    over the stored code value `stored_code_value` (a variable reference)."""
+    """The bind aspect storing the value into a fresh slot (`host_store_new`): `module(result_type)` is the target's
+    module expression for a method whose result holds `result_type`, `binding(stored_code_value)` the target's binding
+    object over the stored code value `stored_code_value` (a variable reference)."""
     bind_result_type = builder.module_builder.types_bind_result()
     out.append(
         builder.implement_interface(
@@ -6508,7 +6511,7 @@ def bind_implementation(builder, out, object_name, module, binding):
                                 builder,
                                 host_call_record(
                                     builder,
-                                    "h_store_new",
+                                    "host_store_new",
                                     builder.entry("xx", xx(builder)),
                                     builder.entry("loc", loc(builder)),
                                     builder.entry("mod", module(bind_result_type)),
@@ -6663,7 +6666,7 @@ def composite_exits(builder):
                 "composed",
                 host_call_record(
                     builder,
-                    "h_compose",
+                    "host_compose",
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
                     builder.entry("mod", inner_field(builder, "mod")),
@@ -6834,7 +6837,7 @@ def value_aspects(builder, out, object_name, size_expression, hash_stage, zero_t
 
 
 def siphash_i64(builder, value):
-    return builder.module_builder.as_(builder.number(value), builder.lower(builder.use("sh_i64")))
+    return builder.module_builder.as_(builder.number(value), builder.lower(builder.use("siphash_i64")))
 
 
 def siphash_constant(builder, high, low):
@@ -7289,10 +7292,10 @@ def dependency_compile(builder, kind, field, fail):
 
 def siphash_fields(builder, siphash_type, extra=()):
     """The SipHash dependency's fields (`dependency_compile`, in a body binding `cell`): the module's identity and cell
-    (its own cell is also the `sip` cell its builder is made with), its staged body, `siphash_type` the target's type of
-    the function, `extra` the target's further fields."""
+    (its own cell is also the `siphash_cell` cell its builder is made with), its staged body, `siphash_type` the
+    target's type of the function, `extra` the target's further fields."""
     return {
-        "id": lower_use(builder, "sip_fn_id"),
+        "id": lower_use(builder, "siphash_function_id"),
         "name": builder.string(SIPHASH_NAME),
         "params": builder.list_new(
             string_type(builder), *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS]
@@ -7300,32 +7303,37 @@ def siphash_fields(builder, siphash_type, extra=()):
         "ty": siphash_type,
         "body": builder.stage(siphash_body(builder)),
         "cell": builder.use("cell"),
-        "sip": builder.use("cell"),
+        "siphash_cell": builder.use("cell"),
         **dict(extra),
     }
 
 
 def siphash_dependency(builder, strict, *args, symbolic=False, **keywords):
-    """`siphash_value` over a target's function dependency: the module's identities (`sip_key_id`, `sip_fn_id`) and the
-    builder's SipHash cell (`siphash_module.sip_cell()`: the module's one, handed to every builder: see the design doc,
-    the definitions level can construct no object and lowers no shared state); `strict` is the dependency's strict flag
-    for a target that has one (None otherwise); `symbolic` for a target whose dependencies carry their symbol (`sym`,
-    llvm)."""
-    cell = builder.call_method(builder.use("siphash_module"), "sip_cell", builder.tuple())
+    """`siphash_value` over a target's function dependency: the module's identities (`siphash_key_id`,
+    `siphash_function_id`) and the builder's SipHash cell (`siphash_module.siphash_cell()`: the module's one, handed to
+    every builder: see the design doc, the definitions level can construct no object and lowers no shared state);
+    `strict` is the dependency's strict flag for a target that has one (None otherwise); `symbolic` for a target whose
+    dependencies carry their symbol (`sym`, llvm)."""
+    cell = builder.call_method(builder.use("siphash_module"), "siphash_cell", builder.tuple())
     return siphash_value(
         builder,
         *args,
-        key_id=lower_use(builder, "sip_key_id"),
-        function_id=lower_use(builder, "sip_fn_id"),
+        key_id=lower_use(builder, "siphash_key_id"),
+        function_id=lower_use(builder, "siphash_function_id"),
         dependency_fields=(
             *([] if strict is None else [entry("strict", builder.boolean(strict))]),
             *(
-                [entry("sym", symbol_of(builder, builder.string(SIPHASH_NAME), lower_use(builder, "sip_fn_id")))]
+                [
+                    entry(
+                        "sym",
+                        symbol_of(builder, builder.string(SIPHASH_NAME), lower_use(builder, "siphash_function_id")),
+                    )
+                ]
                 if symbolic
                 else []
             ),
             entry("cell", cell),
-            entry("sip", cell),
+            entry("siphash_cell", cell),
         ),
         **keywords,
     )
@@ -7349,8 +7357,8 @@ def siphash_value(
     code, hashed by the SipHash dependency (its identity `function_id`, its cell among `dependency_fields`) under the
     module's key block (identity `key_id`); `key_argument` is the `alloc_dep` size/type field for that block,
     `siphash_type` the target's type of the hash function, `current_module_must` the module (a host function throwing
-    its errors; bound as `siphash_module`), `key_statements` statements over `keyp` (the key block's pointer) binding
-    what `key_code_value` retags to the cell type."""
+    its errors; bound as `siphash_module`), `key_statements` statements over `key_pointer` (the key block's pointer)
+    binding what `key_code_value` retags to the cell type."""
     hashed = argument(builder, "cv") if code_value is None else code_value
 
     def key(i):
@@ -7364,10 +7372,10 @@ def siphash_value(
                 builder.let("siphash_module", current_module_must),
                 builder.let("siphash_type", siphash_type),
                 builder.let(
-                    "keyp",
+                    "key_pointer",
                     host_call_record(
                         builder,
-                        "h_allocdep_call",
+                        "host_allocation_dependency_call",
                         builder.entry("xx", argument(builder, "xx")),
                         builder.entry("loc", argument(builder, "loc")),
                         builder.entry("id", key_id),
@@ -7381,7 +7389,7 @@ def siphash_value(
                     "key_pointer_cell",
                     host_call_record(
                         builder,
-                        "h_retag",
+                        "host_retag",
                         builder.entry("loc", argument(builder, "loc")),
                         builder.entry("mod", current_module_must),
                         builder.entry("cv", key_code_value),
@@ -7404,7 +7412,7 @@ def siphash_value(
                     "hashed",
                     host_call_record(
                         builder,
-                        "h_funcdep_call",
+                        "host_function_dependency_call",
                         builder.entry("xx", argument(builder, "xx")),
                         builder.entry("loc", argument(builder, "loc")),
                         builder.entry("id", function_id),
@@ -7707,7 +7715,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder,
         out,
         target,
-        "h_part_types",
+        "host_part_types",
         builder.record(
             builder.entry("keys", keys_list_type),
             builder.entry("elems", builder.list_type(eval_type(builder))),
@@ -7719,7 +7727,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder,
         out,
         target,
-        "h_same_shape",
+        "host_same_shape",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("a", eval_type(builder)),
@@ -7731,7 +7739,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder,
         out,
         target,
-        "h_src_types",
+        "host_source_types",
         builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
         builder.call(builder.module_builder.types_option(), types_map_type),
     )
@@ -7739,7 +7747,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder,
         out,
         target,
-        "h_can_cast_parts",
+        "host_can_cast_parts",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -7752,7 +7760,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder,
         out,
         target,
-        "h_src_parts",
+        "host_source_parts",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -7764,7 +7772,7 @@ def composite_shape_definitions(builder, out, target, held_type):
 
 def composite_parts_implementation(builder, out, object_name):
     """The composite object type `object_name` (a target's `lt_tuple`/`wt_tuple`: `elems`, `keys`, `held`, `named`,
-    `impl`) implements values.atz's `parts_aspect`: its part types by key (`h_part_types`)."""
+    `impl`) implements values.atz's `parts_aspect`: its part types by key (`host_part_types`)."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -7773,7 +7781,7 @@ def composite_parts_implementation(builder, out, object_name):
                 "part_types",
                 host_call_record(
                     builder,
-                    "h_part_types",
+                    "host_part_types",
                     entry("keys", inner_field(builder, "keys")),
                     entry("elems", inner_field(builder, "elems")),
                     entry("held", inner_field(builder, "held")),
@@ -7791,7 +7799,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     function_implementation(
         builder,
         out,
-        "h_part_types",
+        "host_part_types",
         body(
             builder,
             *indexed(builder, argument(builder, "elems"), eval_type(builder), "elements_by_index"),
@@ -7836,7 +7844,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     def part_types_of(type_):
         return host_call_record(
             builder,
-            "h_part_types",
+            "host_part_types",
             builder.entry("keys", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "keys")),
             builder.entry("elems", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "elems")),
             builder.entry("held", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "held")),
@@ -7850,7 +7858,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     function_implementation(
         builder,
         out,
-        "h_same_shape",
+        "host_same_shape",
         body(
             builder,
             builder.if_only(
@@ -7950,7 +7958,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     function_implementation(
         builder,
         out,
-        "h_src_types",
+        "host_source_types",
         body(
             builder,
             builder.let("out", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
@@ -7989,7 +7997,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     function_implementation(
         builder,
         out,
-        "h_can_cast_parts",
+        "host_can_cast_parts",
         body(
             builder,
             builder.let("own", part_types_of(argument(builder, "ty"))),
@@ -8039,7 +8047,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
     function_implementation(
         builder,
         out,
-        "h_src_parts",
+        "host_source_parts",
         body(
             builder,
             builder.let(
@@ -8505,7 +8513,7 @@ def raw_place_refused(builder, type_):
 
 def composite_store_whole(builder, module):
     """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
-    whole (the target's `h_set`, `module` its module). When a component drops, the target is a raw place (a dropping
+    whole (the target's `host_set`, `module` its module). When a component drops, the target is a raw place (a dropping
     composite binds part by part; an element in its container's storage is its view and a mutable borrow's place is
     replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`)."""
     return [
@@ -9078,7 +9086,7 @@ def components_drop(builder, value, parts_of):
 
 
 def view_body(builder, is_target, value_of, type_of_value, components_of, parts_of):
-    """The body of a register target's `h_view{xx, loc, cv}` (values.atz's `view_aspect` for its composites): a
+    """The body of a register target's `host_view{xx, loc, cv}` (values.atz's `view_aspect` for its composites): a
     composite of component code values comes back with each component viewed through its own type's `view_aspect` when
     it has one (an owned part's reference reads as its owner-typed value, nothing moves) and as it is otherwise; a
     materialized value, or any other, is itself. Helpers as `settle_body`'s."""
@@ -9153,7 +9161,7 @@ def view_body(builder, is_target, value_of, type_of_value, components_of, parts_
 
 
 def settle_body(builder, is_target, value_of, type_of_value, components_of, parts_of, tuple_interface):
-    """The body of a register target's `h_settle{xx, loc, cv}`: a composite of component code values (a composite
+    """The body of a register target's `host_settle{xx, loc, cv}`: a composite of component code values (a composite
     binding's use holds its parts as they were read: an owned part's reference) comes back with each component cast to
     its component type (an owned reference moves out of its binding) and settled in turn, so it materializes from the
     target's values; any other value comes back as it is. `is_target(code_value)` tells the target's values,
@@ -9206,7 +9214,7 @@ def settle_body(builder, is_target, value_of, type_of_value, components_of, part
                                 builder.use("settle_parts"),
                                 host_call_record(
                                     builder,
-                                    "h_settle",
+                                    "host_settle",
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
                                     entry("cv", builder.use("settle_cast")),

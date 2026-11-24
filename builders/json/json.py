@@ -147,7 +147,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
     """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`. With `codes`
     (the name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
     body wherever it is read must carry no code (a target literal's first component carries the parts' code, see
-    llvm's h_compose), the caller runs `codes` once."""
+    llvm's host_compose), the caller runs `codes` once."""
     out.append(
         builder.let(
             prefix + "_rk",

@@ -185,13 +185,15 @@ RANGE_METHODS = target_mb.ITERATOR_METHODS
 
 
 def _siphash_type(builder):
-    """The SipHash function's type, in a body binding `sh_i64` and `sh_i32`: (i64, i64, i64) -> i32."""
+    """The SipHash function's type, in a body binding `siphash_i64` and `sh_i32`: (i64, i64, i64) -> i32."""
     return construct(
         builder,
         "type_function",
         builder.entry(
             "params",
-            builder.list_new(eval_type(builder), builder.use("sh_i64"), builder.use("sh_i64"), builder.use("sh_i64")),
+            builder.list_new(
+                eval_type(builder), builder.use("siphash_i64"), builder.use("siphash_i64"), builder.use("siphash_i64")
+            ),
         ),
         builder.entry("ret", builder.use("sh_i32")),
         builder.entry("varargs", builder.boolean(False)),
@@ -1201,7 +1203,7 @@ def _integer_hash_body(builder):
     down past the words hashed, its low 64 bits) is xored with the hash so far (widened to i64) before it is hashed."""
 
     def i64_type():
-        return builder.lower(builder.use("sh_i64"))
+        return builder.lower(builder.use("siphash_i64"))
 
     def siphash(widen, code_value):
         return target_mb.siphash_dependency(
@@ -1213,14 +1215,14 @@ def _integer_hash_body(builder):
                 construct(
                     builder,
                     "type_array",
-                    builder.entry("elem", builder.use("sh_i64")),
+                    builder.entry("elem", builder.use("siphash_i64")),
                     builder.entry("count", builder.int_of(2)),
                 ),
             ),
             _siphash_type(builder),
             _current_module_must(builder),
             [],
-            builder.use("keyp"),
+            builder.use("key_pointer"),
             code_value=code_value,
             symbolic=True,
         )
@@ -1240,12 +1242,12 @@ def _integer_hash_body(builder):
     return body(
         builder,
         builder.let(
-            "sh_i64", builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type())
+            "siphash_i64", builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type())
         ),
         builder.let(
             "sh_i32", builder.module_builder.as_(_integer_type(builder, "i32"), builder.module_builder.eval_type())
         ),
-        builder.let("pi64", construct(builder, "type_pointer", builder.entry("pointee", builder.use("sh_i64")))),
+        builder.let("pi64", construct(builder, "type_pointer", builder.entry("pointee", builder.use("siphash_i64")))),
         builder.if_only(
             builder.equal(inner_field(builder, "bits"), number(builder, 64)),
             builder.return_(siphash(lambda value: value, argument(builder, "cv"))),
@@ -1314,21 +1316,21 @@ def _pointer_hash_body(builder):
     return body(
         builder,
         builder.let(
-            "sh_i64", builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type())
+            "siphash_i64", builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type())
         ),
         builder.let(
             "sh_i32", builder.module_builder.as_(_integer_type(builder, "i32"), builder.module_builder.eval_type())
         ),
-        builder.let("pi64", construct(builder, "type_pointer", builder.entry("pointee", builder.use("sh_i64")))),
+        builder.let("pi64", construct(builder, "type_pointer", builder.entry("pointee", builder.use("siphash_i64")))),
         builder.let(
-            "pcv",
+            "pointer_code_value",
             unwrap_code_value_method(
                 builder,
                 target_mb.loaded_as(
                     builder,
                     code_value_value_type(builder, argument(builder, "cv")),
                     argument(builder, "cv"),
-                    lambda value: _convert(builder, builder.string("ptrtoint"), value, builder.use("sh_i64")),
+                    lambda value: _convert(builder, builder.string("ptrtoint"), value, builder.use("siphash_i64")),
                 ),
             ),
         ),
@@ -1342,15 +1344,15 @@ def _pointer_hash_body(builder):
                     construct(
                         builder,
                         "type_array",
-                        builder.entry("elem", builder.use("sh_i64")),
+                        builder.entry("elem", builder.use("siphash_i64")),
                         builder.entry("count", builder.int_of(2)),
                     ),
                 ),
                 _siphash_type(builder),
                 _current_module_must(builder),
                 [],
-                builder.use("keyp"),
-                code_value=builder.use("pcv"),
+                builder.use("key_pointer"),
+                code_value=builder.use("pointer_code_value"),
                 symbolic=True,
             )
         ),
@@ -1360,8 +1362,8 @@ def _pointer_hash_body(builder):
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
 # `siphash13_u64` dependency, one per module: its cell is made by `host_siphash_dependency` when this module compiles
-# and handed to every builder (`new(cell)`, `child`, the dependency factories); target_mb.sip_hash_dep reads it from the
-# builder.
+# and handed to every builder (`new(cell)`, `child`, the dependency factories); target_mb.siphash_dependency reads it
+# from the builder.
 
 
 def _llvm_value_of(builder, code_value):
@@ -1410,7 +1412,7 @@ def _llvm_value_components_at(builder, type_, parts, place):
 
 def _llvm_value_slot(builder, type_, pointer):
     """A composite binding's part value already stored at its slot `ptr` (a place within the composite's slot): the
-    part's binding adopts the slot (h_store_new stores nothing)."""
+    part's binding adopts the slot (host_store_new stores nothing)."""
     return construct(
         builder,
         "llvm_value",
@@ -2229,7 +2231,7 @@ def _part_types(builder):
     """Inside an `type_composite` method: the type of every part by key."""
     return host_call_record(
         builder,
-        "h_part_types",
+        "host_part_types",
         builder.entry("keys", inner_field(builder, "keys")),
         builder.entry("elems", inner_field(builder, "elems")),
         builder.entry("held", inner_field(builder, "held")),
@@ -2536,7 +2538,7 @@ def _take_parts(builder):
 
 def _same_shape(builder, xx_, first, second):
     return host_call_record(
-        builder, "h_same_shape", builder.entry("xx", xx_), builder.entry("a", first), builder.entry("b", second)
+        builder, "host_same_shape", builder.entry("xx", xx_), builder.entry("a", first), builder.entry("b", second)
     )
 
 
@@ -2742,7 +2744,7 @@ def _composite_definitions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_compose",
+        "host_compose",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -2840,11 +2842,11 @@ def _composite_implementations(builder, out):
             # parts, read in place) is the composite of those parts as they are: a place stays a place (an
             # assignment through it reaches the part), and the whole materializes only where it is used whole. The
             # parts' code (every depth of it) is the result's code, run once where the cast is, and the parts come
-            # out code-free: unlike a literal (h_compose, consumed where it is made), a cast's result persists (bound,
-            # a call's argument read field by field), and code inside its parts would run again at every read.
-            # Only parts whose type does not drop are kept in place: a dropping part read out of a binding is
-            # owned by that binding until the general path consumes it (a use of the binding moves it), and a
-            # place kept as it is would be destroyed both by the binding and through the cast's result.
+            # out code-free: unlike a literal (host_compose, consumed where it is made), a cast's result persists
+            # (bound, a call's argument read field by field), and code inside its parts would run again at every read.
+            # Only parts whose type does not drop are kept in place: a dropping part read out of a binding is owned by
+            # that binding until the general path consumes it (a use of the binding moves it), and a place kept as it is
+            # would be destroyed both by the binding and through the cast's result.
             builder.let(
                 "__all_kept",
                 builder.record(
@@ -3235,7 +3237,7 @@ def _composite_implementations(builder, out):
     function_implementation(
         builder,
         out,
-        "h_compose",
+        "host_compose",
         body(
             builder,
             builder.let("out", _instructions_new(builder)),
@@ -3553,7 +3555,10 @@ def _composite_type_object(builder, out):
             builder.let(
                 "source_types",
                 host_call_record(
-                    builder, "h_src_types", builder.entry("xx", xx(builder)), builder.entry("ty", source_type(builder))
+                    builder,
+                    "host_source_types",
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("ty", source_type(builder)),
                 ),
             ),
             builder.if_only(
@@ -3563,7 +3568,7 @@ def _composite_type_object(builder, out):
             builder.return_(
                 host_call_record(
                     builder,
-                    "h_can_cast_parts",
+                    "host_can_cast_parts",
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
                     builder.entry("ty", outer(builder)),
@@ -3630,7 +3635,7 @@ def _composite_type_object(builder, out):
                             "parts",
                             host_call_record(
                                 builder,
-                                "h_src_parts",
+                                "host_source_parts",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
                                 builder.entry("cv", argument(builder, "cv")),
@@ -3931,7 +3936,7 @@ def _composite_type_object(builder, out):
                                 builder,
                                 host_call_record(
                                     builder,
-                                    "h_store_new",
+                                    "host_store_new",
                                     builder.entry("xx", xx(builder)),
                                     builder.entry("loc", loc(builder)),
                                     builder.entry("mod", _current_module_in(builder, bind_result_type)),
@@ -4488,7 +4493,7 @@ def _reference_implementation(builder, out, object_name):
     `object_name` place is the pointer `ptr(object_name)` to it (`ref_type`); `is_place` whether the value has an
     address (`_value_place`); `make` is the place's address (`_place_ptr`: a temporary is the error); `read` the place
     at the pointer, as an `object_name` value in memory; `write` the store through it (the
-    place's own set, `h_set`); `materialize` the pointer as it is: every place is in memory, so a reference of any
+    place's own set, `host_set`); `materialize` the pointer as it is: every place is in memory, so a reference of any
     kind is kept, passed, returned and stored as the pointer."""
     code_type_expression = builder.module_builder.types_code()
     out.append(
@@ -4523,7 +4528,7 @@ def _reference_implementation(builder, out, object_name):
                                 builder,
                                 host_call_record(
                                     builder,
-                                    "h_set",
+                                    "host_set",
                                     builder.entry("xx", xx(builder)),
                                     builder.entry("loc", loc(builder)),
                                     builder.entry("mod", _current_module_in(builder, code_type_expression)),
@@ -5776,7 +5781,7 @@ def _llvm_module_render(builder, statements):
 def _llvm_module_new_statements(builder, id_expr, sip):
     """Statements binding `m` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope and
     an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
-    `sip`."""
+    `siphash_cell`."""
     return [
         builder.let(
             "m",
@@ -5795,7 +5800,7 @@ def _llvm_module_new_statements(builder, id_expr, sip):
                 builder.entry("slots", builder.list_new(lowered_object_type(builder, "function_slot"))),
                 builder.entry("funcs", builder.list_new(lowered_object_type(builder, "compiled_function"))),
                 builder.entry("uses", builder.list_new(lowered_object_type(builder, "dependency_use"))),
-                builder.entry("sip_cell", sip),
+                builder.entry("siphash_cell", sip),
                 builder.entry("exception_slots", builder.map_new(string_type(builder), string_type(builder))),
                 builder.entry("exit_slots", builder.map_new(string_type(builder), string_type(builder))),
                 builder.entry("suspends", builder.map_new(string_type(builder), code_type(builder))),
@@ -6298,7 +6303,7 @@ def _declaration_functions(builder, y):
 _DEPENDENCY_COMPILE = target_mb.DependencyCompile(
     "compiled_function",
     ".",
-    lambda builder, f: _llvm_module_new_statements(builder, f("id"), f("sip")),
+    lambda builder, f: _llvm_module_new_statements(builder, f("id"), f("siphash_cell")),
     lambda builder, field: (
         builder.entry("public", builder.boolean(False)),
         builder.entry("strict", field("strict")),
@@ -7261,8 +7266,8 @@ def module(builder):
     ]:
         inner_statements.append(builder.let(value_id_name, builder.field(builder.use("values"), value_id_name)))
     # The SipHash key block and function are one dependency each for every program: identities minted here, once.
-    inner_statements.append(builder.let("sip_key_id", target_mb.fresh_unique(builder)))
-    inner_statements.append(builder.let("sip_fn_id", target_mb.fresh_unique(builder)))
+    inner_statements.append(builder.let("siphash_key_id", target_mb.fresh_unique(builder)))
+    inner_statements.append(builder.let("siphash_function_id", target_mb.fresh_unique(builder)))
     inner_statements.append(builder.let("d", builder.define()))
     inner_statements.append(builder.option_type_let())
     define_interface(
@@ -7917,7 +7922,7 @@ def module(builder):
             builder.entry("funcs", builder.list_type(object_type(builder, "compiled_function"))),
             builder.entry("uses", builder.list_type(object_type(builder, "dependency_use"))),
             # the SipHash function's cell (identities minted once, with this module), compiled when this module did
-            builder.entry("sip_cell", object_type(builder, "dependency_cell")),
+            builder.entry("siphash_cell", object_type(builder, "dependency_cell")),
             # The slot carrying an exception into each landing, by the landing's label (exc.py), and the drop glue
             # of each coroutine suspension point, by its state number (coro.py).
             builder.entry("exception_slots", builder.map_type(string_type(builder), string_type(builder))),
@@ -8313,9 +8318,9 @@ def module(builder):
     )
     # The exception host functions (the ABI result type the renderer and the function compile ask for).
     exc.host_definitions(builder, inner_statements)
-    inner_statements.append(builder.let("h_append_b", builder.define_function(builder.use("d"), "llvm.h_append")))
-    inner_statements.append(builder.let("h_append", builder.field(builder.use("h_append_b"), "func")))
-    builder.function_signatures["h_append"] = [
+    inner_statements.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "llvm.host_append")))
+    inner_statements.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", _instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),
         builder.option_type_none(),
@@ -8332,7 +8337,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_ssa",
+        "host_ssa",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8341,7 +8346,7 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_ssa")
+    function_fails(builder, "host_ssa")
     _function_definition(
         builder,
         inner_statements,
@@ -8356,7 +8361,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_settle",
+        "host_settle",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8401,7 +8406,7 @@ def module(builder):
         ),
         object_type(builder, "parameter_slot"),
     )
-    function_fails(builder, "h_settle")
+    function_fails(builder, "host_settle")
     _function_definition(
         builder,
         inner_statements,
@@ -8426,7 +8431,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_set",
+        "host_set",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8437,11 +8442,11 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_set")
+    function_fails(builder, "host_set")
     _function_definition(
         builder,
         inner_statements,
-        "h_binop",
+        "host_binary_operator",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8454,11 +8459,11 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_binop")
+    function_fails(builder, "host_binary_operator")
     _function_definition(
         builder,
         inner_statements,
-        "h_cmp",
+        "host_compare",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8470,7 +8475,7 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_cmp")
+    function_fails(builder, "host_compare")
     _function_definition(
         builder,
         inner_statements,
@@ -8489,7 +8494,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_store_new",
+        "host_store_new",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -8498,7 +8503,7 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_store_new")
+    function_fails(builder, "host_store_new")
     _function_definition(
         builder,
         inner_statements,
@@ -8544,7 +8549,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_retag",
+        "host_retag",
         builder.record(
             builder.entry("loc", loc_type(builder)),
             builder.entry("mod", _llvm_module_type(builder)),
@@ -8661,7 +8666,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_append",
+        "host_append",
         body(
             builder,
             builder.foreach(
@@ -8694,7 +8699,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_ssa",
+        "host_ssa",
         body(
             builder,
             builder.if_only(
@@ -8705,7 +8710,7 @@ def module(builder):
                 "settled",
                 host_call_record(
                     builder,
-                    "h_settle",
+                    "host_settle",
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
                     builder.entry("cv", argument(builder, "cv")),
@@ -8719,7 +8724,7 @@ def module(builder):
                     builder,
                     host_call_record(
                         builder,
-                        "h_ssa",
+                        "host_ssa",
                         builder.entry("xx", xx(builder)),
                         builder.entry("loc", loc(builder)),
                         builder.entry("mod", argument(builder, "mod")),
@@ -8782,7 +8787,7 @@ def module(builder):
             builder.return_(
                 host_call_record(
                     builder,
-                    "h_retag",
+                    "host_retag",
                     builder.entry("loc", loc(builder)),
                     builder.entry("mod", argument(builder, "mod")),
                     builder.entry("cv", builder.use("materialized")),
@@ -9087,7 +9092,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_settle",
+        "host_settle",
         target_mb.settle_body(
             builder,
             lambda code_value: _is_llvm(builder, xx(builder), code_value),
@@ -9123,7 +9128,7 @@ def module(builder):
                 "settled",
                 host_call_record(
                     builder,
-                    "h_settle",
+                    "host_settle",
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
                     builder.entry("cv", builder.use("cast")),
@@ -9143,7 +9148,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_set",
+        "host_set",
         body(
             builder,
             builder.let("assigned_place", _llvm_value_of(builder, argument(builder, "self"))),
@@ -9215,7 +9220,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_binop",
+        "host_binary_operator",
         body(
             builder,
             builder.let("out", _instructions_new(builder)),
@@ -9296,7 +9301,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_cmp",
+        "host_compare",
         body(
             builder,
             builder.let("out", _instructions_new(builder)),
@@ -9430,7 +9435,7 @@ def module(builder):
     # `host_bind_parts`: the binding of a composite whose components drop (type_composite's bind): one slot (`place`, a
     # fresh one, or the slot the composite is stored at already when it is itself a part being bound), each component
     # cast to its type, stored at its place within the slot and bound there through its type's bind aspect (which adopts
-    # the slot: h_store_new), so an owned component tracks its own moves and the whole has an address.
+    # the slot: host_store_new), so an owned component tracks its own moves and the whole has an address.
     function_implementation(
         builder,
         inner_statements,
@@ -9645,7 +9650,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_store_new",
+        "host_store_new",
         body(
             builder,
             # a composite binding's part is stored at its slot already: its binding is that slot
@@ -9828,7 +9833,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "h_retag",
+        "host_retag",
         body(
             builder,
             builder.let(
@@ -10934,7 +10939,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_funcdep_call",
+        "host_function_dependency_call",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -10945,16 +10950,16 @@ def module(builder):
             builder.entry("ty", eval_type(builder)),
             builder.entry("strict", bool_type(builder)),
             builder.entry("cell", object_type(builder, "dependency_cell")),
-            builder.entry("sip", object_type(builder, "dependency_cell")),
+            builder.entry("siphash_cell", object_type(builder, "dependency_cell")),
             builder.entry("argument", code_value_type(builder)),
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_funcdep_call")
+    function_fails(builder, "host_function_dependency_call")
     function_implementation(
         builder,
         inner_statements,
-        "h_funcdep_call",
+        "host_function_dependency_call",
         body(
             builder,
             builder.let("mod", _current_module_must(builder)),
@@ -11006,7 +11011,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_allocdep_call",
+        "host_allocation_dependency_call",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -11016,11 +11021,11 @@ def module(builder):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_allocdep_call")
+    function_fails(builder, "host_allocation_dependency_call")
     function_implementation(
         builder,
         inner_statements,
-        "h_allocdep_call",
+        "host_allocation_dependency_call",
         body(
             builder,
             builder.let("mod", _current_module_must(builder)),
@@ -11297,10 +11302,10 @@ def module(builder):
             ("ty", eval_type(builder)),
             ("strict", bool_type(builder)),
             ("cell", object_type(builder, "dependency_cell")),
-            ("sip", object_type(builder, "dependency_cell")),
+            ("siphash_cell", object_type(builder, "dependency_cell")),
             ("fails", object_type(builder, "failed_dependencies")),
         ],
-        "h_funcdep_call",
+        "host_function_dependency_call",
         True,
         "binding_empty_value",
         exception_type=lowered_interface_call_no_argument(
@@ -11318,7 +11323,7 @@ def module(builder):
         "type_allocation_dependency",
         "llvm allocation dependency",
         [("name", string_type(builder)), ("ty", eval_type(builder))],
-        "h_allocdep_call",
+        "host_allocation_dependency_call",
         False,
         "binding_empty_value",
     )
@@ -11463,7 +11468,7 @@ def module(builder):
                 builder.entry("params", builder.list_type(string_type(builder))),
                 builder.entry("ty", eval_type(builder)),
                 builder.entry("body", builder.module_builder.types_expr()),
-                builder.entry("sip", object_type(builder, "dependency_cell")),
+                builder.entry("siphash_cell", object_type(builder, "dependency_cell")),
                 builder.entry("fails", object_type(builder, "failed_dependencies")),
             ),
             builder.module_builder.eval_value(),
@@ -11492,7 +11497,7 @@ def module(builder):
                         "body": argument(builder, "body"),
                         "strict": builder.boolean(strict),
                         "cell": builder.use("cell"),
-                        "sip": argument(builder, "sip"),
+                        "siphash_cell": argument(builder, "siphash_cell"),
                     }[field_name],
                     lambda errors: builder.sequence(
                         builder.call_method(builder.use("cell"), "set_errs", errors),
@@ -11516,7 +11521,7 @@ def module(builder):
                             builder.entry("ty", argument(builder, "ty")),
                             builder.entry("strict", builder.boolean(strict)),
                             builder.entry("cell", builder.use("cell")),
-                            builder.entry("sip", argument(builder, "sip")),
+                            builder.entry("siphash_cell", argument(builder, "siphash_cell")),
                             builder.entry("fails", argument(builder, "fails")),
                         ),
                     )
@@ -11537,7 +11542,7 @@ def module(builder):
             builder.entry(
                 "cell", target_mb.cell_new(builder, "dependency_cell", builder.use("__fid"), argument(builder, "name"))
             ),
-            builder.entry("sip", argument(builder, "sip")),
+            builder.entry("siphash_cell", argument(builder, "siphash_cell")),
             builder.entry("fails", argument(builder, "fails")),
         ),
         compile_body=lambda builder, field: target_mb.dependency_compile(
@@ -11551,7 +11556,7 @@ def module(builder):
             ),
         ),
         declare_args=(
-            ("sip", object_type(builder, "dependency_cell")),
+            ("siphash_cell", object_type(builder, "dependency_cell")),
             ("fails", object_type(builder, "failed_dependencies")),
         ),
     )
@@ -11782,7 +11787,7 @@ def module(builder):
     accessor(
         builder, inner_statements, "llvm_module", "uses", builder.list_type(object_type(builder, "dependency_use"))
     )
-    accessor(builder, inner_statements, "llvm_module", "sip_cell", object_type(builder, "dependency_cell"))
+    accessor(builder, inner_statements, "llvm_module", "siphash_cell", object_type(builder, "dependency_cell"))
     target_mb.use_cell_method(builder, inner_statements, "llvm_module", "dependency_cell", "dependency_use")
     accessor(
         builder,
@@ -12674,7 +12679,7 @@ def module(builder):
         builder,
         inner_statements,
         "llvm_module",
-        lambda id_: _llvm_module_new_statements(builder, id_, inner_field(builder, "sip_cell")),
+        lambda id_: _llvm_module_new_statements(builder, id_, inner_field(builder, "siphash_cell")),
     )
     # A zeroed global a dependency defines (named by its identity; once per builder, the assembler merges by name).
     method(
@@ -12986,7 +12991,8 @@ def module(builder):
         body(
             builder,
             builder.let(
-                "sh_i64", builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type())
+                "siphash_i64",
+                builder.module_builder.as_(_integer_type(builder, "i64"), builder.module_builder.eval_type()),
             ),
             builder.let(
                 "sh_i32", builder.module_builder.as_(_integer_type(builder, "i32"), builder.module_builder.eval_type())
@@ -12994,7 +13000,10 @@ def module(builder):
             builder.let(
                 "cell",
                 target_mb.cell_new(
-                    builder, "dependency_cell", lower_use(builder, "sip_fn_id"), builder.string(target_mb.SIPHASH_NAME)
+                    builder,
+                    "dependency_cell",
+                    lower_use(builder, "siphash_function_id"),
+                    builder.string(target_mb.SIPHASH_NAME),
                 ),
             ),
             *target_mb.dependency_compile(
@@ -13433,7 +13442,7 @@ def module(builder):
                             builder,
                             host_call_record(
                                 builder,
-                                "h_binop",
+                                "host_binary_operator",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
                                 builder.entry("mod", _current_module(builder)),
@@ -13463,7 +13472,7 @@ def module(builder):
                             builder,
                             host_call_record(
                                 builder,
-                                "h_binop",
+                                "host_binary_operator",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
                                 builder.entry("mod", _current_module(builder)),
@@ -15211,7 +15220,7 @@ def module(builder):
                             builder,
                             host_call_record(
                                 builder,
-                                "h_set",
+                                "host_set",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
                                 builder.entry("mod", _current_module(builder)),
@@ -16484,7 +16493,7 @@ def module(builder):
     definitions.append(builder.entry("new", builder.field(builder.use("llvm_b"), "func")))
     definitions.append(builder.entry("mod_t", object_type(builder, "llvm_module")))
     # the SipHash key block's identity (the module object's `siphash_key`)
-    definitions.append(builder.entry("sip_key_id", builder.use("sip_key_id")))
+    definitions.append(builder.entry("siphash_key_id", builder.use("siphash_key_id")))
     definitions.append(builder.entry("host_siphash_dependency", builder.use("host_siphash_dependency")))
     definitions.append(builder.entry("host_failed_dependencies_new", builder.use("host_failed_dependencies_new")))
     definitions.append(builder.entry("host_dependencies_check", builder.use("host_dependencies_check")))
@@ -16570,7 +16579,7 @@ def module(builder):
     # the module's SipHash cell: its unit compiled now, once
     middle_statements.append(
         builder.let(
-            "sip_cell", builder.call(builder.field(builder.use("k"), "host_siphash_dependency"), builder.tuple())
+            "siphash_cell", builder.call(builder.field(builder.use("k"), "host_siphash_dependency"), builder.tuple())
         )
     )
     # the module's record of failed dependencies, given to the factories with the SipHash cell (`deps_check`)
@@ -16735,7 +16744,7 @@ def module(builder):
                     builder.call(
                         builder.field(builder.lower_use("k"), "type_allocation_dependency_new"),
                         builder.record(
-                            builder.entry("id", builder.field(builder.lower_use("k"), "sip_key_id")),
+                            builder.entry("id", builder.field(builder.lower_use("k"), "siphash_key_id")),
                             builder.entry("name", builder.string("siphash_key")),
                             builder.entry(
                                 "ty",
@@ -16864,7 +16873,7 @@ def module(builder):
                         builder.field(builder.lower_use("k"), "h_" + name),
                         builder.record(
                             *[builder.entry(field_name, argument(builder, field_name)) for field_name, _ in fields],
-                            builder.entry("sip", lower_use(builder, "sip_cell")),
+                            builder.entry("siphash_cell", lower_use(builder, "siphash_cell")),
                             builder.entry("fails", lower_use(builder, "failed_dependencies_record")),
                         ),
                     )
@@ -16908,7 +16917,9 @@ def module(builder):
                     builder.record(
                         builder.entry(
                             "m",
-                            builder.call(builder.field(builder.lower_use("k"), "new"), lower_use(builder, "sip_cell")),
+                            builder.call(
+                                builder.field(builder.lower_use("k"), "new"), lower_use(builder, "siphash_cell")
+                            ),
                         )
                     ),
                 )

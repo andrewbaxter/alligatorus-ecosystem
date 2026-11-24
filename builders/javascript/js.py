@@ -333,7 +333,7 @@ def _js_value_expr(builder, code_value):
 
 
 def _append_code(builder, out, code):
-    return host_call_record(builder, "h_append", builder.entry("out", out), builder.entry("code", code))
+    return host_call_record(builder, "host_append", builder.entry("out", out), builder.entry("code", code))
 
 
 def _code_of(builder, instructions):
@@ -8626,9 +8626,9 @@ def module(builder):
     _function_definition(builder, type_stage, "host_instructions", code_type(builder), _instructions_type(builder))
     _function_definition(builder, type_stage, "host_code", _instructions_type(builder), code_type(builder))
     _function_definition(builder, type_stage, "host_resolve", _instructions_type(builder), _instructions_type(builder))
-    type_stage.append(builder.let("h_append_b", builder.define_function(builder.use("d"), "js.h_append")))
-    type_stage.append(builder.let("h_append", builder.field(builder.use("h_append_b"), "func")))
-    builder.function_signatures["h_append"] = [
+    type_stage.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "js.host_append")))
+    type_stage.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", _instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),
         builder.option_type_none(),
@@ -8693,7 +8693,7 @@ def module(builder):
     function_implementation(
         builder,
         type_stage,
-        "h_append",
+        "host_append",
         body(
             builder,
             builder.foreach(

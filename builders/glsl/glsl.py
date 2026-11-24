@@ -278,7 +278,7 @@ def _glsl_value_expression(builder, code_value):
 
 
 def _append_code(builder, out, code):
-    return host_call_record(builder, "h_append", builder.entry("out", out), builder.entry("code", code))
+    return host_call_record(builder, "host_append", builder.entry("out", out), builder.entry("code", code))
 
 
 def _code_of(builder, instructions):
@@ -6033,9 +6033,9 @@ def _define_helpers(builder, out):
     )
     _function_definition(builder, out, "host_instructions", code_type(builder), instructions_type(builder))
     _function_definition(builder, out, "host_code", instructions_type(builder), code_type(builder))
-    out.append(builder.let("h_append_b", builder.define_function(builder.use("d"), "glsl.h_append")))
-    out.append(builder.let("h_append", builder.field(builder.use("h_append_b"), "func")))
-    builder.function_signatures["h_append"] = [
+    out.append(builder.let("host_append_b", builder.define_function(builder.use("d"), "glsl.host_append")))
+    out.append(builder.let("host_append", builder.field(builder.use("host_append_b"), "func")))
+    builder.function_signatures["host_append"] = [
         builder.record(builder.entry("out", instructions_type(builder)), builder.entry("code", code_type(builder))),
         builder.option_type_none(),
         builder.option_type_none(),
@@ -6300,7 +6300,7 @@ def _define_helpers(builder, out):
     function_implementation(
         builder,
         out,
-        "h_append",
+        "host_append",
         body(
             builder,
             builder.foreach(
