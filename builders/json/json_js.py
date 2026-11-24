@@ -135,8 +135,8 @@ def _platform(builder, js, top):
 
 
 def _implementation(builder, js, top, bind, name, interface, inner, methods):
-    """A js implementation `bind` of the object type `iface` over `inner`, `methods` (name, params, staged body); its
-    constructor is `<bind>_make`."""
+    """A js implementation `bind` of the object type `interface` over `inner`, `methods` (name, params, staged body);
+    its constructor is `<bind>_make`."""
     top.append(
         builder.let(
             bind,
@@ -233,7 +233,7 @@ def _buffer(builder, js, declaration, top):
 
 
 def _buffer_of(builder, items, count, decoded):
-    """A byte buffer value over the bytes `items` (a Uint8Array) of which `n` are used, in a body."""
+    """A byte buffer value over the bytes `items` (a Uint8Array) of which `count` are used, in a body."""
     return builder.module_builder.as_(
         builder.call(
             _lowered(builder, "buf_make"),

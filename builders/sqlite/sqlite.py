@@ -96,7 +96,7 @@ def _throw(builder, value):
 
 
 def _throw_unless(builder, result_code, code):
-    """Throws `rc` (a bound result code) when it is not the result code `code`."""
+    """Throws `result_code` (a bound result code) when it is not the result code `code`."""
     return builder.if_only(
         builder.not_(builder.equal(builder.use(result_code), _raw_constant(builder, code))),
         _throw(builder, builder.use(result_code)),
@@ -109,7 +109,7 @@ def _checked(builder, call_):
 
 
 def _slot_pointer(builder, pointer_type, index):
-    """The address of slot `index` of the out-parameter block `blk`, as `ptr_type`."""
+    """The address of slot `index` of the out-parameter block `blk`, as `pointer_type`."""
     return builder.module_builder.operator_add(
         convert(builder, _lowered_use(builder, "ptr_cast"), builder.use("blk_p"), _lowered_use(builder, pointer_type)),
         builder.number(index),
@@ -117,7 +117,7 @@ def _slot_pointer(builder, pointer_type, index):
 
 
 def _raw_at(builder, pointer_type, index):
-    """Slot `index` of the out-parameter block `blk` viewed as `ptr_type`: a place."""
+    """Slot `index` of the out-parameter block `blk` viewed as `pointer_type`: a place."""
     return builder.call(builder.field(_slot_pointer(builder, pointer_type, index), "at"), builder.number(0))
 
 
@@ -132,7 +132,7 @@ def _bytes(builder, pointer, length):
 
 
 def _as_c_int(builder, name, count):
-    """Statements binding `name` to the byte count `n` (a `usize`) as the C `int` of `sqlite3_prepare_v2`'s `nByte`:
+    """Statements binding `name` to the byte count `count` (a `usize`) as the C `int` of `sqlite3_prepare_v2`'s `nByte`:
     the one conversion to C's int, trapping past its range (2147483647)."""
     return [
         builder.if_only(
@@ -143,18 +143,18 @@ def _as_c_int(builder, name, count):
 
 
 def _from_c_length(builder, count):
-    """The byte count `n` SQLite returned as a C `int` (`sqlite3_column_bytes`: never negative) as a `usize`: the one
-    conversion from C's int, lossless there."""
+    """The byte count `count` SQLite returned as a C `int` (`sqlite3_column_bytes`: never negative) as a `usize`: the
+    one conversion from C's int, lossless there."""
     return builder.call(builder.field(count, "wrap"), _lowered_use(builder, "t_usize"))
 
 
 def _as_u64(builder, count):
-    """The byte count `n` (a `usize`) as the `sqlite3_uint64` of SQLite's 64-bit length parameters: lossless."""
+    """The byte count `count` (a `usize`) as the `sqlite3_uint64` of SQLite's 64-bit length parameters: lossless."""
     return builder.module_builder.as_(count, _lowered_use(builder, "t_u64"))
 
 
 def _c_string_bytes(builder, pointer):
-    """Statements returning the NUL-terminated text at `ptr` (a bound name) as bytes; a null pointer traps."""
+    """Statements returning the NUL-terminated text at `pointer` (a bound name) as bytes; a null pointer traps."""
     return [
         builder.if_only(
             builder.equal(builder.use(pointer), _lowered_use(builder, "null_pu8")), _TARGET.trap(builder, _DEPTH)

@@ -137,7 +137,7 @@ def _usize(builder, value):
 
 
 def _wire_length(builder, name, count, type_byte):
-    """Statements binding `name` to the message length field (the protocol's Int32) of a body of `n` bytes (a
+    """Statements binding `name` to the message length field (the protocol's Int32) of a body of `count` bytes (a
     `usize`) and the field's own 4: the one conversion of a length to the wire's Int32, a body too long for it (past
     2147483643 bytes) a `protocol` error over the message's type byte."""
     return [
@@ -156,8 +156,8 @@ def _wire_length(builder, name, count, type_byte):
 
 
 def _body_length(builder, length_field):
-    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `n` (an `i32`, not
-    negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
+    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`,
+    not negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
     return builder.call(builder.field(length_field, "wrap"), _lowered_use(builder, "t_usize"))
 
 
@@ -180,7 +180,7 @@ def _error(builder, kind, **fields):
 
 
 def _io_rethrown(builder, *statements):
-    """`stmts`, a socket failure (an `i32`) rethrown as `io`."""
+    """`statements`, a socket failure (an `i32`) rethrown as `io`."""
     return _io_rethrown_value(builder, builder.sequence(*statements))
 
 
@@ -192,7 +192,7 @@ def _io_rethrown_value(builder, expr):
 
 
 def _read(builder, prefix, source, type_byte):
-    """The body `src` (an owned byte vec binding) read as the message `prefix`: its value; a reader's failure is a
+    """The body `source` (an owned byte vec binding) read as the message `prefix`: its value; a reader's failure is a
     `protocol` error over the message's type byte."""
     return builder.module_builder.try_catch_finally(
         builder.field(
@@ -260,7 +260,7 @@ def _next_statement(builder):
 
 
 def _is_message(builder, type_byte, name):
-    """Whether the type byte binding `t` is the backend message `name`'s (proto.BACKEND)."""
+    """Whether the type byte binding `type_byte` is the backend message `name`'s (proto.BACKEND)."""
     return builder.equal(builder.use(type_byte), _u8(builder, proto.BACKEND[name]))
 
 

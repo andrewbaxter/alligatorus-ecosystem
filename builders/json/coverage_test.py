@@ -58,7 +58,7 @@ def module(builder):
 
 
 def _dependency(builder, lib, name, parameters, function_type, body_):
-    """A function dependency `name` of the type binding `fn_t` (a reader's or a sink's)."""
+    """A function dependency `name` of the type binding `function_type` (a reader's or a sink's)."""
     return builder.call(
         builder.field(lib, "func_dep"),
         builder.record(

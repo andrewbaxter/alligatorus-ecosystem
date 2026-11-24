@@ -102,7 +102,7 @@ def module(builder, mode=APP):
         )
 
     def bytes_are(received, value):
-        """Checks, one per byte and the length, that the bytes `got` (bound) are the text `value`."""
+        """Checks, one per byte and the length, that the bytes `received` (bound) are the text `value`."""
         raw = value.encode()
         lens = [check(builder.equal(builder.field(builder.use(received), "len"), builder.number(len(raw))))]
         return lens + [

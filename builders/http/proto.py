@@ -95,7 +95,7 @@ def schema(mirror):
     _struct_object(
         mirror,
         scope,
-        "request_obj",
+        "request_object",
         "Request",
         [
             ("method", _checked_string(mirror, scope, "method", SP, "method")),
@@ -108,7 +108,7 @@ def schema(mirror):
     _struct_object(
         mirror,
         scope,
-        "response_obj",
+        "response_object",
         "Response",
         [
             ("version", _checked_string(mirror, scope, "response_version", SP, "version")),
@@ -119,13 +119,13 @@ def schema(mirror):
     )
     scope = mirror.scope("trailers", "trailers")
     _struct_object(
-        mirror, scope, "trailers_obj", "Trailers", [("headers", header_lines(mirror, scope, "trailer_headers"))]
+        mirror, scope, "trailers_object", "Trailers", [("headers", header_lines(mirror, scope, "trailer_headers"))]
     )
     scope = mirror.scope("chunk", "chunk")
     line = scope.serial().delimited_bytes("chunk_size_line", CRLF)
     size = scope.custom("chunk_size", "u64", "chunk_size_read", "chunk_size_write")
     mirror.connect(line.output(), size.input("line"))
-    _struct_object(mirror, scope, "chunk_obj", "ChunkHead", [("size", size.output())])
+    _struct_object(mirror, scope, "chunk_object", "ChunkHead", [("size", size.output())])
 
 
 class NodeFunctions(LlvmFns):
@@ -157,7 +157,7 @@ class NodeFunctions(LlvmFns):
         )
 
     def for_range(self, label, variable, start, stop, *statements):
-        """`var` from `start` while below `stop`, `stmts` each round."""
+        """`variable` from `start` while below `stop`, `statements` each round."""
         builder = self.builder
         return builder.sequence(
             builder.let(variable, start),
@@ -170,14 +170,14 @@ class NodeFunctions(LlvmFns):
         )
 
     def copy_range(self, output, source, label, start, stop):
-        """The bytes `start` up to `stop` of the byte vec `src` pushed onto `out`."""
+        """The bytes `start` up to `stop` of the byte vec `source` pushed onto `output`."""
         builder = self.builder
         return self.for_range(
             label, "__" + label, start, stop, self.push(builder.use(output), self.at(source, builder.use("__" + label)))
         )
 
     def any_of(self, byte, characters):
-        """Whether the byte `x` is one of `cs`."""
+        """Whether the byte `byte` is one of `characters`."""
         builder = self.builder
         test = builder.equal(byte, self.u8(characters[0]))
         for character in characters[1:]:
@@ -195,7 +195,7 @@ class NodeFunctions(LlvmFns):
         )
 
     def between(self, byte, low, high):
-        """Whether the byte `x` is from `lo_` to `hi_` (byte values)."""
+        """Whether the byte `byte` is from `low` to `high` (byte values)."""
         builder = self.builder
         return self.and_(
             builder.module_builder.operator_ge(byte, self.u8(low)),
@@ -203,14 +203,14 @@ class NodeFunctions(LlvmFns):
         )
 
     def is_tchar(self, byte):
-        """Whether the byte `x` is a token byte (RFC 9110 5.6.2)."""
+        """Whether the byte `byte` is a token byte (RFC 9110 5.6.2)."""
         return self.or_(
             self.or_(self.between(byte, ord("a"), ord("z")), self.between(byte, ord("A"), ord("Z"))),
             self.or_(self.is_digit(byte), self.any_of(byte, TCHAR_MARKS)),
         )
 
     def is_field_byte(self, byte):
-        """Whether the byte `x` may be in a header value or a reason (RFC 9112: a tab, a space, visible ASCII or
+        """Whether the byte `byte` may be in a header value or a reason (RFC 9112: a tab, a space, visible ASCII or
         obs-text): not a control byte (CR, LF and NUL among them) other than a tab."""
         builder = self.builder
         return self.or_(
@@ -222,7 +222,7 @@ class NodeFunctions(LlvmFns):
         )
 
     def is_visible(self, byte):
-        """Whether the byte `x` is visible ASCII (what a request target holds)."""
+        """Whether the byte `byte` is visible ASCII (what a request target holds)."""
         return self.between(byte, 0x21, 0x7E)
 
     def all_bytes(self, label, vec, start, test, detail):
@@ -238,9 +238,9 @@ class NodeFunctions(LlvmFns):
         )
 
     def copied(self, label, source, start):
-        """Statements, then the expression: a new byte vec of the bytes of `src` from `start`."""
+        """Statements, then the expression: a new byte vec of the bytes of `source` from `start`."""
         builder = self.builder
-        output = "__o" + label
+        output = "__output_" + label
         return [
             builder.let(output, self.new_bytes()),
             self.copy_range(output, source, label, start, self.length(source)),
@@ -248,7 +248,7 @@ class NodeFunctions(LlvmFns):
         ]
 
     def hex_value(self, byte, variable):
-        """Statements: `var` bound to the value of the hex digit `x`, or -1."""
+        """Statements: `variable` bound to the value of the hex digit `byte`, or -1."""
         builder = self.builder
 
         def between(low, high, base):
@@ -274,17 +274,17 @@ def _checked_functions(node_functions, name, test, detail):
     inputs, value = node_functions.arg("inputs"), node_functions.arg("value")
     for suffix, kind, source, output in [
         ("_read", READ, inputs, lambda: [builder.call_method_no_argument(inputs, "move")]),
-        ("_write", WRITE, value, lambda: node_functions.copied("__k" + name, value, node_functions.usize(0))),
+        ("_write", WRITE, value, lambda: node_functions.copied("__copy_" + name, value, node_functions.usize(0))),
     ]:
         node_functions.func(
             name + suffix,
             kind,
             node_functions.valued(
-                "__m",
+                "__result",
                 builder.if_only(
                     builder.equal(node_functions.length(source), node_functions.usize(0)), node_functions.throw(detail)
                 ),
-                node_functions.all_bytes("__c" + name, source, node_functions.usize(0), test, detail),
+                node_functions.all_bytes("__check_" + name, source, node_functions.usize(0), test, detail),
                 *output(),
             ),
         )
@@ -311,13 +311,13 @@ def functions(builder):
 
     for suffix, kind, source, output in [
         ("_read", READ, inputs, lambda: [builder.call_method_no_argument(inputs, "move")]),
-        ("_write", WRITE, value, lambda: node_functions.copied("__kv", value, node_functions.usize(0))),
+        ("_write", WRITE, value, lambda: node_functions.copied("__copy_version", value, node_functions.usize(0))),
     ]:
         node_functions.func(
             "version" + suffix,
             kind,
             node_functions.valued(
-                "__m",
+                "__result",
                 builder.if_only(builder.not_(version_ok(source)), node_functions.throw("a version is HTTP/1.<digit>")),
                 *output(),
             ),
@@ -328,8 +328,8 @@ def functions(builder):
         "status_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__st", node_functions.n(0, "u16")),
+            "__result",
+            builder.let("__status", node_functions.n(0, "u16")),
             *[
                 builder.sequence(
                     builder.let(f"__sd{i}", builder.module_builder.field(inputs, builder.number(i))),
@@ -337,9 +337,9 @@ def functions(builder):
                         builder.not_(node_functions.is_digit(builder.use(f"__sd{i}"))), node_functions.throw(bad_status)
                     ),
                     builder.module_builder.set(
-                        builder.use("__st"),
+                        builder.use("__status"),
                         builder.module_builder.operator_add(
-                            builder.module_builder.operator_mul(builder.use("__st"), node_functions.n(10, "u16")),
+                            builder.module_builder.operator_mul(builder.use("__status"), node_functions.n(10, "u16")),
                             node_functions.wrap(
                                 builder.module_builder.operator_sub(
                                     builder.use(f"__sd{i}"), node_functions.u8(ord("0"))
@@ -352,17 +352,17 @@ def functions(builder):
                 for i in range(STATUS_DIGITS)
             ],
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__st"), node_functions.n(STATUS_MIN, "u16")),
+                builder.module_builder.operator_lt(builder.use("__status"), node_functions.n(STATUS_MIN, "u16")),
                 node_functions.throw(bad_status),
             ),
-            builder.use("__st"),
+            builder.use("__status"),
         ),
     )
     node_functions.func(
         "status_write",
         WRITE,
         node_functions.valued(
-            "__m",
+            "__result",
             builder.if_only(
                 node_functions.or_(
                     builder.module_builder.operator_lt(value, node_functions.n(STATUS_MIN, "u16")),
@@ -393,8 +393,8 @@ def functions(builder):
         "reason_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__out", node_functions.new_bytes()),
+            "__result",
+            builder.let("__output", node_functions.new_bytes()),
             builder.if_only(
                 builder.module_builder.operator_gt(node_functions.length(inputs), node_functions.usize(0)),
                 builder.sequence(
@@ -407,26 +407,30 @@ def functions(builder):
                         node_functions.throw(bad_reason),
                     ),
                     node_functions.all_bytes(
-                        "__rb", inputs, node_functions.usize(1), node_functions.is_field_byte, bad_reason
+                        "__reason_bytes", inputs, node_functions.usize(1), node_functions.is_field_byte, bad_reason
                     ),
                     node_functions.copy_range(
-                        "__out", inputs, "__rr", node_functions.usize(1), node_functions.length(inputs)
+                        "__output", inputs, "__reason_read", node_functions.usize(1), node_functions.length(inputs)
                     ),
                 ),
             ),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     node_functions.func(
         "reason_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            node_functions.all_bytes("__rc", value, node_functions.usize(0), node_functions.is_field_byte, bad_reason),
-            builder.let("__out", node_functions.new_bytes()),
-            node_functions.push(builder.use("__out"), node_functions.u8(ord(" "))),
-            node_functions.copy_range("__out", value, "__rw", node_functions.usize(0), node_functions.length(value)),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            "__result",
+            node_functions.all_bytes(
+                "__reason_check", value, node_functions.usize(0), node_functions.is_field_byte, bad_reason
+            ),
+            builder.let("__output", node_functions.new_bytes()),
+            node_functions.push(builder.use("__output"), node_functions.u8(ord(" "))),
+            node_functions.copy_range(
+                "__output", value, "__reason_write", node_functions.usize(0), node_functions.length(value)
+            ),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     # a header name: its first byte (the line's tag) put back before the rest; a token (RFC 9112 5.1: whitespace
@@ -435,33 +439,35 @@ def functions(builder):
         "header_name_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__out", node_functions.new_bytes()),
-            node_functions.push(builder.use("__out"), builder.module_builder.field(inputs, builder.number(0))),
+            "__result",
+            builder.let("__output", node_functions.new_bytes()),
+            node_functions.push(builder.use("__output"), builder.module_builder.field(inputs, builder.number(0))),
             node_functions.copy_range(
-                "__out",
+                "__output",
                 builder.module_builder.field(inputs, builder.number(1)),
-                "__nr",
+                "__name_read",
                 node_functions.usize(0),
                 node_functions.length(builder.module_builder.field(inputs, builder.number(1))),
             ),
             node_functions.all_bytes(
-                "__nv", builder.use("__out"), node_functions.usize(0), node_functions.is_tchar, bad_name
+                "__name_valid", builder.use("__output"), node_functions.usize(0), node_functions.is_tchar, bad_name
             ),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     node_functions.func(
         "header_name_write",
         WRITE,
         node_functions.valued(
-            "__m",
+            "__result",
             builder.if_only(
                 builder.equal(node_functions.length(value), node_functions.usize(0)), node_functions.throw(bad_name)
             ),
-            node_functions.all_bytes("__nc", value, node_functions.usize(0), node_functions.is_tchar, bad_name),
+            node_functions.all_bytes("__name_check", value, node_functions.usize(0), node_functions.is_tchar, bad_name),
             builder.let("__rest", node_functions.new_bytes()),
-            node_functions.copy_range("__rest", value, "__nw", node_functions.usize(1), node_functions.length(value)),
+            node_functions.copy_range(
+                "__rest", value, "__name_write", node_functions.usize(1), node_functions.length(value)
+            ),
             builder.tuple(
                 node_functions.at(value, node_functions.usize(0)),
                 builder.call_method_no_argument(builder.use("__rest"), "move"),
@@ -473,12 +479,14 @@ def functions(builder):
         "header_value_read",
         READ,
         node_functions.valued(
-            "__m",
-            node_functions.all_bytes("__vb", inputs, node_functions.usize(0), node_functions.is_field_byte, bad_value),
+            "__result",
+            node_functions.all_bytes(
+                "__value_bytes", inputs, node_functions.usize(0), node_functions.is_field_byte, bad_value
+            ),
             builder.let("__start", node_functions.usize(0)),
             builder.let("__end", node_functions.length(inputs)),
             node_functions.while_(
-                "__lt",
+                "__leading_blanks",
                 node_functions.and_(
                     builder.module_builder.operator_lt(builder.use("__start"), builder.use("__end")),
                     node_functions.is_blank(node_functions.at(inputs, builder.use("__start"))),
@@ -486,7 +494,7 @@ def functions(builder):
                 node_functions.increment("__start"),
             ),
             node_functions.while_(
-                "__rt",
+                "__trailing_blanks",
                 node_functions.and_(
                     builder.module_builder.operator_lt(builder.use("__start"), builder.use("__end")),
                     node_functions.is_blank(
@@ -500,29 +508,33 @@ def functions(builder):
                     builder.module_builder.operator_sub(builder.use("__end"), node_functions.usize(1)),
                 ),
             ),
-            builder.let("__out", node_functions.new_bytes()),
-            node_functions.copy_range("__out", inputs, "__vr", builder.use("__start"), builder.use("__end")),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            builder.let("__output", node_functions.new_bytes()),
+            node_functions.copy_range("__output", inputs, "__value_read", builder.use("__start"), builder.use("__end")),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     node_functions.func(
         "header_value_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            node_functions.all_bytes("__vc", value, node_functions.usize(0), node_functions.is_field_byte, bad_value),
+            "__result",
+            node_functions.all_bytes(
+                "__value_check", value, node_functions.usize(0), node_functions.is_field_byte, bad_value
+            ),
             # one space after the colon, as messages are conventionally written (reading drops it)
-            builder.let("__out", node_functions.new_bytes()),
-            node_functions.push(builder.use("__out"), node_functions.u8(ord(" "))),
-            node_functions.copy_range("__out", value, "__vw", node_functions.usize(0), node_functions.length(value)),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            builder.let("__output", node_functions.new_bytes()),
+            node_functions.push(builder.use("__output"), node_functions.u8(ord(" "))),
+            node_functions.copy_range(
+                "__output", value, "__value_write", node_functions.usize(0), node_functions.length(value)
+            ),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     # the empty line ends the header lines
     node_functions.func(
         f"{NAME}_line_is_end",
         DERIVE,
-        builder.match_of(context, "__o", node_functions.false(), entry("End", node_functions.true())),
+        builder.match_of(context, "__context_variant", node_functions.false(), entry("End", node_functions.true())),
     )
     # the lines presented as the headers: reading, the lines are the function's own: each taken off the front, a
     # header moved into the headers, the end line dropped; writing, the headers (lent) copied into new lines, the end
@@ -531,20 +543,20 @@ def functions(builder):
         f"{NAME}_headers_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__hs", node_functions.list_new("output")),
+            "__result",
+            builder.let("__headers", node_functions.list_new("output")),
             node_functions.while_(
-                "__hl",
+                "__header_lines",
                 builder.module_builder.operator_gt(node_functions.length(inputs), node_functions.usize(0)),
                 builder.match_of(
                     builder.call(builder.field(inputs, "remove"), node_functions.usize(0)),
-                    "__ln",
+                    "__line",
                     None,
-                    entry("Field", node_functions.push(builder.use("__hs"), builder.use("__ln"))),
+                    entry("Field", node_functions.push(builder.use("__headers"), builder.use("__line"))),
                     entry("End", builder.sequence()),
                 ),
             ),
-            builder.call_method_no_argument(builder.use("__hs"), "move"),
+            builder.call_method_no_argument(builder.use("__headers"), "move"),
         ),
     )
 
@@ -558,37 +570,37 @@ def functions(builder):
         f"{NAME}_headers_write",
         WRITE,
         node_functions.valued(
-            "__m",
-            builder.let("__ls", node_functions.list_new("lines")),
+            "__result",
+            builder.let("__lines", node_functions.list_new("lines")),
             node_functions.for_range(
-                "__hw",
-                "__hi",
+                "__headers_write",
+                "__header_index",
                 node_functions.usize(0),
                 node_functions.length(value),
-                builder.let("__hn", node_functions.new_bytes()),
+                builder.let("__header_name", node_functions.new_bytes()),
                 node_functions.copy_range(
-                    "__hn",
-                    builder.field(header_at("__hi"), "name"),
-                    "__hwn",
+                    "__header_name",
+                    builder.field(header_at("__header_index"), "name"),
+                    "__header_name_write",
                     node_functions.usize(0),
-                    node_functions.length(builder.field(header_at("__hi"), "name")),
+                    node_functions.length(builder.field(header_at("__header_index"), "name")),
                 ),
-                builder.let("__hv", node_functions.new_bytes()),
+                builder.let("__header_value", node_functions.new_bytes()),
                 node_functions.copy_range(
-                    "__hv",
-                    builder.field(header_at("__hi"), "value"),
-                    "__hwv",
+                    "__header_value",
+                    builder.field(header_at("__header_index"), "value"),
+                    "__header_value_write",
                     node_functions.usize(0),
-                    node_functions.length(builder.field(header_at("__hi"), "value")),
+                    node_functions.length(builder.field(header_at("__header_index"), "value")),
                 ),
                 node_functions.push(
-                    builder.use("__ls"),
+                    builder.use("__lines"),
                     line_of(
                         "Field",
                         builder.module_builder.as_(
                             builder.record(
-                                entry("name", builder.call_method_no_argument(builder.use("__hn"), "move")),
-                                entry("value", builder.call_method_no_argument(builder.use("__hv"), "move")),
+                                entry("name", builder.call_method_no_argument(builder.use("__header_name"), "move")),
+                                entry("value", builder.call_method_no_argument(builder.use("__header_value"), "move")),
                             ),
                             node_functions.model_type("Header"),
                         ),
@@ -596,7 +608,7 @@ def functions(builder):
                 ),
             ),
             node_functions.push(
-                builder.use("__ls"),
+                builder.use("__lines"),
                 line_of(
                     "End",
                     builder.call(
@@ -604,7 +616,7 @@ def functions(builder):
                     ),
                 ),
             ),
-            builder.call_method_no_argument(builder.use("__ls"), "move"),
+            builder.call_method_no_argument(builder.use("__lines"), "move"),
         ),
     )
     # a chunk size line: hex digits, then optional whitespace before an extension (`;`, RFC 9112 7.1.1's BWS) or the
@@ -614,110 +626,111 @@ def functions(builder):
         "chunk_size_read",
         READ,
         node_functions.valued(
-            "__m",
-            builder.let("__n", node_functions.n(0, "u64")),
+            "__result",
+            builder.let("__number", node_functions.n(0, "u64")),
             builder.let("__digits", node_functions.i32(0)),
-            builder.let("__i", node_functions.usize(0)),
+            builder.let("__index", node_functions.usize(0)),
             node_functions.while_(
-                "__cs",
-                builder.module_builder.operator_lt(builder.use("__i"), node_functions.length(inputs)),
-                *node_functions.hex_value(node_functions.at(inputs, builder.use("__i")), "__d"),
+                "__chunk_size",
+                builder.module_builder.operator_lt(builder.use("__index"), node_functions.length(inputs)),
+                *node_functions.hex_value(node_functions.at(inputs, builder.use("__index")), "__digit"),
                 builder.if_only(
-                    builder.module_builder.operator_lt(builder.use("__d"), node_functions.i32(0)),
-                    builder.module_builder.return_label("__cs"),
+                    builder.module_builder.operator_lt(builder.use("__digit"), node_functions.i32(0)),
+                    builder.module_builder.return_label("__chunk_size"),
                 ),
                 builder.if_only(
                     builder.equal(builder.use("__digits"), node_functions.i32(MAX_HEX_DIGITS)),
                     node_functions.throw("a chunk size does not fit 64 bits"),
                 ),
                 builder.module_builder.set(
-                    builder.use("__n"),
+                    builder.use("__number"),
                     builder.module_builder.operator_add(
-                        builder.module_builder.operator_mul(builder.use("__n"), node_functions.n(16, "u64")),
-                        node_functions.wrap(builder.use("__d"), "u64"),
+                        builder.module_builder.operator_mul(builder.use("__number"), node_functions.n(16, "u64")),
+                        node_functions.wrap(builder.use("__digit"), "u64"),
                     ),
                 ),
                 node_functions.increment("__digits"),
-                node_functions.increment("__i"),
+                node_functions.increment("__index"),
             ),
             builder.if_only(
                 builder.equal(builder.use("__digits"), node_functions.i32(0)), node_functions.throw(bad_chunk)
             ),
-            builder.let("__ws", node_functions.i32(0)),
+            builder.let("__whitespace", node_functions.i32(0)),
             node_functions.while_(
-                "__cb",
+                "__chunk_blanks",
                 node_functions.and_(
-                    builder.module_builder.operator_lt(builder.use("__i"), node_functions.length(inputs)),
-                    node_functions.is_blank(node_functions.at(inputs, builder.use("__i"))),
+                    builder.module_builder.operator_lt(builder.use("__index"), node_functions.length(inputs)),
+                    node_functions.is_blank(node_functions.at(inputs, builder.use("__index"))),
                 ),
-                node_functions.increment("__i"),
-                node_functions.increment("__ws"),
+                node_functions.increment("__index"),
+                node_functions.increment("__whitespace"),
             ),
             # past the digits: the end (no whitespace before it) or an extension
             builder.if_else(
-                builder.equal(builder.use("__i"), node_functions.length(inputs)),
+                builder.equal(builder.use("__index"), node_functions.length(inputs)),
                 builder.if_only(
-                    builder.module_builder.operator_gt(builder.use("__ws"), node_functions.i32(0)),
+                    builder.module_builder.operator_gt(builder.use("__whitespace"), node_functions.i32(0)),
                     node_functions.throw(bad_chunk),
                 ),
                 builder.if_only(
                     builder.not_(
-                        builder.equal(node_functions.at(inputs, builder.use("__i")), node_functions.u8(ord(";")))
+                        builder.equal(node_functions.at(inputs, builder.use("__index")), node_functions.u8(ord(";")))
                     ),
                     node_functions.throw(bad_chunk),
                 ),
             ),
-            builder.use("__n"),
+            builder.use("__number"),
         ),
     )
     node_functions.func(
         "chunk_size_write",
         WRITE,
         node_functions.valued(
-            "__m",
+            "__result",
             # the digits, most significant first: found by the largest power of 16 not above the value
-            builder.let("__out", node_functions.new_bytes()),
-            builder.let("__div", node_functions.n(1, "u64")),
+            builder.let("__output", node_functions.new_bytes()),
+            builder.let("__divisor", node_functions.n(1, "u64")),
             node_functions.while_(
-                "__cp",
+                "__divisor_grow",
                 node_functions.and_(
                     builder.module_builder.operator_ge(
-                        builder.module_builder.operator_div(value, builder.use("__div")), node_functions.n(16, "u64")
+                        builder.module_builder.operator_div(value, builder.use("__divisor")),
+                        node_functions.n(16, "u64"),
                     ),
-                    builder.module_builder.operator_lt(builder.use("__div"), node_functions.n(1 << 60, "u64")),
+                    builder.module_builder.operator_lt(builder.use("__divisor"), node_functions.n(1 << 60, "u64")),
                 ),
                 builder.module_builder.set(
-                    builder.use("__div"),
-                    builder.module_builder.operator_mul(builder.use("__div"), node_functions.n(16, "u64")),
+                    builder.use("__divisor"),
+                    builder.module_builder.operator_mul(builder.use("__divisor"), node_functions.n(16, "u64")),
                 ),
             ),
             node_functions.while_(
-                "__cw",
-                builder.module_builder.operator_gt(builder.use("__div"), node_functions.n(0, "u64")),
+                "__chunk_write",
+                builder.module_builder.operator_gt(builder.use("__divisor"), node_functions.n(0, "u64")),
                 builder.let(
-                    "__d",
+                    "__digit",
                     node_functions.wrap(
                         builder.module_builder.operator_mod(
-                            builder.module_builder.operator_div(value, builder.use("__div")),
+                            builder.module_builder.operator_div(value, builder.use("__divisor")),
                             node_functions.n(16, "u64"),
                         ),
                         "u8",
                     ),
                 ),
                 node_functions.push(
-                    builder.use("__out"),
+                    builder.use("__output"),
                     builder.if_else(
-                        builder.module_builder.operator_lt(builder.use("__d"), node_functions.u8(10)),
-                        builder.module_builder.operator_add(builder.use("__d"), node_functions.u8(ord("0"))),
-                        builder.module_builder.operator_add(builder.use("__d"), node_functions.u8(ord("a") - 10)),
+                        builder.module_builder.operator_lt(builder.use("__digit"), node_functions.u8(10)),
+                        builder.module_builder.operator_add(builder.use("__digit"), node_functions.u8(ord("0"))),
+                        builder.module_builder.operator_add(builder.use("__digit"), node_functions.u8(ord("a") - 10)),
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.use("__div"),
-                    builder.module_builder.operator_div(builder.use("__div"), node_functions.n(16, "u64")),
+                    builder.use("__divisor"),
+                    builder.module_builder.operator_div(builder.use("__divisor"), node_functions.n(16, "u64")),
                 ),
             ),
-            builder.call_method_no_argument(builder.use("__out"), "move"),
+            builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
     return node_functions

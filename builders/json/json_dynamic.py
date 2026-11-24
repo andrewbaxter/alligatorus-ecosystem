@@ -58,7 +58,7 @@ def _bytes_type(builder):
 
 
 def _method(builder, out, object_, name, argument_type, return_type, body):
-    """A method of `obj`; `ret` is None for one yielding nothing."""
+    """A method of `object_`; `return_type` is None for one yielding nothing."""
     return_option_type = (
         builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
     )
@@ -75,7 +75,8 @@ def _method(builder, out, object_, name, argument_type, return_type, body):
 
 
 def _function(builder, out, name, argument_type, return_type, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
+    """A function of the set, bound as `name` (its value) from `name_b`; `return_type` is None for one yielding
+    nothing."""
     set_function(builder, out, "json_dynamic", name, argument_type, return_type, body_)
 
 

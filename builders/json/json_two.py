@@ -35,7 +35,7 @@ def _lowered(builder, name):
 
 
 def _byte(builder, byte):
-    """The i32 (or constant) `b` as a u8: a constant casts (range-checked), a runtime value wraps."""
+    """The i32 (or constant) `byte` as a u8: a constant casts (range-checked), a runtime value wraps."""
     return int_as(builder, byte, _lowered(builder, "t_u8"))
 
 
@@ -61,7 +61,7 @@ def _json_bindings(builder, top, lib_file, vec_file, slice_file, u8_type):
 
 
 def _error_step(builder, error_step, doc):
-    """The step of ERR_STEPS `err` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
+    """The step of ERR_STEPS `error_step` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
 
     def call(name, *arguments):
         return builder.call(_lowered(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -105,8 +105,8 @@ def _error_step(builder, error_step, doc):
 
 
 def _body(builder, docs, write_byte, i32_type, error_step=None):
-    """The interleaved parse of the two documents into two vecs, then the vecs to stdout; with `err`, the error step
-    first."""
+    """The interleaved parse of the two documents into two vecs, then the vecs to stdout; with `error_step`, the error
+    step first."""
 
     def method(value, name, *arguments):
         return builder.call(

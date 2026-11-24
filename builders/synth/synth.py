@@ -14,7 +14,7 @@ RATE = 48000.0
 
 
 def _pointer_field(builder, pointer, *names):
-    """Field `names[0]` of the C struct `ptr` points at, then on through each further pointer field."""
+    """Field `names[0]` of the C struct `pointer` points at, then on through each further pointer field."""
     for name in names:
         pointer = builder.field(tm.pointer_at(builder, pointer, builder.number(0)), name)
     return pointer
@@ -73,14 +73,14 @@ def _c_string(builder, context, bind, content):
 
 
 def _initializer(builder, form, *arguments):
-    """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `args` (none: the unit forms)."""
+    """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `arguments` (none: the unit forms)."""
     return builder.call(
         builder.field(_refs_top(builder)("llvm"), "init_" + form), arguments[0] if arguments else builder.tuple()
     )
 
 
 def _global(builder, context, bind, name, type_, initializer):
-    """A global of the llvm type `type_` initialized by the llvm initializer form `init` (None: zero)."""
+    """A global of the llvm type `type_` initialized by the llvm initializer form `initializer` (None: zero)."""
     top = _refs_top(builder)
     _def_value(
         builder,

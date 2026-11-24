@@ -173,7 +173,7 @@ def module(builder, mode=APP):
         )
 
     def status(value):
-        """The exit status `n` as `main`'s i32."""
+        """The exit status `value` as `main`'s i32."""
         return builder.module_builder.as_(builder.number(value), _lowered(builder, "t_i32"))
 
     body = builder.sequence(

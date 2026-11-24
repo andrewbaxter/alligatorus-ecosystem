@@ -176,7 +176,7 @@ class _Target(TargetLlvm):
         out.append(builder.let("null_cast", lower_times(builder, builder.use("ptr_cast"), depth)))
 
     def null_pointer(self, builder, pointer_type):
-        """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
+        """The null byte pointer in staged code one below host code that ran `null_let`; `pointer_type` is the lowered
         pointer type."""
         return convert(
             builder,
@@ -247,7 +247,8 @@ def _event_objects(builder, statements, target):
     )
 
     def result(tuple_code_value):
-        """Ends a constructor call: the tuple `tuple_cv` viewed as the event type, after the callee's own code."""
+        """Ends a constructor call: the tuple `tuple_code_value` viewed as the event type, after the callee's own
+        code."""
         return builder.sequence(
             builder.let("tv", tuple_code_value),
             builder.let(
@@ -601,7 +602,7 @@ def _event_objects(builder, statements, target):
 
 
 def _dependency(builder, out, name, function, function_type, parameters, function_body):
-    """In a const function's host body: the dependency `<name>_<fn>` with the host-level type `fn_t`."""
+    """In a const function's host body: the dependency `<name>_<fn>` with the host-level type `function_type`."""
     out.append(
         builder.let(
             function,

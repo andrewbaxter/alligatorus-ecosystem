@@ -1,7 +1,7 @@
 """http-test.atz / http-test-instrumented.atz: llvm apps checking http.atz with a server and a client in one process
 (tests/http/http-test.py drives them over real sockets and against a Python peer server), awaiting the library's
 coroutines as plain calls of their `call`. http-test.atz imports the library itself (http.atz) and has the server and
-the client; http-test-instrumented.atz imports the instrumented build (http-instrumented.atz) for `conn_stats` and
+the client; http-test-instrumented.atz imports the instrumented build (http-instrumented.atz) for `connection_stats` and
 has the server alone, with `/cost` (what the counting check of a slow sender reads). `main` reads `$PORT` (0, a free
 port, without it), `$PEER_PORT` (a server to fetch from, 0 without it), `$DEAD_PORT`
 (one nobody listens at) and `$HTTP_TIMEOUT_MS` (10000 without it; a value out of range is a message and exit status 1,
@@ -16,11 +16,11 @@ connection; otherwise it reads the request body up to 64 KiB and discards the re
 target: `/hello` is `hello\\n` with a `Content-Length`; `/echo` is a chunked body holding the request line (method
 and target), each header as `name: value` on a line, then the request body; `/nobody` is 204; in
 http-test-instrumented.atz `/cost` is 200 with no body and `x-cost: <parses> <scanned>`, what parsing has cost on the
-connection so far (`conn_stats`); anything else 404 with a `Content-Length` body. A HEAD request gets the head alone.
-A head or body framing the library refuses is answered by its error (uv/tasks.py's `Http.error_arm`: 505 for a
+connection so far (`connection_stats`); anything else 404 with a `Content-Length` body. A HEAD request gets the head
+alone. A head or body framing the library refuses is answered by its error (uv/tasks.py's `Http.error_arm`: 505 for a
 well-formed version other than 1.x, 400 for anything else malformed, 431 for a head over the buffer, 400 for a chunk
 line or trailers over it, 501 for a transfer coding it does not decode) and the connection closes; any other error ends
-the connection; the connection serves requests while the peer allows it (`conn_keep_alive`), then shuts down its
+the connection; the connection serves requests while the peer allows it (`connection_keep_alive`), then shuts down its
 write side and drains what the peer still sends (`drain`).
 
 The client connects to `localhost` at the port (the addresses tried in order) and, on one connection, checks `GET
@@ -78,8 +78,8 @@ INVALID_HOST = "nonexistent.invalid"
 LIB_NAMES = tasks.Http.LIB_NAMES + [
     "t_Request",
     *[name for name in http.COROUTINES if name not in tasks.Http.LIB_NAMES],
-    "conn_new",
-    "conn_keep_alive",
+    "connection_new",
+    "connection_keep_alive",
     "text_eq",
     "header_find",
     "header_value_is",
@@ -96,69 +96,69 @@ REASONS = {
     **tasks.REFUSALS,
 }
 TEXTS = [
-    ("s_port_env", "PORT"),
-    ("s_peer_env", "PEER_PORT"),
-    ("s_dead_env", "DEAD_PORT"),
-    ("s_tmo_env", "HTTP_TIMEOUT_MS"),
-    ("s_port_bad", "PORT must be a number from 0 to %d\n" % PORT_MAX),
-    ("s_peer_bad", "PEER_PORT must be a number from 0 to %d\n" % PORT_MAX),
-    ("s_dead_bad", "DEAD_PORT must be a number from 0 to %d\n" % PORT_MAX),
-    ("s_tmo_bad", "HTTP_TIMEOUT_MS must be a number from 1 to %d\n" % TIMEOUT_MAX_MS),
-    ("s_errors_done", "errors done "),
-    ("s_close_path", "/close"),
-    ("s_nosp_path", "/nosp"),
-    ("s_bad_digits_path", "/bad-digits"),
-    ("s_low_status_path", "/low-status"),
-    ("s_reason_unspaced_path", "/reason-unspaced"),
-    ("s_sink_path", "/sink"),
-    ("s_reject_path", "/reject"),
-    ("s_early_path", "/early"),
-    ("s_notmod_path", "/notmod"),
-    ("s_expect_path", "/expect"),
-    ("s_te_gzip_chunked_path", "/te-gzip-chunked"),
-    ("s_te_gzip_path", "/te-gzip"),
-    ("s_expect", "expect"),
-    ("s_100_continue", "100-continue"),
-    ("s_sink_pending", "sink pending\n"),
-    ("s_close_body", CLOSE_BODY),
-    ("s_nosp_body", NO_SPACE_BODY),
-    ("s_injected", INJECTED),
-    ("s_invalid_host", INVALID_HOST),
-    ("s_x_note", "x-note"),
-    ("s_loopback", "127.0.0.1"),
-    ("s_localhost", "localhost"),
-    ("s_listen_failed", "listen failed: %s\n"),
-    ("s_listening", "listening on "),
-    ("s_client_done", "client done "),
-    ("s_peer_done", "peer done "),
-    ("s_client_error", "client error "),
-    ("s_fail", "check failed "),
-    ("s_get", "GET"),
-    ("s_post", "POST"),
-    ("s_head", "HEAD"),
-    ("s_hello_path", "/hello"),
-    ("s_echo_path", "/echo"),
-    ("s_nobody_path", "/nobody"),
-    ("s_cost_path", "/cost"),
-    ("s_x_cost", "x-cost"),
-    ("s_peer_path", PEER_PATH),
-    ("s_hello", HELLO),
-    ("s_not_found", NOT_FOUND),
-    ("s_content_type", "content-type"),
-    ("s_text_plain", "text/plain"),
-    ("s_content_length", "content-length"),
-    ("s_hello_len", str(len(HELLO))),
-    ("s_not_found_len", str(len(NOT_FOUND))),
-    ("s_sink_len", str(SINK_LENGTH)),
-    ("s_zero", "0"),
-    ("s_transfer_encoding", "transfer-encoding"),
-    ("s_chunked", "chunked"),
-    ("s_connection", "connection"),
-    ("s_close", "close"),
-    ("s_host", "host"),
-    ("s_abc", "abc"),
-    ("s_defgh", "defgh"),
-    ("s_echo_expected", "POST /echo\nhost: localhost\ntransfer-encoding: chunked\nabcdefgh"),
+    ("string_port_environment", "PORT"),
+    ("string_peer_environment", "PEER_PORT"),
+    ("string_dead_environment", "DEAD_PORT"),
+    ("string_timeout_environment", "HTTP_TIMEOUT_MS"),
+    ("string_port_bad", "PORT must be a number from 0 to %d\n" % PORT_MAX),
+    ("string_peer_bad", "PEER_PORT must be a number from 0 to %d\n" % PORT_MAX),
+    ("string_dead_bad", "DEAD_PORT must be a number from 0 to %d\n" % PORT_MAX),
+    ("string_timeout_bad", "HTTP_TIMEOUT_MS must be a number from 1 to %d\n" % TIMEOUT_MAX_MS),
+    ("string_errors_done", "errors done "),
+    ("string_close_path", "/close"),
+    ("string_no_space_path", "/nosp"),
+    ("string_bad_digits_path", "/bad-digits"),
+    ("string_low_status_path", "/low-status"),
+    ("string_reason_unspaced_path", "/reason-unspaced"),
+    ("string_sink_path", "/sink"),
+    ("string_reject_path", "/reject"),
+    ("string_early_path", "/early"),
+    ("string_not_modified_path", "/notmod"),
+    ("string_expect_path", "/expect"),
+    ("string_transfer_encoding_gzip_chunked_path", "/te-gzip-chunked"),
+    ("string_transfer_encoding_gzip_path", "/te-gzip"),
+    ("string_expect", "expect"),
+    ("string_100_continue", "100-continue"),
+    ("string_sink_pending", "sink pending\n"),
+    ("string_close_body", CLOSE_BODY),
+    ("string_no_space_body", NO_SPACE_BODY),
+    ("string_injected", INJECTED),
+    ("string_invalid_host", INVALID_HOST),
+    ("string_x_note", "x-note"),
+    ("string_loopback", "127.0.0.1"),
+    ("string_localhost", "localhost"),
+    ("string_listen_failed", "listen failed: %s\n"),
+    ("string_listening", "listening on "),
+    ("string_client_done", "client done "),
+    ("string_peer_done", "peer done "),
+    ("string_client_error", "client error "),
+    ("string_fail", "check failed "),
+    ("string_get", "GET"),
+    ("string_post", "POST"),
+    ("string_head", "HEAD"),
+    ("string_hello_path", "/hello"),
+    ("string_echo_path", "/echo"),
+    ("string_nobody_path", "/nobody"),
+    ("string_cost_path", "/cost"),
+    ("string_x_cost", "x-cost"),
+    ("string_peer_path", PEER_PATH),
+    ("string_hello", HELLO),
+    ("string_not_found", NOT_FOUND),
+    ("string_content_type", "content-type"),
+    ("string_text_plain", "text/plain"),
+    ("string_content_length", "content-length"),
+    ("string_hello_length", str(len(HELLO))),
+    ("string_not_found_length", str(len(NOT_FOUND))),
+    ("string_sink_length", str(SINK_LENGTH)),
+    ("string_zero", "0"),
+    ("string_transfer_encoding", "transfer-encoding"),
+    ("string_chunked", "chunked"),
+    ("string_connection", "connection"),
+    ("string_close", "close"),
+    ("string_host", "host"),
+    ("string_abc", "abc"),
+    ("string_defgh", "defgh"),
+    ("string_echo_expected", "POST /echo\nhost: localhost\ntransfer-encoding: chunked\nabcdefgh"),
 ]
 ECHO_EXPECTED_LENGTH = len("POST /echo\nhost: localhost\ntransfer-encoding: chunked\nabcdefgh")
 # the error kinds, numbered for the client's report
@@ -178,24 +178,24 @@ def module(builder, mode=APP, instrumented=False):
     top.append(builder.let("http", builder.import_local("http", http.FILE_INSTRUMENTED if instrumented else http.FILE)))
     top.append(
         builder.let(
-            "h",
+            "http_library",
             builder.call(
-                builder.field(builder.use("http"), "lib"),
+                builder.field(builder.use("http"), "library"),
                 builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
             ),
         )
     )
-    for name in LIB_NAMES + (["conn_stats"] if instrumented else []):
-        top.append(builder.let(name, builder.field(builder.use("h"), name)))
+    for name in LIB_NAMES + (["connection_stats"] if instrumented else []):
+        top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
     top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
     top.append(builder.let("t_span", builder.field(builder.use("ex"), "span")))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
-    top.append(builder.let("serve_fn_t", kit.fn_t(["conn", "t_u64"], "t_void")))
-    top.append(builder.let("acceptor_fn_t", kit.fn_t(["t_stream", "t_i32", "t_u64"], "t_void")))
-    top.append(builder.let("client_fn_t", kit.fn_t(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
-    top.append(builder.let("stopper_fn_t", kit.fn_t(["t_i32"], "t_void")))
-    top.append(builder.let("event_t", builder.field(builder.use("ex"), "event")))
-    top.append(builder.let("sink_signal_fn_t", kit.fn_t(["event_t", "t_pu8"], "t_void")))
+    top.append(builder.let("serve_function_type", kit.fn_t(["connection", "t_u64"], "t_void")))
+    top.append(builder.let("acceptor_function_type", kit.fn_t(["t_stream", "t_i32", "t_u64"], "t_void")))
+    top.append(builder.let("client_function_type", kit.fn_t(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
+    top.append(builder.let("stopper_function_type", kit.fn_t(["t_i32"], "t_void")))
+    top.append(builder.let("event_type", builder.field(builder.use("ex"), "event")))
+    top.append(builder.let("sink_signal_function_type", kit.fn_t(["event_type", "t_pu8"], "t_void")))
     for name, text in TEXTS:
         kit.text(top, name, text)
     kit.global_(top, "fails", "t_i32")
@@ -251,35 +251,37 @@ def module(builder, mode=APP, instrumented=False):
         ]
 
     def check(condition, check_number):
-        """The check `n` of the client: a failure counts and is printed."""
+        """The check `check_number` of the client: a failure counts and is printed."""
         return kit.if_(
             builder.not_(condition),
             kit.set(fails(), kit.add(fails(), builder.number(1))),
-            *say("s_fail", u64(check_number)),
+            *say("string_fail", u64(check_number)),
         )
 
     def raw_data(bytes_):
-        """The raw storage of the byte vec `b` (a `ptr(u8)`; vec-llvm-sys.atz's `data_key`)."""
+        """The raw storage of the byte vec `bytes_` (a `ptr(u8)`; vec-llvm-sys.atz's `data_key`)."""
         return kit.cast(builder.module_builder.field(bytes_, kit.lo("vec_data_key")), "t_pu8")
 
     def header_at(resp, i):
-        """The header `i` (usize) of `resp`'s headers, in place."""
+        """The header `i` (usize) of `response`'s headers, in place."""
         return builder.call(builder.field(builder.field(use(resp), "headers"), "at"), i)
 
-    # span_eq(a, b): whether the byte slices `a` and `b` hold the same bytes
+    # span_eq(left, right): whether the byte slices `left` and `right` hold the same bytes
     kit.dep(
         top,
         "span_eq",
-        ["a", "b"],
+        ["left", "right"],
         ["t_span", "t_span"],
         "t_i1",
-        let("n", kit.num(builder.field(use("a"), "len"), "t_usize")),
-        kit.if_(kit.ne(use("n"), kit.num(builder.field(use("b"), "len"), "t_usize")), kit.ret(kit.b(False))),
+        let("length", kit.num(builder.field(use("left"), "len"), "t_usize")),
+        kit.if_(kit.ne(use("length"), kit.num(builder.field(use("right"), "len"), "t_usize")), kit.ret(kit.b(False))),
         let("i", usize(0)),
         kit.loop(
-            "cmp",
-            kit.if_(kit.ge(use("i"), use("n")), kit.brk("cmp")),
-            kit.if_(kit.ne(kit.m(use("a"), "at", use("i")), kit.m(use("b"), "at", use("i"))), kit.ret(kit.b(False))),
+            "compare",
+            kit.if_(kit.ge(use("i"), use("length")), kit.brk("compare")),
+            kit.if_(
+                kit.ne(kit.m(use("left"), "at", use("i")), kit.m(use("right"), "at", use("i"))), kit.ret(kit.b(False))
+            ),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
         kit.ret(kit.b(True)),
@@ -290,24 +292,24 @@ def module(builder, mode=APP, instrumented=False):
             builder.record(
                 entry("method", text(method)),
                 entry("target", text(target)),
-                entry("version", text("s_http11")),
+                entry("version", text("string_http11")),
                 entry("headers", header_values),
             ),
             kit.lo("t_Request"),
         )
 
     def read_body(connection, buffer, total):
-        """Statements: the body of `conn` read into `buf` from its start, `total` (usize, bound before) its length; a
-        body past the buffer is read up to it."""
+        """Statements: the body of `connection` read into `buffer` from its start, `total` (usize, bound before) its
+        length; a body past the buffer is read up to it."""
         return [
             kit.loop(
                 "read_body",
                 kit.if_(kit.ge(use(total), byte_length(use(buffer))), kit.brk("read_body")),
                 builder.match_of(
-                    awaited("body_read", use(connection), use(buffer), use(total), use("dl")),
-                    "__got",
+                    awaited("body_read", use(connection), use(buffer), use(total), use("deadline")),
+                    "__received",
                     None,
-                    entry("some", kit.set(use(total), kit.add(use(total), use("__got")))),
+                    entry("some", kit.set(use(total), kit.add(use(total), use("__received")))),
                     entry("none", kit.brk("read_body")),
                 ),
             )
@@ -316,105 +318,123 @@ def module(builder, mode=APP, instrumented=False):
     send = http_glue.send
 
     def body_text(connection, name):
-        """The whole byte vec `b_<name>` (`texts_let`) written as body bytes on `conn`."""
+        """The whole byte vec `bytes_<name>` (`texts_let`) written as body bytes on `connection`."""
         return awaited(
-            "body_write", use(connection), text_bytes(name), usize(0), byte_length(text_bytes(name)), use("dl")
+            "body_write", use(connection), text_bytes(name), usize(0), byte_length(text_bytes(name)), use("deadline")
         )
 
     def echo_line(*parts):
         """Statements: the echo buffer cleared, each of `parts` (a byte slice expression, or a one-character text)
         pushed onto it, then a newline, and the line written as body bytes."""
         return [
-            kit.m(use("echo_buf"), "clear"),
+            kit.m(use("echo_buffer"), "clear"),
             *[
-                push_byte(use("echo_buf"), part) if isinstance(part, str) else kit.m(use("echo_buf"), "extend", part)
+                (
+                    push_byte(use("echo_buffer"), part)
+                    if isinstance(part, str)
+                    else kit.m(use("echo_buffer"), "extend", part)
+                )
                 for part in parts
             ],
-            push_byte(use("echo_buf"), "\n"),
-            awaited("body_write", use("conn"), use("echo_buf"), usize(0), byte_length(use("echo_buf")), use("dl")),
+            push_byte(use("echo_buffer"), "\n"),
+            awaited(
+                "body_write",
+                use("connection"),
+                use("echo_buffer"),
+                usize(0),
+                byte_length(use("echo_buffer")),
+                use("deadline"),
+            ),
         ]
 
     def target_is(name):
-        return library_call("text_eq", builder.field(use("req"), "target"), text_bytes(name))
+        return library_call("text_eq", builder.field(use("request"), "target"), text_bytes(name))
 
     def status_is(resp, status):
         return kit.eq(builder.field(use(resp), "status"), builder.number(status))
 
-    # serve(conn, tmo): requests until the peer stops keeping the connection, each answered by its target.
+    # serve(connection, timeout): requests until the peer stops keeping the connection, each answered by its target.
     def part(base, *names):
         """The bytes of the byte vec at `names` under `base` (a place) as a byte slice."""
         return kit.m(builder.field(base, *names), "slice")
 
     echo = [
-        *send(200, headers(("s_transfer_encoding", "s_chunked")), use("head_only")),
+        *send(200, headers(("string_transfer_encoding", "string_chunked")), use("head_only")),
         kit.if_(
             builder.not_(use("head_only")),
-            *echo_line(part(use("req"), "method"), " ", part(use("req"), "target")),
-            let("line_i", usize(0)),
+            *echo_line(part(use("request"), "method"), " ", part(use("request"), "target")),
+            let("line_index", usize(0)),
             kit.loop(
                 "lines",
                 kit.if_(
-                    kit.ge(use("line_i"), builder.field(builder.field(use("req"), "headers"), "len")), kit.brk("lines")
+                    kit.ge(use("line_index"), builder.field(builder.field(use("request"), "headers"), "len")),
+                    kit.brk("lines"),
                 ),
                 # the header's name and value read in place
                 *echo_line(
-                    part(header_at("req", use("line_i")), "name"),
+                    part(header_at("request", use("line_index")), "name"),
                     ":",
                     " ",
-                    part(header_at("req", use("line_i")), "value"),
+                    part(header_at("request", use("line_index")), "value"),
                 ),
-                kit.set(use("line_i"), kit.add(use("line_i"), builder.number(1))),
+                kit.set(use("line_index"), kit.add(use("line_index"), builder.number(1))),
             ),
-            awaited("body_write", use("conn"), use("body"), usize(0), use("total"), use("dl")),
+            awaited("body_write", use("connection"), use("body"), usize(0), use("total"), use("deadline")),
         ),
     ]
-    # /cost: what parsing has cost on the connection so far (the instrumented build's `conn_stats`), as
+    # /cost: what parsing has cost on the connection so far (the instrumented build's `connection_stats`), as
     # `x-cost: <parses> <scanned>`
     cost = (
         []
         if not instrumented
         else [
-            let("stats", library_call("conn_stats", use("conn"))),
+            let("stats", library_call("connection_stats", use("connection"))),
             let("cost_text", library_call("bytes_new", builder.tuple())),
             http_glue.push_u64(use("cost_text"), builder.field(use("stats"), "parses")),
             push_byte(use("cost_text"), " "),
             http_glue.push_u64(use("cost_text"), builder.field(use("stats"), "scanned")),
             let("cost_headers", library_call("headers_new", builder.tuple())),
-            http_glue.push_header(use("cost_headers"), "s_content_length", text("s_zero")),
+            http_glue.push_header(use("cost_headers"), "string_content_length", text("string_zero")),
             http_glue.push_header(
-                use("cost_headers"), "s_x_cost", builder.call_method_no_argument(use("cost_text"), "move")
+                use("cost_headers"), "string_x_cost", builder.call_method_no_argument(use("cost_text"), "move")
             ),
             *send(200, builder.call_method_no_argument(use("cost_headers"), "move"), use("head_only")),
         ]
     )
     not_found = builder.sequence(
-        *send(404, headers(("s_content_length", "s_not_found_len")), use("head_only")),
-        kit.if_(builder.not_(use("head_only")), body_text("conn", "not_found")),
+        *send(404, headers(("string_content_length", "string_not_found_length")), use("head_only")),
+        kit.if_(builder.not_(use("head_only")), body_text("connection", "not_found")),
     )
     one_request = builder.sequence(
-        let("req", awaited("request_read", use("conn"), use("dl"))),
+        let("request", awaited("request_read", use("connection"), use("deadline"))),
         # the final response before the body: what the peer's `Expect` gets instead of `100 Continue`, the connection
         # then done (its body never read: `drain` drops what arrives)
         kit.if_(
             target_is("reject_path"),
-            *send(417, headers(("s_content_length", "s_zero"), ("s_connection", "s_close")), boolean(False)),
-            awaited("body_end", use("conn"), use("dl")),
+            *send(
+                417,
+                headers(("string_content_length", "string_zero"), ("string_connection", "string_close")),
+                boolean(False),
+            ),
+            awaited("body_end", use("connection"), use("deadline")),
             kit.brk("requests"),
         ),
         let("total", usize(0)),
-        *read_body("conn", "body", "total"),
+        *read_body("connection", "body", "total"),
         # what the buffer does not hold is dropped
-        awaited("body_discard", use("conn"), use("dl")),
-        let("head_only", library_call("text_eq", builder.field(use("req"), "method"), text_bytes("head"))),
+        awaited("body_discard", use("connection"), use("deadline")),
+        let("head_only", library_call("text_eq", builder.field(use("request"), "method"), text_bytes("head"))),
         kit.if_else(
             target_is("hello_path"),
             builder.sequence(
                 *send(
                     200,
-                    headers(("s_content_type", "s_text_plain"), ("s_content_length", "s_hello_len")),
+                    headers(
+                        ("string_content_type", "string_text_plain"), ("string_content_length", "string_hello_length")
+                    ),
                     use("head_only"),
                 ),
-                kit.if_(builder.not_(use("head_only")), body_text("conn", "hello")),
+                kit.if_(builder.not_(use("head_only")), body_text("connection", "hello")),
             ),
             kit.if_else(
                 target_is("echo_path"),
@@ -430,8 +450,8 @@ def module(builder, mode=APP, instrumented=False):
                 ),
             ),
         ),
-        awaited("body_end", use("conn"), use("dl")),
-        kit.if_(builder.not_(library_call("conn_keep_alive", use("conn"))), kit.brk("requests")),
+        awaited("body_end", use("connection"), use("deadline")),
+        kit.if_(builder.not_(library_call("connection_keep_alive", use("connection"))), kit.brk("requests")),
     )
 
     def refused(status):
@@ -439,13 +459,17 @@ def module(builder, mode=APP, instrumented=False):
         connection done."""
         return builder.sequence(
             *http_glue.refused(
-                *send(status, headers(("s_content_length", "s_zero"), ("s_connection", "s_close")), boolean(False))
+                *send(
+                    status,
+                    headers(("string_content_length", "string_zero"), ("string_connection", "string_close")),
+                    boolean(False),
+                )
             )
         )
 
     serve = builder.sequence(
         let("body", io.ex("buf_new", usize(BODY_MAX))),
-        let("echo_buf", library_call("bytes_new", builder.tuple())),
+        let("echo_buffer", library_call("bytes_new", builder.tuple())),
         *texts_let(
             "head",
             "hello",
@@ -458,32 +482,37 @@ def module(builder, mode=APP, instrumented=False):
         ),
         kit.loop(
             "requests",
-            let("dl", kit.add(now(), use("tmo"))),
+            let("deadline", kit.add(now(), use("timeout"))),
             builder.module_builder.try_catch_finally(
-                one_request, ("err", kit.lo("error"), http_glue.error_arm(refused)), None
+                one_request, ("request_error", kit.lo("error"), http_glue.error_arm(refused)), None
             ),
         ),
         # the write side shut, then what the peer still sends read away until it closes
-        let("dl", kit.add(now(), use("tmo"))),
+        let("deadline", kit.add(now(), use("timeout"))),
         builder.module_builder.try_catch_finally(
-            builder.sequence(awaited("shutdown", use("conn"), use("dl")), awaited("drain", use("conn"), use("dl"))),
-            ("__e3", kit.lo("error"), builder.sequence()),
+            builder.sequence(
+                awaited("shutdown", use("connection"), use("deadline")),
+                awaited("drain", use("connection"), use("deadline")),
+            ),
+            ("__ignored_error", kit.lo("error"), builder.sequence()),
             None,
         ),
     )
-    tasks.coro(builder, kit, top, "serve", ["conn", "tmo"], "serve_fn_t", serve)
+    tasks.coro(builder, kit, top, "serve", ["connection", "timeout"], "serve_function_type", serve)
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
     acceptor = builder.sequence(
-        let("line", text("s_listening")),
+        let("line", text("string_listening")),
         http_glue.push_u64(use("line"), kit.numc(use("port"), "t_u64")),
         push_byte(use("line"), "\n"),
         http_glue.print_("line"),
         kit.loop(
-            "conns",
-            let("tcp", io.ex("tcp_new", builder.tuple())),
-            let("status", io.accept(use("listener"), use("tcp"))),
-            kit.if_(kit.lt(use("status"), builder.number(0)), io.await_op(io.ex("sleep", u64(100))), kit.cont("conns")),
+            "connections",
+            let("tcp_stream", io.ex("tcp_new", builder.tuple())),
+            let("status", io.accept(use("listener"), use("tcp_stream"))),
+            kit.if_(
+                kit.lt(use("status"), builder.number(0)), io.await_op(io.ex("sleep", u64(100))), kit.cont("connections")
+            ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
             builder.module_builder.try_catch_finally(
                 tasks.spawn(
@@ -491,20 +520,22 @@ def module(builder, mode=APP, instrumented=False):
                     kit,
                     "serve",
                     library_call(
-                        "conn_new", builder.call(builder.field(use("tcp"), "move"), builder.tuple()), usize(CAPACITY)
+                        "connection_new",
+                        builder.call(builder.field(use("tcp_stream"), "move"), builder.tuple()),
+                        usize(CAPACITY),
                     ),
-                    use("tmo"),
+                    use("timeout"),
                 ),
-                ("__e4", kit.lo("error"), kit.trap()),
+                ("__fatal_error", kit.lo("error"), kit.trap()),
                 None,
             ),
         ),
     )
-    tasks.coro(builder, kit, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
+    tasks.coro(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
 
-    # client(port, peer, tmo): the checks over one connection to the server, then one to the peer.
+    # client(port, peer, timeout): the checks over one connection to the server, then one to the peer.
     def header_is(resp, name, value, check_number):
-        """The check `n`: `resp` has the header `b_<name>` saying `b_<value>`."""
+        """The check `check_number`: `response` has the header `bytes_<name>` saying `bytes_<value>`."""
         return check(
             builder.match_of(
                 library_call("header_find", builder.field(use(resp), "headers"), text_bytes(name)),
@@ -522,17 +553,17 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     def header_number_is(resp, index, number, check_number):
-        """The check `n`: `resp` has the header at `index` (an option of a usize, `header_index`) and its value is
-        the decimal `number` (None: no number)."""
+        """The check `check_number`: `response` has the header at `index` (an option of a usize, `header_index`) and its
+        value is the decimal `number` (None: no number)."""
         return check(
             builder.match_of(
                 index,
-                "__hi",
+                "__header_index",
                 None,
                 entry(
                     "some",
                     builder.match_of(
-                        library_call("header_value_u64", builder.field(use(resp), "headers"), use("__hi")),
+                        library_call("header_value_u64", builder.field(use(resp), "headers"), use("__header_index")),
                         "__number",
                         None,
                         entry(
@@ -548,11 +579,11 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     def header_index(resp, name):
-        """The index (an option of a usize) of `resp`'s header `b_<name>`."""
+        """The index (an option of a usize) of `response`'s header `bytes_<name>`."""
         return library_call("header_find", builder.field(use(resp), "headers"), text_bytes(name))
 
     def headers_count_is(resp, count, check_number):
-        """The check `n`: `resp` holds `count` headers (the headers alone: no terminator line)."""
+        """The check `check_number`: `response` holds `count` headers (the headers alone: no terminator line)."""
         return check(
             kit.eq(builder.field(builder.field(use(resp), "headers"), "len"), builder.number(count)), check_number
         )
@@ -562,92 +593,97 @@ def module(builder, mode=APP, instrumented=False):
         return kit.wrap(use(name), "t_u16")
 
     def body_is(name, length, check_number):
-        """The check `n`: the body read (`total` bytes in `rbuf`) is the text `name` of `length` bytes."""
+        """The check `check_number`: the body read (`total` bytes in `read_buffer`) is the text `name` of `length`
+        bytes."""
         return check(
             kit.call(
                 "span_eq",
-                kit.m(kit.m(use("rbuf"), "slice"), "sub", builder.tuple(usize(0), use("total"))),
+                kit.m(kit.m(use("read_buffer"), "slice"), "sub", builder.tuple(usize(0), use("total"))),
                 io.span(kit.cstr(name), usize(length)),
             ),
             check_number,
         )
 
     def exchange(request, head_only, *checks):
-        """A block: `req` sent on `remote` (no body), the response read as `resp`, its body into `rbuf` as `total`,
-        then `checks`."""
+        """A block: `request` sent on `remote` (no body), the response read as `response`, its body into `read_buffer`
+        as `total`, then `checks`."""
         return builder.sequence(
-            let("__req", request),
-            awaited("request_write", use("remote"), use("__req"), use("dl")),
-            awaited("body_end", use("remote"), use("dl")),
-            let("resp", awaited("response_read", use("remote"), head_only, use("dl"))),
+            let("__request", request),
+            awaited("request_write", use("remote"), use("__request"), use("deadline")),
+            awaited("body_end", use("remote"), use("deadline")),
+            let("response", awaited("response_read", use("remote"), head_only, use("deadline"))),
             let("total", usize(0)),
-            *read_body("remote", "rbuf", "total"),
+            *read_body("remote", "read_buffer", "total"),
             *checks,
         )
 
     def connected(host):
-        """A new connection to the peer at `b_<host>`."""
-        return let("remote", awaited("connect", text_bytes(host), port16("peer"), usize(CAPACITY), use("dl")))
+        """A new connection to the peer at `bytes_<host>`."""
+        return let("remote", awaited("connect", text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline")))
 
     def kind_of():
         """The number of the error `err`'s kind (`ERROR_KINDS`)."""
         return builder.match_of(
-            use("err"), "__pl", None, *[entry(kind, i32(ordinal)) for ordinal, kind in enumerate(ERROR_KINDS)]
+            use("caught"), "__pl", None, *[entry(kind, i32(ordinal)) for ordinal, kind in enumerate(ERROR_KINDS)]
         )
 
     def expect_error(kind, check_number, *statements):
-        """The check `n`: `stmts` fail with an error of `kind`."""
+        """The check `check_number`: `statements` fail with an error of `kind`."""
         return builder.sequence(
-            let("__got", i32(-1)),
+            let("__received", i32(-1)),
             builder.module_builder.try_catch_finally(
-                builder.sequence(*statements), ("err", kit.lo("error"), kit.set(use("__got"), kind_of())), None
+                builder.sequence(*statements), ("caught", kit.lo("error"), kit.set(use("__received"), kind_of())), None
             ),
-            check(kit.eq(use("__got"), builder.number(ERROR_KINDS.index(kind))), check_number),
+            check(kit.eq(use("__received"), builder.number(ERROR_KINDS.index(kind))), check_number),
         )
 
     client_checks = [
-        let("remote", awaited("connect", text_bytes("localhost"), port16("port"), usize(CAPACITY), use("dl"))),
+        let("remote", awaited("connect", text_bytes("localhost"), port16("port"), usize(CAPACITY), use("deadline"))),
         # GET /hello
         exchange(
-            request("s_get", "s_hello_path", headers(("s_host", "s_localhost"))),
+            request("string_get", "string_hello_path", headers(("string_host", "string_localhost"))),
             boolean(False),
-            check(status_is("resp", 200), 1),
-            header_is("resp", "content_length", "hello_len", 2),
-            body_is("s_hello", len(HELLO), 3),
-            check(library_call("conn_keep_alive", use("remote")), 4),
+            check(status_is("response", 200), 1),
+            header_is("response", "content_length", "hello_length", 2),
+            body_is("string_hello", len(HELLO), 3),
+            check(library_call("connection_keep_alive", use("remote")), 4),
             # a header value that is no number: `none`; the two headers alone in the head
-            header_number_is("resp", header_index("resp", "content_type"), None, 13),
-            headers_count_is("resp", 2, 14),
-            header_number_is("resp", header_index("resp", "content_length"), len(HELLO), 15),
+            header_number_is("response", header_index("response", "content_type"), None, 13),
+            headers_count_is("response", 2, 14),
+            header_number_is("response", header_index("response", "content_length"), len(HELLO), 15),
         ),
         # POST /echo, chunked
         let(
-            "__req2",
-            request("s_post", "s_echo_path", headers(("s_host", "s_localhost"), ("s_transfer_encoding", "s_chunked"))),
+            "__request_2",
+            request(
+                "string_post",
+                "string_echo_path",
+                headers(("string_host", "string_localhost"), ("string_transfer_encoding", "string_chunked")),
+            ),
         ),
-        awaited("request_write", use("remote"), use("__req2"), use("dl")),
+        awaited("request_write", use("remote"), use("__request_2"), use("deadline")),
         body_text("remote", "abc"),
         body_text("remote", "defgh"),
-        awaited("body_end", use("remote"), use("dl")),
-        let("resp2", awaited("response_read", use("remote"), boolean(False), use("dl"))),
+        awaited("body_end", use("remote"), use("deadline")),
+        let("response_2", awaited("response_read", use("remote"), boolean(False), use("deadline"))),
         let("total", usize(0)),
-        *read_body("remote", "rbuf", "total"),
-        check(status_is("resp2", 200), 5),
-        header_is("resp2", "transfer_encoding", "chunked", 6),
-        body_is("s_echo_expected", ECHO_EXPECTED_LENGTH, 7),
+        *read_body("remote", "read_buffer", "total"),
+        check(status_is("response_2", 200), 5),
+        header_is("response_2", "transfer_encoding", "chunked", 6),
+        body_is("string_echo_expected", ECHO_EXPECTED_LENGTH, 7),
         # GET /nobody
         exchange(
-            request("s_get", "s_nobody_path", headers(("s_host", "s_localhost"))),
+            request("string_get", "string_nobody_path", headers(("string_host", "string_localhost"))),
             boolean(False),
-            check(status_is("resp", 204), 8),
+            check(status_is("response", 204), 8),
             check(kit.eq(use("total"), builder.number(0)), 9),
         ),
         # HEAD /hello
         exchange(
-            request("s_head", "s_hello_path", headers(("s_host", "s_localhost"))),
+            request("string_head", "string_hello_path", headers(("string_host", "string_localhost"))),
             boolean(True),
-            check(status_is("resp", 200), 10),
-            header_is("resp", "content_length", "hello_len", 11),
+            check(status_is("response", 200), 10),
+            header_is("response", "content_length", "hello_length", 11),
             check(kit.eq(use("total"), builder.number(0)), 12),
         ),
     ]
@@ -655,61 +691,64 @@ def module(builder, mode=APP, instrumented=False):
     def sink_fill(value):
         """Statements: every byte i of the sink buffer set to `value(i)` (a usize to a u8)."""
         return [
-            let("sink_i", usize(0)),
+            let("sink_index", usize(0)),
             kit.loop(
                 "sink_fill",
-                kit.if_(kit.ge(use("sink_i"), builder.number(SINK_LENGTH)), kit.brk("sink_fill")),
-                kit.set(kit.at(use("sink_bufp"), use("sink_i")), value(use("sink_i"))),
-                kit.set(use("sink_i"), kit.add(use("sink_i"), builder.number(1))),
+                kit.if_(kit.ge(use("sink_index"), builder.number(SINK_LENGTH)), kit.brk("sink_fill")),
+                kit.set(kit.at(use("sink_buffer_pointer"), use("sink_index")), value(use("sink_index"))),
+                kit.set(use("sink_index"), kit.add(use("sink_index"), builder.number(1))),
             ),
         ]
 
     def sink(check_number, *length_header):
-        """The check `n`: the whole sink buffer (byte i is i % 251) written to the peer's `/sink` in one
+        """The check `check_number`: the whole sink buffer (byte i is i % 251) written to the peer's `/sink` in one
         `body_write`, chunked or with `length_header` (the header pair declaring its length), the peer answering 200
         when every byte arrived. The peer reads nothing until `sink_signal` prints `sink pending` (the event `sev`
         set just before the write wakes it, and it runs once the write suspends): the socket cannot take the body at
         once, so the write suspends with the rest copied, and `sink_signal` overwrites the buffer before the peer
         reads: the peer sees the pattern only if what the socket did not take was sent from the copy."""
-        framing = length_header if length_header else [("s_transfer_encoding", "s_chunked")]
+        framing = length_header if length_header else [("string_transfer_encoding", "string_chunked")]
         return builder.sequence(
             *sink_fill(lambda i: kit.wrap(kit.rem(i, builder.number(251)), "t_u8")),
-            kit.set(use("dl"), kit.add(now(), use("tmo"))),
+            kit.set(use("deadline"), kit.add(now(), use("timeout"))),
             connected("loopback"),
-            let("__sink_req", request("s_post", "s_sink_path", headers(("s_host", "s_localhost"), *framing))),
-            awaited("request_write", use("remote"), use("__sink_req"), use("dl")),
-            io.ex("event_set", use("sev")),
+            let(
+                "__sink_request",
+                request("string_post", "string_sink_path", headers(("string_host", "string_localhost"), *framing)),
+            ),
+            awaited("request_write", use("remote"), use("__sink_request"), use("deadline")),
+            io.ex("event_set", use("sink_event")),
             kit.set(kit.at(kit.gptr("sink_phase")), i32(1)),
-            awaited("body_write", use("remote"), use("sink_buf"), usize(0), usize(SINK_LENGTH), use("dl")),
+            awaited("body_write", use("remote"), use("sink_buffer"), usize(0), usize(SINK_LENGTH), use("deadline")),
             kit.set(kit.at(kit.gptr("sink_phase")), i32(0)),
-            awaited("body_end", use("remote"), use("dl")),
-            let("__sink_resp", awaited("response_read", use("remote"), boolean(False), use("dl"))),
-            awaited("body_discard", use("remote"), use("dl")),
-            check(status_is("__sink_resp", 200), check_number),
+            awaited("body_end", use("remote"), use("deadline")),
+            let("__sink_response", awaited("response_read", use("remote"), boolean(False), use("deadline"))),
+            awaited("body_discard", use("remote"), use("deadline")),
+            check(status_is("__sink_response", 200), check_number),
         )
 
     peer_checks = [
         connected("loopback"),
         exchange(
-            request("s_get", "s_peer_path", headers(("s_host", "s_localhost"))),
+            request("string_get", "string_peer_path", headers(("string_host", "string_localhost"))),
             boolean(False),
-            check(status_is("resp", 200), 21),
+            check(status_is("response", 200), 21),
             check(kit.eq(use("total"), builder.number(PEER_LENGTH)), 22),
-            header_number_is("resp", header_index("resp", "content_length"), PEER_LENGTH, 23),
+            header_number_is("response", header_index("response", "content_length"), PEER_LENGTH, 23),
             # the file's bytes: byte i is i % 251
             let("ok", boolean(True)),
-            let("byte_i", usize(0)),
+            let("byte_index", usize(0)),
             kit.loop(
                 "bytes",
-                kit.if_(kit.ge(use("byte_i"), use("total")), kit.brk("bytes")),
+                kit.if_(kit.ge(use("byte_index"), use("total")), kit.brk("bytes")),
                 kit.if_(
                     kit.ne(
-                        byte_at(use("rbuf"), use("byte_i")),
-                        kit.wrap(kit.rem(use("byte_i"), builder.number(251)), "t_u8"),
+                        byte_at(use("read_buffer"), use("byte_index")),
+                        kit.wrap(kit.rem(use("byte_index"), builder.number(251)), "t_u8"),
                     ),
                     kit.set(use("ok"), boolean(False)),
                 ),
-                kit.set(use("byte_i"), kit.add(use("byte_i"), builder.number(1))),
+                kit.set(use("byte_index"), kit.add(use("byte_index"), builder.number(1))),
             ),
             check(use("ok"), 24),
         ),
@@ -717,22 +756,22 @@ def module(builder, mode=APP, instrumented=False):
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_close_path", headers(("s_host", "s_localhost"))),
+                request("string_get", "string_close_path", headers(("string_host", "string_localhost"))),
                 boolean(False),
-                check(status_is("resp", 200), 25),
-                body_is("s_close_body", len(CLOSE_BODY), 26),
-                check(builder.not_(library_call("conn_keep_alive", use("remote"))), 27),
+                check(status_is("response", 200), 25),
+                body_is("string_close_body", len(CLOSE_BODY), 26),
+                check(builder.not_(library_call("connection_keep_alive", use("remote"))), 27),
             ),
         ),
         # a status line with no space before its empty reason
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_nosp_path", headers(("s_host", "s_localhost"))),
+                request("string_get", "string_no_space_path", headers(("string_host", "string_localhost"))),
                 boolean(False),
-                check(status_is("resp", 200), 28),
-                check(kit.eq(builder.field(builder.field(use("resp"), "reason"), "len"), builder.number(0)), 29),
-                body_is("s_nosp_body", len(NO_SPACE_BODY), 30),
+                check(status_is("response", 200), 28),
+                check(kit.eq(builder.field(builder.field(use("response"), "reason"), "len"), builder.number(0)), 29),
+                body_is("string_no_space_body", len(NO_SPACE_BODY), 30),
             ),
         ),
         # status lines the codec refuses: a status with a letter, one below 100, a reason not after a space
@@ -742,95 +781,103 @@ def module(builder, mode=APP, instrumented=False):
                 expect_error(
                     "malformed",
                     check_number,
-                    exchange(request("s_get", path, headers(("s_host", "s_localhost"))), boolean(False)),
+                    exchange(request("string_get", path, headers(("string_host", "string_localhost"))), boolean(False)),
                 ),
             )
             for check_number, path in [
-                (31, "s_bad_digits_path"),
-                (32, "s_low_status_path"),
-                (33, "s_reason_unspaced_path"),
+                (31, "string_bad_digits_path"),
+                (32, "string_low_status_path"),
+                (33, "string_reason_unspaced_path"),
             ]
         ],
         # an interim response (102) read bodiless, then the final one
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_early_path", headers(("s_host", "s_localhost"))),
+                request("string_get", "string_early_path", headers(("string_host", "string_localhost"))),
                 boolean(False),
-                check(status_is("resp", 102), 61),
+                check(status_is("response", 102), 61),
                 check(kit.eq(use("total"), builder.number(0)), 62),
             ),
-            let("resp_final", awaited("response_read", use("remote"), boolean(False), use("dl"))),
+            let("response_final", awaited("response_read", use("remote"), boolean(False), use("deadline"))),
             let("total", usize(0)),
-            *read_body("remote", "rbuf", "total"),
-            check(status_is("resp_final", 200), 63),
-            body_is("s_nosp_body", len(NO_SPACE_BODY), 64),
+            *read_body("remote", "read_buffer", "total"),
+            check(status_is("response_final", 200), 63),
+            body_is("string_no_space_body", len(NO_SPACE_BODY), 64),
         ),
         # a 304 declaring a length has no body, and keeps the connection
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_notmod_path", headers(("s_host", "s_localhost"))),
+                request("string_get", "string_not_modified_path", headers(("string_host", "string_localhost"))),
                 boolean(False),
-                check(status_is("resp", 304), 65),
+                check(status_is("response", 304), 65),
                 check(kit.eq(use("total"), builder.number(0)), 66),
-                check(library_call("conn_keep_alive", use("remote")), 67),
+                check(library_call("connection_keep_alive", use("remote")), 67),
             ),
         ),
         # Expect: 100-continue: the 100 read before the body is written, then the final response
         builder.sequence(
             connected("loopback"),
             let(
-                "__expect_req",
+                "__expect_request",
                 request(
-                    "s_post",
-                    "s_expect_path",
+                    "string_post",
+                    "string_expect_path",
                     headers(
-                        ("s_host", "s_localhost"), ("s_expect", "s_100_continue"), ("s_transfer_encoding", "s_chunked")
+                        ("string_host", "string_localhost"),
+                        ("string_expect", "string_100_continue"),
+                        ("string_transfer_encoding", "string_chunked"),
                     ),
                 ),
             ),
-            awaited("request_write", use("remote"), use("__expect_req"), use("dl")),
-            let("resp_100", awaited("response_read", use("remote"), boolean(False), use("dl"))),
-            check(status_is("resp_100", 100), 68),
+            awaited("request_write", use("remote"), use("__expect_request"), use("deadline")),
+            let("response_100", awaited("response_read", use("remote"), boolean(False), use("deadline"))),
+            check(status_is("response_100", 100), 68),
             body_text("remote", "abc"),
-            awaited("body_end", use("remote"), use("dl")),
-            let("resp_after", awaited("response_read", use("remote"), boolean(False), use("dl"))),
+            awaited("body_end", use("remote"), use("deadline")),
+            let("response_after", awaited("response_read", use("remote"), boolean(False), use("deadline"))),
             let("total", usize(0)),
-            *read_body("remote", "rbuf", "total"),
-            check(status_is("resp_after", 200), 69),
+            *read_body("remote", "read_buffer", "total"),
+            check(status_is("response_after", 200), 69),
             check(kit.eq(use("total"), builder.number(0)), 70),
         ),
         # codings before a final `chunked` are the application's: the body is the chunked payload, undecoded
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_te_gzip_chunked_path", headers(("s_host", "s_localhost"))),
+                request(
+                    "string_get",
+                    "string_transfer_encoding_gzip_chunked_path",
+                    headers(("string_host", "string_localhost")),
+                ),
                 boolean(False),
-                check(status_is("resp", 200), 71),
-                body_is("s_abc", 3, 72),
-                check(library_call("conn_keep_alive", use("remote")), 73),
+                check(status_is("response", 200), 71),
+                body_is("string_abc", 3, 72),
+                check(library_call("connection_keep_alive", use("remote")), 73),
             ),
         ),
         # a Transfer-Encoding without a final `chunked`: the body runs until the peer closes
         builder.sequence(
             connected("loopback"),
             exchange(
-                request("s_get", "s_te_gzip_path", headers(("s_host", "s_localhost"))),
+                request(
+                    "string_get", "string_transfer_encoding_gzip_path", headers(("string_host", "string_localhost"))
+                ),
                 boolean(False),
-                check(status_is("resp", 200), 74),
-                body_is("s_abc", 3, 75),
-                check(builder.not_(library_call("conn_keep_alive", use("remote"))), 76),
+                check(status_is("response", 200), 74),
+                body_is("string_abc", 3, 75),
+                check(builder.not_(library_call("connection_keep_alive", use("remote"))), 76),
             ),
         ),
         # a body past what the socket takes at once (the gather write copies the rest), chunked and by length; the
         # buffer's raw storage: what `sink_signal` overwrites under the suspended write, and the client fills
-        let("sink_buf", io.ex("buf_new", usize(SINK_LENGTH))),
-        let("sink_bufp", raw_data(use("sink_buf"))),
-        let("sev", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "sink_signal", io.ex("event_clone", use("sev")), use("sink_bufp")),
+        let("sink_buffer", io.ex("buf_new", usize(SINK_LENGTH))),
+        let("sink_buffer_pointer", raw_data(use("sink_buffer"))),
+        let("sink_event", io.ex("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "sink_signal", io.ex("event_clone", use("sink_event")), use("sink_buffer_pointer")),
         sink(34),
-        sink(35, ("s_content_length", "s_sink_len")),
+        sink(35, ("string_content_length", "string_sink_length")),
     ]
 
     error_checks = [
@@ -838,78 +885,101 @@ def module(builder, mode=APP, instrumented=False):
         expect_error(
             "io",
             41,
-            let("remote", awaited("connect", text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("dl"))),
+            let("remote", awaited("connect", text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("deadline"))),
         ),
         # a name that never resolves (RFC 6761 `.invalid`)
         expect_error(
             "io",
             42,
-            let("remote", awaited("connect", text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("dl"))),
+            let(
+                "remote",
+                awaited("connect", text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("deadline")),
+            ),
         ),
         # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
         builder.sequence(
-            let("host_nul", text("s_localhost")),
-            builder.call(builder.field(use("host_nul"), "push"), kit.num(0, "t_u8")),
+            let("host_with_nul", text("string_localhost")),
+            builder.call(builder.field(use("host_with_nul"), "push"), kit.num(0, "t_u8")),
             expect_error(
-                "io", 51, let("remote", awaited("connect", use("host_nul"), port16("port"), usize(CAPACITY), use("dl")))
+                "io",
+                51,
+                let(
+                    "remote", awaited("connect", use("host_with_nul"), port16("port"), usize(CAPACITY), use("deadline"))
+                ),
             ),
         ),
         # a connection of no buffer could hold no head
-        expect_error("invalid", 52, let("__c0", library_call("conn_new", io.ex("tcp_new", builder.tuple()), usize(0)))),
+        expect_error(
+            "invalid",
+            52,
+            let("__connection_zero", library_call("connection_new", io.ex("tcp_new", builder.tuple()), usize(0))),
+        ),
         builder.sequence(
-            let("remote", awaited("connect", text_bytes("loopback"), port16("port"), usize(CAPACITY), use("dl"))),
+            let("remote", awaited("connect", text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline"))),
             # a header value holding CRLF is never written
             expect_error(
                 "invalid",
                 43,
                 let(
-                    "__req",
-                    request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), ("s_x_note", "s_injected"))),
+                    "__request",
+                    request(
+                        "string_get",
+                        "string_hello_path",
+                        headers(("string_host", "string_localhost"), ("string_x_note", "string_injected")),
+                    ),
                 ),
-                awaited("request_write", use("remote"), use("__req"), use("dl")),
+                awaited("request_write", use("remote"), use("__request"), use("deadline")),
             ),
             # a body read into no room is refused, not an empty read
-            expect_error("invalid", 44, awaited("body_read", use("remote"), use("rbuf"), usize(BODY_MAX), use("dl"))),
+            expect_error(
+                "invalid", 44, awaited("body_read", use("remote"), use("read_buffer"), usize(BODY_MAX), use("deadline"))
+            ),
             # statuses outside 100..999 are never written
             *[
                 expect_error(
                     "invalid",
                     check_number,
-                    let("__resp", response(status, headers(("s_content_length", "s_zero")))),
-                    awaited("response_write", use("remote"), use("__resp"), boolean(False), use("dl")),
+                    let("__response", response(status, headers(("string_content_length", "string_zero")))),
+                    awaited("response_write", use("remote"), use("__response"), boolean(False), use("deadline")),
                 )
                 for check_number, status in [(47, 99), (48, 1000)]
             ],
             # body ranges past the data are refused
             let(
-                "__req",
+                "__request",
                 request(
-                    "s_post", "s_echo_path", headers(("s_host", "s_localhost"), ("s_transfer_encoding", "s_chunked"))
+                    "string_post",
+                    "string_echo_path",
+                    headers(("string_host", "string_localhost"), ("string_transfer_encoding", "string_chunked")),
                 ),
             ),
-            awaited("request_write", use("remote"), use("__req"), use("dl")),
+            awaited("request_write", use("remote"), use("__request"), use("deadline")),
             expect_error(
-                "invalid", 49, awaited("body_write", use("remote"), text_bytes("abc"), usize(1), usize(3), use("dl"))
+                "invalid",
+                49,
+                awaited("body_write", use("remote"), text_bytes("abc"), usize(1), usize(3), use("deadline")),
             ),
             expect_error(
-                "invalid", 50, awaited("body_write", use("remote"), text_bytes("abc"), usize(4), usize(0), use("dl"))
+                "invalid",
+                50,
+                awaited("body_write", use("remote"), text_bytes("abc"), usize(4), usize(0), use("deadline")),
             ),
-            awaited("body_end", use("remote"), use("dl")),
+            awaited("body_end", use("remote"), use("deadline")),
         ),
     ]
 
     def guarded(statements, done_text, error_check):
-        """A block: `stmts` under the client's error handler (an error is the failed check `error_check`, printed
+        """A block: `statements` under the client's error handler (an error is the failed check `error_check`, printed
         with its kind), then `done_text` with the failed count."""
         return builder.sequence(
-            let("dl", kit.add(now(), use("tmo"))),
+            let("deadline", kit.add(now(), use("timeout"))),
             builder.module_builder.try_catch_finally(
                 builder.sequence(*statements),
                 (
-                    "err",
+                    "caught",
                     kit.lo("error"),
                     builder.sequence(
-                        *say("s_client_error", kit.numc(kind_of(), "t_u64")), check(boolean(False), error_check)
+                        *say("string_client_error", kit.numc(kind_of(), "t_u64")), check(boolean(False), error_check)
                     ),
                 ),
                 None,
@@ -921,56 +991,61 @@ def module(builder, mode=APP, instrumented=False):
     # each of the two `/sink` writes: once the client is suspended inside its `body_write` (check 36 when not), the
     # buffer overwritten (zeros) through its data pointer, then `sink pending` printed: the peer reads from then on
     sink_signal = builder.sequence(
-        let("sink_n", i32(0)),
+        let("sink_count", i32(0)),
         kit.loop(
             "sinks",
-            kit.if_(kit.ge(use("sink_n"), builder.number(2)), kit.brk("sinks")),
-            check(kit.eq(io.event_wait(use("ev")), builder.number(0)), 37),
+            kit.if_(kit.ge(use("sink_count"), builder.number(2)), kit.brk("sinks")),
+            check(kit.eq(io.event_wait(use("event")), builder.number(0)), 37),
             check(kit.eq(kit.at(kit.gptr("sink_phase")), builder.number(1)), 36),
             *sink_fill(lambda i: kit.num(0, "t_u8")),
-            io.print_("s_sink_pending"),
-            kit.set(use("sink_n"), kit.add(use("sink_n"), builder.number(1))),
+            io.print_("string_sink_pending"),
+            kit.set(use("sink_count"), kit.add(use("sink_count"), builder.number(1))),
         ),
     )
-    tasks.coro(builder, kit, top, "sink_signal", ["ev", "sink_bufp"], "sink_signal_fn_t", sink_signal)
+    tasks.coro(
+        builder, kit, top, "sink_signal", ["event", "sink_buffer_pointer"], "sink_signal_function_type", sink_signal
+    )
 
     client = builder.sequence(
-        let("rbuf", io.ex("buf_new", usize(BODY_MAX))),
+        let("read_buffer", io.ex("buf_new", usize(BODY_MAX))),
         *texts_let(
             "localhost",
             "loopback",
             "invalid_host",
             "content_type",
             "content_length",
-            "hello_len",
+            "hello_length",
             "transfer_encoding",
             "chunked",
             "abc",
             "defgh",
         ),
-        guarded(client_checks, "s_client_done", 0),
-        kit.if_(kit.gt(use("peer"), builder.number(0)), guarded(peer_checks, "s_peer_done", 20)),
-        guarded(error_checks, "s_errors_done", 40),
+        guarded(client_checks, "string_client_done", 0),
+        kit.if_(kit.gt(use("peer"), builder.number(0)), guarded(peer_checks, "string_peer_done", 20)),
+        guarded(error_checks, "string_errors_done", 40),
     )
-    tasks.coro(builder, kit, top, "client", ["port", "peer", "dead", "tmo"], "client_fn_t", client)
+    tasks.coro(builder, kit, top, "client", ["port", "peer", "dead", "timeout"], "client_function_type", client)
 
-    stopper = builder.sequence(io.await_op(io.ex("signal", use("signum"))), io.ex("stop", builder.tuple()))
-    tasks.coro(builder, kit, top, "stopper", ["signum"], "stopper_fn_t", stopper)
+    stopper = builder.sequence(io.await_op(io.ex("signal", use("signal_number"))), io.ex("stop", builder.tuple()))
+    tasks.coro(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
 
     body = tasks.main_body(
         builder,
         kit,
         http_glue.sigpipe_ignored(),
-        *http_glue.environment_u64("port", 0, 0, PORT_MAX, "s_port_bad"),
-        *http_glue.environment_u64("peer", 0, 0, PORT_MAX, "s_peer_bad"),
-        *http_glue.environment_u64("dead", 0, 0, PORT_MAX, "s_dead_bad"),
-        *http_glue.environment_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
+        *http_glue.environment_u64("port", 0, 0, PORT_MAX, "string_port_bad"),
+        *http_glue.environment_u64("peer", 0, 0, PORT_MAX, "string_peer_bad"),
+        *http_glue.environment_u64("dead", 0, 0, PORT_MAX, "string_dead_bad"),
+        *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
         let("listener", io.ex("tcp_new", builder.tuple())),
-        let("loopback", text("s_loopback")),
-        let("r", io.ex("tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG))),
+        let("loopback", text("string_loopback")),
+        let(
+            "listen_status",
+            io.ex("tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)),
+        ),
         kit.if_(
-            kit.lt(use("r"), builder.number(0)),
-            libc_call("printf", kit.cstr("s_listen_failed"), kit.lib("uv", "uv_strerror", use("r"))),
+            kit.lt(use("listen_status"), builder.number(0)),
+            libc_call("printf", kit.cstr("string_listen_failed"), kit.lib("uv", "uv_strerror", use("listen_status"))),
             builder.module_builder.return_to("main", i32(1)),
         ),
         let("bound", io.ex("tcp_port", use("listener"))),
@@ -980,12 +1055,12 @@ def module(builder, mode=APP, instrumented=False):
             "acceptor",
             builder.call(builder.field(use("listener"), "move"), builder.tuple()),
             use("bound"),
-            use("tmo"),
+            use("timeout"),
         ),
         *(
             []
             if instrumented
-            else [tasks.spawn(builder, kit, "client", use("bound"), use("peer"), use("dead"), use("tmo"))]
+            else [tasks.spawn(builder, kit, "client", use("bound"), use("peer"), use("dead"), use("timeout"))]
         ),
         tasks.spawn(builder, kit, "stopper", kit.lof("uv", "sig_term")),
         tasks.spawn(builder, kit, "stopper", kit.lof("uv", "sig_int")),

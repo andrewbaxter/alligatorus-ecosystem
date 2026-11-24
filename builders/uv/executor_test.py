@@ -27,20 +27,20 @@ def module(builder, mode=APP):
     top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libs(builder, kit, top)
     top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
-    top.append(builder.let("ticker_fn_t", kit.fn_t(["t_event", "t_i32"], "t_void")))
-    top.append(builder.let("waiter_fn_t", kit.fn_t(["t_event"], "t_void")))
-    top.append(builder.let("files_fn_t", kit.fn_t(["t_i32"], "t_void")))
+    top.append(builder.let("ticker_function_type", kit.fn_t(["t_event", "t_i32"], "t_void")))
+    top.append(builder.let("waiter_function_type", kit.fn_t(["t_event"], "t_void")))
+    top.append(builder.let("files_function_type", kit.fn_t(["t_i32"], "t_void")))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
     for name, text in [
-        ("s_tick", "tick 0\n"),
-        ("s_mid", "mid\n"),
-        ("s_woken", "woken\n"),
-        ("s_signal", "signal\n"),
-        ("s_path", "executor-test.txt"),
-        ("s_content", "file content\n"),
-        ("s_bad", "check failed\n"),
-        ("s_dot", "."),
-        ("s_missing", "no-such-file"),
+        ("string_tick", "tick 0\n"),
+        ("string_mid", "mid\n"),
+        ("string_woken", "woken\n"),
+        ("string_signal", "signal\n"),
+        ("string_path", "executor-test.txt"),
+        ("string_content", "file content\n"),
+        ("string_bad", "check failed\n"),
+        ("string_dot", "."),
+        ("string_missing", "no-such-file"),
     ]:
         kit.text(top, name, text)
     top.append(
@@ -61,7 +61,7 @@ def module(builder, mode=APP):
 
     def check(condition):
         return kit.if_(
-            builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))), io.print_("s_bad")
+            builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))), io.print_("string_bad")
         )
 
     def u64(value):
@@ -76,10 +76,10 @@ def module(builder, mode=APP):
     def open_(path, flags):
         """The text dependency `path` opened (the text as an owned buffer bound for the call)."""
         return builder.module_builder.labeled(
-            "__op",
+            "__open",
             builder.sequence(
-                let("__opb", io.text_buf(path)),
-                builder.module_builder.return_to("__op", io.open(use("__opb"), flags, i32(0o644))),
+                let("__open_buffer", io.text_buf(path)),
+                builder.module_builder.return_to("__open", io.open(use("__open_buffer"), flags, i32(0o644))),
             ),
         )
 
@@ -89,9 +89,9 @@ def module(builder, mode=APP):
             name,
             builder.match_of(
                 open_(path, flags),
-                "f",
+                "opened",
                 None,
-                entry("file", builder.call(builder.field(use("f"), "move"), builder.tuple())),
+                entry("file", builder.call(builder.field(use("opened"), "move"), builder.tuple())),
                 entry(
                     "err",
                     builder.sequence(
@@ -103,93 +103,101 @@ def module(builder, mode=APP):
 
     def open_status(path, flags):
         """The status of opening `path`: 0 when it opened (the file dropped at once)."""
-        return builder.match_of(open_(path, flags), "f", None, entry("file", i32(0)), entry("err", use("f")))
+        return builder.match_of(open_(path, flags), "opened", None, entry("file", i32(0)), entry("err", use("opened")))
 
     ticker = builder.sequence(
         let("i", i32(0)),
-        let("line", io.text_buf("s_tick")),
+        let("line", io.text_buf("string_tick")),
         kit.loop(
             "ticks",
-            kit.if_(kit.eq(use("i"), use("n")), kit.brk("ticks")),
+            kit.if_(kit.eq(use("i"), use("count")), kit.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
             kit.set(kit.m(use("line"), "at", usize(5)), kit.wrap(kit.add(use("i"), builder.number(48)), "t_u8")),
             io.stdout_write(use("line"), usize(0), usize(7)),
-            kit.if_(kit.eq(use("i"), builder.number(0)), io.ex("event_set", use("ev"))),
+            kit.if_(kit.eq(use("i"), builder.number(0)), io.ex("event_set", use("event"))),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
     )
-    tasks.coro(builder, kit, top, "ticker", ["ev", "n"], "ticker_fn_t", ticker)
+    tasks.coro(builder, kit, top, "ticker", ["event", "count"], "ticker_function_type", ticker)
 
     waiter = builder.sequence(
-        check(kit.eq(io.event_wait(use("ev")), builder.number(0))),
-        io.print_("s_woken"),
-        let("sig", io.ex("signal", kit.lof("uv", "sig_usr1"))),
+        check(kit.eq(io.event_wait(use("event")), builder.number(0))),
+        io.print_("string_woken"),
+        let("signal", io.ex("signal", kit.lof("uv", "sig_usr1"))),
         kit.lib("c_linux", "raise", kit.lof("uv", "sig_usr1")),
         check(
             kit.eq(
-                io.await_op(builder.call(builder.field(use("sig"), "move"), builder.tuple())), kit.lof("uv", "sig_usr1")
+                io.await_op(builder.call(builder.field(use("signal"), "move"), builder.tuple())),
+                kit.lof("uv", "sig_usr1"),
             )
         ),
-        io.print_("s_signal"),
+        io.print_("string_signal"),
     )
-    tasks.coro(builder, kit, top, "waiter", ["ev"], "waiter_fn_t", waiter)
+    tasks.coro(builder, kit, top, "waiter", ["event"], "waiter_function_type", waiter)
 
     content_length = len("file content\n")
     files = builder.sequence(
         io.await_op(io.ex("sleep", u64(150))),
-        io.print_("s_mid"),
+        io.print_("string_mid"),
         builder.sequence(
             must_open(
-                "wf",
-                "s_path",
+                "write_file",
+                "string_path",
                 kit.add(kit.lof("uv", "o_wronly"), kit.add(kit.lof("uv", "o_creat"), kit.lof("uv", "o_trunc"))),
             ),
-            let("content", io.text_buf("s_content")),
+            let("content", io.text_buf("string_content")),
             let(
-                "wrote", io.file_write(use("wf"), use("content"), usize(0), usize(content_length), kit.num(0, "t_i64"))
+                "wrote",
+                io.file_write(use("write_file"), use("content"), usize(0), usize(content_length), kit.num(0, "t_i64")),
             ),
             check(kit.eq(use("wrote"), builder.number(content_length))),
         ),
-        must_open("rf", "s_path", kit.lof("uv", "o_rdonly")),
-        check(kit.eq(io.file_status(use("rf")), builder.number(content_length))),
+        must_open("read_file", "string_path", kit.lof("uv", "o_rdonly")),
+        check(kit.eq(io.file_status(use("read_file")), builder.number(content_length))),
         *(
             [
                 # The buffer moved out while an operation filling it is pending: a compile error.
-                builder.let("tmp", io.ex("buf_new", usize(8))),
+                builder.let("temporary", io.ex("buf_new", usize(8))),
                 builder.let(
                     "held",
-                    io.ex("fs_read", use("rf"), use("tmp"), usize(0), usize(8), kit.num(0, "t_i64")),
+                    io.ex("fs_read", use("read_file"), use("temporary"), usize(0), usize(8), kit.num(0, "t_i64")),
                 ),
-                builder.let("stolen", builder.call(builder.field(use("tmp"), "move"), builder.tuple())),
+                builder.let("stolen", builder.call(builder.field(use("temporary"), "move"), builder.tuple())),
             ]
             if mode == ERR_PENDING
             else []
         ),
-        let("buf", io.ex("buf_new", usize(64))),
-        let("got", io.file_read(use("rf"), use("buf"), usize(0), usize(64), kit.num(0, "t_i64"))),
-        check(kit.eq(use("got"), builder.number(content_length))),
-        io.stdout_write(use("buf"), usize(0), io.count(use("got"))),
-        check(kit.eq(io.file_read(use("rf"), use("buf"), usize(0), usize(64), use("got")), builder.number(0))),
+        let("buffer", io.ex("buf_new", usize(64))),
+        let("read_count", io.file_read(use("read_file"), use("buffer"), usize(0), usize(64), kit.num(0, "t_i64"))),
+        check(kit.eq(use("read_count"), builder.number(content_length))),
+        io.stdout_write(use("buffer"), usize(0), io.count(use("read_count"))),
+        check(
+            kit.eq(
+                io.file_read(use("read_file"), use("buffer"), usize(0), usize(64), use("read_count")), builder.number(0)
+            )
+        ),
         # A directory is not a regular file; a missing file does not open.
-        must_open("df", "s_dot", kit.lof("uv", "o_rdonly")),
-        check(kit.eq(io.file_status(use("df")), kit.lof("uv", "e_isdir"))),
-        check(kit.eq(open_status("s_missing", kit.lof("uv", "o_rdonly")), kit.lof("uv", "e_noent"))),
+        must_open("directory_file", "string_dot", kit.lof("uv", "o_rdonly")),
+        check(kit.eq(io.file_status(use("directory_file")), kit.lof("uv", "e_isdir"))),
+        check(kit.eq(open_status("string_missing", kit.lof("uv", "o_rdonly")), kit.lof("uv", "e_noent"))),
     )
-    tasks.coro(builder, kit, top, "files", ["n"], "files_fn_t", files)
+    tasks.coro(builder, kit, top, "files", ["count"], "files_function_type", files)
 
     spawns = [
-        tasks.spawn(builder, kit, "ticker", io.ex("event_clone", use("ev")), i32(3)),
-        tasks.spawn(builder, kit, "waiter", io.ex("event_clone", use("ev"))),
+        tasks.spawn(builder, kit, "ticker", io.ex("event_clone", use("event")), i32(3)),
+        tasks.spawn(builder, kit, "waiter", io.ex("event_clone", use("event"))),
         tasks.spawn(builder, kit, "files", i32(0)),
     ]
     if mode == ERROR_RETURN:
-        top.append(builder.let("ret_fn_t", kit.fn_t(["t_i32"], "t_i32")))
-        tasks.coro(builder, kit, top, "bad", ["n"], "ret_fn_t", builder.sequence(builder.return_(use("n"))))
+        top.append(builder.let("return_function_type", kit.fn_t(["t_i32"], "t_i32")))
+        tasks.coro(
+            builder, kit, top, "bad", ["count"], "return_function_type", builder.sequence(builder.return_(use("count")))
+        )
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
     if mode == ERR_THROW:
         top.append(
             builder.let(
-                "throw_fn_t",
+                "throw_function_type",
                 builder.call(
                     kit.llvm("fn_throws"),
                     builder.record(
@@ -205,30 +213,30 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["n"],
-            "throw_fn_t",
-            builder.sequence(builder.call(kit.lof("llvm", "throw"), use("n"))),
+            ["count"],
+            "throw_function_type",
+            builder.sequence(builder.call(kit.lof("llvm", "throw"), use("count"))),
         )
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
     if mode == ERR_BORROW:
-        top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
-        top.append(builder.let("i32_mut", builder.call(builder.field(use("lt"), "mut_type"), use("t_i32"))))
-        top.append(builder.let("borrow_fn_t", kit.fn_t(["i32_mut"], "t_void")))
+        top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
+        top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("t_i32"))))
+        top.append(builder.let("borrow_function_type", kit.fn_t(["i32_mut"], "t_void")))
         tasks.coro(
             builder,
             kit,
             top,
             "bad",
-            ["m"],
-            "borrow_fn_t",
-            builder.sequence(kit.set(use("m"), kit.add(use("m"), builder.number(1)))),
+            ["borrowed"],
+            "borrow_function_type",
+            builder.sequence(kit.set(use("borrowed"), kit.add(use("borrowed"), builder.number(1)))),
         )
-        spawns.extend([let("q", i32(1)), tasks.spawn(builder, kit, "bad", use("q"))])
+        spawns.extend([let("local", i32(1)), tasks.spawn(builder, kit, "bad", use("local"))])
     body = tasks.main_body(
         builder,
         kit,
         kit.set(fails(), i32(0)),
-        let("ev", io.ex("event_new", builder.tuple())),
+        let("event", io.ex("event_new", builder.tuple())),
         *spawns,
         let("left", io.ex("run", builder.tuple())),
         builder.module_builder.return_to("main", kit.add(use("left"), fails())),

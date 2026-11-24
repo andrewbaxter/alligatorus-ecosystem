@@ -65,7 +65,7 @@ NULL_COLUMN = -1
 
 
 def _integer(protocol_mirror, scope, identifier, byte_count, signed=True):
-    """A big endian int of the next `nbytes` bytes."""
+    """A big endian int of the next `byte_count` bytes."""
     i = scope.int(identifier, BIG, signed)
     protocol_mirror.connect(scope.serial().fixed_range(identifier + "_r", byte_count).port(), i.input())
     return i.output()

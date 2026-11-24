@@ -130,8 +130,8 @@ def _statement(builder, call):
 
 
 def take_fields(builder, out, code_value, names, prefix, codes=None):
-    """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`. With `codes` (the
-    name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
+    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`. With `codes`
+    (the name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
     body wherever it is read must carry no code (a target literal's first component carries the parts' code, see
     llvm's h_compose), the caller runs `codes` once."""
     out.append(
@@ -374,7 +374,7 @@ def _vec_call(builder, name, method, *arguments):
 
 
 def _push(builder, byte):
-    """Appends `b` (an int) to the data."""
+    """Appends `byte` (an int) to the data."""
     return _vec_call(builder, "data", "push", byte)
 
 

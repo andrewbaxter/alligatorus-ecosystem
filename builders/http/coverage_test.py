@@ -12,9 +12,9 @@ def module(builder):
         [("http", http.FILE)],
         [
             (
-                "h",
+                "http_library",
                 builder.call(
-                    builder.field(builder.use("http"), "lib"),
+                    builder.field(builder.use("http"), "library"),
                     builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
                 ),
             )

@@ -18,7 +18,7 @@ def module(builder):
     top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libs(builder, kit, top)
     top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
-    top.append(builder.let("ev_fn_t", kit.fn_t(["t_event"], "t_void")))
+    top.append(builder.let("event_function_type", kit.fn_t(["t_event"], "t_void")))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
     top.append(
         builder.let(
@@ -40,26 +40,43 @@ def module(builder):
         return kit.if_(builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))))
 
     def holding(name, *statements):
-        """A body: a buffer of 16 bytes bound as `name`, then `stmts`."""
+        """A body: a buffer of 16 bytes bound as `name`, then `statements`."""
         return builder.sequence(let(name, io.ex("buf_new", kit.num(16, "t_usize"))), *statements)
 
-    tasks.coro(builder, kit, top, "inner", ["ev"], "ev_fn_t", holding("ib", io.event_wait(use("ev"))), spawned=False)
-    middle = holding("mb", builder.call(kit.lof("inner", "call"), use("ev")))
-    tasks.coro(builder, kit, top, "middle", ["ev"], "ev_fn_t", middle, spawned=False)
-    outer = holding("ob", builder.call(kit.lof("middle", "call"), use("ev")))
-    tasks.coro(builder, kit, top, "outer", ["ev"], "ev_fn_t", outer)
-    tasks.coro(builder, kit, top, "setter", ["ev"], "ev_fn_t", builder.sequence(io.ex("event_set", use("ev"))))
+    tasks.coro(
+        builder,
+        kit,
+        top,
+        "inner",
+        ["event"],
+        "event_function_type",
+        holding("inner_buffer", io.event_wait(use("event"))),
+        spawned=False,
+    )
+    middle = holding("middle_buffer", builder.call(kit.lof("inner", "call"), use("event")))
+    tasks.coro(builder, kit, top, "middle", ["event"], "event_function_type", middle, spawned=False)
+    outer = holding("outer_buffer", builder.call(kit.lof("middle", "call"), use("event")))
+    tasks.coro(builder, kit, top, "outer", ["event"], "event_function_type", outer)
+    tasks.coro(
+        builder,
+        kit,
+        top,
+        "setter",
+        ["event"],
+        "event_function_type",
+        builder.sequence(io.ex("event_set", use("event"))),
+    )
 
     body = tasks.main_body(
         builder,
         kit,
         kit.set(fails(), kit.num(0, "t_i32")),
-        let("ev", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("ev"))),
+        let("event", io.ex("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event"))),
         count(kit.eq(io.ex("run", builder.tuple()), builder.number(1))),
-        let("ev2", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("ev2"))),
-        tasks.spawn(builder, kit, "setter", io.ex("event_clone", use("ev2"))),
+        let("event_again", io.ex("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event_again"))),
+        tasks.spawn(builder, kit, "setter", io.ex("event_clone", use("event_again"))),
         count(kit.eq(io.ex("run", builder.tuple()), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )

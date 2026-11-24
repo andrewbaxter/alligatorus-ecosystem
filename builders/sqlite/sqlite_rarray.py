@@ -150,12 +150,12 @@ def _lowered_use(builder, name, depth):
 
 
 def _raw_constant(builder, name, depth):
-    """The raw layer's constant `name`, `d` stages below the module."""
+    """The raw layer's constant `name`, `depth` stages below the module."""
     return lower_times(builder, builder.field(builder.use("raw"), name), depth)
 
 
 def _raw_call(builder, depth, name, *arguments):
-    """A call of the raw layer's extern `name`, `d` stages below the module."""
+    """A call of the raw layer's extern `name`, `depth` stages below the module."""
     argument = builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]
     return builder.call(lower_times(builder, builder.field(builder.use("raw"), name), depth), argument)
 
@@ -165,12 +165,12 @@ def _cast(builder, depth, value, type_name):
 
 
 def _field_at(builder, pointer, field):
-    """The field `field` of the struct `ptr` points at: a place."""
+    """The field `field` of the struct `pointer` points at: a place."""
     return builder.field(pointer_at(builder, pointer, builder.number(0)), field)
 
 
 def _elem(builder, pointer, index):
-    """The address of element `index` of the array at the typed pointer `ptr`."""
+    """The address of element `index` of the array at the typed pointer `pointer`."""
     return builder.module_builder.operator_add(pointer, index)
 
 
@@ -190,7 +190,7 @@ def _text(builder, depth, name):
 
 
 def _adopt(builder, pointer, depth):
-    """The block pointer `ptr` (`ptr(void)`) of an array owner given up with `forget`, adopted back as an owner (its
+    """The block pointer `pointer` (`ptr(void)`) of an array owner given up with `forget`, adopted back as an owner (its
     drop releases that owner's count)."""
     return builder.module_builder.as_(
         builder.module_builder.as_(pointer, _lowered_use(builder, "array_raw", depth)),
@@ -206,7 +206,7 @@ def _forget(builder, owner, depth):
 
 
 def _values(builder, array):
-    """The elements (the shared vec, borrowed shared) of the array `h` (a borrow, an owner or the raw handle)."""
+    """The elements (the shared vec, borrowed shared) of the array `array` (a borrow, an owner or the raw handle)."""
     return builder.call(builder.field(array, "get"), builder.tuple())
 
 
@@ -239,7 +239,7 @@ def _value(builder, kind, depth, int_=None, real=None, bytes_=None):
 
 
 def _push(builder, value, *before):
-    """The body of a push onto `vs`: `pre` statements, then `value` appended."""
+    """The body of a push onto `vs`: `before` statements, then `value` appended."""
     return builder.sequence(*before, builder.call(builder.field(builder.use("vs"), "push"), value))
 
 
@@ -254,7 +254,7 @@ def _copied(builder, kind):
 
 
 def _wide(builder, value, depth):
-    """The i32 `n` as an i64."""
+    """The i32 `value` as an i64."""
     return builder.call(
         builder.field(builder.module_builder.as_(value, _lowered_use(builder, "t_i32", depth)), "wrap"),
         _lowered_use(builder, "t_i64", depth),

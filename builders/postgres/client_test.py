@@ -76,7 +76,7 @@ def module(builder):
         return module_builder.as_(builder.number(value), lowered("t_u8"))
 
     def same(value, data):
-        """Whether the byte vec expression `v` holds `data` (bytes or text)."""
+        """Whether the byte vec expression `value` holds `data` (bytes or text)."""
         data = data.encode() if isinstance(data, str) else data
         condition = builder.equal(builder.field(value, "len"), builder.number(len(data)))
         for i, byte in enumerate(data):
@@ -88,7 +88,7 @@ def module(builder):
         return condition
 
     def column(result, row, i):
-        """Column `i` of row `row` of the result binding `r` (a `Column`, in place)."""
+        """Column `i` of row `row` of the result binding `result` (a `Column`, in place)."""
         return builder.call(
             builder.field(
                 builder.field(
