@@ -67,13 +67,13 @@ def module(builder):
         return builder.call(postgres_field(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
     def true():
-        return module_builder.as_(builder.boolean(True), lowered("t_i1"))
+        return module_builder.as_(builder.boolean(True), lowered("type_i1"))
 
     def false():
-        return module_builder.as_(builder.boolean(False), lowered("t_i1"))
+        return module_builder.as_(builder.boolean(False), lowered("type_i1"))
 
     def u8(value):
-        return module_builder.as_(builder.number(value), lowered("t_u8"))
+        return module_builder.as_(builder.number(value), lowered("type_u8"))
 
     def same(value, data):
         """Whether the byte vec expression `value` holds `data` (bytes or text)."""

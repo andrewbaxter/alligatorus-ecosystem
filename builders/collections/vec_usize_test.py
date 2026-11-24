@@ -29,14 +29,14 @@ def module(builder, mode):
     setup = []
     llvm_setup(builder, setup)
     for name in ["u8", "usize", "isize"]:
-        setup.append(builder.let("t_" + name, builder.field(builder.use("llvm"), name)))
+        setup.append(builder.let("type_" + name, builder.field(builder.use("llvm"), name)))
     setup.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -44,7 +44,7 @@ def module(builder, mode):
     top = []
     printf = llvm_top_start(builder, top, setup)
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     top.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
     top.append(builder.let("loop", builder.field(builder.use("llvm"), "loop")))
 
@@ -55,12 +55,12 @@ def module(builder, mode):
         )
 
     def usize(number):
-        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "t_usize"))
+        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "type_usize"))
 
     # usize's maximum: -1 as isize wrapped (a number literal holds no more than 2^53)
     size_max = builder.call(
-        builder.field(builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_isize")), "wrap"),
-        _lower_use(builder, "t_usize"),
+        builder.field(builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_isize")), "wrap"),
+        _lower_use(builder, "type_usize"),
     )
     filled = [
         builder.let("values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
@@ -72,19 +72,21 @@ def module(builder, mode):
             *filled,
             builder.let(
                 "length",
-                builder.module_builder.as_(builder.field(builder.use("values"), "len"), _lower_use(builder, "t_usize")),
+                builder.module_builder.as_(
+                    builder.field(builder.use("values"), "len"), _lower_use(builder, "type_usize")
+                ),
             ),
             check(builder.equal(builder.use("length"), builder.number(3))),
             check(
                 builder.module_builder.operator_ge(
                     builder.module_builder.as_(
-                        builder.field(builder.use("values"), "cap"), _lower_use(builder, "t_usize")
+                        builder.field(builder.use("values"), "cap"), _lower_use(builder, "type_usize")
                     ),
                     builder.use("length"),
                 )
             ),
             builder.let("index", usize(0)),
-            builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+            builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
             builder.module_builder.labeled(
                 "sum",
                 builder.foreach(
@@ -116,7 +118,9 @@ def module(builder, mode):
             # an unsigned narrower index widens losslessly
             check(
                 builder.equal(
-                    method("values", "at", builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_u8"))),
+                    method(
+                        "values", "at", builder.module_builder.as_(builder.number(2), _lower_use(builder, "type_u8"))
+                    ),
                     builder.number(30),
                 )
             ),
@@ -148,7 +152,7 @@ def module(builder, mode):
             ),
             builder.return_(
                 builder.call(
-                    builder.field(builder.field(builder.use("bad"), "len"), "wrap"), _lower_use(builder, "t_i32")
+                    builder.field(builder.field(builder.use("bad"), "len"), "wrap"), _lower_use(builder, "type_i32")
                 )
             ),
         )
@@ -167,7 +171,7 @@ def module(builder, mode):
     elif mode == ERROR_I32:
         body = builder.sequence(
             *filled,
-            builder.let("index", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+            builder.let("index", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
             builder.return_(method("values", "at", builder.use("index"))),
         )
     else:

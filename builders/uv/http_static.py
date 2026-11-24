@@ -145,19 +145,23 @@ def module(builder, mode=APP):
         top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
     # a hex digit's value, when the byte is one
     top.append(
-        builder.let("option_u8", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_u8")))
+        builder.let("option_u8", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_u8")))
     )
-    top.append(builder.let("t_option_u8", builder.field(builder.use("option_u8"), "type")))
-    top.append(builder.let("t_timeval64", builder.field(builder.use("uv"), "timeval64")))
-    top.append(builder.let("t_p_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
-    top.append(builder.let("t_stream", builder.field(builder.use("executor"), "stream")))
-    top.append(builder.let("ticker_function_type", kit.function_type(["t_u64"], "t_void")))
-    top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_u64", "t_u64"], "t_void")))
-    top.append(builder.let("handler_function_type", kit.function_type(["connection", "bytes", "t_u64"], "t_void")))
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_i32"], "t_void")))
+    top.append(builder.let("type_option_u8", builder.field(builder.use("option_u8"), "type")))
+    top.append(builder.let("type_timeval64", builder.field(builder.use("uv"), "timeval64")))
+    top.append(builder.let("type_pointer_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
+    top.append(builder.let("ticker_function_type", kit.function_type(["type_u64"], "type_void")))
+    top.append(
+        builder.let("acceptor_function_type", kit.function_type(["type_stream", "type_u64", "type_u64"], "type_void"))
+    )
+    top.append(
+        builder.let("handler_function_type", kit.function_type(["connection", "bytes", "type_u64"], "type_void"))
+    )
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_i32"], "type_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
-    kit.global_zeroed(top, "exit_status", "t_i32")
+    kit.global_zeroed(top, "exit_status", "type_i32")
     texts = [
         ("string_port_environment", "PORT"),
         ("string_timeout_environment", "HTTP_TIMEOUT_MS"),
@@ -207,19 +211,19 @@ def module(builder, mode=APP):
     http_glue.dependencies(top)
 
     def libc_call(name, *arguments):
-        return kit.library_call("c", name, *arguments)
+        return kit.library_call("libc", name, *arguments)
 
     def u64(value):
-        return kit.number(value, "t_u64")
+        return kit.number(value, "type_u64")
 
     def usize(value):
-        return kit.number(value, "t_usize")
+        return kit.number(value, "type_usize")
 
     def i32(value):
-        return kit.number(value, "t_i32")
+        return kit.number(value, "type_i32")
 
     def u8(value):
-        return kit.number(value, "t_u8")
+        return kit.number(value, "type_u8")
 
     def now():
         return io.executor_call("now", builder.tuple())
@@ -273,8 +277,8 @@ def module(builder, mode=APP):
         top,
         "hex_value",
         ["character"],
-        ["t_u8"],
-        "t_option_u8",
+        ["type_u8"],
+        "type_option_u8",
         digit_range("0", "9", 0),
         digit_range("a", "f", 10),
         digit_range("A", "F", 10),
@@ -308,7 +312,7 @@ def module(builder, mode=APP):
         "decode",
         ["target", "destination"],
         ["bytes_ref", "bytes_mut"],
-        "t_i1",
+        "type_i1",
         let("length", byte_length(use("target"))),
         let("i", usize(0)),
         kit.if_(
@@ -384,7 +388,7 @@ def module(builder, mode=APP):
         "encode",
         ["source", "destination"],
         ["bytes_ref", "bytes_mut"],
-        "t_void",
+        "type_void",
         let("length", byte_length(use("source"))),
         let("i", usize(0)),
         kit.loop(
@@ -411,7 +415,7 @@ def module(builder, mode=APP):
         "has_dot_dot",
         ["path"],
         ["bytes_ref"],
-        "t_i1",
+        "type_i1",
         let("length", byte_length(use("path"))),
         let("i", usize(0)),
         kit.loop(
@@ -446,7 +450,7 @@ def module(builder, mode=APP):
         "ends_with",
         ["text", "suffix"],
         ["bytes_ref", "bytes_ref"],
-        "t_i1",
+        "type_i1",
         let("length", byte_length(use("text"))),
         let("suffix_length", byte_length(use("suffix"))),
         kit.if_(kit.less(use("length"), use("suffix_length")), kit.return_(kit.boolean(False))),
@@ -470,8 +474,8 @@ def module(builder, mode=APP):
         top,
         "within_root",
         ["real", "length", "root"],
-        ["bytes_ref", "t_usize", "bytes_ref"],
-        "t_i1",
+        ["bytes_ref", "type_usize", "bytes_ref"],
+        "type_i1",
         let("root_length", byte_length(use("root"))),
         kit.if_(kit.less(use("length"), use("root_length")), kit.return_(kit.boolean(False))),
         let("i", usize(0)),
@@ -497,14 +501,15 @@ def module(builder, mode=APP):
         top,
         "push_two_digits",
         ["destination", "number"],
-        ["bytes_mut", "t_u64"],
-        "t_void",
+        ["bytes_mut", "type_u64"],
+        "type_void",
         push(
-            use("destination"), kit.add(kit.wrap(kit.divide(use("number"), builder.number(10)), "t_u8"), u8(ord("0")))
+            use("destination"),
+            kit.add(kit.wrap(kit.divide(use("number"), builder.number(10)), "type_u8"), u8(ord("0"))),
         ),
         push(
             use("destination"),
-            kit.add(kit.wrap(kit.remainder(use("number"), builder.number(10)), "t_u8"), u8(ord("0"))),
+            kit.add(kit.wrap(kit.remainder(use("number"), builder.number(10)), "type_u8"), u8(ord("0"))),
         ),
         kit.return_(),
     )
@@ -515,22 +520,22 @@ def module(builder, mode=APP):
         "time_now",
         [],
         [],
-        "t_u64",
-        let("time_value", builder.call(kit.lower_field("values", "zero"), kit.lower_use("t_timeval64"))),
+        "type_u64",
+        let("time_value", builder.call(kit.lower_field("values", "zero"), kit.lower_use("type_timeval64"))),
         let(
             "time_value_pointer",
             builder.call(
-                kit.lower_field("llvm", "addr_of"),
-                builder.record(entry("value", use("time_value")), entry("to", kit.lower_use("t_p_timeval64"))),
+                kit.lower_field("llvm", "address_of"),
+                builder.record(entry("value", use("time_value")), entry("to", kit.lower_use("type_pointer_timeval64"))),
             ),
         ),
         kit.library_call("uv", "uv_gettimeofday", use("time_value_pointer")),
-        kit.return_(kit.numeric_cast(kit.field(use("time_value_pointer"), "sec"), "t_u64")),
+        kit.return_(kit.numeric_cast(kit.field(use("time_value_pointer"), "sec"), "type_u64")),
     )
 
     def name_of(names, index):
         """Statement: entry `index` (a u64) of the three-letter names text `names` pushed onto `destination`."""
-        offset = kit.numeric_cast(kit.multiply(index, builder.number(3)), "t_usize")
+        offset = kit.numeric_cast(kit.multiply(index, builder.number(3)), "type_usize")
         return kit.call_method(
             use("destination"),
             "extend",
@@ -544,8 +549,8 @@ def module(builder, mode=APP):
         top,
         "date_push",
         ["destination", "seconds"],
-        ["bytes_mut", "t_u64"],
-        "t_void",
+        ["bytes_mut", "type_u64"],
+        "type_void",
         let("days", kit.divide(use("seconds"), builder.number(SECONDS_PER_DAY))),
         let("time_of_day", kit.remainder(use("seconds"), builder.number(SECONDS_PER_DAY))),
         name_of(
@@ -786,7 +791,7 @@ def module(builder, mode=APP):
             # Where the descriptor really is (symbolic links followed): inside the root, or refused.
             let("proc_path", text("string_proc_fd")),
             http_glue.push_u64(
-                use("proc_path"), kit.numeric_cast(io.executor_call("file_descriptor", use("file")), "t_u64")
+                use("proc_path"), kit.numeric_cast(io.executor_call("file_descriptor", use("file")), "type_u64")
             ),
             let("real_length", io.real_path(use("proc_path"), use("real_path_buffer"))),
             kit.if_(kit.less(use("real_length"), builder.number(0)), fail(404)),
@@ -821,19 +826,19 @@ def module(builder, mode=APP):
             ),
             let("ok_headers", library_call("headers_new", builder.tuple())),
             push_header(use("ok_headers"), "string_content_type", content_type),
-            *common_headers(use("ok_headers"), http_glue.decimal(kit.numeric_cast(use("size"), "t_u64"))),
+            *common_headers(use("ok_headers"), http_glue.decimal(kit.numeric_cast(use("size"), "type_u64"))),
             *send(200, "ok_headers"),
             kit.if_(
                 builder.not_(use("head_only")),
                 # Chunk by chunk, two buffers: the next read runs while the previous chunk goes out.
                 let("first_buffer", io.executor_call("buffer_new", usize(CHUNK))),
                 let("second_buffer", io.executor_call("buffer_new", usize(CHUNK))),
-                let("offset", kit.number(0, "t_i64")),
+                let("offset", kit.number(0, "type_i64")),
                 let(
                     "first_received",
                     io.file_read(use("file"), use("first_buffer"), usize(0), usize(CHUNK), use("offset")),
                 ),
-                let("second_received", kit.number(0, "t_i64")),
+                let("second_received", kit.number(0, "type_i64")),
                 kit.loop(
                     "body",
                     kit.if_(kit.less_equal(use("first_received"), builder.number(0)), kit.break_("body")),
@@ -920,7 +925,7 @@ def module(builder, mode=APP):
             kit.if_(
                 kit.less(use("accept_status"), builder.number(0)),
                 let("message", text("string_accept_failed")),
-                let("error_text", kit.library_call("uv", "uv_strerror", kit.wrap(use("accept_status"), "t_i32"))),
+                let("error_text", kit.library_call("uv", "uv_strerror", kit.wrap(use("accept_status"), "type_i32"))),
                 io.append(use("message"), use("error_text"), libc_call("strlen", use("error_text"))),
                 push_byte(use("message"), "\n"),
                 http_glue.print_("message"),
@@ -977,7 +982,9 @@ def module(builder, mode=APP):
         let("any", text("string_any")),
         let(
             "listen_status",
-            io.executor_call("tcp_listen", use("listener"), use("any"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)),
+            io.executor_call(
+                "tcp_listen", use("listener"), use("any"), kit.wrap(use("port"), "type_u16"), i32(BACKLOG)
+            ),
         ),
         kit.if_(
             kit.less(use("listen_status"), builder.number(0)),

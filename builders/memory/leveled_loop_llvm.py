@@ -28,7 +28,7 @@ def module(builder, mode=INLINE):
     kit.bind(top)
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
@@ -48,7 +48,7 @@ def module(builder, mode=INLINE):
                 builder.record(
                     entry("set", use("lifetime_set")),
                     entry("index", builder.number(0)),
-                    entry("under", use("t_pointer_void")),
+                    entry("under", use("type_pointer_void")),
                 ),
             ),
         )
@@ -59,19 +59,19 @@ def module(builder, mode=INLINE):
             builder.call(
                 builder.field(use("destructor"), "type"),
                 builder.record(
-                    entry("under", use("t_pointer_void")),
-                    entry("destroy", builder.stage(kit.library_call("c", "free", use("self")))),
+                    entry("under", use("type_pointer_void")),
+                    entry("destroy", builder.stage(kit.library_call("libc", "free", use("self")))),
                 ),
             ),
         )
     )
     top.append(builder.let("owned_block", builder.field(use("block_parts"), "own")))
-    kit.dependency(top, "ignore", ["value"], ["t_i32"], "t_void", kit.return_())
+    kit.dependency(top, "ignore", ["value"], ["type_i32"], "type_void", kit.return_())
     top.append(
         builder.let(
             "record_type",
             builder.call(
-                kit.llvm("record"), builder.record(entry("block", use("level_0")), entry("value", use("t_i32")))
+                kit.llvm("record"), builder.record(entry("block", use("level_0")), entry("value", use("type_i32")))
             ),
         )
     )
@@ -105,7 +105,9 @@ def module(builder, mode=INLINE):
         )
     )
     # an owned record `{value}` and a level 0 reference type to it
-    top.append(builder.let("cell_type", builder.call(kit.llvm("record"), builder.record(entry("value", use("t_i32"))))))
+    top.append(
+        builder.let("cell_type", builder.call(kit.llvm("record"), builder.record(entry("value", use("type_i32")))))
+    )
     top.append(
         builder.let(
             "cell_parts",
@@ -132,7 +134,7 @@ def module(builder, mode=INLINE):
             ),
         )
     )
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     held = builder.module_builder.as_(
         builder.module_builder.as_(
             builder.record(
@@ -146,7 +148,9 @@ def module(builder, mode=INLINE):
     if mode in FLOORS:
         # a type holding the level 0 reference, as a plain owned type: no binding of it is allowed
         if mode == ERROR_STRUCT_FLOOR:
-            top.append(builder.let("floor_type", kit.struct_type("floor", [("block", "level_0"), ("value", "t_i32")])))
+            top.append(
+                builder.let("floor_type", kit.struct_type("floor", [("block", "level_0"), ("value", "type_i32")]))
+            )
         else:
             top.append(
                 builder.let(
@@ -165,7 +169,7 @@ def module(builder, mode=INLINE):
                     builder.field(use("destructor"), "type"),
                     builder.record(
                         entry("under", use("floor_type")),
-                        entry("destroy", builder.stage(kit.call("ignore", kit.number(0, "t_i32")))),
+                        entry("destroy", builder.stage(kit.call("ignore", kit.number(0, "type_i32")))),
                     ),
                 ),
             )
@@ -174,25 +178,25 @@ def module(builder, mode=INLINE):
 
     def fresh():
         return builder.module_builder.as_(
-            kit.library_call("c", "malloc", kit.number(8, "t_usize")), kit.lower_use("owned_block")
+            kit.library_call("libc", "malloc", kit.number(8, "type_usize")), kit.lower_use("owned_block")
         )
 
     if mode in FLOORS:
         body = builder.sequence(
             builder.let(
                 "floor_pointer",
-                kit.cast(kit.library_call("c", "malloc", kit.number(32, "t_usize")), "floor_pointer_type"),
+                kit.cast(kit.library_call("libc", "malloc", kit.number(32, "type_usize")), "floor_pointer_type"),
             ),
             builder.let(
                 "floor_value", builder.module_builder.as_(kit.at(use("floor_pointer")), kit.lower_use("owned_floor"))
             ),
-            builder.return_(kit.number(0, "t_i32")),
+            builder.return_(kit.number(0, "type_i32")),
         )
     elif mode == ERROR_SET:
         body = builder.sequence(
             *_cell_ref(builder, kit),
-            kit.set(builder.field(use("cell_reference"), "value"), kit.number(2, "t_i32")),
-            builder.return_(kit.number(0, "t_i32")),
+            kit.set(builder.field(use("cell_reference"), "value"), kit.number(2, "type_i32")),
+            builder.return_(kit.number(0, "type_i32")),
         )
     else:
         body = _loop_body(builder, kit, held, fresh)
@@ -223,18 +227,18 @@ def _loop_body(builder, kit, held, fresh):
         *_cell_ref(builder, kit),
         builder.if_only(
             kit.not_equal(builder.field(use("cell_reference"), "value"), builder.number(1)),
-            builder.return_(kit.number(1, "t_i32")),
+            builder.return_(kit.number(1, "type_i32")),
         ),
         builder.let("block_owner", fresh()),
         builder.let("block_reference", builder.module_builder.as_(use("block_owner"), kit.lower_use("level_0"))),
-        builder.let("i", kit.number(0, "t_i32")),
+        builder.let("i", kit.number(0, "type_i32")),
         kit.loop(
             "rounds",
             builder.let("held", held),
             kit.if_(kit.greater_equal(use("i"), builder.number(3)), kit.break_("rounds")),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
-        builder.return_(kit.number(0, "t_i32")),
+        builder.return_(kit.number(0, "type_i32")),
     )
 
 
@@ -246,7 +250,7 @@ def _cell_ref(builder, kit):
             "cell",
             builder.module_builder.as_(
                 builder.module_builder.as_(
-                    builder.record(entry("value", kit.number(1, "t_i32"))), kit.lower_use("cell_type")
+                    builder.record(entry("value", kit.number(1, "type_i32"))), kit.lower_use("cell_type")
                 ),
                 kit.lower_use("owned_cell"),
             ),

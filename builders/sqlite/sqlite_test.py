@@ -48,14 +48,14 @@ def module(builder, mode=APP):
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("sqlite", builder.import_local("sqlite", FILE)))
-    top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
+    top.append(builder.let("type_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -80,10 +80,10 @@ def module(builder, mode=APP):
         return builder.lower(builder.field(builder.use("sqlite"), name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lowered("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lowered("type_i32"))
 
     def i64(value):
-        return builder.module_builder.as_(builder.number(value), lowered("t_i64"))
+        return builder.module_builder.as_(builder.number(value), lowered("type_i64"))
 
     def text(name):
         return builder.module_builder.as_(builder.call(lowered(name), builder.tuple()), sqlite_field("bytes_of"))
@@ -97,7 +97,7 @@ def module(builder, mode=APP):
             name,
             builder.module_builder.try_catch_finally(
                 builder.sequence(body_, builder.return_(i32(-1))),
-                ("error", lowered("t_i32"), builder.use("error")),
+                ("error", lowered("type_i32"), builder.use("error")),
                 None,
             ),
         )
@@ -130,7 +130,7 @@ def module(builder, mode=APP):
             checks,
             (
                 "error",
-                lowered("t_i32"),
+                lowered("type_i32"),
                 builder.module_builder.set(
                     builder.use("fails"), builder.module_builder.operator_add(builder.use("error"), builder.number(100))
                 ),

@@ -26,16 +26,21 @@ LIBRARY = "sqlite3"
 
 EXTERNS = [
     # connections
-    Extern("sqlite3_open", ["pu8", "ppv"], "i32", False),
-    Extern("sqlite3_open_v2", ["pu8", "ppv", "i32", "pu8"], "i32", False),
+    Extern("sqlite3_open", ["pointer_u8", "pointer_pointer_void"], "i32", False),
+    Extern("sqlite3_open_v2", ["pointer_u8", "pointer_pointer_void", "i32", "pointer_u8"], "i32", False),
     Extern("sqlite3_close", ["pointer_void"], "i32", False),
     Extern("sqlite3_close_v2", ["pointer_void"], "i32", False),
-    Extern("sqlite3_exec", ["pointer_void", "pu8", "pointer_void", "pointer_void", "ppu8"], "i32", False),
+    Extern(
+        "sqlite3_exec",
+        ["pointer_void", "pointer_u8", "pointer_void", "pointer_void", "pointer_pointer_u8"],
+        "i32",
+        False,
+    ),
     Extern("sqlite3_errcode", ["pointer_void"], "i32", False),
     Extern("sqlite3_extended_errcode", ["pointer_void"], "i32", False),
     Extern("sqlite3_extended_result_codes", ["pointer_void", "i32"], "i32", False),
-    Extern("sqlite3_errmsg", ["pointer_void"], "pu8", False),
-    Extern("sqlite3_errstr", ["i32"], "pu8", False),
+    Extern("sqlite3_errmsg", ["pointer_void"], "pointer_u8", False),
+    Extern("sqlite3_errstr", ["i32"], "pointer_u8", False),
     Extern("sqlite3_error_offset", ["pointer_void"], "i32", False),
     Extern("sqlite3_changes", ["pointer_void"], "i32", False),
     Extern("sqlite3_changes64", ["pointer_void"], "i64", False),
@@ -46,13 +51,23 @@ EXTERNS = [
     Extern("sqlite3_interrupt", ["pointer_void"], "void", False),
     Extern("sqlite3_is_interrupted", ["pointer_void"], "i32", False),
     Extern("sqlite3_get_autocommit", ["pointer_void"], "i32", False),
-    Extern("sqlite3_db_readonly", ["pointer_void", "pu8"], "i32", False),
-    Extern("sqlite3_db_filename", ["pointer_void", "pu8"], "pu8", False),
+    Extern("sqlite3_db_readonly", ["pointer_void", "pointer_u8"], "i32", False),
+    Extern("sqlite3_db_filename", ["pointer_void", "pointer_u8"], "pointer_u8", False),
     Extern("sqlite3_limit", ["pointer_void", "i32", "i32"], "i32", False),
     Extern("sqlite3_next_stmt", ["pointer_void", "pointer_void"], "pointer_void", False),
     # statements
-    Extern("sqlite3_prepare_v2", ["pointer_void", "pu8", "i32", "ppv", "ppu8"], "i32", False),
-    Extern("sqlite3_prepare_v3", ["pointer_void", "pu8", "i32", "u32", "ppv", "ppu8"], "i32", False),
+    Extern(
+        "sqlite3_prepare_v2",
+        ["pointer_void", "pointer_u8", "i32", "pointer_pointer_void", "pointer_pointer_u8"],
+        "i32",
+        False,
+    ),
+    Extern(
+        "sqlite3_prepare_v3",
+        ["pointer_void", "pointer_u8", "i32", "u32", "pointer_pointer_void", "pointer_pointer_u8"],
+        "i32",
+        False,
+    ),
     Extern("sqlite3_finalize", ["pointer_void"], "i32", False),
     Extern("sqlite3_step", ["pointer_void"], "i32", False),
     Extern("sqlite3_reset", ["pointer_void"], "i32", False),
@@ -62,68 +77,73 @@ EXTERNS = [
     Extern("sqlite3_stmt_readonly", ["pointer_void"], "i32", False),
     Extern("sqlite3_stmt_busy", ["pointer_void"], "i32", False),
     Extern("sqlite3_stmt_isexplain", ["pointer_void"], "i32", False),
-    Extern("sqlite3_sql", ["pointer_void"], "pu8", False),
-    Extern("sqlite3_expanded_sql", ["pointer_void"], "pu8", False),
+    Extern("sqlite3_sql", ["pointer_void"], "pointer_u8", False),
+    Extern("sqlite3_expanded_sql", ["pointer_void"], "pointer_u8", False),
     Extern("sqlite3_db_handle", ["pointer_void"], "pointer_void", False),
     # parameters
     Extern("sqlite3_bind_null", ["pointer_void", "i32"], "i32", False),
     Extern("sqlite3_bind_int", ["pointer_void", "i32", "i32"], "i32", False),
     Extern("sqlite3_bind_int64", ["pointer_void", "i32", "i64"], "i32", False),
     Extern("sqlite3_bind_double", ["pointer_void", "i32", "f64"], "i32", False),
-    Extern("sqlite3_bind_text", ["pointer_void", "i32", "pu8", "i32", "pointer_void"], "i32", False),
-    Extern("sqlite3_bind_text64", ["pointer_void", "i32", "pu8", "u64", "pointer_void", "u8"], "i32", False),
+    Extern("sqlite3_bind_text", ["pointer_void", "i32", "pointer_u8", "i32", "pointer_void"], "i32", False),
+    Extern("sqlite3_bind_text64", ["pointer_void", "i32", "pointer_u8", "u64", "pointer_void", "u8"], "i32", False),
     Extern("sqlite3_bind_blob", ["pointer_void", "i32", "pointer_void", "i32", "pointer_void"], "i32", False),
     Extern("sqlite3_bind_blob64", ["pointer_void", "i32", "pointer_void", "u64", "pointer_void"], "i32", False),
     Extern("sqlite3_bind_zeroblob", ["pointer_void", "i32", "i32"], "i32", False),
     Extern("sqlite3_bind_zeroblob64", ["pointer_void", "i32", "u64"], "i32", False),
     Extern("sqlite3_bind_parameter_count", ["pointer_void"], "i32", False),
-    Extern("sqlite3_bind_parameter_index", ["pointer_void", "pu8"], "i32", False),
-    Extern("sqlite3_bind_parameter_name", ["pointer_void", "i32"], "pu8", False),
-    Extern("sqlite3_bind_pointer", ["pointer_void", "i32", "pointer_void", "pu8", "pointer_void"], "i32", False),
+    Extern("sqlite3_bind_parameter_index", ["pointer_void", "pointer_u8"], "i32", False),
+    Extern("sqlite3_bind_parameter_name", ["pointer_void", "i32"], "pointer_u8", False),
+    Extern("sqlite3_bind_pointer", ["pointer_void", "i32", "pointer_void", "pointer_u8", "pointer_void"], "i32", False),
     # columns
     Extern("sqlite3_column_type", ["pointer_void", "i32"], "i32", False),
     Extern("sqlite3_column_int", ["pointer_void", "i32"], "i32", False),
     Extern("sqlite3_column_int64", ["pointer_void", "i32"], "i64", False),
     Extern("sqlite3_column_double", ["pointer_void", "i32"], "f64", False),
-    Extern("sqlite3_column_text", ["pointer_void", "i32"], "pu8", False),
+    Extern("sqlite3_column_text", ["pointer_void", "i32"], "pointer_u8", False),
     Extern("sqlite3_column_blob", ["pointer_void", "i32"], "pointer_void", False),
     Extern("sqlite3_column_bytes", ["pointer_void", "i32"], "i32", False),
-    Extern("sqlite3_column_name", ["pointer_void", "i32"], "pu8", False),
-    Extern("sqlite3_column_decltype", ["pointer_void", "i32"], "pu8", False),
+    Extern("sqlite3_column_name", ["pointer_void", "i32"], "pointer_u8", False),
+    Extern("sqlite3_column_decltype", ["pointer_void", "i32"], "pointer_u8", False),
     # virtual tables: a module's methods and an application-defined function's results
     Extern(
         "sqlite3_create_module_v2",
-        ["pointer_void", "pu8", "pointer_void", "pointer_void", "pointer_void"],
+        ["pointer_void", "pointer_u8", "pointer_void", "pointer_void", "pointer_void"],
         "i32",
         False,
     ),
-    Extern("sqlite3_declare_vtab", ["pointer_void", "pu8"], "i32", False),
-    Extern("sqlite3_value_pointer", ["pointer_void", "pu8"], "pointer_void", False),
+    Extern("sqlite3_declare_vtab", ["pointer_void", "pointer_u8"], "i32", False),
+    Extern("sqlite3_value_pointer", ["pointer_void", "pointer_u8"], "pointer_void", False),
     Extern("sqlite3_result_null", ["pointer_void"], "void", False),
     Extern("sqlite3_result_int64", ["pointer_void", "i64"], "void", False),
     Extern("sqlite3_result_double", ["pointer_void", "f64"], "void", False),
-    Extern("sqlite3_result_text64", ["pointer_void", "pu8", "u64", "pointer_void", "u8"], "void", False),
+    Extern("sqlite3_result_text64", ["pointer_void", "pointer_u8", "u64", "pointer_void", "u8"], "void", False),
     Extern("sqlite3_result_blob64", ["pointer_void", "pointer_void", "u64", "pointer_void"], "void", False),
     Extern("sqlite3_result_zeroblob", ["pointer_void", "i32"], "void", False),
     # incremental blob I/O
-    Extern("sqlite3_blob_open", ["pointer_void", "pu8", "pu8", "pu8", "i64", "i32", "ppv"], "i32", False),
+    Extern(
+        "sqlite3_blob_open",
+        ["pointer_void", "pointer_u8", "pointer_u8", "pointer_u8", "i64", "i32", "pointer_pointer_void"],
+        "i32",
+        False,
+    ),
     Extern("sqlite3_blob_reopen", ["pointer_void", "i64"], "i32", False),
     Extern("sqlite3_blob_close", ["pointer_void"], "i32", False),
     Extern("sqlite3_blob_bytes", ["pointer_void"], "i32", False),
     Extern("sqlite3_blob_read", ["pointer_void", "pointer_void", "i32", "i32"], "i32", False),
     Extern("sqlite3_blob_write", ["pointer_void", "pointer_void", "i32", "i32"], "i32", False),
     # online backup
-    Extern("sqlite3_backup_init", ["pointer_void", "pu8", "pointer_void", "pu8"], "pointer_void", False),
+    Extern("sqlite3_backup_init", ["pointer_void", "pointer_u8", "pointer_void", "pointer_u8"], "pointer_void", False),
     Extern("sqlite3_backup_step", ["pointer_void", "i32"], "i32", False),
     Extern("sqlite3_backup_finish", ["pointer_void"], "i32", False),
     Extern("sqlite3_backup_remaining", ["pointer_void"], "i32", False),
     Extern("sqlite3_backup_pagecount", ["pointer_void"], "i32", False),
     # the library
-    Extern("sqlite3_libversion", [], "pu8", False),
+    Extern("sqlite3_libversion", [], "pointer_u8", False),
     Extern("sqlite3_libversion_number", [], "i32", False),
-    Extern("sqlite3_sourceid", [], "pu8", False),
+    Extern("sqlite3_sourceid", [], "pointer_u8", False),
     Extern("sqlite3_threadsafe", [], "i32", False),
-    Extern("sqlite3_complete", ["pu8"], "i32", False),
+    Extern("sqlite3_complete", ["pointer_u8"], "i32", False),
     Extern("sqlite3_sleep", ["i32"], "i32", False),
     Extern("sqlite3_malloc64", ["u64"], "pointer_void", False),
     Extern("sqlite3_free", ["pointer_void"], "void", False),
@@ -237,8 +257,12 @@ def module(builder):
     statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
-    statements.append(builder.let("t_ppv", builder.call(llvm("pointer"), builder.use("t_pointer_void"))))
-    statements.append(builder.let("t_ppu8", builder.call(llvm("pointer"), builder.use("t_pu8"))))
+    statements.append(
+        builder.let("type_pointer_pointer_void", builder.call(llvm("pointer"), builder.use("type_pointer_void")))
+    )
+    statements.append(
+        builder.let("type_pointer_pointer_u8", builder.call(llvm("pointer"), builder.use("type_pointer_u8")))
+    )
     fields = []
     for extern in EXTERNS:
         statements.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))

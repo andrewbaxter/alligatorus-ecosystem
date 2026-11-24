@@ -271,7 +271,7 @@ def module(builder):
     # The painting's state (`painting_type`): idle, waiting for the debounce, or active: the image and the job of the
     # painting under way (`paint_type`, owned), `done` once every dab is painted (the PNG is written, the picture
     # shown).
-    record(builder, statements, "paint", [("image", "image_type"), ("job", "job_type"), ("done", "t_bool")])
+    record(builder, statements, "paint", [("image", "image_type"), ("job", "job_type"), ("done", "type_bool")])
     statements.append(
         builder.let(
             "painting_declaration",
@@ -338,10 +338,10 @@ def module(builder):
             ("channel_speed", "option_usize_type"),
             ("channel_tilt_x", "option_usize_type"),
             ("channel_tilt_y", "option_usize_type"),
-            ("total", "t_usize"),
-            ("done", "t_usize"),
-            ("dpi", "t_f64"),
-            ("changed_at", "t_f64"),
+            ("total", "type_usize"),
+            ("done", "type_usize"),
+            ("dpi", "type_f64"),
+            ("changed_at", "type_f64"),
         ],
     )
     # the editor's callable, shared apart from the state: the change closure calls it with the state released (the
@@ -481,7 +481,7 @@ def module(builder):
             None,
             entry(
                 "active",
-                builder.module_builder.as_(builder.field(use("active_painting"), "done"), kit.lower_use("t_bool")),
+                builder.module_builder.as_(builder.field(use("active_painting"), "done"), kit.lower_use("type_bool")),
             ),
             entry("idle", kit.boolean(False)),
             entry("waiting", kit.boolean(False)),
@@ -489,7 +489,7 @@ def module(builder):
 
     def model_index(model):
         """The model's position in its select: its index in the enumeration."""
-        return builder.module_builder.as_(model, kit.lower_use("t_i32"))
+        return builder.module_builder.as_(model, kit.lower_use("type_i32"))
 
     def model_at(index):
         """The model at a select position (the select's options are the enumeration's variants, in order)."""
@@ -567,7 +567,7 @@ def module(builder):
         "raster_defaults",
         ["raster"],
         ["raster_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.set(state_field("dpi"), f64(DEFAULTS["dpi"])),
             kit.set(state_field("model"), constant(builder, kit, "color_model", DEFAULTS["model"])),
@@ -592,7 +592,7 @@ def module(builder):
         "raster_show",
         ["raster"],
         ["raster_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             ui_call("set_value", dpi_widget(), state_field("dpi")),
             ui_call("set_selected", model_widget(), model_index(state_field("model"))),
@@ -609,7 +609,7 @@ def module(builder):
         "raster_on_change",
         ["raster"],
         ["raster_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.set(state_field("dpi"), ui_call("value", dpi_widget())),
             kit.set(state_field("model"), model_at(ui_call("selected", model_widget()))),
@@ -754,7 +754,7 @@ def module(builder):
             builder.let("stops", kit.call("rgbs_new", builder.tuple())),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.number(3),
                 "stops",
                 kit.call_method(use("stops"), "push", ink_rgb(f64(0), f64(0), f64(0))),
@@ -817,8 +817,8 @@ def module(builder):
                         ("channel_speed", use("channel_speed")),
                         ("channel_tilt_x", use("channel_tilt_x")),
                         ("channel_tilt_y", use("channel_tilt_y")),
-                        ("total", kit.number(0, "t_usize")),
-                        ("done", kit.number(0, "t_usize")),
+                        ("total", kit.number(0, "type_usize")),
+                        ("done", kit.number(0, "type_usize")),
                         ("dpi", f64(DEFAULTS["dpi"])),
                         ("changed_at", f64(0)),
                     ],
@@ -914,7 +914,7 @@ def module(builder):
             entry(
                 "some",
                 builder.module_builder.as_(
-                    sample_channel_at(kit, builder, use("stroke_samples"), j, use("__slot")), kit.lower_use("t_f64")
+                    sample_channel_at(kit, builder, use("stroke_samples"), j, use("__slot")), kit.lower_use("type_f64")
                 ),
             ),
             entry("none", f64(default)),
@@ -928,10 +928,10 @@ def module(builder):
         "raster_dabs",
         ["raster", "stroke_samples", "dabs"],
         ["raster_ref", "samples_ref", "dabs_mut"],
-        "t_void",
+        "type_void",
         kit.for_(
             "j",
-            kit.number(0, "t_usize"),
+            kit.number(0, "type_usize"),
             builder.field(use("stroke_samples"), "len"),
             "samples",
             kit.call_method(
@@ -965,7 +965,7 @@ def module(builder):
         "raster_sync",
         ["raster"],
         ["raster_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.if_(
                 kit.equal(
@@ -1018,7 +1018,7 @@ def module(builder):
                                 (
                                     text_string("key_inks"),
                                     [
-                                        builder.let("i", kit.number(0, "t_usize")),
+                                        builder.let("i", kit.number(0, "type_usize")),
                                         *[builder.let("channel_%d" % part, f64(0)) for part in range(3)],
                                         *read_array(
                                             kit,
@@ -1115,7 +1115,7 @@ def module(builder):
         "raster_start",
         ["raster", "spline_editor"],
         ["raster_mut", "spline_editor_shared_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.if_(
                 kit.equal(edit_call("spline_editor_count", use("spline_editor")), builder.number(0)),
@@ -1129,7 +1129,7 @@ def module(builder):
             builder.let("y1", f64(-1e300)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 edit_call("spline_editor_count", use("spline_editor")),
                 "strokes",
                 with_effective_spline(
@@ -1137,7 +1137,7 @@ def module(builder):
                     builder.let("segments", kit.ref(builder.field(use("effective_spline"), "segments"), "segments")),
                     kit.for_(
                         "segment_index",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         builder.field(use("segments"), "len"),
                         "segments",
                         *[
@@ -1232,7 +1232,7 @@ def module(builder):
             kit.set(state_field("done"), builder.number(0)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 edit_call("spline_editor_count", use("spline_editor")),
                 "sample",
                 with_effective_spline(
@@ -1281,7 +1281,7 @@ def module(builder):
             kit.call_method(use("buffer"), "clear", builder.tuple()),
             *[
                 kit.call_method(
-                    use("buffer"), "push", builder.module_builder.as_(builder.number(255), kit.lower_use("t_u8"))
+                    use("buffer"), "push", builder.module_builder.as_(builder.number(255), kit.lower_use("type_u8"))
                 )
                 for _ in range(4)
             ],
@@ -1303,8 +1303,8 @@ def module(builder):
         statements,
         "raster_upload",
         ["raster", "canvas_state", "deadline"],
-        ["raster_mut", "canvas_shared_ref", "t_f64"],
-        "t_bool",
+        ["raster_mut", "canvas_shared_ref", "type_f64"],
+        "type_bool",
         builder.match_of(
             state_field("painting"),
             "active_painting",
@@ -1353,7 +1353,7 @@ def module(builder):
                     builder.let("color", color_call("color_new", state_field("model"))),
                     kit.for_(
                         "i",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         use("tile_count"),
                         "tiles",
                         kit.if_(
@@ -1428,7 +1428,7 @@ def module(builder):
         "raster_frame",
         ["raster", "spline_editor", "canvas_state"],
         ["raster_mut", "spline_editor_shared_ref", "canvas_shared_ref"],
-        "t_bool",
+        "type_bool",
         builder.sequence(
             builder.let("now", ui_call("now")),
             builder.let("version", edit_call("spline_editor_version", use("spline_editor"))),
@@ -1519,13 +1519,13 @@ def module(builder):
                     kit.if_else(
                         kit.greater(state_field("total"), builder.number(0)),
                         kit.divide(kit.multiply(state_field("done"), builder.number(100)), state_field("total")),
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                     ),
                 ),
                 builder.let(
                     "percent_text",
                     text_call(
-                        "int_text", kit.mut(use("percent_buffer"), "bytes"), kit.wrap(use("percent_value"), "t_i32")
+                        "int_text", kit.mut(use("percent_buffer"), "bytes"), kit.wrap(use("percent_value"), "type_i32")
                     ),
                 ),
                 status("status_painting", ("str", use("percent_text")), "status_percent"),
@@ -1580,8 +1580,8 @@ def module(builder):
         statements,
         "raster_written",
         ["raster", "ok"],
-        ["raster_mut", "t_bool"],
-        "t_void",
+        ["raster_mut", "type_bool"],
+        "type_void",
         builder.sequence(
             kit.if_(is_done(), set_phase("idle")),
             kit.if_else(
@@ -1595,8 +1595,8 @@ def module(builder):
         statements,
         "raster_draw",
         ["raster", "canvas_state", "alpha"],
-        ["raster_ref", "canvas_shared_ref", "t_f64"],
-        "t_void",
+        ["raster_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
         builder.match_of(
             state_field("painting"),
             "active_painting",
@@ -1615,7 +1615,7 @@ def module(builder):
                         kit.greater_equal(builder.field(use("textures"), "len"), use("tile_count")),
                         kit.for_(
                             "i",
-                            kit.number(0, "t_usize"),
+                            kit.number(0, "type_usize"),
                             use("tile_count"),
                             "tiles",
                             builder.let("tile_rectangle", tiles_call("image_tile_rectangle", use("image"), use("i"))),

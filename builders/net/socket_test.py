@@ -24,7 +24,7 @@ def module(builder, mode=APP):
     llvm_setup(builder, top)
     top.append(builder.let("sockets", builder.import_local("socket", socket.FILE)))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
+    top.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
     # the read buffer: an owned byte vec (its `data` is what `read` fills, for the call), dropped with the checks
     top.append(
         builder.let(
@@ -40,7 +40,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -65,10 +65,10 @@ def module(builder, mode=APP):
         return builder.lower(builder.field(builder.use("sockets"), name))
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lowered("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lowered("type_i32"))
 
     def usize(number):
-        return builder.module_builder.as_(builder.number(number), lowered("t_usize"))
+        return builder.module_builder.as_(builder.number(number), lowered("type_usize"))
 
     def text(name):
         return builder.module_builder.as_(builder.call(lowered(name), builder.tuple()), socket_member("bytes_of"))
@@ -82,7 +82,7 @@ def module(builder, mode=APP):
             name,
             builder.module_builder.try_catch_finally(
                 builder.sequence(body, builder.return_(i32(-1))),
-                ("error", lowered("t_i32"), builder.use("error")),
+                ("error", lowered("type_i32"), builder.use("error")),
                 None,
             ),
         )
@@ -124,7 +124,7 @@ def module(builder, mode=APP):
             checks,
             (
                 "error",
-                lowered("t_i32"),
+                lowered("type_i32"),
                 builder.module_builder.set(
                     builder.use("fails"), builder.module_builder.operator_add(builder.use("error"), builder.number(100))
                 ),

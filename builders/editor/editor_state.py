@@ -112,7 +112,7 @@ def module(builder):
     statements.append(
         builder.let(
             "section_handle_definition",
-            builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_usize")),
+            builder.call(builder.field(builder.use("handle"), "type"), builder.use("type_usize")),
         )
     )
     for part in ["type", "of", "raw"]:
@@ -149,7 +149,7 @@ def module(builder):
         "change",
         [
             ("section", "section_type"),
-            ("id", "t_i32"),
+            ("id", "type_i32"),
             ("before", "option_bytes_type"),
             ("after", "option_bytes_type"),
         ],
@@ -172,7 +172,7 @@ def module(builder):
     vec(builder, statements, "changes", "change_type")
     vec(builder, statements, "extras", "extra_type")
     # an entry id to the index of its change
-    map_(builder, statements, "pending", "t_i32", "t_usize")
+    map_(builder, statements, "pending", "type_i32", "type_usize")
     record(
         builder,
         statements,
@@ -319,7 +319,7 @@ def module(builder):
         statements,
         "store_find",
         ["store", "section", "id"],
-        ["store_ref", "section_type", "t_i32"],
+        ["store_ref", "section_type", "type_i32"],
         "option_usize_type",
         builder.sequence(
             *entries_of(binding("section")),
@@ -330,8 +330,8 @@ def module(builder):
         statements,
         "store_mark",
         ["store", "section", "id"],
-        ["store_mut", "section_type", "t_i32"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32"],
+        "type_void",
         builder.sequence(
             builder.let(
                 "changed_ids", kit.mut(builder.field(section_of_handle(binding("section")), "changed"), "integers")
@@ -344,8 +344,8 @@ def module(builder):
         statements,
         "store_set_raw",
         ["store", "section", "id", "text"],
-        ["store_mut", "section_type", "t_i32", "bytes_type"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32", "bytes_type"],
+        "type_void",
         builder.sequence(
             kit.call("store_mark", binding("store"), binding("section"), binding("id")),
             *entries_of(binding("section"), "mut"),
@@ -361,8 +361,8 @@ def module(builder):
         statements,
         "store_remove_raw",
         ["store", "section", "id"],
-        ["store_mut", "section_type", "t_i32"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32"],
+        "type_void",
         builder.sequence(
             kit.call("store_mark", binding("store"), binding("section"), binding("id")),
             *entries_of(binding("section"), "mut"),
@@ -373,7 +373,7 @@ def module(builder):
         statements,
         "store_get_inner",
         ["store", "section", "id"],
-        ["store_ref", "section_type", "t_i32"],
+        ["store_ref", "section_type", "type_i32"],
         "option_string_type",
         builder.sequence(
             *entries_of(binding("section")),
@@ -394,11 +394,11 @@ def module(builder):
         "store_changes_clear",
         ["store"],
         ["store_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.for_(
                 "section_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 section_count(),
                 "section_loop",
                 kit.call_method(
@@ -433,7 +433,7 @@ def module(builder):
                     entry("none", builder.sequence()),
                 ),
             ),
-            builder.let("at", kit.number(0, "t_usize")),
+            builder.let("at", kit.number(0, "type_usize")),
             builder.match_of(
                 binding("found"),
                 "found_index",
@@ -521,8 +521,8 @@ def module(builder):
         statements,
         "store_change",
         ["store", "section", "id", "text"],
-        ["store_mut", "section_type", "t_i32", "bytes_type"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32", "bytes_type"],
+        "type_void",
         builder.sequence(
             *change_recorded(
                 kit.bytes_string(binding("text")),
@@ -541,8 +541,8 @@ def module(builder):
         statements,
         "store_change_delete",
         ["store", "section", "id"],
-        ["store_mut", "section_type", "t_i32"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32"],
+        "type_void",
         builder.sequence(
             *change_recorded(None, kit.call("store_remove_raw", binding("store"), binding("section"), binding("id")))
         ),
@@ -551,8 +551,8 @@ def module(builder):
         statements,
         "store_put",
         ["store", "section", "id", "text"],
-        ["store_mut", "section_type", "t_i32", "bytes_ref"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32", "bytes_ref"],
+        "type_void",
         builder.sequence(
             *bytes_copy("copy", kit.bytes_string(binding("text"))),
             kit.call(
@@ -568,8 +568,8 @@ def module(builder):
         statements,
         "store_delete",
         ["store", "section", "id"],
-        ["store_mut", "section_type", "t_i32"],
-        "t_void",
+        ["store_mut", "section_type", "type_i32"],
+        "type_void",
         builder.sequence(
             builder.match_of(
                 kit.call("store_find", binding("store"), binding("section"), binding("id")),
@@ -586,10 +586,10 @@ def module(builder):
         "store_count",
         ["store", "section"],
         ["store_ref", "section_type"],
-        "t_usize",
+        "type_usize",
         builder.return_(
             kit.value_copy(
-                builder.field(builder.field(section_of_handle(binding("section")), "entries"), "len"), "t_usize"
+                builder.field(builder.field(section_of_handle(binding("section")), "entries"), "len"), "type_usize"
             )
         ),
     )
@@ -597,8 +597,8 @@ def module(builder):
         statements,
         "store_id_at",
         ["store", "section", "i"],
-        ["store_ref", "section_type", "t_usize"],
-        "t_i32",
+        ["store_ref", "section_type", "type_usize"],
+        "type_i32",
         builder.return_(
             kit.call_method(builder.field(section_of_handle(binding("section")), "entries"), "id_at", binding("i"))
         ),
@@ -607,7 +607,7 @@ def module(builder):
         statements,
         "store_text_at_inner",
         ["store", "section", "i"],
-        ["store_ref", "section_type", "t_usize"],
+        ["store_ref", "section_type", "type_usize"],
         "string_type",
         builder.sequence(
             *entries_of(binding("section")),
@@ -623,7 +623,7 @@ def module(builder):
         "store_next_id",
         ["store", "section"],
         ["store_ref", "section_type"],
-        "t_i32",
+        "type_i32",
         builder.sequence(
             *entries_of(binding("section")),
             builder.let("count", builder.field(binding("entry_map"), "len")),
@@ -645,13 +645,13 @@ def module(builder):
         "store_serialize",
         ["store"],
         ["store_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("writer", json_call("json_writer_new", new_bytes())),
             write_piece("object_begin"),
             kit.for_(
                 "section_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 section_count(),
                 "section_loop",
                 builder.let("current_section", kit.ref(section_at(binding("section_index")), "section_record")),
@@ -660,7 +660,7 @@ def module(builder):
                 builder.let("entry_map", kit.ref(builder.field(binding("current_section"), "entries"), "entries")),
                 kit.for_(
                     "i",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     builder.field(binding("entry_map"), "len"),
                     "entry_map",
                     builder.let("id", kit.call_method(binding("entry_map"), "id_at", binding("i"))),
@@ -675,7 +675,7 @@ def module(builder):
             ),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(store_field("extra"), "len"),
                 "extra",
                 builder.let(
@@ -693,7 +693,7 @@ def module(builder):
         "store_commit",
         ["store"],
         ["store_mut"],
-        "t_bool",
+        "type_bool",
         builder.sequence(
             kit.if_(
                 kit.equal(builder.field(store_field("changes"), "len"), builder.number(0)),
@@ -710,7 +710,7 @@ def module(builder):
                         write_piece("array_begin"),
                         kit.for_(
                             "i",
-                            kit.number(0, "t_usize"),
+                            kit.number(0, "type_usize"),
                             builder.field(binding("change_list"), "len"),
                             "change_list",
                             builder.let(
@@ -764,7 +764,7 @@ def module(builder):
         builder.sequence(
             kit.for_(
                 "section_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 section_count(),
                 "section_loop",
                 kit.if_(
@@ -787,8 +787,8 @@ def module(builder):
         statements,
         "store_level",
         ["store", "text", "redo"],
-        ["store_mut", "bytes_ref", "t_bool"],
-        "t_void",
+        ["store_mut", "bytes_ref", "type_bool"],
+        "type_void",
         builder.sequence(
             # a level replaces the document: edits pending since the last commit are discarded, not recorded over it
             kit.call("store_changes_clear", binding("store")),
@@ -882,12 +882,12 @@ def module(builder):
         "store_load",
         ["store", "text"],
         ["store_mut", "bytes_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             # Every entry there was is changed (it may be gone).
             kit.for_(
                 "section_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 section_count(),
                 "clear",
                 builder.let("section_handle", kit.call("section_of", binding("section_index"))),
@@ -1024,10 +1024,10 @@ def module(builder):
         "store_changed_count",
         ["store", "section"],
         ["store_ref", "section_type"],
-        "t_usize",
+        "type_usize",
         builder.return_(
             kit.value_copy(
-                builder.field(builder.field(section_of_handle(binding("section")), "changed"), "len"), "t_usize"
+                builder.field(builder.field(section_of_handle(binding("section")), "changed"), "len"), "type_usize"
             )
         ),
     )
@@ -1035,12 +1035,12 @@ def module(builder):
         statements,
         "store_changed_at",
         ["store", "section", "i"],
-        ["store_ref", "section_type", "t_usize"],
-        "t_i32",
+        ["store_ref", "section_type", "type_usize"],
+        "type_i32",
         builder.return_(
             kit.value_copy(
                 kit.call_method(builder.field(section_of_handle(binding("section")), "changed"), "at", binding("i")),
-                "t_i32",
+                "type_i32",
             )
         ),
     )
@@ -1049,7 +1049,7 @@ def module(builder):
         "store_changed_clear",
         ["store", "section"],
         ["store_mut", "section_type"],
-        "t_void",
+        "type_void",
         kit.call_method(builder.field(section_of_handle(binding("section")), "changed"), "clear", builder.tuple()),
     )
     # The exported operations over a borrow of an owner, each holding the store's guard for the call (StateKit).
@@ -1070,7 +1070,7 @@ def module(builder):
     copied(
         "store_get",
         ["store", "section", "id"],
-        ["store_ref", "section_type", "t_i32"],
+        ["store_ref", "section_type", "type_i32"],
         "option_bytes_type",
         builder.module_builder.labeled(
             "__entry_copy",
@@ -1095,7 +1095,7 @@ def module(builder):
         ),
     )
     for name, parameters, types in [
-        ("store_text_at", ["store", "section", "i"], ["store_ref", "section_type", "t_usize"]),
+        ("store_text_at", ["store", "section", "i"], ["store_ref", "section_type", "type_usize"]),
         ("store_document", ["store"], ["store_ref"]),
         ("store_level_text", ["store"], ["store_ref"]),
     ]:

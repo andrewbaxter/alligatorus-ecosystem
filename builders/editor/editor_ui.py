@@ -178,7 +178,7 @@ CALLABLES = [
     ("mouse_callable", "mouse_type"),
     ("pointer_event_callable", "pointer_event_type"),
     ("wheel_callable", "wheel_type"),
-    ("frame_callable", "t_f64"),
+    ("frame_callable", "type_f64"),
 ]
 # The events listened for (`listen_<event>`), each with its handler's callable: the event's static interface is the
 # spec's (webidl.atz meets the interfaces webref's event data declares for it; the callback hook of the event refuses
@@ -200,7 +200,7 @@ LISTEN_EVENTS = {
 # The names the module exports beside its widgets: the string, byte vec, handle and callable types.
 SHARED_TYPES = (
     [
-        "t_pu8",
+        "type_pointer_u8",
         "string_type",
         "string_of",
         "bytes_type",
@@ -268,7 +268,7 @@ def hook_options(builder, statements):
     (`opt_bool_*`) arguments, in a module with `webidl`, `option` and the llvm types bound."""
     for prefix, element in [
         ("option_bytes", builder.field(builder.use("webidl"), "bytes_type")),
-        ("option_bool", builder.use("t_bool")),
+        ("option_bool", builder.use("type_bool")),
     ]:
         statements.append(
             builder.let(prefix + "_definition", builder.call(builder.field(builder.use("option"), "type"), element))
@@ -316,7 +316,7 @@ def shared_types(builder, kit, statements):
                 name + "_definition",
                 builder.call(
                     builder.field(builder.use("closure"), "callable"),
-                    builder.record(entry("arg", builder.use(argument)), entry("ret", builder.use("t_void"))),
+                    builder.record(entry("arg", builder.use(argument)), entry("ret", builder.use("type_void"))),
                 ),
             )
         )
@@ -424,7 +424,7 @@ def module(builder):
         "unlisten",
         ["listener_record"],
         ["listener_raw"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.call(
                 "host_unlisten",
@@ -538,7 +538,7 @@ def module(builder):
         "style",
         ["parent", "css"],
         ["node_ref", "string_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             *with_document(
                 use("parent"),
@@ -557,7 +557,7 @@ def module(builder):
             )
         ),
     )
-    dep("init", ["root"], ["element_ref"], "t_void", kit.call("style", use("root"), text_string("text_css")))
+    dep("init", ["root"], ["element_ref"], "type_void", kit.call("style", use("root"), text_string("text_css")))
     dep(
         "element",
         ["parent", "tag", "class_name"],
@@ -589,7 +589,7 @@ def module(builder):
         "text",
         ["element", "text"],
         ["node_ref", "string_type"],
-        "t_void",
+        "type_void",
         kit.call(
             "host_text", use("element"), kit.call("option_bytes_some", builder.tuple(*string_arguments(use("text"))))
         ),
@@ -598,7 +598,7 @@ def module(builder):
         "attribute",
         ["element", "name", "value"],
         ["element_ref", "string_type", "string_type"],
-        "t_void",
+        "type_void",
         kit.call("host_set_attribute", use("element"), *string_arguments(use("name")), *string_arguments(use("value"))),
     )
 
@@ -607,10 +607,10 @@ def module(builder):
         `usize`)."""
         return [
             builder.let("length", kit.call("host_string_length", use(handle))),
-            builder.let("offset", kit.number(builder.field(use(into), "len"), "t_usize")),
+            builder.let("offset", kit.number(builder.field(use(into), "len"), "type_usize")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("length"),
                 "grow",
                 kit.call_method(use(into), "push", builder.number(0)),
@@ -627,8 +627,8 @@ def module(builder):
     dep(
         "attribute_number",
         ["element", "name", "number"],
-        ["element_ref", "string_type", "t_f64"],
-        "t_void",
+        ["element_ref", "string_type", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
             builder.let(
@@ -646,8 +646,8 @@ def module(builder):
     dep(
         "hide",
         ["element", "hidden"],
-        ["element_ref", "t_bool"],
-        "t_void",
+        ["element_ref", "type_bool"],
+        "type_void",
         kit.if_else(
             use("hidden"),
             kit.call(
@@ -660,10 +660,10 @@ def module(builder):
         "class",
         ["element", "class_name"],
         ["element_ref", "string_type"],
-        "t_void",
+        "type_void",
         kit.call("host_class", use("element"), *string_arguments(use("class_name"))),
     )
-    dep("remove", ["element"], ["element_ref"], "t_void", kit.call("host_remove", use("element")))
+    dep("remove", ["element"], ["element_ref"], "type_void", kit.call("host_remove", use("element")))
     # Another owned handle of an element (a JS object is shared by its handles: each is released on its own): the
     # element's cast to its own interface.
     dep(
@@ -677,14 +677,14 @@ def module(builder):
         "append",
         ["parent", "element"],
         ["node_ref", "node_ref"],
-        "t_void",
+        "type_void",
         kit.call("host_append", use("parent"), use("element")),
     )
     dep(
         "insert_before",
         ["parent", "element", "ref"],
         ["node_ref", "node_ref", "node_ref"],
-        "t_void",
+        "type_void",
         kit.call("host_insert_before", use("parent"), use("element"), kit.call("node_some", use("ref"))),
     )
 
@@ -707,7 +707,7 @@ def module(builder):
         "frame_set",
         ["handler"],
         ["frame_callable_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             # the JS function calls the handler closure by its pointer and owns it; the frame state owns the function
             # until `frame_clear`
@@ -740,7 +740,7 @@ def module(builder):
         "frame_clear",
         [],
         [],
-        "t_void",
+        "type_void",
         builder.sequence(
             with_frame_state(
                 builder.match_of(
@@ -754,7 +754,7 @@ def module(builder):
                             kit.call(
                                 "host_cancel_animation_frame",
                                 use("window"),
-                                kit.call_method(use("__pending"), "wrap", kit.lower_use("t_u32")),
+                                kit.call_method(use("__pending"), "wrap", kit.lower_use("type_u32")),
                             ),
                         ),
                     ),
@@ -769,14 +769,14 @@ def module(builder):
         "frame_begin",
         [],
         [],
-        "t_void",
+        "type_void",
         with_frame_state(kit.set(builder.field(use("state"), "pending"), kit.call("option_i32_none"))),
     )
     dep(
         "invalidate",
         [],
         [],
-        "t_void",
+        "type_void",
         with_frame_state(
             builder.match_of(
                 builder.field(use("state"), "pending"),
@@ -797,7 +797,7 @@ def module(builder):
                                         builder.field(use("state"), "function"),
                                     ),
                                     "wrap",
-                                    kit.lower_use("t_i32"),
+                                    kit.lower_use("type_i32"),
                                 ),
                             ),
                         ),
@@ -941,7 +941,7 @@ def module(builder):
     dep(
         "input_range",
         ["parent", "min", "max", "step", "value"],
-        ["node_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["node_ref", "type_f64", "type_f64", "type_f64", "type_f64"],
         "input_type",
         builder.sequence(
             builder.let("input_element", kit.call("input", use("parent"), text_string("text_range"))),
@@ -955,7 +955,7 @@ def module(builder):
     dep(
         "input_check",
         ["parent", "checked"],
-        ["node_ref", "t_bool"],
+        ["node_ref", "type_bool"],
         "input_type",
         builder.sequence(
             builder.let("input_element", kit.call("input", use("parent"), text_string("text_checkbox"))),
@@ -1011,7 +1011,7 @@ def module(builder):
     dep(
         "range",
         ["parent", "label", "min", "max", "step", "value", "handler"],
-        ["node_ref", "string_type", "t_f64", "t_f64", "t_f64", "t_f64", "event_callable_type"],
+        ["node_ref", "string_type", "type_f64", "type_f64", "type_f64", "type_f64", "event_callable_type"],
         "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
@@ -1066,7 +1066,7 @@ def module(builder):
         "option",
         ["select_element_value", "text"],
         ["select_ref", "string_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let(
                 "option_element",
@@ -1083,7 +1083,7 @@ def module(builder):
     dep(
         "check",
         ["parent", "label", "checked", "handler"],
-        ["node_ref", "string_type", "t_bool", "event_callable_type"],
+        ["node_ref", "string_type", "type_bool", "event_callable_type"],
         "input_widget_type",
         builder.sequence(
             *row(use("parent"), use("label")),
@@ -1155,34 +1155,34 @@ def module(builder):
             ),
         ),
     )
-    dep("value", ["element"], ["input_ref"], "t_f64", builder.return_(kit.call("host_value_number", use("element"))))
+    dep("value", ["element"], ["input_ref"], "type_f64", builder.return_(kit.call("host_value_number", use("element"))))
     dep(
         "set_value",
         ["element", "number"],
-        ["input_ref", "t_f64"],
-        "t_void",
+        ["input_ref", "type_f64"],
+        "type_void",
         kit.call("host_set_value_number", use("element"), use("number")),
     )
     dep(
         "selected",
         ["element"],
         ["select_ref"],
-        "t_i32",
+        "type_i32",
         builder.return_(kit.call("host_selected", use("element"))),
     )
     dep(
         "set_selected",
         ["element", "i"],
-        ["select_ref", "t_i32"],
-        "t_void",
+        ["select_ref", "type_i32"],
+        "type_void",
         kit.call("host_set_selected", use("element"), use("i")),
     )
-    dep("checked", ["element"], ["input_ref"], "t_bool", builder.return_(kit.call("host_checked", use("element"))))
+    dep("checked", ["element"], ["input_ref"], "type_bool", builder.return_(kit.call("host_checked", use("element"))))
     dep(
         "set_checked",
         ["element", "enabled"],
-        ["input_ref", "t_bool"],
-        "t_void",
+        ["input_ref", "type_bool"],
+        "type_void",
         kit.call("host_set_checked", use("element"), use("enabled")),
     )
     dep(
@@ -1201,7 +1201,7 @@ def module(builder):
         "textbox_set",
         ["element", "text"],
         ["input_ref", "string_type"],
-        "t_void",
+        "type_void",
         kit.call("host_set_value_string", use("element"), *string_arguments(use("text"))),
     )
     # a keyboard event's key name (`Delete`, `a`, ...)
@@ -1228,7 +1228,7 @@ def module(builder):
 
     def hex_at(buffer, i):
         return hex_value(
-            builder.module_builder.as_(kit.call_method(buffer, "at", builder.number(i)), kit.lower_use("t_i32"))
+            builder.module_builder.as_(kit.call_method(buffer, "at", builder.number(i)), kit.lower_use("type_i32"))
         )
 
     dep(
@@ -1263,14 +1263,14 @@ def module(builder):
     )
 
     def hex_digit(value):
-        return builder.module_builder.as_(kit.at(kit.c_string("text_hex_digits"), value), kit.lower_use("t_u8"))
+        return builder.module_builder.as_(kit.at(kit.c_string("text_hex_digits"), value), kit.lower_use("type_u8"))
 
     # A byte as two lowercase hex digits appended to a byte buffer.
     dep(
         "hex_byte",
         ["buffer", "byte"],
-        ["bytes_mut", "t_i32"],
-        "t_void",
+        ["bytes_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             kit.call_method(use("buffer"), "push", hex_digit(kit.shift_right(use("byte"), builder.number(4)))),
             kit.call_method(use("buffer"), "push", hex_digit(kit.and_(use("byte"), builder.number(15)))),
@@ -1281,11 +1281,11 @@ def module(builder):
         "color_set",
         ["element", "rgb"],
         ["input_ref", "rgb_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
             kit.call_method(
-                use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lower_use("t_u8"))
+                use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lower_use("type_u8"))
             ),
             *[
                 stmt
@@ -1317,13 +1317,13 @@ def module(builder):
             kit.call("textbox_set", use("element"), kit.bytes_string(use("buffer"))),
         ),
     )
-    dep("prevent", ["event"], ["event_ref"], "t_void", kit.call("host_prevent", use("event")))
-    dep("stop", ["event"], ["event_ref"], "t_void", kit.call("host_stop", use("event")))
+    dep("prevent", ["event"], ["event_ref"], "type_void", kit.call("host_prevent", use("event")))
+    dep("stop", ["event"], ["event_ref"], "type_void", kit.call("host_stop", use("event")))
     dep(
         "now",
         [],
         [],
-        "t_f64",
+        "type_f64",
         builder.sequence(
             builder.let(
                 "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())

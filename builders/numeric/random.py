@@ -22,20 +22,20 @@ def module(builder):
         top,
         "random_next",
         ["state"],
-        ["t_i32"],
-        "t_i32",
+        ["type_i32"],
+        "type_i32",
         kit.return_(kit.add(kit.multiply(use("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
     )
     kit.dependency(
         top,
         "random_unit",
         ["state"],
-        ["t_i32"],
-        "t_f64",
+        ["type_i32"],
+        "type_f64",
         kit.return_(
             kit.divide(
                 kit.call_method(
-                    kit.shift_right_unsigned(use("state"), builder.number(8)), "to_float", kit.lower_use("t_f64")
+                    kit.shift_right_unsigned(use("state"), builder.number(8)), "to_float", kit.lower_use("type_f64")
                 ),
                 builder.number(16777216),
             )

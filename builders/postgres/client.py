@@ -106,9 +106,9 @@ VARIANTS = [
     ("ErrorField", "field"),
 ]
 ERROR_KINDS = {
-    "io": [("code", "t_i32")],
-    "protocol": [("type", "t_u8")],
-    "authentication": [("code", "t_i32")],
+    "io": [("code", "type_i32")],
+    "protocol": [("type", "type_u8")],
+    "authentication": [("code", "type_i32")],
     "server": [("fields", "error_fields")],
 }
 
@@ -130,11 +130,11 @@ def _throw(builder, value):
 
 
 def _i32(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_i32"))
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_i32"))
 
 
 def _usize(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_usize"))
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_usize"))
 
 
 def _wire_length(builder, name, count, type_byte):
@@ -150,7 +150,7 @@ def _wire_length(builder, name, count, type_byte):
             name,
             builder.call(
                 builder.field(builder.module_builder.operator_add(count, builder.number(4)), "wrap"),
-                _lowered_use(builder, "t_i32"),
+                _lowered_use(builder, "type_i32"),
             ),
         ),
     ]
@@ -159,15 +159,15 @@ def _wire_length(builder, name, count, type_byte):
 def _body_length(builder, length_field):
     """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`,
     not negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
-    return builder.call(builder.field(length_field, "wrap"), _lowered_use(builder, "t_usize"))
+    return builder.call(builder.field(length_field, "wrap"), _lowered_use(builder, "type_usize"))
 
 
 def _u8(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_u8"))
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_u8"))
 
 
 def _i1(builder, boolean):
-    return builder.module_builder.as_(builder.boolean(boolean), _lowered_use(builder, "t_i1"))
+    return builder.module_builder.as_(builder.boolean(boolean), _lowered_use(builder, "type_i1"))
 
 
 def _error(builder, kind, **fields):
@@ -190,7 +190,7 @@ def _io_rethrown_value(builder, expr):
     """`expr` (a statement, or the value it yields), a socket failure (an `i32`) rethrown as `io`."""
     return builder.module_builder.try_catch_finally(
         expr,
-        ("__io_error", _lowered_use(builder, "t_i32"), _error(builder, "io", code=builder.use("__io_error"))),
+        ("__io_error", _lowered_use(builder, "type_i32"), _error(builder, "io", code=builder.use("__io_error"))),
         None,
     )
 
@@ -330,14 +330,14 @@ def _functions(builder):
     function(
         "send",
         ["client_socket", "type", "body"],
-        ["socket_ref", "t_u8", "buffer"],
-        "t_void",
+        ["socket_ref", "type_u8", "buffer"],
+        "type_void",
         *_wire_length(builder, "wire_length", builder.field(builder.use("body"), "len"), builder.use("type")),
         builder.let(
             "header_value",
             builder.module_builder.as_(
                 builder.record(entry("type", builder.use("type")), entry("length", builder.use("wire_length"))),
-                _lowered_use(builder, "t_Header"),
+                _lowered_use(builder, "type_Header"),
             ),
         ),
         builder.let("header_bytes", _write(builder, "header", builder.use("header_value"), builder.use("type"))),
@@ -358,7 +358,7 @@ def _functions(builder):
         "send_startup",
         ["client_socket", "user", "database"],
         ["socket_ref", "bytes", "bytes"],
-        "t_void",
+        "type_void",
         builder.let(
             "startup_value",
             builder.module_builder.as_(
@@ -366,7 +366,7 @@ def _functions(builder):
                     entry("user", _call(builder, "buffer_of", builder.use("user"))),
                     entry("database", _call(builder, "buffer_of", builder.use("database"))),
                 ),
-                _lowered_use(builder, "t_Startup"),
+                _lowered_use(builder, "type_Startup"),
             ),
         ),
         builder.let("body", _write(builder, "startup", builder.use("startup_value"), _u8(builder, 0))),
@@ -374,7 +374,7 @@ def _functions(builder):
         builder.let(
             "length_value",
             builder.module_builder.as_(
-                builder.record(entry("length", builder.use("wire_length"))), _lowered_use(builder, "t_StartupLength")
+                builder.record(entry("length", builder.use("wire_length"))), _lowered_use(builder, "type_StartupLength")
             ),
         ),
         builder.let("header_bytes", _write(builder, "startup_length", builder.use("length_value"), _u8(builder, 0))),
@@ -450,7 +450,7 @@ def _functions(builder):
     function(
         "server_error",
         ["body", "type"],
-        ["buffer_ref", "t_u8"],
+        ["buffer_ref", "type_u8"],
         "error_fields",
         builder.let("response", _read(builder, "fields", builder.use("body"), builder.use("type"))),
         builder.return_(builder.call_method_no_argument(builder.field(builder.use("response"), "fields"), "move")),
@@ -478,7 +478,7 @@ def _functions(builder):
         "drain",
         ["client_socket"],
         ["socket_ref"],
-        "t_void",
+        "type_void",
         _message_loop(
             builder,
             "__drain",
@@ -524,7 +524,7 @@ def _functions(builder):
                                             builder.record(
                                                 entry("password", _call(builder, "buffer_of", builder.use("password")))
                                             ),
-                                            _lowered_use(builder, "t_Password"),
+                                            _lowered_use(builder, "type_Password"),
                                         ),
                                     ),
                                     builder.let(
@@ -587,7 +587,7 @@ def _functions(builder):
             "query_value",
             builder.module_builder.as_(
                 builder.record(entry("query", _call(builder, "buffer_of", builder.use("sql")))),
-                _lowered_use(builder, "t_Query"),
+                _lowered_use(builder, "type_Query"),
             ),
         ),
         builder.let(
@@ -710,7 +710,7 @@ def _functions(builder):
         "close",
         ["client_socket"],
         ["connection"],
-        "t_void",
+        "type_void",
         _new_buffer(builder, "empty"),
         _call(
             builder,
@@ -761,7 +761,7 @@ def client_body(builder):
     )
     setup = builder.use("protocol_setup")
     for name in ["i1", "u8", "i32", "usize", "void"]:
-        library_statements.append(builder.let("t_" + name, builder.field(builder.use("lib"), name)))
+        library_statements.append(builder.let("type_" + name, builder.field(builder.use("lib"), name)))
     library_statements.append(
         builder.let("reader_error_type", builder.field(builder.use("inarybay_llvm"), "error", "type"))
     )
@@ -769,7 +769,7 @@ def client_body(builder):
     library_statements.append(builder.let("codec", builder.field(setup, "codec")))
     for name in MODEL_TYPES:
         library_statements.append(
-            builder.let("t_" + name, builder.call_method(builder.field(setup, "types"), "get", builder.string(name)))
+            builder.let("type_" + name, builder.call_method(builder.field(setup, "types"), "get", builder.string(name)))
         )
     for union, variant in VARIANTS:
         library_statements.append(
@@ -848,7 +848,7 @@ def client_body(builder):
             "message",
             builder.call(
                 builder.field(builder.use("lib"), "record"),
-                builder.record(entry("type", builder.use("t_u8")), entry("body", builder.use("buffer"))),
+                builder.record(entry("type", builder.use("type_u8")), entry("body", builder.use("buffer"))),
             ),
         )
     )
@@ -886,6 +886,6 @@ def client_body(builder):
     members = ["connection", "connection_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
     members += [f"{name}_{part}" for name in ["buffer", "fields", "rows", "error_fields"] for part in ["ref", "new"]]
     members += ["buffer", "fields", "rows", "error_fields"]
-    members += ["t_" + name for name in MODEL_TYPES] + [f"variant_{union}_{variant}" for union, variant in VARIANTS]
+    members += ["type_" + name for name in MODEL_TYPES] + [f"variant_{union}_{variant}" for union, variant in VARIANTS]
     members += [name for name, *_ in functions if name in ("connect", "query", "close")]
     return library_statements, members

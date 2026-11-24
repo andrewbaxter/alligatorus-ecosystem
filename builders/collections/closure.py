@@ -300,7 +300,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
     last) and the host's record and callable types."""
     keys = [
         builder.call(
-            builder.lower(builder.field(builder.use("lib"), "dep_key")), builder.record(entry("dep", dependency))
+            builder.lower(builder.field(builder.use("lib"), "dependency_key")), builder.record(entry("dep", dependency))
         )
         for dependency in [call_dependency, destroy_dependency]
     ]
@@ -308,7 +308,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
         builder,
         "closure_vtable",
         builder.use("pointer_void"),
-        builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")), *keys),
+        builder.list_new(builder.lower(builder.field(builder.use("lib"), "function_key_type")), *keys),
     )
     # The constructor as host code holds it: its lowering wrapper.
     inner = target_mb.lower_wrapper(
@@ -645,7 +645,7 @@ def _of(builder, statements):
         builder.let(
             "function_key",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "dep_key")),
+                builder.lower(builder.field(builder.use("lib"), "dependency_key")),
                 builder.record(entry("dep", builder.use("function_wrapper"))),
             ),
         )
@@ -654,7 +654,7 @@ def _of(builder, statements):
         builder.let(
             "key_function_type",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "key_fn")),
+                builder.lower(builder.field(builder.use("lib"), "key_function")),
                 builder.record(entry("xx", xx(builder)), entry("key", builder.use("function_key"))),
             ),
         )
@@ -914,9 +914,9 @@ def _callback_of(builder, statements):
                         builder.stage(
                             builder.call(
                                 cast(
-                                    "ptr_to_fn",
+                                    "pointer_to_function",
                                     cast(
-                                        "ptr_cast",
+                                        "pointer_cast",
                                         builder.module_builder.field(builder.use("self"), builder.number(2)),
                                         builder.lower(builder.use("pointer_void")),
                                     ),
@@ -962,7 +962,7 @@ def _callback_of(builder, statements):
                                     builder.module_builder.as_(
                                         builder.tuple(
                                             cast(
-                                                "ptr_cast",
+                                                "pointer_cast",
                                                 target_mb.pointer_at(
                                                     builder,
                                                     builder.module_builder.field(
@@ -974,7 +974,7 @@ def _callback_of(builder, statements):
                                             ),
                                             builder.module_builder.field(builder.use("__forgotten"), builder.number(0)),
                                             cast(
-                                                "ptr_cast",
+                                                "pointer_cast",
                                                 target_mb.pointer_at(
                                                     builder,
                                                     builder.module_builder.field(

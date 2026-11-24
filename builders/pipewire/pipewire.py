@@ -29,18 +29,18 @@ _EXTERNS = [
     Extern("pw_main_loop_destroy", ["pointer_void"], "void", False),
     Extern(
         "pw_stream_new_simple",
-        ["pointer_void", "pu8", "pointer_void", "p_pw_stream_events", "pointer_void"],
+        ["pointer_void", "pointer_u8", "pointer_void", "pointer_pw_stream_events", "pointer_void"],
         "pointer_void",
         False,
     ),
     Extern(
         "pw_stream_connect",
-        ["pointer_void", "u32", "u32", "u32", "p_parameters_array", "u32"],
+        ["pointer_void", "u32", "u32", "u32", "pointer_parameters_array", "u32"],
         "i32",
         False,
     ),
     Extern("pw_stream_destroy", ["pointer_void"], "void", False),
-    Extern("pw_properties_new", ["pu8"], "pointer_void", True),
+    Extern("pw_properties_new", ["pointer_u8"], "pointer_void", True),
     Extern("pw_properties_free", ["pointer_void"], "void", False),
 ]
 
@@ -303,26 +303,28 @@ def module(builder):
     for struct in _STRUCTS:
         fields = []
         for field in struct.fields:
-            fields.append(_field(builder, llvm, field.name, builder.use("t_" + field.type_name)))
+            fields.append(_field(builder, llvm, field.name, builder.use("type_" + field.type_name)))
         expressions.append(
-            builder.let("t_" + struct.name, _struct_of(builder, llvm, builder.string(struct.name), fields))
+            builder.let("type_" + struct.name, _struct_of(builder, llvm, builder.string(struct.name), fields))
         )
         expressions.append(
-            builder.let("t_p_" + struct.name, builder.call(llvm("pointer"), builder.use("t_" + struct.name)))
+            builder.let(
+                "type_pointer_" + struct.name, builder.call(llvm("pointer"), builder.use("type_" + struct.name))
+            )
         )
     for struct in _TAIL_STRUCTS:
         fields = []
         for field in struct.fields:
-            fields.append(_field(builder, llvm, field.name, builder.use("t_" + field.type_name)))
+            fields.append(_field(builder, llvm, field.name, builder.use("type_" + field.type_name)))
         views = []
         for field in struct.views:
-            views.append(_field(builder, llvm, field.name, builder.use("t_" + field.type_name)))
+            views.append(_field(builder, llvm, field.name, builder.use("type_" + field.type_name)))
         length_path = []
         for segment in struct.length_path:
             length_path.append(builder.string(segment))
         expressions.append(
             builder.let(
-                "t_" + struct.name,
+                "type_" + struct.name,
                 builder.call(
                     llvm("struct_tail"),
                     builder.record(
@@ -352,13 +354,16 @@ def module(builder):
             builder.call(
                 llvm("array"),
                 builder.record(
-                    builder.entry("element", builder.use("t_pointer_void")), builder.entry("count", builder.number(1))
+                    builder.entry("element", builder.use("type_pointer_void")),
+                    builder.entry("count", builder.number(1)),
                 ),
             ),
         )
     )
     expressions.append(
-        builder.let("t_p_parameters_array", builder.call(llvm("pointer"), builder.use("parameters_array_type")))
+        builder.let(
+            "type_pointer_parameters_array", builder.call(llvm("pointer"), builder.use("parameters_array_type"))
+        )
     )
     members = []
     for extern in _EXTERNS:
@@ -414,7 +419,7 @@ def module(builder):
                 builder.tuple(),
                 builder.option_type_some(builder.module_builder.eval_type()),
                 builder.module_builder.option_none_type(),
-                builder.stage(builder.lower_use("t_" + name)),
+                builder.stage(builder.lower_use("type_" + name)),
             )
         )
 
@@ -423,7 +428,7 @@ def module(builder):
 
     spa_data = []
     for field in _SPA_DATA_FIELDS:
-        spa_data.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("t_" + field.type_name)))
+        spa_data.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("type_" + field.type_name)))
     spa_data.append(
         _host_field(
             builder,
@@ -432,11 +437,11 @@ def module(builder):
             builder.call(llvm_lowered("host_pointer"), builder.field(builder.use("arg"), "payload")),
         )
     )
-    spa_data.append(_host_field(builder, llvm_lowered, "chunk", builder.lower_use("t_p_spa_chunk")))
+    spa_data.append(_host_field(builder, llvm_lowered, "chunk", builder.lower_use("type_pointer_spa_chunk")))
     spa_buffer = [
-        _host_field(builder, llvm_lowered, "n_metas", builder.lower_use("t_u32")),
-        _host_field(builder, llvm_lowered, "n_datas", builder.lower_use("t_u32")),
-        _host_field(builder, llvm_lowered, "metas", builder.lower_use("t_pointer_void")),
+        _host_field(builder, llvm_lowered, "n_metas", builder.lower_use("type_u32")),
+        _host_field(builder, llvm_lowered, "n_datas", builder.lower_use("type_u32")),
+        _host_field(builder, llvm_lowered, "metas", builder.lower_use("type_pointer_void")),
         _host_field(
             builder, llvm_lowered, "datas", builder.call(llvm_lowered("host_pointer"), builder.use("spa_data"))
         ),
@@ -447,7 +452,7 @@ def module(builder):
         )
     ]
     for field in _PW_BUFFER_FIELDS:
-        pw_buffer.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("t_" + field.type_name)))
+        pw_buffer.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("type_" + field.type_name)))
     expressions.append(
         builder.method_implementation(
             builder.use("pipewire_object"),
@@ -507,7 +512,9 @@ def module(builder):
                     builder.record(
                         builder.entry(
                             "parameters",
-                            builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pointer_void")),
+                            builder.list_new(
+                                builder.module_builder.eval_type(), builder.lower_use("type_pointer_void")
+                            ),
                         ),
                         builder.entry("return_type", builder.call(llvm_lowered("host_pointer"), builder.use("arg"))),
                     ),
@@ -530,11 +537,11 @@ def module(builder):
                             "parameters",
                             builder.list_new(
                                 builder.module_builder.eval_type(),
-                                builder.lower_use("t_pointer_void"),
+                                builder.lower_use("type_pointer_void"),
                                 builder.call(llvm_lowered("host_pointer"), builder.use("arg")),
                             ),
                         ),
-                        builder.entry("return_type", builder.lower_use("t_i32")),
+                        builder.entry("return_type", builder.lower_use("type_i32")),
                     ),
                 )
             ),
@@ -562,7 +569,7 @@ def module(builder):
                 builder.call(
                     builder.lower(builder.field(builder.use("destructor"), "type")),
                     builder.record(
-                        builder.entry("under", builder.lower_use("t_pointer_void")),
+                        builder.entry("under", builder.lower_use("type_pointer_void")),
                         builder.entry(
                             "destroy",
                             builder.stage(builder.call(builder.lower(builder.use(destroy)), builder.use("self"))),
@@ -587,13 +594,13 @@ def module(builder):
                     builder,
                     builder.lower(builder.use("llvm")),
                     [
-                        builder.lower_use("t_pointer_void"),
-                        builder.lower_use("t_pu8"),
+                        builder.lower_use("type_pointer_void"),
+                        builder.lower_use("type_pointer_u8"),
                         builder.use("properties"),
-                        builder.lower_use("t_p_pw_stream_events"),
-                        builder.lower_use("t_pointer_void"),
+                        builder.lower_use("type_pointer_pw_stream_events"),
+                        builder.lower_use("type_pointer_void"),
                     ],
-                    builder.lower_use("t_pointer_void"),
+                    builder.lower_use("type_pointer_void"),
                 ),
                 builder.stage(
                     builder.call(
@@ -653,7 +660,7 @@ def module(builder):
                         builder.entry(
                             "values",
                             builder.call(
-                                builder.lower(llvm("init_ubytes")),
+                                builder.lower(llvm("initializer_unsigned_bytes")),
                                 builder.lower(
                                     builder.call_method_no_argument(builder.use(global_.init + "_pod"), "bytes")
                                 ),
@@ -672,11 +679,11 @@ def module(builder):
                     builder.record(
                         builder.entry("module", builder.use("arg")),
                         builder.entry("name", builder.string(global_.global_name)),
-                        builder.entry("element", builder.lower_use("t_pointer_void")),
+                        builder.entry("element", builder.lower_use("type_pointer_void")),
                         builder.entry(
                             "values",
                             builder.call(
-                                builder.lower(llvm("init_ptrs")),
+                                builder.lower(llvm("initializer_pointers")),
                                 builder.list_new(builder.module_builder.eval_value(), builder.use(global_.init)),
                             ),
                         ),

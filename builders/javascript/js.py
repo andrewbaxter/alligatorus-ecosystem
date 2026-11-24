@@ -2010,7 +2010,7 @@ def _host_callable(builder, out, host_name, object_name):
             builder.return_(
                 builder.module_builder.as_(
                     builder.call(
-                        builder.field(builder.lower_use("k"), object_name + "_new"),
+                        builder.field(builder.lower_use("type_stage"), object_name + "_new"),
                         builder.record(
                             builder.entry("parameters", argument(builder, "parameters")),
                             builder.entry("return_type", argument(builder, "return_type")),
@@ -3701,7 +3701,7 @@ def _variants_type(builder):
 
 
 def _method_value(builder, receiver_code_value, form, signature):
-    """A method value over the receiver `receiver_code_value`: typed `type_method{form, sig}`, its expression the
+    """A method value over the receiver `receiver_code_value`: typed `type_method{form, signature}`, its expression the
     receiver's."""
     return code_value_of(
         builder,
@@ -4623,8 +4623,8 @@ def _sequence_instructions(builder, *code_values):
 
 
 def _method_type(builder, out):
-    """`type_method{name, sig}`: the method `name` of a receiver, a value whose expression is the receiver's; calling it
-    is `recv.name(args)` (so `this` is the receiver), and binding it binds the receiver.
+    """`type_method{name, signature}`: the method `name` of a receiver, a value whose expression is the receiver's;
+    calling it is `recv.name(args)` (so `this` is the receiver), and binding it binds the receiver.
     """
     _js_type(
         builder,
@@ -5527,10 +5527,10 @@ def _callee_cast(builder, type_):
 
 
 def _mref_type(builder, out):
-    """`type_method_reference{object, name, sig}`: a reference to the method `name` (its function type `sig`) of the js
-    object type `object` (`js.method_reference{object, name}`; an interface's method, `S.m`), called with the receiver
-    first (`S.m((x, a, ...))`, the flat method-reference shape): the receiver converts to `object` (an implementation of
-    it converts), the rest to the method's parameters, and the call is `x.m(a, ...)`."""
+    """`type_method_reference{object, name, signature}`: a reference to the method `name` (its function type
+    `signature`) of the js object type `object` (`js.method_reference{object, name}`; an interface's method, `S.m`),
+    called with the receiver first (`S.m((x, a, ...))`, the flat method-reference shape): the receiver converts to
+    `object` (an implementation of it converts), the rest to the method's parameters, and the call is `x.m(a, ...)`."""
     signature = inner_field(builder, "signature")
     marker = "aspect_method_reference"
     _empty_callable_type(
@@ -8025,7 +8025,7 @@ def _declaration_functions(builder, out):
         return target_mb.lower_wrapper(
             builder,
             builder.call(
-                builder.field(builder.lower_use("k"), "js_global_new"),
+                builder.field(builder.lower_use("type_stage"), "js_global_new"),
                 builder.record(builder.entry("name", name), builder.entry("type", type_)),
             ),
         )
@@ -10320,7 +10320,7 @@ def module(builder):
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_stage = []
-    host_stage.append(builder.let("k", builder.lower(builder.module_builder.sequence(type_stage))))
+    host_stage.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(type_stage))))
     exported = []
     for name, object_name in [
         ("number", "type_number"),
@@ -10337,7 +10337,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.module_builder.as_(
-                    builder.call(builder.field(builder.use("k"), object_name + "_new"), builder.tuple()),
+                    builder.call(builder.field(builder.use("type_stage"), object_name + "_new"), builder.tuple()),
                     eval_type(builder),
                 ),
             )
@@ -10349,28 +10349,29 @@ def module(builder):
             builder.let(
                 name,
                 target_mb.lower_wrapper(
-                    builder, builder.call(builder.field(builder.use("k"), object_name + "_new"), builder.tuple())
+                    builder,
+                    builder.call(builder.field(builder.use("type_stage"), object_name + "_new"), builder.tuple()),
                 ),
             )
         )
     exported.extend(DEFINITION_KINDS)
     for kind in TYPE_KINDS:
-        host_stage.append(builder.let(kind, builder.field(builder.use("k"), kind)))
+        host_stage.append(builder.let(kind, builder.field(builder.use("type_stage"), kind)))
     exported.append("any_cast")
-    host_stage.append(builder.let("any_cast", builder.field(builder.use("k"), "any_cast")))
+    host_stage.append(builder.let("any_cast", builder.field(builder.use("type_stage"), "any_cast")))
     for name in HOST_TYPE_FUNCTIONS:
         exported.append(name)
-        host_stage.append(builder.let(name, builder.field(builder.use("k"), name)))
+        host_stage.append(builder.let(name, builder.field(builder.use("type_stage"), name)))
     for name in DEPENDENCY_FUNCTIONS:
         exported.append(name)
-        host_stage.append(builder.let(name, builder.field(builder.use("k"), "c_" + name)))
+        host_stage.append(builder.let(name, builder.field(builder.use("type_stage"), "c_" + name)))
     host_stage.append(builder.let("definer", builder.define()))
     host_stage.append(builder.option_type_let())
     host_stage.append(builder.let("module_object", builder.define_object(builder.use("definer"), "js module")))
     host_stage.append(
         builder.object_implementation(
             builder.use("module_object"),
-            builder.record(builder.entry("module", builder.field(builder.use("k"), "module_type"))),
+            builder.record(builder.entry("module", builder.field(builder.use("type_stage"), "module_type"))),
         )
     )
     host_stage.append(
@@ -10390,7 +10391,7 @@ def module(builder):
             builder.use("module_object"),
             "module",
             builder.tuple(),
-            builder.option_type_some(builder.field(builder.use("k"), "module_type")),
+            builder.option_type_some(builder.field(builder.use("type_stage"), "module_type")),
             builder.module_builder.option_none_type(),
             builder.stage(inner_field(builder, "module")),
         )
@@ -10439,7 +10440,8 @@ def module(builder):
                     "module_object",
                     builder.record(
                         builder.entry(
-                            "module", builder.call(builder.field(builder.lower_use("k"), "new"), builder.tuple())
+                            "module",
+                            builder.call(builder.field(builder.lower_use("type_stage"), "new"), builder.tuple()),
                         )
                     ),
                 )
@@ -10455,14 +10457,14 @@ def module(builder):
     host_stage.append(builder.return_(builder.record(*host_definitions)))
 
     top = []
-    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(host_stage))))
+    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(host_stage))))
     for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
         _typed_array(builder, top, prefix, js_name)
     exports = []
     for name in ["new", "module_type"]:
-        exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        exports.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     for name in exported:
-        exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        exports.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     for export, (prefix, _) in TYPED_ARRAY_EXPORTS.items():
         exports.append(
             builder.entry(
@@ -10487,10 +10489,10 @@ def _typed_array(builder, top, prefix, js_name):
     the element type's range as js's does) with `length`, `subarray((start, end))` (a view of the same elements) and
     `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero elements. Declared with this
     module's own factories, as a module using it would."""
-    number = builder.field(builder.use("k"), "number")
+    number = builder.field(builder.use("type_stage"), "number")
 
     def factory_call(kind, *fields):
-        return builder.call(builder.field(builder.use("k"), kind), builder.record(*fields))
+        return builder.call(builder.field(builder.use("type_stage"), kind), builder.record(*fields))
 
     def function_type(parameters, return_type):
         return factory_call(
@@ -10511,7 +10513,9 @@ def _typed_array(builder, top, prefix, js_name):
                     builder.entry("subarray", function_type([number, number], builder.use(prefix + "_type"))),
                     builder.entry(
                         "set",
-                        function_type([builder.use(prefix + "_type"), number], builder.field(builder.use("k"), "void")),
+                        function_type(
+                            [builder.use(prefix + "_type"), number], builder.field(builder.use("type_stage"), "void")
+                        ),
                     ),
                 ),
             ),
@@ -10524,7 +10528,7 @@ def _typed_array(builder, top, prefix, js_name):
         builder.let(
             prefix + "_new",
             builder.call(
-                builder.field(builder.use("k"), "global_function"),
+                builder.field(builder.use("type_stage"), "global_function"),
                 builder.record(
                     builder.entry("name", builder.string(js_name)),
                     builder.entry(

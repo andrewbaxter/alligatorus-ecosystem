@@ -160,8 +160,8 @@ def module(builder):
         statements,
         "json_writer_f64",
         ["writer", "number_value"],
-        ["json_writer_mut", "t_f64"],
-        "t_void",
+        ["json_writer_mut", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
             write_piece(
@@ -175,8 +175,8 @@ def module(builder):
         statements,
         "json_writer_key_int",
         ["writer", "integer"],
-        ["json_writer_mut", "t_i32"],
-        "t_void",
+        ["json_writer_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
             write_piece("key", kit.library_call("text", "int_text", kit.mut(use("buffer"), "bytes"), use("integer"))),
@@ -243,7 +243,7 @@ def module(builder):
         "json_writer_text",
         ["writer", "json_text"],
         ["json_writer_mut", "bytes_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(builder.let("parser", kit.call("json_parser_new", use("json_text"))), *replay("value")),
     )
     kit.dependency(
@@ -251,7 +251,7 @@ def module(builder):
         "json_read_f64",
         ["number_text"],
         ["string_type"],
-        "t_f64",
+        "type_f64",
         builder.sequence(
             builder.let("result", kit.f64(0.0)),
             builder.match_of(
@@ -271,7 +271,7 @@ def module(builder):
         "json_read_int",
         ["number_text"],
         ["string_type"],
-        "t_i32",
+        "type_i32",
         builder.sequence(
             builder.let("result", kit.i32(0)),
             builder.match_of(
@@ -289,7 +289,7 @@ def module(builder):
         "json_read_bool",
         ["json_text"],
         ["bytes_ref"],
-        "t_bool",
+        "type_bool",
         builder.sequence(
             builder.let("parser", kit.call("json_parser_new", use("json_text"))),
             builder.let("result", kit.boolean(False)),
@@ -304,7 +304,7 @@ def module(builder):
         "json_parser_skip",
         ["parser"],
         ["json_parser_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("depth", kit.i32(0)),
             kit.loop(

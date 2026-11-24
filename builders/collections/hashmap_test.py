@@ -14,10 +14,10 @@ COUNT = 200
 def module(builder):
     app = AppTest(builder)
     app.primitive("void")
-    app.pointer_type("t_pointer_void", "t_void")
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
-    app.block("count", "t_i32")
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
+    app.block("count", "type_i32")
     check = app.top_start()
     app.sibling("map")
     app.sibling("set")
@@ -29,11 +29,12 @@ def module(builder):
         builder.let(
             "int_map",
             builder.call(
-                builder.field(builder.use("map"), "type"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+                builder.field(builder.use("map"), "type"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
             ),
         )
     )
-    top.append(builder.let("int_set", builder.call(builder.field(builder.use("set"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("int_set", builder.call(builder.field(builder.use("set"), "type"), builder.use("type_i32"))))
     for type_name in ["int_map", "int_set"]:
         for member in ["type", "new"]:
             top.append(builder.let(type_name + "_" + member, builder.field(builder.use(type_name), member)))
@@ -42,7 +43,10 @@ def module(builder):
         return target_mb.pointer_at(
             builder,
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -55,8 +59,8 @@ def module(builder):
             library,
             "destroy",
             ["pointer"],
-            ["t_pointer_void"],
-            "t_void",
+            ["type_pointer_void"],
+            "type_void",
             builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
         )
     )
@@ -66,7 +70,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry("destroy", builder.stage(builder.call(lower_use("destroy"), builder.use("self")))),
                 ),
             ),
@@ -91,7 +95,7 @@ def module(builder):
             "block_map_type",
             builder.call(
                 builder.field(builder.use("map"), "type"),
-                builder.tuple(builder.use("block_type"), builder.use("t_i32")),
+                builder.tuple(builder.use("block_type"), builder.use("type_i32")),
             ),
         )
     )
@@ -162,8 +166,8 @@ def module(builder):
         check(builder.equal(got("block_map", ref("second_pointer")), builder.number(-1))),
         method("block_map", "clear", builder.tuple()),
         check(builder.equal(cell(), builder.number(6))),
-        builder.call(builder.field(lower_use("c"), "free"), builder.use("first_pointer")),
-        builder.call(builder.field(lower_use("c"), "free"), builder.use("second_pointer")),
+        builder.call(builder.field(lower_use("libc"), "free"), builder.use("first_pointer")),
+        builder.call(builder.field(lower_use("libc"), "free"), builder.use("second_pointer")),
     ]
 
     return app.finish(

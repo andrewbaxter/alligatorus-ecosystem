@@ -261,7 +261,7 @@ def _zeroed_body(builder, target):
             builder,
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), host_depth),
+                lower_times(builder, builder.use("pointer_cast"), host_depth),
                 target.element_pointer_at(builder, _data(builder, builder.use("vec")), length),
                 lower_times(builder, builder.use("pointer_void"), module_depth),
             ),
@@ -311,7 +311,7 @@ def _data(builder, vec, module_depth=BODY_MODULE, host_depth=BODY_HOST):
     module and `host_depth` below its host locals)."""
     return convert(
         builder,
-        lower_times(builder, builder.use("ptr_cast"), host_depth),
+        lower_times(builder, builder.use("pointer_cast"), host_depth),
         _data_cell(builder, vec, module_depth),
         lower_times(builder, builder.use("pointer_element"), host_depth),
     )
@@ -332,7 +332,7 @@ def _at_body(builder, target, module_depth, host_depth):
         builder.return_(
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), host_depth),
+                lower_times(builder, builder.use("pointer_cast"), host_depth),
                 target.element_pointer_at(
                     builder,
                     _data(builder, builder.use("vec"), module_depth, host_depth),
@@ -574,7 +574,7 @@ def _element_plain_pointer(builder, target, base, index, module_depth, host_dept
     """The address of element `index` after `base` (a ptr(element)) as the plain pointer."""
     return convert(
         builder,
-        lower_times(builder, builder.use("ptr_cast"), host_depth),
+        lower_times(builder, builder.use("pointer_cast"), host_depth),
         target.element_pointer_at(builder, base, index),
         lower_times(builder, builder.use("pointer_void"), module_depth),
     )
@@ -617,7 +617,7 @@ def _copy_from_body(builder, target, module_depth, host_depth):
             ),
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), host_depth),
+                lower_times(builder, builder.use("pointer_cast"), host_depth),
                 builder.field(builder.use("elements"), "data"),
                 lower_times(builder, builder.use("pointer_void"), module_depth),
             ),
@@ -696,7 +696,7 @@ def _slice_body(builder, target, module_depth, host_depth):
                 builder.tuple(
                     convert(
                         builder,
-                        lower_times(builder, builder.use("ptr_cast"), host_depth),
+                        lower_times(builder, builder.use("pointer_cast"), host_depth),
                         _data(builder, builder.use("vec"), module_depth, host_depth),
                         lower_times(builder, builder.use("pointer_element"), host_depth),
                     ),
@@ -837,7 +837,7 @@ def _dependencies(builder, target, out):
 def _host_types(builder, out):
     """In the const function's host body: the element-dependent types and function types."""
     out.append(builder.let("usize", builder.lower(builder.use("usize"))))
-    for name in ["ptr_cast", "ptr_to_int"]:
+    for name in ["pointer_cast", "pointer_to_integer"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     # Elements are stored as themselves; their type's element aspect does what a plain place would not
     # (values.atz's element_aspect).
@@ -1001,7 +1001,7 @@ def _vec_handle_type(builder, statements):
         "data": lambda self_as: builder.module_builder.as_(
             convert(
                 builder,
-                builder.lower(builder.use("ptr_cast")),
+                builder.lower(builder.use("pointer_cast")),
                 target_mb.pointer_at(builder, self_as("pointer_pointer"), builder.number(0)),
                 builder.lower(inner_field(builder, "pointer_element")),
             ),
@@ -1022,7 +1022,7 @@ def _vec_handle_type(builder, statements):
             builder.string("vec("), type_description(builder, inner_field(builder, "element")), builder.string(")")
         ),
         identity="element",
-        ptr_cast=builder.lower(builder.use("ptr_cast")),
+        ptr_cast=builder.lower(builder.use("pointer_cast")),
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
         place_keys={"data": builder.lower(builder.use("data_key"))},
@@ -1184,7 +1184,7 @@ def module(builder, variant="public"):
             builder.module_builder.operator_mul(target_mb.pointer_bytes(builder), builder.int_of(HEADER_CELLS)),
         )
     )
-    for name in ["ptr_cast", "ptr_to_int"]:
+    for name in ["pointer_cast", "pointer_to_integer"]:
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     statements.append(
         builder.let(

@@ -18,7 +18,7 @@ def module(builder):
     use = builder.use
 
     def f64_value(value):
-        return kit.number(value, "t_f64")
+        return kit.number(value, "type_f64")
 
     def math_call(function, *arguments):
         return kit.library_call("math", function, *arguments)
@@ -55,10 +55,10 @@ def module(builder):
                         "text",
                         "int_text",
                         builder.module_builder.as_(use("out"), kit.lower_use("bytes_mut")),
-                        kit.number(i, "t_i32"),
+                        kit.number(i, "type_i32"),
                     ),
                 ),
-                builder.module_builder.return_to("main", kit.number(1, "t_i32")),
+                builder.module_builder.return_to("main", kit.number(1, "type_i32")),
             )
         )
     body.append(line(builder, kit, string_constant(builder, kit, "ok_text")))

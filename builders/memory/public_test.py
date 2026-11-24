@@ -34,7 +34,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -42,7 +42,7 @@ def module(builder, mode=APP):
     setup.append(builder.let("destructor", builder.import_local("destructor", "destructor.atz")))
     setup.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     for name, field in [("ints_type", "type"), ("ints_new", "new"), ("ints_reference", "ref"), ("ints_mutable", "mut")]:
         setup.append(builder.let(name, builder.field(builder.use("ints"), field)))
     if error == "adopt":

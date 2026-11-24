@@ -37,9 +37,9 @@ ERROR_CAST_MOVE = "error_cast_move"
 # The layout union: variants of different shapes, each payload's components with the type binding they are made of;
 # each is the one storage, sized for the largest (`floats_int`).
 LAYOUT = [
-    ("int_float", [(3, "t_i32"), (2.5, "layout_f64")]),
-    ("long_int", [(5000000000, "layout_i64"), (-4, "t_i32")]),
-    ("floats_int", [(1.25, "layout_f64"), (-0.5, "layout_f64"), (7, "t_i32")]),
+    ("int_float", [(3, "type_i32"), (2.5, "layout_f64")]),
+    ("long_int", [(5000000000, "layout_i64"), (-4, "type_i32")]),
+    ("floats_int", [(1.25, "layout_f64"), (-0.5, "layout_f64"), (7, "type_i32")]),
 ]
 
 
@@ -48,7 +48,7 @@ def _checks(builder, lower_use, check, bump):
     `pair((y, x))`, `nothing` to itself."""
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     def value_of(union):
         """The payload as a number: -1 for `nothing`, the number of `number`, the second of `pair`'s pair."""
@@ -186,7 +186,10 @@ def _owned(builder, lower_use, check, mode):
         return target_mb.pointer_at(
             builder,
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -252,7 +255,7 @@ def _owned(builder, lower_use, check, mode):
             builder.let("tupled", block_variant("owned_union_block")),
             builder.let(
                 "yield_tuple",
-                builder.tuple(yield_of("tupled"), builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
+                builder.tuple(yield_of("tupled"), builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
             ),
             check(
                 builder.equal(
@@ -273,7 +276,7 @@ def _owned(builder, lower_use, check, mode):
                 "block_tuple",
                 builder.tuple(
                     block_variant("owned_union_block"),
-                    builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
                 ),
             ),
             builder.let(
@@ -295,7 +298,7 @@ def _owned(builder, lower_use, check, mode):
                 "field_yield_tuple",
                 builder.tuple(
                     yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0))),
-                    builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
                 ),
             ),
             builder.let(
@@ -307,8 +310,8 @@ def _owned(builder, lower_use, check, mode):
                 )
             ),
             # used in a loop and past a branch that traps (the bindings fork and merge)
-            builder.let("loop_index", builder.module_builder.as_(builder.number(0), lower_use("t_i32"))),
-            builder.let("loop_sum", builder.module_builder.as_(builder.number(0), lower_use("t_i32"))),
+            builder.let("loop_index", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
+            builder.let("loop_sum", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
             builder.module_builder.labeled(
                 "uses",
                 builder.foreach(
@@ -344,7 +347,7 @@ def _owned(builder, lower_use, check, mode):
             builder.let(
                 "after_plain_tuple",
                 builder.tuple(
-                    builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
                     yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0))),
                 ),
             ),
@@ -386,8 +389,8 @@ def _owned(builder, lower_use, check, mode):
                     builder.use("owned"),
                     "payload",
                     None,
-                    builder.entry("block", builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
-                    builder.entry("empty", builder.module_builder.as_(builder.number(0), lower_use("t_i32"))),
+                    builder.entry("block", builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
+                    builder.entry("empty", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
                 ),
             ),
         ],
@@ -470,7 +473,8 @@ def _union_lets(builder, top, library):
         builder.let(
             "pair_type",
             builder.call(
-                builder.field(builder.use(library), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+                builder.field(builder.use(library), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
             ),
         )
     )
@@ -481,7 +485,7 @@ def _union_lets(builder, top, library):
         ("nothing", "number", "pair"),
         [
             ("nothing", builder.field(builder.use(library), "unit")),
-            ("number", builder.use("t_i32")),
+            ("number", builder.use("type_i32")),
             ("pair", builder.use("pair_type")),
         ],
     )
@@ -528,7 +532,7 @@ def _owned_union_lets(builder, top, library):
     eat_lets(builder, top, library, "owned_union_type")
     array_type = builder.call(
         builder.field(builder.use(library), "array"),
-        builder.record(builder.entry("element", builder.use("t_i32")), builder.entry("count", builder.number(2))),
+        builder.record(builder.entry("element", builder.use("type_i32")), builder.entry("count", builder.number(2))),
     )
     _union(builder, top, "array_union", ("array",), [("array", array_type)])
     top.append(builder.let("owned_union_ref", builder.field(builder.use("owned_union"), "ref")))
@@ -542,9 +546,9 @@ def _owned_union_lets(builder, top, library):
             "block_live",
             ["block_borrow"],
             ["block_ref"],
-            "t_i32",
+            "type_i32",
             builder.sequence(
-                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("t_i32"))))
+                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32"))))
             ),
         )
     )
@@ -556,9 +560,9 @@ def _owned_union_lets(builder, top, library):
             "owned_union_mut_eat",
             ["borrowed", "whole"],
             ["owned_union_mut", "owned_union_type"],
-            "t_i32",
+            "type_i32",
             builder.sequence(
-                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("t_i32"))))
+                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32"))))
             ),
         )
     )
@@ -570,7 +574,7 @@ def _owned_union_lets(builder, top, library):
             "owned_union_tag",
             ["shared"],
             ["owned_union_ref"],
-            "t_i32",
+            "type_i32",
             builder.sequence(
                 builder.match_of(
                     builder.use("shared"),
@@ -579,13 +583,13 @@ def _owned_union_lets(builder, top, library):
                     builder.entry(
                         "block",
                         builder.return_(
-                            builder.module_builder.as_(builder.number(1), builder.lower(builder.use("t_i32")))
+                            builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32")))
                         ),
                     ),
                     builder.entry(
                         "empty",
                         builder.return_(
-                            builder.module_builder.as_(builder.number(0), builder.lower(builder.use("t_i32")))
+                            builder.module_builder.as_(builder.number(0), builder.lower(builder.use("type_i32")))
                         ),
                     ),
                 )

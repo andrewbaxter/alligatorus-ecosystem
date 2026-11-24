@@ -34,13 +34,13 @@ def to_index(kit, value):
     """Builders: `value`, a non-negative i32 offset of pixels or tiles inside an image (every caller clips its pixel
     coordinates to the image first), as the `usize` position of a tile or of a pixel's values: the one conversion from
     the image's i32 geometry to positions, a `wrap` (lossless for a non-negative i32 at both pointer widths)."""
-    return kit.wrap(value, "t_usize")
+    return kit.wrap(value, "type_usize")
 
 
 def to_coordinate(kit, i):
     """Builders: the tile position `i` (a `usize` below the tile count, which fits an i32 as the image's pixel count
     does) as an i32 for the image's geometry: a `wrap`."""
-    return kit.wrap(i, "t_i32")
+    return kit.wrap(i, "type_i32")
 
 
 TYPE_EXPORTS = [
@@ -84,7 +84,7 @@ def module(builder):
         ("lifetimes", "lifetimes.atz"),
     )
     import_names(builder, statements, "types", editor_types.EXPORTS)
-    for name, element in [("rectangle_type", "t_f64"), ("pixel_rectangle_type", "t_i32")]:
+    for name, element in [("rectangle_type", "type_f64"), ("pixel_rectangle_type", "type_i32")]:
         statements.append(
             builder.let(
                 name,
@@ -128,15 +128,15 @@ def module(builder):
         statements,
         "image",
         [
-            ("width", "t_i32"),
-            ("height", "t_i32"),
-            ("tile_columns", "t_i32"),
-            ("tile_rows", "t_i32"),
-            ("x0", "t_f64"),
-            ("y0", "t_f64"),
-            ("millimeters_per_pixel", "t_f64"),
+            ("width", "type_i32"),
+            ("height", "type_i32"),
+            ("tile_columns", "type_i32"),
+            ("tile_rows", "type_i32"),
+            ("x0", "type_f64"),
+            ("y0", "type_f64"),
+            ("millimeters_per_pixel", "type_f64"),
             ("tiles", "tiles_type"),
-            ("used", "t_usize"),
+            ("used", "type_usize"),
             ("paper", "f32s_type"),
         ],
     )
@@ -150,13 +150,13 @@ def module(builder):
         return builder.field(use("image"), name)
 
     def f32(value):
-        return builder.module_builder.as_(builder.number(value), kit.lower_use("t_f32"))
+        return builder.module_builder.as_(builder.number(value), kit.lower_use("type_f32"))
 
     kit.dependency(
         statements,
         "image_new",
         ["width", "height", "x0", "y0", "millimeters_per_pixel"],
-        ["t_i32", "t_i32", "t_f64", "t_f64", "t_f64"],
+        ["type_i32", "type_i32", "type_f64", "type_f64", "type_f64"],
         "image_type",
         builder.sequence(
             builder.let(
@@ -188,7 +188,7 @@ def module(builder):
                         entry("y0", use("y0")),
                         entry("millimeters_per_pixel", use("millimeters_per_pixel")),
                         entry("tiles", kit.call_method(use("tiles"), "move", builder.tuple())),
-                        entry("used", kit.number(0, "t_usize")),
+                        entry("used", kit.number(0, "type_usize")),
                         entry("paper", kit.call_method(use("paper"), "move", builder.tuple())),
                     ),
                 )
@@ -215,8 +215,8 @@ def module(builder):
         statements,
         "image_tile_width",
         ["image", "i"],
-        ["image_ref", "t_usize"],
-        "t_i32",
+        ["image_ref", "type_usize"],
+        "type_i32",
         builder.return_(
             kit.if_else(
                 kit.greater(kit.add(tile_x(use("i")), builder.number(TILE)), image_field("width")),
@@ -229,8 +229,8 @@ def module(builder):
         statements,
         "image_tile_height",
         ["image", "i"],
-        ["image_ref", "t_usize"],
-        "t_i32",
+        ["image_ref", "type_usize"],
+        "type_i32",
         builder.return_(
             kit.if_else(
                 kit.greater(kit.add(tile_y(use("i")), builder.number(TILE)), image_field("height")),
@@ -243,8 +243,8 @@ def module(builder):
         statements,
         "image_tile_at",
         ["image", "x", "y"],
-        ["image_ref", "t_i32", "t_i32"],
-        "t_usize",
+        ["image_ref", "type_i32", "type_i32"],
+        "type_usize",
         builder.return_(
             to_index(
                 kit,
@@ -259,8 +259,8 @@ def module(builder):
         statements,
         "image_local_index",
         ["image", "x", "y"],
-        ["image_ref", "t_i32", "t_i32"],
-        "t_usize",
+        ["image_ref", "type_i32", "type_i32"],
+        "type_usize",
         builder.sequence(
             builder.let(
                 "tile_width",
@@ -288,8 +288,8 @@ def module(builder):
         statements,
         "image_tile_allocated",
         ["image", "i"],
-        ["image_ref", "t_usize"],
-        "t_bool",
+        ["image_ref", "type_usize"],
+        "type_bool",
         builder.return_(
             builder.match_of(
                 kit.call_method(image_field("tiles"), "at", use("i")),
@@ -305,8 +305,8 @@ def module(builder):
         "image_allocated_count",
         ["image"],
         ["image_ref"],
-        "t_usize",
-        builder.return_(kit.value_copy(image_field("used"), "t_usize")),
+        "type_usize",
+        builder.return_(kit.value_copy(image_field("used"), "type_usize")),
     )
     # Tile `i`'s pixels, allocated zeroed (unpainted) when absent.
     # its result borrows the image (lifetimes.atz's `func`: reached from `image`, held as long as the caller holds it)
@@ -314,7 +314,7 @@ def module(builder):
         statements,
         "image_tile_data",
         ["image", "i"],
-        ["image_mut", "t_usize"],
+        ["image_mut", "type_usize"],
         "f32s_mut",
         builder.sequence(
             kit.if_(
@@ -376,8 +376,8 @@ def module(builder):
         statements,
         "image_mark_tile",
         ["image", "i", "x0", "y0", "x1", "y1"],
-        ["image_mut", "t_usize"] + ["t_i32"] * 4,
-        "t_void",
+        ["image_mut", "type_usize"] + ["type_i32"] * 4,
+        "type_void",
         builder.sequence(
             builder.let("origin_x", tile_x(use("i"))),
             builder.let("origin_y", tile_y(use("i"))),
@@ -460,8 +460,8 @@ def module(builder):
         statements,
         "image_mark",
         ["image", "x0", "y0", "x1", "y1"],
-        ["image_mut"] + ["t_i32"] * 4,
-        "t_void",
+        ["image_mut"] + ["type_i32"] * 4,
+        "type_void",
         builder.sequence(
             # an empty rectangle (inclusive bounds crossed) marks nothing
             kit.if_(kit.or_(kit.less(use("x1"), use("x0")), kit.less(use("y1"), use("y0"))), kit.return_()),
@@ -525,15 +525,15 @@ def module(builder):
         "image_tile_count",
         ["image"],
         ["image_ref"],
-        "t_usize",
-        builder.return_(kit.value_copy(builder.field(image_field("tiles"), "len"), "t_usize")),
+        "type_usize",
+        builder.return_(kit.value_copy(builder.field(image_field("tiles"), "len"), "type_usize")),
     )
     kit.dependency(
         statements,
         "image_tile_dirty",
         ["image", "i"],
-        ["image_ref", "t_usize"],
-        "t_bool",
+        ["image_ref", "type_usize"],
+        "type_bool",
         builder.return_(
             builder.match_of(
                 kit.call_method(image_field("tiles"), "at", use("i")),
@@ -557,8 +557,8 @@ def module(builder):
         statements,
         "image_tile_clean",
         ["image", "i"],
-        ["image_mut", "t_usize"],
-        "t_void",
+        ["image_mut", "type_usize"],
+        "type_void",
         builder.match_of(
             kit.call_method(image_field("tiles"), "at", use("i")),
             "present_tile",
@@ -577,7 +577,7 @@ def module(builder):
         statements,
         "image_tile_rectangle",
         ["image", "i"],
-        ["image_ref", "t_usize"],
+        ["image_ref", "type_usize"],
         "rectangle_type",
         builder.return_(
             kit.make(
@@ -620,7 +620,11 @@ def module(builder):
                 for channel in range(3)
             ],
             *(
-                [kit.call_method(out, "push", builder.module_builder.as_(builder.number(255), kit.lower_use("t_u8")))]
+                [
+                    kit.call_method(
+                        out, "push", builder.module_builder.as_(builder.number(255), kit.lower_use("type_u8"))
+                    )
+                ]
                 if alpha
                 else []
             ),
@@ -645,7 +649,7 @@ def module(builder):
         statements,
         "image_tile_rgba",
         ["image", "i", "color", "out"],
-        ["image_ref", "t_usize", "color_ref", "bytes_mut"],
+        ["image_ref", "type_usize", "color_ref", "bytes_mut"],
         "pixel_rectangle_type",
         builder.sequence(
             kit.call_method(use("out"), "clear", builder.tuple()),
@@ -716,7 +720,7 @@ def module(builder):
                             0,
                             kit.multiply(use("tile_width"), use("tile_height")),
                             "pixels",
-                            push_rgb(use("out"), use("paper"), kit.number(0, "t_usize"), True),
+                            push_rgb(use("out"), use("paper"), kit.number(0, "type_usize"), True),
                         ),
                         kit.return_(use("full")),
                     ),
@@ -728,8 +732,8 @@ def module(builder):
         statements,
         "image_rgb8_row",
         ["image", "color", "y", "out"],
-        ["image_ref", "color_ref", "t_i32", "bytes_mut"],
-        "t_void",
+        ["image_ref", "color_ref", "type_i32", "bytes_mut"],
+        "type_void",
         builder.sequence(
             kit.call_method(use("out"), "clear", builder.tuple()),
             kit.for_(
@@ -747,7 +751,7 @@ def module(builder):
                     ),
                     builder.sequence(
                         builder.let("paper", kit.ref(image_field("paper"), "f32s")),
-                        push_rgb(use("out"), use("paper"), kit.number(0, "t_usize"), False),
+                        push_rgb(use("out"), use("paper"), kit.number(0, "type_usize"), False),
                     ),
                 ),
             ),

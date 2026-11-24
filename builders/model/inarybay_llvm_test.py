@@ -122,17 +122,17 @@ class Values:
             )
         if type_[0] == "int":
             return builder.module_builder.as_(
-                builder.number(value), lower_use("t_" + ("i" if type_[1] else "u") + str(type_[2]))
+                builder.number(value), lower_use("type_" + ("i" if type_[1] else "u") + str(type_[2]))
             )
         if type_[0] == "bool":
-            return builder.module_builder.as_(builder.boolean(value), lower_use("t_i1"))
+            return builder.module_builder.as_(builder.boolean(value), lower_use("type_i1"))
         if type_[0] == "float":
-            return builder.module_builder.as_(builder.number(value), lower_use("t_f" + str(type_[1])))
+            return builder.module_builder.as_(builder.number(value), lower_use("type_f" + str(type_[1])))
         if type_[0] in ("vec", "string"):
             data = value.encode() if isinstance(value, str) else value
             return self.vector(
                 "bytes_" + self.case,
-                [builder.module_builder.as_(builder.number(byte), lower_use("t_u8")) for byte in data],
+                [builder.module_builder.as_(builder.number(byte), lower_use("type_u8")) for byte in data],
             )
         if type_[0] == "list":
             return self.vector(list_information(self.case, type_[1]), [self.of(type_[1], element) for element in value])
@@ -258,7 +258,7 @@ def module(builder, part="test"):
                 builder.equal(
                     builder.call(builder.field(builder.use(binding), "at"), builder.number(i)), builder.number(byte)
                 ),
-                module_builder.as_(builder.boolean(False), lower_use("t_i1")),
+                module_builder.as_(builder.boolean(False), lower_use("type_i1")),
             )
         return condition
 
@@ -306,9 +306,9 @@ def module(builder, part="test"):
                     check(same(second_bytes, hex_)),
                 ),
                 builder.sequence(
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                 ),
             )
         )
@@ -318,18 +318,18 @@ def module(builder, part="test"):
         value_code = llvm_values.of(iby_mirror.root_type(mirrors[case]), value)
         written_value, written_bytes = f"__written_value_{i}", f"__written_bytes_{i}"
         if hex_ is None:
-            ok_check = check(module_builder.as_(builder.boolean(False), lower_use("t_i1")))
+            ok_check = check(module_builder.as_(builder.boolean(False), lower_use("type_i1")))
             error_check = check(
                 builder.match_of(
                     builder.field(builder.use("__error"), "kind"),
                     "__error_kind",
-                    module_builder.as_(builder.boolean(False), lower_use("t_i1")),
-                    entry("range", module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
+                    module_builder.as_(builder.boolean(False), lower_use("type_i1")),
+                    entry("range", module_builder.as_(builder.boolean(True), lower_use("type_i1"))),
                 )
             )
         else:
             ok_check = check(same(written_bytes, hex_))
-            error_check = check(module_builder.as_(builder.boolean(False), lower_use("t_i1")))
+            error_check = check(module_builder.as_(builder.boolean(False), lower_use("type_i1")))
         checks.append(
             caught(
                 builder.sequence(
@@ -350,12 +350,12 @@ def module(builder, part="test"):
                     *[
                         builder.call(
                             builder.field(builder.use(read_bytes), "push"),
-                            module_builder.as_(builder.number(byte), lower_use("t_u8")),
+                            module_builder.as_(builder.number(byte), lower_use("type_u8")),
                         )
                         for byte in data
                     ],
                     builder.let(read_value, read(case, builder.use(read_bytes))),
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                 ),
                 builder.sequence(
                     check(
@@ -365,15 +365,15 @@ def module(builder, part="test"):
                                 "__error_offset",
                                 None,
                                 entry("some", builder.equal(builder.use("__error_offset"), builder.number(offset))),
-                                entry("none", module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                                entry("none", module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                             ),
                             builder.match_of(
                                 builder.field(builder.use("__error"), "kind"),
                                 "__error_kind",
-                                module_builder.as_(builder.boolean(False), lower_use("t_i1")),
-                                entry(kind, module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
+                                module_builder.as_(builder.boolean(False), lower_use("type_i1")),
+                                entry(kind, module_builder.as_(builder.boolean(True), lower_use("type_i1"))),
                             ),
-                            module_builder.as_(builder.boolean(False), lower_use("t_i1")),
+                            module_builder.as_(builder.boolean(False), lower_use("type_i1")),
                         )
                     )
                 ),
@@ -387,7 +387,7 @@ def module(builder, part="test"):
             *[
                 builder.call(
                     builder.field(builder.use(name), "push"),
-                    module_builder.as_(builder.number(byte), lower_use("t_u8")),
+                    module_builder.as_(builder.number(byte), lower_use("type_u8")),
                 )
                 for byte in data
             ],
@@ -398,8 +398,8 @@ def module(builder, part="test"):
         return builder.call(
             builder.field(builder.call(builder.field(builder.use(name), "slice"), builder.tuple()), "sub"),
             builder.tuple(
-                module_builder.as_(builder.number(before), lower_use("t_usize")),
-                module_builder.as_(builder.number(before + length), lower_use("t_usize")),
+                module_builder.as_(builder.number(before), lower_use("type_usize")),
+                module_builder.as_(builder.number(before + length), lower_use("type_usize")),
             ),
         )
 
@@ -434,7 +434,7 @@ def module(builder, part="test"):
                     *[
                         builder.call(
                             builder.field(builder.use(slice_buffer), "push"),
-                            module_builder.as_(builder.number(0xA5), lower_use("t_u8")),
+                            module_builder.as_(builder.number(0xA5), lower_use("type_u8")),
                         )
                         for _ in data
                     ],
@@ -442,8 +442,8 @@ def module(builder, part="test"):
                     check(same(slice_written, hex_)),
                 ),
                 builder.sequence(
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                 ),
             )
         )
@@ -455,7 +455,7 @@ def module(builder, part="test"):
                 builder.sequence(
                     *buffer(error_buffer, case, before + list(message) + after),
                     builder.let(error_result, read_view(case, error_buffer, len(before), len(message))),
-                    check(module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                    check(module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                 ),
                 builder.sequence(
                     check(
@@ -465,15 +465,15 @@ def module(builder, part="test"):
                                 "__error_offset",
                                 None,
                                 entry("some", builder.equal(builder.use("__error_offset"), builder.number(offset))),
-                                entry("none", module_builder.as_(builder.boolean(False), lower_use("t_i1"))),
+                                entry("none", module_builder.as_(builder.boolean(False), lower_use("type_i1"))),
                             ),
                             builder.match_of(
                                 builder.field(builder.use("__error"), "kind"),
                                 "__error_kind",
-                                module_builder.as_(builder.boolean(False), lower_use("t_i1")),
-                                entry(kind, module_builder.as_(builder.boolean(True), lower_use("t_i1"))),
+                                module_builder.as_(builder.boolean(False), lower_use("type_i1")),
+                                entry(kind, module_builder.as_(builder.boolean(True), lower_use("type_i1"))),
                             ),
-                            module_builder.as_(builder.boolean(False), lower_use("t_i1")),
+                            module_builder.as_(builder.boolean(False), lower_use("type_i1")),
                         )
                     )
                 ),

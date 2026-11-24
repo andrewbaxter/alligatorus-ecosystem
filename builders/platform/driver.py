@@ -108,7 +108,7 @@ def module(
         if i == len(steps) - 1:
             statements.append(
                 builder.foreach(
-                    argument(builder, "libs"),
+                    argument(builder, "libraries"),
                     "library",
                     target_mb.push(
                         builder,
@@ -180,7 +180,7 @@ def module(
     inner_statements.append(
         builder.function_implementation(
             builder.use("build_definition"),
-            render_type(builder, builder.field(builder.use("llvm"), "meta_t")),
+            render_type(builder, builder.field(builder.use("llvm"), "metadata_type")),
             builder.option_type_some(builder.module_builder.builtin("types", "app")),
             builder.module_builder.option_none_type(),
             builder.stage(builder.sequence(*statements)),

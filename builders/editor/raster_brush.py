@@ -49,7 +49,7 @@ BRUSH_INTEGERS = ["bristles", "seed"]
 DAB_FIELDS = ["x", "y", "direction_x", "direction_y", "pressure", "speed", "tilt_x", "tilt_y", "time"]
 # A bristle: its offset in the brush (`offset_x`, `offset_y`: the unit disk), its length (0.5..1, the longer touch
 # first) and the ink it holds.
-BRISTLE_FIELDS = [("offset_x", "t_f64"), ("offset_y", "t_f64"), ("length", "t_f64"), ("ink", "ink_type")]
+BRISTLE_FIELDS = [("offset_x", "type_f64"), ("offset_y", "type_f64"), ("length", "type_f64"), ("ink", "ink_type")]
 # The brush's shape under pressure `clamped_pressure` (0..1): the contact radius is RADIUS_REST + RADIUS_PRESS *
 # clamped_pressure of the brush's radius; a bristle's tip is TIP_REST + TIP_PRESS * clamped_pressure of its radius; a
 # bristle of length `length` (0.5..1) touches when `length` >= 1 - TOUCH * clamped_pressure; bristles are flattened
@@ -105,14 +105,14 @@ def module(builder):
         builder,
         statements,
         "brush",
-        [(field, "t_i32" if field in BRUSH_INTEGERS else "t_f64") for field in BRUSH_FIELDS],
+        [(field, "type_i32" if field in BRUSH_INTEGERS else "type_f64") for field in BRUSH_FIELDS],
     )
     statements.append(
         builder.let(
             "dab_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(field, builder.use("t_f64")) for field in DAB_FIELDS]),
+                builder.record(*[entry(field, builder.use("type_f64")) for field in DAB_FIELDS]),
             ),
         )
     )
@@ -130,11 +130,11 @@ def module(builder):
             ("stops", "rgbs_type"),
             ("strokes", "strokes_type"),
             ("bristles", "bristles_type"),
-            ("stroke_index", "t_usize"),
-            ("dab_index", "t_usize"),
+            ("stroke_index", "type_usize"),
+            ("dab_index", "type_usize"),
             ("fresh", "ink_type"),
-            ("total", "t_f64"),
-            ("before", "t_f64"),
+            ("total", "type_f64"),
+            ("before", "type_f64"),
         ],
     )
     use = builder.use
@@ -190,7 +190,7 @@ def module(builder):
         "brush_reach",
         ["brush"],
         ["brush_ref"],
-        "t_f64",
+        "type_f64",
         builder.return_(
             kit.add(
                 kit.multiply(
@@ -207,8 +207,8 @@ def module(builder):
         statements,
         "brush_spacing",
         ["brush", "millimeters_per_pixel"],
-        ["brush_ref", "t_f64"],
-        "t_f64",
+        ["brush_ref", "type_f64"],
+        "type_f64",
         builder.return_(
             kit.fmax(
                 kit.multiply(
@@ -245,8 +245,8 @@ def module(builder):
                         entry("stops", kit.call_method(use("stops_copy"), "move", builder.tuple())),
                         entry("strokes", kit.call("strokes_new", builder.tuple())),
                         entry("bristles", kit.call("bristles_new", builder.tuple())),
-                        entry("stroke_index", kit.number(0, "t_usize")),
-                        entry("dab_index", kit.number(0, "t_usize")),
+                        entry("stroke_index", kit.number(0, "type_usize")),
+                        entry("dab_index", kit.number(0, "type_usize")),
                         entry("fresh", ink(f64(0), f64(0), f64(0), f64(0))),
                         entry("total", f64(0)),
                         entry("before", f64(0)),
@@ -260,9 +260,9 @@ def module(builder):
         "brush_stroke",
         ["job", "dabs"],
         ["job_mut", "dabs_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
-            builder.let("dab_count", kit.number(builder.field(use("dabs"), "len"), "t_usize")),
+            builder.let("dab_count", kit.number(builder.field(use("dabs"), "len"), "type_usize")),
             kit.if_(
                 kit.greater(use("dab_count"), builder.number(1)),
                 kit.set(
@@ -285,8 +285,8 @@ def module(builder):
         statements,
         "brush_fresh",
         ["job", "position"],
-        ["job_mut", "t_f64"],
-        "t_void",
+        ["job_mut", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("rgb", color_call("color_gradient", job_field("stops"), use("position"))),
             kit.set(job_field("fresh"), kit.call_method(job_field("color"), "ink", use("rgb"))),
@@ -305,7 +305,7 @@ def module(builder):
         "brush_start",
         ["job"],
         ["job_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.set(job_field("stroke_index"), builder.number(0)),
             kit.set(job_field("dab_index"), builder.number(0)),
@@ -371,8 +371,8 @@ def module(builder):
         statements,
         "brush_dab",
         ["job", "image", "dab", "start_time"],
-        ["job_mut", "image_mut", "dab_type", "t_f64"],
-        "t_void",
+        ["job_mut", "image_mut", "dab_type", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("millimeters_per_pixel", builder.field(use("image"), "millimeters_per_pixel")),
             builder.let("width", builder.field(use("image"), "width")),
@@ -455,7 +455,7 @@ def module(builder):
             builder.let("all_bristles", kit.mut(job_field("bristles"), "bristles")),
             kit.for_(
                 "bristle_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("all_bristles"), "len"),
                 "bristles",
                 builder.let(
@@ -717,8 +717,8 @@ def module(builder):
         statements,
         "brush_step",
         ["job", "image", "dabs"],
-        ["job_mut", "image_mut", "t_usize"],
-        "t_usize",
+        ["job_mut", "image_mut", "type_usize"],
+        "type_usize",
         # The current stroke's dabs are reached through the job each time (no borrow is held: `brush_dab` takes the job
         # mutably, so the dab and its stroke's start time are copied out before the call).
         builder.sequence(
@@ -732,7 +732,7 @@ def module(builder):
                 kit.if_(
                     kit.less_equal(use("left"), builder.number(0)), kit.return_(kit.subtract(use("dabs"), use("left")))
                 ),
-                builder.let("dab_count", kit.number(builder.field(current_dabs(), "len"), "t_usize")),
+                builder.let("dab_count", kit.number(builder.field(current_dabs(), "len"), "type_usize")),
                 kit.if_(
                     kit.greater_equal(job_field("dab_index"), use("dab_count")),
                     # the stroke is done: its time counts toward the run

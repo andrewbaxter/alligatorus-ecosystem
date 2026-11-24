@@ -48,7 +48,7 @@ def module(builder):
         builder,
         statements,
         "track_sample",
-        [(column, "t_f64") for column in ["t", "x", "y"]] + [("channels", "f64s_type")],
+        [(column, "type_f64") for column in ["t", "x", "y"]] + [("channels", "f64s_type")],
     )
     # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vec_new`)
     statements.append(
@@ -146,13 +146,13 @@ def module(builder):
         "fit_speeds",
         ["track", "out"],
         ["track_ref", "f64s_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.call_method(use("out"), "clear", builder.tuple()),
-            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "t_usize")),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "type_usize")),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "speeds",
                 kit.if_else(
@@ -205,12 +205,12 @@ def module(builder):
         statements,
         "fit_spline",
         ["track", "channel_count", "amount", "out"],
-        ["track_ref", "t_usize", "t_f64", "spline_mut"],
-        "t_void",
+        ["track_ref", "type_usize", "type_f64", "spline_mut"],
+        "type_void",
         builder.sequence(
             spline_call("spline_clear", use("out")),
             kit.set(field_of(use("out"), "channel_count"), use("channel_count")),
-            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "t_usize")),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "type_usize")),
             kit.if_(kit.equal(use("sample_count"), builder.number(0)), kit.return_()),
             # per sample: distance along the track, then the smoothed x, y, t and channels
             *zeros("distance", use("sample_count")),
@@ -221,7 +221,7 @@ def module(builder):
             builder.let("accumulated", f64(0)),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "distances",
                 kit.if_(
@@ -247,10 +247,10 @@ def module(builder):
             ),
             builder.let("sigma", kit.fmax(use("amount"), builder.number(1e-6))),
             builder.let("reach", kit.multiply(use("sigma"), builder.number(3))),
-            builder.let("window_start", kit.number(0, "t_usize")),
+            builder.let("window_start", kit.number(0, "type_usize")),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "smooth",
                 builder.let("center_distance", scratch("distance", use("j"))),
@@ -314,7 +314,7 @@ def module(builder):
                     ),
                     kit.for_(
                         "channel",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         use("channel_count"),
                         "channels",
                         builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
@@ -332,7 +332,7 @@ def module(builder):
                 kit.set(scratch("smoothed_time", use("j")), kit.divide(use("weighted_time"), use("weight_sum"))),
                 kit.for_(
                     "channel",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     use("channel_count"),
                     "normalize",
                     builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
@@ -348,7 +348,7 @@ def module(builder):
             kit.set(scratch("keep", builder.number(0)), kit.i32(1)),
             kit.set(scratch("keep", kit.subtract(use("sample_count"), builder.number(1))), kit.i32(1)),
             builder.let("tolerance", kit.fmax(kit.multiply(use("amount"), builder.number(0.25)), builder.number(0.05))),
-            kit.call_method(use("stack"), "push", kit.number(0, "t_usize")),
+            kit.call_method(use("stack"), "push", kit.number(0, "type_usize")),
             kit.call_method(use("stack"), "push", kit.subtract(use("sample_count"), builder.number(1))),
             kit.loop(
                 "simplify",
@@ -413,7 +413,7 @@ def module(builder):
             # the kept samples become the nodes
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "nodes",
                 kit.if_(kit.equal(scratch("keep", use("j")), builder.number(0)), kit.continue_("nodes")),
@@ -424,7 +424,7 @@ def module(builder):
                 kit.set(node_field(use("out"), "geometry", use("i")), geometry_constant("catmull")),
                 kit.for_(
                     "channel",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     use("channel_count"),
                     "channels",
                     kit.set(
@@ -443,7 +443,7 @@ def module(builder):
             spline_call("spline_prepare", use("out"), use("segments")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("segments"), "len"),
                 "handles",
                 builder.let("end_index", kit.add(use("i"), builder.number(1))),

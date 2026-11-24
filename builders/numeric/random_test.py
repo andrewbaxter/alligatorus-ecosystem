@@ -25,7 +25,7 @@ def module(builder):
         return text_test_llvm.string_constant(builder, kit, name)
 
     def i32(number):
-        return kit.number(number, "t_i32")
+        return kit.number(number, "type_i32")
 
     body = [
         builder.let("out", kit.call("bytes_new", builder.tuple())),

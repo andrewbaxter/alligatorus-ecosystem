@@ -84,10 +84,10 @@ def _element_type(builder, kind):
         builder.map_new(
             string_type(builder),
             eval_type(builder),
-            builder.entry("float", builder.lower_use("t_f32")),
-            builder.entry("uint", builder.lower_use("t_u32")),
-            builder.entry("int", builder.lower_use("t_i32")),
-            builder.entry("bool", builder.lower_use("t_i32")),
+            builder.entry("float", builder.lower_use("type_f32")),
+            builder.entry("uint", builder.lower_use("type_u32")),
+            builder.entry("int", builder.lower_use("type_i32")),
+            builder.entry("bool", builder.lower_use("type_i32")),
         ),
         "get",
         kind,
@@ -166,9 +166,9 @@ def module(builder):
     out.append(builder.let("glsl", builder.import_local("glsl", "glsl-es-3.00.atz")))
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     for type_name in ["f32", "i32", "u32", "void"]:
-        out.append(builder.let("t_" + type_name, builder.field(builder.use("llvm"), type_name)))
+        out.append(builder.let("type_" + type_name, builder.field(builder.use("llvm"), type_name)))
     out.append(builder.let("llvm_pointer", builder.field(builder.use("llvm"), "host_pointer")))
-    out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "ptr_cast")))
+    out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "pointer_cast")))
     out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
     target_mb.define_interface(builder, out, "aspect_uniform_field")
@@ -894,7 +894,7 @@ def module(builder):
                             builder.call(
                                 builder.lower(builder.field(builder.use("llvm"), "host_array")),
                                 builder.record(
-                                    builder.entry("element", builder.lower_use("t_u32")),
+                                    builder.entry("element", builder.lower_use("type_u32")),
                                     builder.entry(
                                         "count",
                                         builder.module_builder.operator_div(

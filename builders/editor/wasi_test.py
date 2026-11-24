@@ -35,7 +35,7 @@ def module(builder, imports, checks):
                 "text",
                 "int_text",
                 kit.mut(use("print_buffer"), "bytes"),
-                builder.module_builder.as_(value, kit.lower_use("t_i32")),
+                builder.module_builder.as_(value, kit.lower_use("type_i32")),
             ),
         )
 
@@ -60,6 +60,6 @@ def module(builder, imports, checks):
         ),
     ]
     libraries = [(name, file, []) for name, file in imports]
-    libraries.append(("types", editor_types.FILE, [name for name in editor_types.EXPORTS if name != "t_pu8"]))
+    libraries.append(("types", editor_types.FILE, [name for name in editor_types.EXPORTS if name != "type_pointer_u8"]))
     libraries.append(("text", text_llvm.FILE, []))
     return app_main(builder, kit, top, libraries, body, texts)

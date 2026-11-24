@@ -50,7 +50,7 @@ def _srgb_table():
 # The interface's methods: (name, argument type binding, result type binding).
 METHODS = [
     ("ink", "rgb_type", "ink_type"),
-    ("deposit", "deposit_arguments_type", "t_void"),
+    ("deposit", "deposit_arguments_type", "type_void"),
     ("take", "take_arguments_type", "ink_type"),
     ("rgb", "rgb_arguments_type", "rgb_type"),
 ]
@@ -94,7 +94,7 @@ def module(builder):
                     builder.field(builder.use("llvm"), "record"),
                     builder.record(
                         *[
-                            entry(part, builder.use("t_f64"))
+                            entry(part, builder.use("type_f64"))
                             for part in ["channel_0", "channel_1", "channel_2", "amount"]
                         ]
                     ),
@@ -105,15 +105,15 @@ def module(builder):
         statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
         component.vec(builder, statements, "rgbs", "rgb_type")
         statements.append(
-            builder.let("deposit_arguments_type", kit.tuple_type(["f32s_mut", "t_usize", "ink_type", "t_f64"]))
+            builder.let("deposit_arguments_type", kit.tuple_type(["f32s_mut", "type_usize", "ink_type", "type_f64"]))
         )
         statements.append(
-            builder.let("take_arguments_type", kit.tuple_type(["f32s_mut", "t_usize", "t_f64", "ink_type"]))
+            builder.let("take_arguments_type", kit.tuple_type(["f32s_mut", "type_usize", "type_f64", "ink_type"]))
         )
-        statements.append(builder.let("rgb_arguments_type", kit.tuple_type(["f32s_ref", "t_usize"])))
+        statements.append(builder.let("rgb_arguments_type", kit.tuple_type(["f32s_ref", "type_usize"])))
         return [
             "f64s_ref",
-            "t_pointer_void",
+            "type_pointer_void",
             "ink_type",
             "rgb_type",
             *["rgbs_" + part for part in component.VEC_PARTS],
@@ -193,13 +193,13 @@ def module(builder):
             return kit.call_method(
                 kit.call_method(use("data"), "at", kit.add(use("i"), builder.number(i))),
                 "to_float",
-                kit.lower_use("t_f64"),
+                kit.lower_use("type_f64"),
             )
 
         def set_pixel_value(i, value):
             return kit.set(
                 kit.call_method(use("data"), "at", kit.add(use("i"), builder.number(i))),
-                kit.call_method(value, "to_float", kit.lower_use("t_f32")),
+                kit.call_method(value, "to_float", kit.lower_use("type_f32")),
             )
 
         # sRGB decoding and encoding (the standard curve).
@@ -207,8 +207,8 @@ def module(builder):
             statements,
             "color_linear",
             ["channel"],
-            ["t_f64"],
-            "t_f64",
+            ["type_f64"],
+            "type_f64",
             builder.sequence(
                 kit.if_(
                     kit.less_equal(use("channel"), builder.number(0.04045)),
@@ -232,7 +232,7 @@ def module(builder):
                     builder.field(builder.use("llvm"), "data_dependency"),
                     builder.record(
                         entry("name", builder.string("color_srgb_table")),
-                        entry("element", builder.use("t_u8")),
+                        entry("element", builder.use("type_u8")),
                         entry("values", builder.tuple(*[builder.number(byte) for byte in _srgb_table()])),
                     ),
                 ),
@@ -240,14 +240,14 @@ def module(builder):
         )
 
         def table_f64(table, i):
-            return kit.call_method(kit.at(table, i), "to_float", kit.lower_use("t_f64"))
+            return kit.call_method(kit.at(table, i), "to_float", kit.lower_use("type_f64"))
 
         kit.dependency(
             statements,
             "color_srgb",
             ["channel"],
-            ["t_f64"],
-            "t_u8",
+            ["type_f64"],
+            "type_u8",
             builder.sequence(
                 builder.let("encoder_table", builder.call(kit.lower_use("srgb_table"), builder.tuple())),
                 builder.let(
@@ -257,7 +257,9 @@ def module(builder):
                     ),
                 ),
                 # the table position (`table_position` is clamped non-negative)
-                builder.let("i", kit.call_method(kit.floor(use("table_position")), "trunc", kit.lower_use("t_usize"))),
+                builder.let(
+                    "i", kit.call_method(kit.floor(use("table_position")), "trunc", kit.lower_use("type_usize"))
+                ),
                 kit.if_(
                     kit.greater_equal(use("i"), builder.number(SRGB_TABLE_SIZE)),
                     kit.return_(kit.at(use("encoder_table"), builder.number(SRGB_TABLE_SIZE))),
@@ -278,7 +280,7 @@ def module(builder):
                     kit.call_method(
                         kit.truncate(kit.floor(kit.add(use("encoded"), builder.number(0.5)))),
                         "wrap",
-                        kit.lower_use("t_u8"),
+                        kit.lower_use("type_u8"),
                     )
                 ),
             ),
@@ -298,7 +300,7 @@ def module(builder):
                 statements,
                 name,
                 ["self", "arguments"],
-                ["t_pointer_void", arguments_type],
+                ["type_pointer_void", arguments_type],
                 result_type,
                 builder.sequence(
                     *[
@@ -334,7 +336,7 @@ def module(builder):
         method(
             "rgb_deposit",
             "deposit_arguments_type",
-            "t_void",
+            "type_void",
             ["data", "i", "ink", "amount"],
             builder.let("have", ink_channel(use("ink"), 3)),
             kit.if_(kit.less_equal(use("have"), builder.number(1e-12)), kit.return_()),
@@ -361,7 +363,7 @@ def module(builder):
         method(
             "km_deposit",
             "deposit_arguments_type",
-            "t_void",
+            "type_void",
             ["data", "i", "ink", "amount"],
             builder.let("have", ink_channel(use("ink"), 3)),
             kit.if_(kit.less_equal(use("have"), builder.number(1e-12)), kit.return_()),
@@ -441,7 +443,7 @@ def module(builder):
             statements,
             "color_mix",
             ["held", "refill", "fraction"],
-            ["ink_type", "ink_type", "t_f64"],
+            ["ink_type", "ink_type", "type_f64"],
             "ink_type",
             builder.return_(
                 ink(
@@ -461,10 +463,10 @@ def module(builder):
             statements,
             "color_gradient",
             ["stops", "position"],
-            ["rgbs_ref", "t_f64"],
+            ["rgbs_ref", "type_f64"],
             "rgb_type",
             builder.sequence(
-                builder.let("stop_count", kit.number(builder.field(use("stops"), "len"), "t_usize")),
+                builder.let("stop_count", kit.number(builder.field(use("stops"), "len"), "type_usize")),
                 kit.if_(kit.equal(use("stop_count"), builder.number(0)), trap(builder)),
                 kit.if_(
                     kit.equal(use("stop_count"), builder.number(1)),
@@ -488,7 +490,7 @@ def module(builder):
                             kit.to_f64(kit.subtract(use("stop_count"), builder.number(2))),
                         ),
                         "trunc",
-                        kit.lower_use("t_usize"),
+                        kit.lower_use("type_usize"),
                     ),
                 ),
                 builder.let("stop_fraction", kit.subtract(use("stop_position"), kit.to_f64(use("lower_index")))),
@@ -536,7 +538,7 @@ def module(builder):
                             builder.record(
                                 entry("iface", builder.use("color_type")),
                                 # a model is stateless: implemented over the null pointer, owning nothing
-                                entry("self", builder.use("t_pointer_void")),
+                                entry("self", builder.use("type_pointer_void")),
                                 entry(
                                     "methods",
                                     builder.record(

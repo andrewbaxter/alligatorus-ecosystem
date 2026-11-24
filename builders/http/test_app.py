@@ -76,7 +76,7 @@ INJECTED = "a\r\nX-Injected: b"
 INVALID_HOST = "nonexistent.invalid"
 # the fields of the library the app binds under the same names (the glue's, then its own)
 LIB_NAMES = tasks.Http.LIB_NAMES + [
-    "t_Request",
+    "type_Request",
     *[name for name in http.COROUTINES if name not in tasks.Http.LIB_NAMES],
     "connection_new",
     "connection_keep_alive",
@@ -187,20 +187,28 @@ def module(builder, mode=APP, instrumented=False):
     )
     for name in LIB_NAMES + (["connection_stats"] if instrumented else []):
         top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
-    top.append(builder.let("t_stream", builder.field(builder.use("executor"), "stream")))
-    top.append(builder.let("t_span", builder.field(builder.use("executor"), "span")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
-    top.append(builder.let("serve_function_type", kit.function_type(["connection", "t_u64"], "t_void")))
-    top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_i32", "t_u64"], "t_void")))
-    top.append(builder.let("client_function_type", kit.function_type(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_i32"], "t_void")))
+    top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
+    top.append(builder.let("type_span", builder.field(builder.use("executor"), "span")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    top.append(builder.let("serve_function_type", kit.function_type(["connection", "type_u64"], "type_void")))
+    top.append(
+        builder.let("acceptor_function_type", kit.function_type(["type_stream", "type_i32", "type_u64"], "type_void"))
+    )
+    top.append(
+        builder.let(
+            "client_function_type", kit.function_type(["type_i32", "type_u64", "type_u64", "type_u64"], "type_void")
+        )
+    )
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_i32"], "type_void")))
     top.append(builder.let("event_type", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("sink_signal_function_type", kit.function_type(["event_type", "t_pu8"], "t_void")))
+    top.append(
+        builder.let("sink_signal_function_type", kit.function_type(["event_type", "type_pointer_u8"], "type_void"))
+    )
     for name, text in TEXTS:
         kit.text(top, name, text)
-    kit.global_zeroed(top, "fails", "t_i32")
+    kit.global_zeroed(top, "fails", "type_i32")
     # where the client is in a `/sink` write: 1 inside its `body_write`, else 0
-    kit.global_zeroed(top, "sink_phase", "t_i32")
+    kit.global_zeroed(top, "sink_phase", "type_i32")
 
     use = builder.use
     let = builder.let
@@ -210,16 +218,16 @@ def module(builder, mode=APP, instrumented=False):
     http_glue.dependencies(top)
 
     def libc_call(name, *arguments):
-        return kit.library_call("c", name, *arguments)
+        return kit.library_call("libc", name, *arguments)
 
     def u64(value):
-        return kit.number(value, "t_u64")
+        return kit.number(value, "type_u64")
 
     def usize(value):
-        return kit.number(value, "t_usize")
+        return kit.number(value, "type_usize")
 
     def i32(value):
-        return kit.number(value, "t_i32")
+        return kit.number(value, "type_i32")
 
     boolean = kit.boolean
     library_call = http_glue.library_call
@@ -239,7 +247,7 @@ def module(builder, mode=APP, instrumented=False):
         return kit.at(kit.global_pointer("fails"))
 
     def push_byte(destination, character):
-        return http_glue.push(destination, kit.number(ord(character), "t_u8"))
+        return http_glue.push(destination, kit.number(ord(character), "type_u8"))
 
     def say(name, number):
         """Statements: the text `name`, the decimal `number` (a u64) and a newline printed."""
@@ -260,7 +268,7 @@ def module(builder, mode=APP, instrumented=False):
 
     def raw_data(bytes_):
         """The raw storage of the byte vec `bytes_` (a `ptr(u8)`; vec-llvm-sys.atz's `data_key`)."""
-        return kit.cast(builder.module_builder.field(bytes_, kit.lower_use("vec_data_key")), "t_pu8")
+        return kit.cast(builder.module_builder.field(bytes_, kit.lower_use("vec_data_key")), "type_pointer_u8")
 
     def header_at(resp, i):
         """The header `i` (usize) of `response`'s headers, in place."""
@@ -271,11 +279,11 @@ def module(builder, mode=APP, instrumented=False):
         top,
         "span_eq",
         ["left", "right"],
-        ["t_span", "t_span"],
-        "t_i1",
-        let("length", kit.number(builder.field(use("left"), "len"), "t_usize")),
+        ["type_span", "type_span"],
+        "type_i1",
+        let("length", kit.number(builder.field(use("left"), "len"), "type_usize")),
         kit.if_(
-            kit.not_equal(use("length"), kit.number(builder.field(use("right"), "len"), "t_usize")),
+            kit.not_equal(use("length"), kit.number(builder.field(use("right"), "len"), "type_usize")),
             kit.return_(kit.boolean(False)),
         ),
         let("i", usize(0)),
@@ -301,7 +309,7 @@ def module(builder, mode=APP, instrumented=False):
                 entry("version", text("string_http11")),
                 entry("headers", header_values),
             ),
-            kit.lower_use("t_Request"),
+            kit.lower_use("type_Request"),
         )
 
     def read_body(connection, buffer, total):
@@ -511,7 +519,7 @@ def module(builder, mode=APP, instrumented=False):
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
     acceptor = builder.sequence(
         let("line", text("string_listening")),
-        http_glue.push_u64(use("line"), kit.numeric_cast(use("port"), "t_u64")),
+        http_glue.push_u64(use("line"), kit.numeric_cast(use("port"), "type_u64")),
         push_byte(use("line"), "\n"),
         http_glue.print_("line"),
         kit.loop(
@@ -600,7 +608,7 @@ def module(builder, mode=APP, instrumented=False):
 
     def port16(name):
         """The port `name` (the bound port, an i32, or one from the environment, a u64) as a u16."""
-        return kit.wrap(use(name), "t_u16")
+        return kit.wrap(use(name), "type_u16")
 
     def body_is(name, length, check_number):
         """The check `check_number`: the body read (`total` bytes in `read_buffer`) is the text `name` of `length`
@@ -723,7 +731,7 @@ def module(builder, mode=APP, instrumented=False):
         reads: the peer sees the pattern only if what the socket did not take was sent from the copy."""
         framing = length_header if length_header else [("string_transfer_encoding", "string_chunked")]
         return builder.sequence(
-            *sink_fill(lambda i: kit.wrap(kit.remainder(i, builder.number(251)), "t_u8")),
+            *sink_fill(lambda i: kit.wrap(kit.remainder(i, builder.number(251)), "type_u8")),
             kit.set(use("deadline"), kit.add(now(), use("timeout"))),
             connected("loopback"),
             let(
@@ -758,7 +766,7 @@ def module(builder, mode=APP, instrumented=False):
                 kit.if_(
                     kit.not_equal(
                         byte_at(use("read_buffer"), use("byte_index")),
-                        kit.wrap(kit.remainder(use("byte_index"), builder.number(251)), "t_u8"),
+                        kit.wrap(kit.remainder(use("byte_index"), builder.number(251)), "type_u8"),
                     ),
                     kit.set(use("ok"), boolean(False)),
                 ),
@@ -915,7 +923,7 @@ def module(builder, mode=APP, instrumented=False):
         # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
         builder.sequence(
             let("host_with_nul", text("string_localhost")),
-            builder.call(builder.field(use("host_with_nul"), "push"), kit.number(0, "t_u8")),
+            builder.call(builder.field(use("host_with_nul"), "push"), kit.number(0, "type_u8")),
             expect_error(
                 "io",
                 51,
@@ -998,13 +1006,13 @@ def module(builder, mode=APP, instrumented=False):
                     "caught",
                     kit.lower_use("error"),
                     builder.sequence(
-                        *say("string_client_error", kit.numeric_cast(kind_of(), "t_u64")),
+                        *say("string_client_error", kit.numeric_cast(kind_of(), "type_u64")),
                         check(boolean(False), error_check),
                     ),
                 ),
                 None,
             ),
-            *say(done_text, kit.numeric_cast(fails(), "t_u64")),
+            *say(done_text, kit.numeric_cast(fails(), "type_u64")),
             kit.set(fails(), i32(0)),
         )
 
@@ -1017,7 +1025,7 @@ def module(builder, mode=APP, instrumented=False):
             kit.if_(kit.greater_equal(use("sink_count"), builder.number(2)), kit.break_("sinks")),
             check(kit.equal(io.event_wait(use("event")), builder.number(0)), 37),
             check(kit.equal(kit.at(kit.global_pointer("sink_phase")), builder.number(1)), 36),
-            *sink_fill(lambda i: kit.number(0, "t_u8")),
+            *sink_fill(lambda i: kit.number(0, "type_u8")),
             io.print_("string_sink_pending"),
             kit.set(use("sink_count"), kit.add(use("sink_count"), builder.number(1))),
         ),
@@ -1064,7 +1072,7 @@ def module(builder, mode=APP, instrumented=False):
         let(
             "listen_status",
             io.executor_call(
-                "tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)
+                "tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "type_u16"), i32(BACKLOG)
             ),
         ),
         kit.if_(

@@ -14,7 +14,10 @@ def _checks(builder, lower_use, check, bump):
         return target_mb.pointer_at(
             builder,
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -24,7 +27,7 @@ def _checks(builder, lower_use, check, bump):
 
     return [
         builder.module_builder.set(cell(), builder.number(0)),
-        builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("t_i32"))),
+        builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
         builder.let("true_value", builder.equal(builder.use("one"), builder.number(1))),
         builder.let("false_value", builder.equal(builder.use("one"), builder.number(2))),
         # the left operand decides: the right one does not run
@@ -46,22 +49,25 @@ def _checks(builder, lower_use, check, bump):
 def _bump_body(builder, cell):
     return builder.sequence(
         builder.module_builder.set(cell, builder.module_builder.operator_add(cell, builder.number(1))),
-        builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("t_i32")))),
+        builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32")))),
     )
 
 
 def module(builder):
     app = AppTest(builder)
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
-    app.block("count", "t_i32")
-    app.function_type("bump_function_type", [], "t_i32")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
+    app.block("count", "type_i32")
+    app.function_type("bump_function_type", [], "type_i32")
     check = app.top_start()
     lower_use = app.lower_use
     cell = target_mb.pointer_at(
         builder,
         target_mb.convert(
-            builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+            builder,
+            lower_use("pointer_cast"),
+            builder.call(lower_use("count"), builder.tuple()),
+            lower_use("type_pointer_i32"),
         ),
         builder.number(0),
     )

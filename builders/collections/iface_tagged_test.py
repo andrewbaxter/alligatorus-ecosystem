@@ -14,10 +14,10 @@ from ..llvm.app import AppTest, typed_function_dependency
 def module(builder):
     app = AppTest(builder)
     app.primitive("void")
-    app.pointer_type("t_pointer_void", "t_void")
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
-    app.block("count", "t_i32")
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
+    app.block("count", "type_i32")
     check = app.top_start()
     top = app.top
     lower_use = app.lower_use
@@ -32,24 +32,27 @@ def module(builder):
         return target_mb.pointer_at(
             builder,
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     # the owned block: its destroy counts into the cell
     top.append(
         function_dependency(
             "destroy",
             ["pointer"],
-            ["t_pointer_void"],
-            "t_void",
+            ["type_pointer_void"],
+            "type_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(lower_use("c"), "free"), builder.use("pointer")),
+                builder.call(builder.field(lower_use("libc"), "free"), builder.use("pointer")),
             ),
         )
     )
@@ -59,7 +62,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry("destroy", builder.stage(builder.call(lower_use("destroy"), builder.use("self")))),
                 ),
             ),
@@ -70,7 +73,9 @@ def module(builder):
     top.append(
         builder.let(
             "square_type",
-            builder.call(builder.field(library, "record"), builder.record(builder.entry("side", builder.use("t_i32")))),
+            builder.call(
+                builder.field(library, "record"), builder.record(builder.entry("side", builder.use("type_i32")))
+            ),
         )
     )
     top.append(
@@ -79,7 +84,7 @@ def module(builder):
             builder.call(
                 builder.field(library, "record"),
                 builder.record(
-                    builder.entry("width", builder.use("t_i32")), builder.entry("height", builder.use("t_i32"))
+                    builder.entry("width", builder.use("type_i32")), builder.entry("height", builder.use("type_i32"))
                 ),
             ),
         )
@@ -89,7 +94,7 @@ def module(builder):
             "square_area",
             ["receiver"],
             ["square_type"],
-            "t_i32",
+            "type_i32",
             builder.sequence(
                 builder.return_(
                     builder.module_builder.operator_mul(
@@ -104,7 +109,7 @@ def module(builder):
             "rectangle_area",
             ["receiver"],
             ["rectangle_type"],
-            "t_i32",
+            "type_i32",
             builder.sequence(
                 builder.return_(
                     builder.module_builder.operator_mul(
@@ -118,7 +123,7 @@ def module(builder):
     # the block's method takes a shared borrow of it (an owned self never moves out of the interface value)
     top.append(
         function_dependency(
-            "block_area", ["receiver"], ["block_ref"], "t_i32", builder.sequence(builder.return_(i32(7)))
+            "block_area", ["receiver"], ["block_ref"], "type_i32", builder.sequence(builder.return_(i32(7)))
         )
     )
 
@@ -134,7 +139,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("iface"), "declare"),
                 builder.record(
-                    builder.entry("methods", builder.record(builder.entry("area", builder.use("t_i32")))),
+                    builder.entry("methods", builder.record(builder.entry("area", builder.use("type_i32")))),
                     builder.entry(
                         "implementations",
                         builder.record(
@@ -159,7 +164,7 @@ def module(builder):
 
     def block():
         return builder.module_builder.as_(
-            builder.call(builder.field(lower_use("c"), "malloc"), builder.number(16)), lower_use("block_own")
+            builder.call(builder.field(lower_use("libc"), "malloc"), builder.number(16)), lower_use("block_own")
         )
 
     return app.finish(

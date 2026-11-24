@@ -32,7 +32,7 @@ def _references_top(builder):
 
 
 def _type(builder, references, name):
-    base = name[len("t_") :]
+    base = name[len("type_") :]
     if base in _LLVM_TYPES:
         return builder.field(references("llvm"), base)
     return references(name)
@@ -73,14 +73,15 @@ def _c_string(builder, context, bind, content):
         builder,
         context,
         bind,
-        builder.call_method(_references_top(builder)("llvm_module"), "cstr", builder.string(content)),
+        builder.call_method(_references_top(builder)("llvm_module"), "c_string", builder.string(content)),
     )
 
 
 def _initializer(builder, form, *arguments):
     """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `arguments` (none: the unit forms)."""
     return builder.call(
-        builder.field(_references_top(builder)("llvm"), "init_" + form), arguments[0] if arguments else builder.tuple()
+        builder.field(_references_top(builder)("llvm"), "initializer_" + form),
+        arguments[0] if arguments else builder.tuple(),
     )
 
 
@@ -92,7 +93,7 @@ def _global(builder, context, bind, name, type_, initializer):
         context,
         bind,
         builder.call(
-            builder.field(top("llvm"), "global_def"),
+            builder.field(top("llvm"), "global_variable_definition"),
             builder.record(
                 builder.entry("module", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
@@ -149,7 +150,7 @@ def _function(builder, context, name, parameter_names, parameter_types, return_t
 def _events(builder, context, bind, name, process):
     """The constant `pw_stream_events` struct `name`: version 2, the `process` callback, the other hooks null."""
     top = _references_top(builder)
-    fields = [_initializer(builder, "int", builder.number(2))]
+    fields = [_initializer(builder, "integer", builder.number(2))]
     for callback in [
         "destroy",
         "state_changed",
@@ -164,7 +165,7 @@ def _events(builder, context, bind, name, process):
         "trigger_done",
     ]:
         fields.append(
-            _initializer(builder, "ptr", builder.use(process))
+            _initializer(builder, "pointer", builder.use(process))
             if callback == "process"
             else _initializer(builder, "null")
         )
@@ -173,14 +174,16 @@ def _events(builder, context, bind, name, process):
         context,
         bind,
         builder.call(
-            builder.field(top("llvm"), "const_def"),
+            builder.field(top("llvm"), "constant_definition"),
             builder.record(
                 builder.entry("module", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
-                builder.entry("type", top("t_events")),
+                builder.entry("type", top("type_events")),
                 builder.entry(
                     "init",
-                    _initializer(builder, "agg", builder.list_new(builder.field(top("llvm"), "init_t"), *fields)),
+                    _initializer(
+                        builder, "aggregate", builder.list_new(builder.field(top("llvm"), "initializer_type"), *fields)
+                    ),
                 ),
             ),
         ),
@@ -257,11 +260,11 @@ def module(builder, mode):
     )
     setup.append(
         builder.let(
-            "t_pointer_void",
+            "type_pointer_void",
             builder.call_method(builder.use("llvm"), "pointer", builder.field(builder.use("llvm"), "void")),
         )
     )
-    setup.append(builder.let("t_events", _pipewire_type(builder, _references_top(builder), "pw_stream_events")))
+    setup.append(builder.let("type_events", _pipewire_type(builder, _references_top(builder), "pw_stream_events")))
     setup.append(builder.let("record", builder.import_local("record", "record-llvm.atz")))
     setup.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     setup.append(
@@ -312,7 +315,7 @@ def module(builder, mode):
     # The control pointer type: a sequence's end (its `next`) is compared against the control cursor as one.
     setup.append(
         builder.let(
-            "t_p_control",
+            "type_pointer_control",
             builder.call_method(
                 builder.use("llvm"), "pointer", _pipewire_type(builder, _references_top(builder), "spa_pod_control")
             ),
@@ -326,7 +329,7 @@ def module(builder, mode):
         )
         setup.append(
             builder.let(
-                "t_buffer_" + stream,
+                "type_buffer_" + stream,
                 builder.call_method(
                     builder.use("pipewire"),
                     "buffer_type",
@@ -335,7 +338,7 @@ def module(builder, mode):
             )
         )
         # The global (reference) types of the pointers compared against null (null is a reference of a global type).
-        for kind, pointee in [("pointer_buffer", builder.use("t_buffer_" + stream)), ("pointer_payload", payload)]:
+        for kind, pointee in [("pointer_buffer", builder.use("type_buffer_" + stream)), ("pointer_payload", payload)]:
             setup.append(
                 builder.let(
                     "global_type_" + kind + "_" + stream,
@@ -347,7 +350,7 @@ def module(builder, mode):
                 builder,
                 context,
                 op + "_" + stream + "_function_type",
-                builder.call_method(builder.use("pipewire"), op + "_buffer_type", builder.use("t_buffer_" + stream)),
+                builder.call_method(builder.use("pipewire"), op + "_buffer_type", builder.use("type_buffer_" + stream)),
             )
             _define_value(
                 builder,
@@ -356,7 +359,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(_references_top(builder)("llvm"), "extern_function"),
                     builder.record(
-                        builder.entry("libs", builder.tuple(builder.string(pipewire.LIBRARY))),
+                        builder.entry("libraries", builder.tuple(builder.string(pipewire.LIBRARY))),
                         builder.entry("name", builder.string("pw_stream_" + op + "_buffer")),
                         builder.entry("type", _references_top(builder)(op + "_" + stream + "_function_type")),
                     ),
@@ -365,7 +368,7 @@ def module(builder, mode):
     _define_type(
         builder,
         context,
-        "t_range_u32",
+        "type_range_u32",
         builder.call_method(builder.use("llvm"), "range", builder.field(builder.use("llvm"), "u32")),
     )
     _define_value(
@@ -374,8 +377,8 @@ def module(builder, mode):
         "null_pointer",
         builder.call_method(_references_top(builder)("llvm_module"), "null", builder.tuple()),
     )
-    _define_value(builder, context, "ptr_cast", builder.field(_references_top(builder)("llvm"), "ptr_cast"))
-    _define_value(builder, context, "t_p_control", _references_top(builder)("t_p_control"))
+    _define_value(builder, context, "pointer_cast", builder.field(_references_top(builder)("llvm"), "pointer_cast"))
+    _define_value(builder, context, "type_pointer_control", _references_top(builder)("type_pointer_control"))
     # The null reference under each pointer type it is compared against (pointers never convert implicitly).
     for stream in ["audio", "midi"]:
         for kind in ["pointer_buffer", "pointer_payload"]:
@@ -391,7 +394,7 @@ def module(builder, mode):
                     ),
                 ),
             )
-    _define_value(builder, context, "range_u32", _references_top(builder)("t_range_u32"))
+    _define_value(builder, context, "range_u32", _references_top(builder)("type_range_u32"))
     _define_value(
         builder,
         context,
@@ -423,8 +426,12 @@ def module(builder, mode):
         _define_value(builder, context, function, _pipewire_type(builder, _references_top(builder), function))
 
     for global_name in ["global_phase", "global_increment", "global_gate"]:
-        _global(builder, context, global_name, global_name, "t_f64", _initializer(builder, "float", builder.number(0)))
-    _global(builder, context, "global_note", "global_note", "t_u32", _initializer(builder, "int", builder.number(0)))
+        _global(
+            builder, context, global_name, global_name, "type_f64", _initializer(builder, "float", builder.number(0))
+        )
+    _global(
+        builder, context, "global_note", "global_note", "type_u32", _initializer(builder, "integer", builder.number(0))
+    )
     # The one global holding the streams: a static block of an option of the owned record of both (set once they
     # are connected, before the loop runs; none again after it ends, which destroys them)
     _define_value(
@@ -457,8 +464,8 @@ def module(builder, mode):
         context,
         "on_process",
         ["data"],
-        ["t_pointer_void"],
-        "t_void",
+        ["type_pointer_void"],
+        "type_void",
         _with_streams(
             builder,
             builder.sequence(
@@ -492,7 +499,7 @@ def module(builder, mode):
                                         int_as(
                                             builder,
                                             builder.use("requested"),
-                                            builder.lower(_type(builder, _references_top(builder), "t_u32")),
+                                            builder.lower(_type(builder, _references_top(builder), "type_u32")),
                                         ),
                                     ),
                                 ),
@@ -511,7 +518,7 @@ def module(builder, mode):
                                         _lowered_use(builder, "range_u32"),
                                         builder.call(
                                             builder.field(builder.use("frames"), "wrap"),
-                                            builder.lower(_type(builder, _references_top(builder), "t_u32")),
+                                            builder.lower(_type(builder, _references_top(builder), "type_u32")),
                                         ),
                                     ),
                                     "i",
@@ -528,7 +535,7 @@ def module(builder, mode):
                                             target_mb.pointer_at(builder, builder.use("out"), builder.use("i")),
                                             builder.call(
                                                 builder.field(builder.use("sample"), "to_float"),
-                                                builder.lower(_type(builder, _references_top(builder), "t_f32")),
+                                                builder.lower(_type(builder, _references_top(builder), "type_f32")),
                                             ),
                                         ),
                                         _set(
@@ -588,7 +595,9 @@ def module(builder, mode):
                 builder.use("status"),
                 builder.module_builder.operator_and(
                     _convert(
-                        builder, "t_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(0))
+                        builder,
+                        "type_u32",
+                        target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(0)),
                     ),
                     builder.number(240),
                 ),
@@ -597,14 +606,14 @@ def module(builder, mode):
                 builder,
                 builder.use("note"),
                 _convert(
-                    builder, "t_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(1))
+                    builder, "type_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(1))
                 ),
             ),
             _set(
                 builder,
                 builder.use("velocity"),
                 _convert(
-                    builder, "t_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(2))
+                    builder, "type_u32", target_mb.pointer_at(builder, builder.use("message_bytes"), builder.number(2))
                 ),
             ),
             _set(builder, builder.use("has_event"), builder.number(1)),
@@ -667,7 +676,7 @@ def module(builder, mode):
                             "exp2",
                             builder.module_builder.operator_div(
                                 builder.module_builder.operator_sub(
-                                    _convert(builder, "t_f64", builder.use("note")), builder.number(69)
+                                    _convert(builder, "type_f64", builder.use("note")), builder.number(69)
                                 ),
                                 builder.number(12),
                             ),
@@ -698,8 +707,8 @@ def module(builder, mode):
         context,
         "on_midi",
         ["data"],
-        ["t_pointer_void"],
-        "t_void",
+        ["type_pointer_void"],
+        "type_void",
         _with_streams(
             builder,
             builder.sequence(
@@ -731,9 +740,9 @@ def module(builder, mode):
                                         "end",
                                         target_mb.convert(
                                             builder,
-                                            _lowered_use(builder, "ptr_cast"),
+                                            _lowered_use(builder, "pointer_cast"),
                                             _pointer_field(builder, builder.use("sequence_pointer"), "next"),
-                                            _lowered_use(builder, "t_p_control"),
+                                            _lowered_use(builder, "type_pointer_control"),
                                         ),
                                     ),
                                     builder.let(
@@ -754,10 +763,14 @@ def module(builder, mode):
                                                     ),
                                                     builder.module_builder.return_label("scan"),
                                                 ),
-                                                builder.let("status", _convert(builder, "t_u32", builder.number(0))),
-                                                builder.let("note", _convert(builder, "t_u32", builder.number(0))),
-                                                builder.let("velocity", _convert(builder, "t_u32", builder.number(0))),
-                                                builder.let("has_event", _convert(builder, "t_u32", builder.number(0))),
+                                                builder.let("status", _convert(builder, "type_u32", builder.number(0))),
+                                                builder.let("note", _convert(builder, "type_u32", builder.number(0))),
+                                                builder.let(
+                                                    "velocity", _convert(builder, "type_u32", builder.number(0))
+                                                ),
+                                                builder.let(
+                                                    "has_event", _convert(builder, "type_u32", builder.number(0))
+                                                ),
                                                 builder.let(
                                                     "control_type",
                                                     _pointer_field(builder, builder.use("control"), "type"),
@@ -793,7 +806,7 @@ def module(builder, mode):
         "main",
         [],
         [],
-        "t_i32",
+        "type_i32",
         builder.sequence(
             _call_function_tuple(
                 builder, "pw_init", _lowered_use(builder, "null_pointer"), _lowered_use(builder, "null_pointer")

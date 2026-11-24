@@ -34,33 +34,35 @@ def module(builder, error_step=None):
     library = app.target_use()
     for name in ["void", "f64"]:
         app.primitive(name)
-    app.pointer_type("t_pointer_void", "t_void")
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(library, "ptr_cast"))
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(library, "pointer_cast"))
     app.let(
         "pair_type",
-        builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))),
+        builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("type_i32"), builder.use("type_i32"))),
     )
     app.let(
         "mixed_type",
-        builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("t_f64"), builder.use("t_i32"))),
+        builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("type_f64"), builder.use("type_i32"))),
     )
-    app.function_type("unary_function_type", ["t_pointer_void"], "t_void")
+    app.function_type("unary_function_type", ["type_pointer_void"], "type_void")
     for name in ["counter_cell", "block_cell"]:
-        app.block(name, "t_i32")
+        app.block(name, "type_i32")
     check = app.top_start()
     top = app.top
     lower_use = app.lower_use
 
     def cell(pointer):
         return target_mb.pointer_at(
-            builder, convert(builder, lower_use("ptr_cast"), pointer, lower_use("t_pi32")), builder.number(0)
+            builder,
+            convert(builder, lower_use("pointer_cast"), pointer, lower_use("type_pointer_i32")),
+            builder.number(0),
         )
 
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         static_block = builder.call(lower_use(name), builder.tuple())
-        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pointer_void"))
+        return convert(builder, lower_use("pointer_cast"), static_block, lower_use("type_pointer_void"))
 
     counter = cell(block("counter_cell"))
     top.append(
@@ -93,7 +95,7 @@ def module(builder, error_step=None):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    entry("under", builder.use("t_pointer_void")),
+                    entry("under", builder.use("type_pointer_void")),
                     entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("block_destroy")), builder.use("self"))),
@@ -116,8 +118,8 @@ def module(builder, error_step=None):
                     entry(
                         "fields",
                         builder.record(
-                            entry("number", builder.use("t_i32")),
-                            entry("real", builder.use("t_f64")),
+                            entry("number", builder.use("type_i32")),
+                            entry("real", builder.use("type_f64")),
                             entry("block", builder.use("block_type")),
                             entry("pair", builder.use("pair_type")),
                             entry("mixed", builder.use("mixed_type")),
@@ -140,7 +142,7 @@ def module(builder, error_step=None):
                         builder.record(
                             entry("taken", builder.use("block_type")),
                             entry("other", builder.use("block_type")),
-                            entry("number", builder.use("t_i32")),
+                            entry("number", builder.use("type_i32")),
                         ),
                     )
                 ),
@@ -167,7 +169,9 @@ def module(builder, error_step=None):
                 builder.record(
                     entry(
                         "fields",
-                        builder.module_builder.record([(key, builder.use("t_i32")) for key in _keys(builder, False)]),
+                        builder.module_builder.record(
+                            [(key, builder.use("type_i32")) for key in _keys(builder, False)]
+                        ),
                     )
                 ),
             ),
@@ -179,7 +183,10 @@ def module(builder, error_step=None):
         return target_mb.pointer_at(
             builder,
             convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use(name), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -233,13 +240,13 @@ def module(builder, error_step=None):
                         builder,
                         convert(
                             builder,
-                            lower_use("ptr_cast"),
+                            lower_use("pointer_cast"),
                             target_mb.sys_raw(
                                 builder,
                                 builder.use("taken_block"),
                                 builder.lower(builder.field(builder.use("destructor"), "raw_key")),
                             ),
-                            lower_use("t_pi32"),
+                            lower_use("type_pointer_i32"),
                         ),
                         builder.number(0),
                     ),
@@ -278,14 +285,14 @@ def module(builder, error_step=None):
                         lower_use("main_record_new"),
                         builder.record(
                             entry("number", builder.number(3)),
-                            entry("real", builder.module_builder.as_(builder.number(2.5), lower_use("t_f64"))),
+                            entry("real", builder.module_builder.as_(builder.number(2.5), lower_use("type_f64"))),
                             entry("block", builder.call(builder.field(builder.use("block"), "move"), builder.tuple())),
                             entry("pair", pair(1, 2)),
                             entry(
                                 "mixed",
                                 builder.module_builder.as_(
                                     builder.tuple(
-                                        builder.module_builder.as_(builder.number(0.5), lower_use("t_f64")),
+                                        builder.module_builder.as_(builder.number(0.5), lower_use("type_f64")),
                                         builder.number(9),
                                     ),
                                     lower_use("mixed_type"),
@@ -303,13 +310,13 @@ def module(builder, error_step=None):
                             builder,
                             convert(
                                 builder,
-                                lower_use("ptr_cast"),
+                                lower_use("pointer_cast"),
                                 target_mb.sys_raw(
                                     builder,
                                     field_of("record_value", "block"),
                                     builder.lower(builder.field(builder.use("destructor"), "raw_key")),
                                 ),
-                                lower_use("t_pi32"),
+                                lower_use("type_pointer_i32"),
                             ),
                             builder.number(0),
                         ),

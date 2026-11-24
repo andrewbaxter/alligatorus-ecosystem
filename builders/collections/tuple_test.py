@@ -79,14 +79,14 @@ def module(builder):
     app.let(
         "pair_type",
         builder.call(
-            builder.field(app.target_use(), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+            builder.field(app.target_use(), "tuple"), builder.tuple(builder.use("type_i32"), builder.use("type_i32"))
         ),
     )
     app.let(
         "trio_type",
         builder.call(
             builder.field(app.target_use(), "tuple"),
-            builder.tuple(builder.use("t_i32"), builder.use("t_f64"), builder.use("t_i32")),
+            builder.tuple(builder.use("type_i32"), builder.use("type_f64"), builder.use("type_i32")),
         ),
     )
     app.function_type("swap_function_type", ["pair_type"], "pair_type")

@@ -264,7 +264,7 @@ def _new_body(builder, target):
         builder.return_(
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), BODY_SETUP),
+                lower_times(builder, builder.use("pointer_cast"), BODY_SETUP),
                 builder.use("__storage_pointer"),
                 lower_times(builder, builder.use("storage_pointer"), BODY_SETUP),
             )
@@ -276,7 +276,7 @@ def _setup(builder, out, target):
     """In the const function's host body: the map and order types over the value (their const functions, run in the
     caller's context), the record holding both, the dependencies and the idmap types; the result constant."""
     label = "idmap.type"
-    for name in ["i32", "usize", "i1", "index_result_type", "void", "ptr_cast", "ptr_to_int"]:
+    for name in ["i32", "usize", "i1", "index_result_type", "void", "pointer_cast", "pointer_to_integer"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     out += target_mb.macros_deferred(
         builder,
@@ -554,7 +554,7 @@ def module(builder):
         )
     )
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
-    for name in ["ptr_cast", "ptr_to_int"]:
+    for name in ["pointer_cast", "pointer_to_integer"]:
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     _idmap_handle_type(builder, statements)
     parts = [

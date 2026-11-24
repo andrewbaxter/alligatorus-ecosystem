@@ -26,11 +26,11 @@ def module(builder, mode=APP):
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("ticker_function_type", kit.function_type(["t_event", "t_i32"], "t_void")))
-    top.append(builder.let("waiter_function_type", kit.function_type(["t_event"], "t_void")))
-    top.append(builder.let("files_function_type", kit.function_type(["t_i32"], "t_void")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
+    top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
+    top.append(builder.let("ticker_function_type", kit.function_type(["type_event", "type_i32"], "type_void")))
+    top.append(builder.let("waiter_function_type", kit.function_type(["type_event"], "type_void")))
+    top.append(builder.let("files_function_type", kit.function_type(["type_i32"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     for name, text in [
         ("string_tick", "tick 0\n"),
         ("string_mid", "mid\n"),
@@ -48,7 +48,7 @@ def module(builder, mode=APP):
             "fails",
             builder.call(
                 kit.llvm("allocation_dependency"),
-                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
+                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("type_i32"))),
             ),
         )
     )
@@ -65,13 +65,13 @@ def module(builder, mode=APP):
         )
 
     def u64(value):
-        return kit.number(value, "t_u64")
+        return kit.number(value, "type_u64")
 
     def usize(value):
-        return kit.number(value, "t_usize")
+        return kit.number(value, "type_usize")
 
     def i32(value):
-        return kit.number(value, "t_i32")
+        return kit.number(value, "type_i32")
 
     def open_(path, flags):
         """The text dependency `path` opened (the text as an owned buffer bound for the call)."""
@@ -115,7 +115,7 @@ def module(builder, mode=APP):
             kit.if_(kit.equal(use("i"), use("count")), kit.break_("ticks")),
             io.await_operation(io.executor_call("sleep", u64(100))),
             kit.set(
-                kit.call_method(use("line"), "at", usize(5)), kit.wrap(kit.add(use("i"), builder.number(48)), "t_u8")
+                kit.call_method(use("line"), "at", usize(5)), kit.wrap(kit.add(use("i"), builder.number(48)), "type_u8")
             ),
             io.stdout_write(use("line"), usize(0), usize(7)),
             kit.if_(kit.equal(use("i"), builder.number(0)), io.executor_call("event_set", use("event"))),
@@ -156,7 +156,7 @@ def module(builder, mode=APP):
             let(
                 "wrote",
                 io.file_write(
-                    use("write_file"), use("content"), usize(0), usize(content_length), kit.number(0, "t_i64")
+                    use("write_file"), use("content"), usize(0), usize(content_length), kit.number(0, "type_i64")
                 ),
             ),
             check(kit.equal(use("wrote"), builder.number(content_length))),
@@ -170,7 +170,7 @@ def module(builder, mode=APP):
                 builder.let(
                     "held",
                     io.executor_call(
-                        "fs_read", use("read_file"), use("temporary"), usize(0), usize(8), kit.number(0, "t_i64")
+                        "fs_read", use("read_file"), use("temporary"), usize(0), usize(8), kit.number(0, "type_i64")
                     ),
                 ),
                 builder.let("stolen", builder.call(builder.field(use("temporary"), "move"), builder.tuple())),
@@ -179,7 +179,9 @@ def module(builder, mode=APP):
             else []
         ),
         let("buffer", io.executor_call("buffer_new", usize(64))),
-        let("read_count", io.file_read(use("read_file"), use("buffer"), usize(0), usize(64), kit.number(0, "t_i64"))),
+        let(
+            "read_count", io.file_read(use("read_file"), use("buffer"), usize(0), usize(64), kit.number(0, "type_i64"))
+        ),
         check(kit.equal(use("read_count"), builder.number(content_length))),
         io.stdout_write(use("buffer"), usize(0), io.count(use("read_count"))),
         check(
@@ -204,7 +206,7 @@ def module(builder, mode=APP):
         tasks.spawn(builder, kit, "files", i32(0)),
     ]
     if mode == ERROR_RETURN:
-        top.append(builder.let("return_function_type", kit.function_type(["t_i32"], "t_i32")))
+        top.append(builder.let("return_function_type", kit.function_type(["type_i32"], "type_i32")))
         tasks.coroutine(
             builder, kit, top, "bad", ["count"], "return_function_type", builder.sequence(builder.return_(use("count")))
         )
@@ -216,9 +218,9 @@ def module(builder, mode=APP):
                 builder.call(
                     kit.llvm("function_throws"),
                     builder.record(
-                        entry("parameters", builder.tuple(use("t_i32"))),
-                        entry("return_type", use("t_void")),
-                        entry("throws", use("t_i32")),
+                        entry("parameters", builder.tuple(use("type_i32"))),
+                        entry("return_type", use("type_void")),
+                        entry("throws", use("type_i32")),
                     ),
                 ),
             )
@@ -235,8 +237,8 @@ def module(builder, mode=APP):
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
     if mode == ERROR_BORROW:
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
-        top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("t_i32"))))
-        top.append(builder.let("borrow_function_type", kit.function_type(["i32_mut"], "t_void")))
+        top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("type_i32"))))
+        top.append(builder.let("borrow_function_type", kit.function_type(["i32_mut"], "type_void")))
         tasks.coroutine(
             builder,
             kit,

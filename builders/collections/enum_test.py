@@ -22,7 +22,7 @@ def _checks(builder, lower_use, check, next_):
         return builder.call(lower_use("color_" + name), builder.tuple())
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     def index_of(value):
         """The variant's index by an exhaustive match."""
@@ -78,7 +78,7 @@ def _error_set_body(builder, lower_use):
     constant index only)."""
     return builder.sequence(
         builder.let("current", builder.call(lower_use("color_red"), builder.tuple())),
-        builder.let("number", builder.module_builder.as_(builder.number(2), lower_use("t_i32"))),
+        builder.let("number", builder.module_builder.as_(builder.number(2), lower_use("type_i32"))),
         builder.module_builder.set(builder.use("current"), builder.use("number")),
     )
 

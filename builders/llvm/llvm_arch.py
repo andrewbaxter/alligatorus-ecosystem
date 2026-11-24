@@ -2,9 +2,9 @@
 from (registry.py builds both once per architecture: llvm-ir-22-x86_64.atz imports llvm-arch-x86_64.atz,
 llvm-ir-22-wasm32.atz llvm-arch-wasm32.atz). It holds what libraries compute from, constants:
 
-- `usize` and `isize`: the address-sized integers (`size_t`, `ssize_t`; `ptr_to_int`'s and `int_to_ptr`'s integer
-  is `isize`), as the `{bits, signed, min, max}` of their llvm integer types; a pointer takes `usize.bits / 8` bytes,
-  aligned to its size.
+- `usize` and `isize`: the address-sized integers (`size_t`, `ssize_t`; `pointer_to_integer`'s and
+  `integer_to_pointer`'s integer is `isize`), as the `{bits, signed, min, max}` of their llvm integer types; a pointer
+  takes `usize.bits / 8` bytes, aligned to its size.
 
 The target triple and the data layout are no architecture's but the triple's (x86_64's layout is ELF's, its `m:e`
 mangling): a platform layer names both in the IR it builds (registry.py `PLATFORMS`).

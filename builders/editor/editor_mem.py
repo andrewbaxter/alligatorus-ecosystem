@@ -26,18 +26,18 @@ def module(builder):
         statements,
         "memory_allocate",
         ["size"],
-        ["t_usize"],
-        "t_pu8",
+        ["type_usize"],
+        "type_pointer_u8",
         kit.return_(
             kit.cast(
                 target_mb.allocate_or_trap(
                     builder,
-                    kit.library_call("libc", "calloc", builder.use("size"), kit.number(1, "t_usize")),
-                    kit.lower_field("llvm", "ptr_to_int"),
-                    kit.lower_use("t_isize"),
+                    kit.library_call("libc", "calloc", builder.use("size"), kit.number(1, "type_usize")),
+                    kit.lower_field("llvm", "pointer_to_integer"),
+                    kit.lower_use("type_isize"),
                     kit.trap(),
                 ),
-                "t_pu8",
+                "type_pointer_u8",
             )
         ),
     )
@@ -45,8 +45,8 @@ def module(builder):
         statements,
         "memory_free",
         ["pointer"],
-        ["t_pu8"],
-        "t_void",
-        kit.library_call("libc", "free", kit.cast(builder.use("pointer"), "t_pointer_void")),
+        ["type_pointer_u8"],
+        "type_void",
+        kit.library_call("libc", "free", kit.cast(builder.use("pointer"), "type_pointer_void")),
     )
     return library(builder, statements, [], EXPORTS)

@@ -345,7 +345,7 @@ def _objects(builder, statements, target):
                     eval_type(builder),
                 ),
             ),
-            builder.let("ptr_cast", builder.lower(builder.field(builder.use("lib"), "ptr_cast"))),
+            builder.let("pointer_cast", builder.lower(builder.field(builder.use("lib"), "pointer_cast"))),
         ],
         method_prelude={
             "sub": tuple_elements(

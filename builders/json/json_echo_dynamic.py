@@ -121,24 +121,24 @@ def _host(builder):
 def module(builder):
     top = []
     llvm_setup(builder, top)
-    function_types(builder, top, "llvm", [("main_function_type", [], "t_i32")])
+    function_types(builder, top, "llvm", [("main_function_type", [], "type_i32")])
     top.extend(_host(builder))
     top.append(
-        builder.let("string_text", builder.call_method(builder.use("llvm_module"), "cstr", builder.use("message")))
+        builder.let("string_text", builder.call_method(builder.use("llvm_module"), "c_string", builder.use("message")))
     )
     top.append(
-        builder.let("string_format", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("%s")))
+        builder.let("string_format", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("%s")))
     )
     body = builder.sequence(
         builder.let(
             "written",
             builder.call(
-                builder.lower(builder.field(builder.use("c"), "printf")),
+                builder.lower(builder.field(builder.use("libc"), "printf")),
                 builder.tuple(builder.lower(builder.use("string_format")), builder.lower(builder.use("string_text"))),
             ),
         ),
         builder.return_(
-            builder.module_builder.as_(builder.lower(builder.use("status")), builder.lower(builder.use("t_i32")))
+            builder.module_builder.as_(builder.lower(builder.use("status")), builder.lower(builder.use("type_i32")))
         ),
     )
     top.append(main_function(builder, "llvm_module", "main_function_type", body))

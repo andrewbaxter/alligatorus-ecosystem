@@ -32,7 +32,7 @@ def _lower_use(builder, name):
 def module(builder, mode):
     top = []
     llvm_setup(builder, top)
-    puts = builder.lower(builder.field(builder.use("c"), "puts"))
+    puts = builder.lower(builder.field(builder.use("libc"), "puts"))
     top.append(
         builder.let(
             "type_pointer_u8",
@@ -87,7 +87,7 @@ def module(builder, mode):
                     builder.entry(
                         "destroy",
                         builder.stage(
-                            builder.call(builder.lower(builder.field(builder.use("c"), "puts")), builder.use("self"))
+                            builder.call(builder.lower(builder.field(builder.use("libc"), "puts")), builder.use("self"))
                         ),
                     ),
                 ),

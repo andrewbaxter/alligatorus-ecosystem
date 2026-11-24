@@ -1,7 +1,7 @@
 """platform-browser.atz: the browser's platform layer, over the llvm target built for wasm32 and its wasm32 extension
 (llvm-wasm32.atz). `main_function({module, parameters, type, body})` is the app's entry point, `_start`, exported to the
 host (the loader calls it once the module is instantiated). `build` packages an llvm module rendered for the browser
-(the render, `{ir, libs, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
+(the render, `{ir, libraries, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
 (main.js.map over main.js.frames.json, main.wasm.map over frames.json, the module's frames). `module_build` packages it
 as an ES module instead (no index.html): main.js exports `start({root, host, wasm})`, which gives the imports of the
 wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls `host.attach(instance)`
@@ -19,7 +19,7 @@ linked and the compile of the app's IR are its arguments): the heap check's laye
 platform_browser_heapcheck.py) links crt-browser-heapcheck.atz instead and compiles the IR through `opt` and `llc`.
 The module has no entry (the loader calls `__wasm_call_ctors`, the static constructors wasm-ld gathers, then
 `_start`); its imports are the host's alone (the `webidl` ones), the function table exported
-(`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libs`) reaches
+(`__indirect_function_table`: the host calls callbacks through it). A library the render declares (`libraries`) reaches
 the link as `-l` with no search path: the browser has no host library, so a module declaring one fails to link.
 
 The whole module is one ABI, LLVM's wasm multivalue ABI (`MULTIVALUE_ABI`, `experimental-mv`, the only ABI under which
@@ -189,7 +189,7 @@ def _run_link(builder, body, triple, app_compile):
     )
     body.append(
         builder.foreach(
-            builder.field(builder.use("arg"), "libs"),
+            builder.field(builder.use("arg"), "libraries"),
             "library",
             target_mb.push(
                 builder, builder.use("arguments"), builder.concatenate(builder.string("-l"), builder.use("library"))
@@ -510,7 +510,7 @@ def _ready(builder, name, parameters, parameter_types, before, start_argument):
 
 def _argument_type(builder, *extra):
     """What `build` takes: the llvm module's render (and the fields `extra`)."""
-    return render_type(builder, builder.field(builder.use("target"), "meta_t"), *extra)
+    return render_type(builder, builder.field(builder.use("target"), "metadata_type"), *extra)
 
 
 def layer(builder, triple, crt_file, app_compile):

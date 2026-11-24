@@ -45,7 +45,7 @@ class LlvmFunctions:
         return up(self.builder, self.builder.use(name))
 
     def primitive_type(self, primitive):
-        return self.module_use("t_" + primitive)
+        return self.module_use("type_" + primitive)
 
     def number(self, value, primitive):
         return self.builder.module_builder.as_(self.builder.number(value), self.primitive_type(primitive))

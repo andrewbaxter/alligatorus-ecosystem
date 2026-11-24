@@ -135,7 +135,7 @@ def option_information(case, element_type):
 
 def _primitive_lets(builder, out):
     for primitive in PRIMITIVES:
-        out.append(builder.let("t_" + primitive, builder.field(builder.use("llvm"), primitive)))
+        out.append(builder.let("type_" + primitive, builder.field(builder.use("llvm"), primitive)))
 
 
 def error_lets(builder, out):
@@ -290,12 +290,12 @@ class Suite:
         top = self.top
         top.append(
             builder.let(
-                "string_fail", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("fail %d\n"))
+                "string_fail", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("fail %d\n"))
             )
         )
         top.append(
             builder.let(
-                "string_error", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("error"))
+                "string_error", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("error"))
             )
         )
         top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
@@ -309,7 +309,7 @@ class Suite:
         )
         error_lets(builder, top)
         top.append(
-            builder.let("slice_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
+            builder.let("slice_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8")))
         )
         top.append(builder.let("slice_u8_of", builder.field(builder.use("slice_u8"), "of")))
         dummies = {name: builder.tuple() for name in function_names}
@@ -403,7 +403,7 @@ class Suite:
             name = f"string_{len(self.c_strings)}_{text_part}"
             self.c_strings[self.current, text] = name
             self.late_let(
-                name, self.builder.call_method(self.builder.use("llvm_module"), "cstr", self.builder.string(text))
+                name, self.builder.call_method(self.builder.use("llvm_module"), "c_string", self.builder.string(text))
             )
         return self.lower_use(self.c_strings[self.current, text])
 
@@ -411,8 +411,8 @@ class Suite:
         """The check `index` of the current case: a failure prints `fail N` and counts (`fails`); `index` None is
         the case's unexpected error (`error`)."""
         builder = self.builder
-        printf, puts = builder.lower(builder.field(builder.use("c"), "printf")), builder.lower(
-            builder.field(builder.use("c"), "puts")
+        printf, puts = builder.lower(builder.field(builder.use("libc"), "printf")), builder.lower(
+            builder.field(builder.use("libc"), "puts")
         )
         report = (
             builder.call(puts, self.lower_use("string_error"))
@@ -421,14 +421,14 @@ class Suite:
                 printf,
                 builder.tuple(
                     self.lower_use("string_fail"),
-                    builder.module_builder.as_(builder.number(index), self.lower_use("t_i32")),
+                    builder.module_builder.as_(builder.number(index), self.lower_use("type_i32")),
                 ),
             )
         )
         count = builder.module_builder.set(
             builder.use("fails"),
             builder.module_builder.operator_add(
-                builder.use("fails"), builder.module_builder.as_(builder.number(1), self.lower_use("t_i32"))
+                builder.use("fails"), builder.module_builder.as_(builder.number(1), self.lower_use("type_i32"))
             ),
         )
         return builder.if_only(
@@ -482,7 +482,7 @@ class Suite:
                     builder.field(builder.use("llvm"), "data_dependency"),
                     builder.record(
                         entry("name", builder.string(name)),
-                        entry("element", builder.use("t_u8")),
+                        entry("element", builder.use("type_u8")),
                         entry("values", builder.use(name + "_values")),
                     ),
                 ),
@@ -507,7 +507,7 @@ class Suite:
         self.top.extend(self.late.get(label, []))
         return self.app.entry(
             builder.sequence(
-                builder.let("fails", builder.module_builder.as_(builder.number(0), self.lower_use("t_i32"))),
+                builder.let("fails", builder.module_builder.as_(builder.number(0), self.lower_use("type_i32"))),
                 statement,
                 builder.return_(builder.use("fails")),
             )
@@ -541,18 +541,18 @@ class Case:
         builder = self.builder
         type_ = data_of(type_)
         if type_[0] == "bool":
-            return builder.module_builder.as_(builder.boolean(value), self.lower_use("t_i1"))
-        return builder.module_builder.as_(builder.number(value), self.lower_use("t_" + primitive_of(type_)))
+            return builder.module_builder.as_(builder.boolean(value), self.lower_use("type_i1"))
+        return builder.module_builder.as_(builder.number(value), self.lower_use("type_" + primitive_of(type_)))
 
     def usize(self, number):
         """The usize constant `number` (an index, a length)."""
-        return self.builder.module_builder.as_(self.builder.number(number), self.lower_use("t_usize"))
+        return self.builder.module_builder.as_(self.builder.number(number), self.lower_use("type_usize"))
 
     def true(self):
-        return self.builder.module_builder.as_(self.builder.boolean(True), self.lower_use("t_i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(True), self.lower_use("type_i1"))
 
     def false(self):
-        return self.builder.module_builder.as_(self.builder.boolean(False), self.lower_use("t_i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(False), self.lower_use("type_i1"))
 
     def and_(self, first, second):
         return self.builder.if_else(first, second, self.false())
@@ -1003,10 +1003,10 @@ class Case:
             self.and_(
                 builder.equal(
                     builder.call(
-                        builder.lower(builder.field(builder.use("c"), "strcmp")),
+                        builder.lower(builder.field(builder.use("libc"), "strcmp")),
                         builder.tuple(builder.field(builder.use(error_binding), "node"), self.suite.c_string(node)),
                     ),
-                    builder.module_builder.as_(builder.number(0), self.lower_use("t_i32")),
+                    builder.module_builder.as_(builder.number(0), self.lower_use("type_i32")),
                 ),
                 offset_check,
             ),

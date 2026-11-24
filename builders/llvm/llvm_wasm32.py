@@ -88,9 +88,9 @@ def module(builder):
                             ),
                         ),
                         entry("type", argument(builder, "type")),
-                        entry("libs", builder.list_new(string_type(builder))),
+                        entry("libraries", builder.list_new(string_type(builder))),
                         entry(
-                            "attrs",
+                            "attributes",
                             builder.concatenate(
                                 builder.string(' "wasm-import-module"="'),
                                 argument(builder, "module"),
@@ -99,7 +99,7 @@ def module(builder):
                                 builder.string('"'),
                             ),
                         ),
-                        entry("meta", builder.list_new(lowered("llvm", "meta_other_t"), import_metadata)),
+                        entry("meta", builder.list_new(lowered("llvm", "metadata_other_type"), import_metadata)),
                     ),
                 )
             ),
@@ -164,7 +164,7 @@ def module(builder):
                     builder.record(
                         *[entry(k, argument(builder, k)) for k, _ in function_fields],
                         entry(
-                            "attrs",
+                            "attributes",
                             builder.concatenate(
                                 builder.string('"wasm-export-name"="'), argument(builder, "name"), builder.string('"')
                             ),
@@ -191,7 +191,7 @@ def module(builder):
         statements,
         "llvm_wasm32",
         "host_imports",
-        builder.list_type(builder.field(builder.use("llvm"), "meta_t")),
+        builder.list_type(builder.field(builder.use("llvm"), "metadata_type")),
         builder.list_type(_host_import_type(builder)),
     )
     target_mb.function_implementation(
@@ -204,7 +204,7 @@ def module(builder):
                 builder.use("arg"),
                 "metadata",
                 builder.match_of(
-                    builder.call_method_no_argument(builder.use("metadata"), "k"),
+                    builder.call_method_no_argument(builder.use("metadata"), "kind"),
                     "metadata_kind",
                     builder.sequence(),
                     (
@@ -252,7 +252,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string("llvm.wasm." + name.replace("_", ".") + ".i32")),
                         entry("type", function_type),
-                        entry("libs", builder.tuple()),
+                        entry("libraries", builder.tuple()),
                     ),
                 ),
             )

@@ -4,7 +4,7 @@ and whose first i32 is a mark the tests read and assign through borrows. The ado
 (`v as own`) is the sys surface's (destructor-sys.atz): this module is the one place the memory and collection tests
 do it, and they are registry.py `SYS_IMPORTERS` for it. Every helper is a staged expression or statement in a test
 module binding `c` (libc), `destructor` (destructor-sys.atz), `block_own` (the test's adopting type over `ptr(void)`),
-`ptr_cast` and `t_pi32`; `lower_use(name)` lowers a module binding."""
+`pointer_cast` and `type_pointer_i32`; `lower_use(name)` lowers a module binding."""
 
 from .. import target_mb
 
@@ -14,7 +14,7 @@ SIZE = 16
 
 def malloc_block(builder, lower_use):
     """The raw pointer of a new block (`SIZE` bytes from libc's `malloc`): a resource nothing owns yet."""
-    return builder.call(builder.lower(builder.field(builder.use("c"), "malloc")), builder.number(SIZE))
+    return builder.call(builder.lower(builder.field(builder.use("libc"), "malloc")), builder.number(SIZE))
 
 
 def adopt_block(builder, lower_use, pointer):
@@ -35,9 +35,9 @@ def block_marker(builder, lower_use, block):
         builder,
         target_mb.convert(
             builder,
-            lower_use("ptr_cast"),
+            lower_use("pointer_cast"),
             target_mb.sys_raw(builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
-            lower_use("t_pi32"),
+            lower_use("type_pointer_i32"),
         ),
         builder.number(0),
     )

@@ -65,48 +65,53 @@ def module(builder, mode=APP):
     llvm_setup(builder, top)
     llvm = builder.use("llvm")
     for type_name in TYPES:
-        top.append(builder.let("t_" + type_name, builder.field(llvm, type_name)))
+        top.append(builder.let("type_" + type_name, builder.field(llvm, type_name)))
     top.append(builder.let("x86", builder.import_local("x86", llvm_x86_64.FILE)))
-    top.append(builder.let("t_f80", builder.field(llvm if mode == ERROR_CORE else builder.use("x86"), "f80")))
+    top.append(builder.let("type_f80", builder.field(llvm if mode == ERROR_CORE else builder.use("x86"), "f80")))
     for type_name in ["u8", "u16", "u32", "f80"]:
         top.append(
-            builder.let("t_p" + type_name, builder.call(builder.field(llvm, "pointer"), builder.use("t_" + type_name)))
+            builder.let(
+                "type_pointer_" + type_name,
+                builder.call(builder.field(llvm, "pointer"), builder.use("type_" + type_name)),
+            )
         )
     signatures = [
-        ("main_function_type", [], "t_i32"),
-        ("print_f80_fn_t", ["t_pu8"], "t_void"),
-        ("divide_fn_t", ["t_u16", "t_f80", "t_f80"], "t_f80"),
-        ("control_word_fn_t", ["t_u16"], "t_void"),
-        ("truncate_fn_t", ["t_u16", "t_f80"], "t_f32"),
-        ("unary_fn_t", ["t_f80"], "t_f80"),
-        ("binary_fn_t", ["t_f80", "t_f80"], "t_f80"),
-        ("compare_fn_t", ["t_f80", "t_f80"], "t_i32"),
-        ("integer_to_f80_fn_t", ["t_i64"], "t_f80"),
-        ("f80_to_integer_fn_t", ["t_f80"], "t_i64"),
-        ("f64_to_f80_fn_t", ["t_f64"], "t_f80"),
-        ("divide_f64_fn_t", ["t_f64", "t_f64"], "t_f64"),
-        ("divide_f32_fn_t", ["t_f32", "t_f32"], "t_f32"),
-        ("asm_control_word_fn_t", ["t_pu16"], "t_void"),
-        ("plain_fn_t", ["t_f80", "t_f80"], "t_f80"),
-        ("integer_f80_fn_t", ["t_i64", "t_f80"], "t_f80"),
+        ("main_function_type", [], "type_i32"),
+        ("print_f80_fn_t", ["type_pointer_u8"], "type_void"),
+        ("divide_fn_t", ["type_u16", "type_f80", "type_f80"], "type_f80"),
+        ("control_word_fn_t", ["type_u16"], "type_void"),
+        ("truncate_fn_t", ["type_u16", "type_f80"], "type_f32"),
+        ("unary_fn_t", ["type_f80"], "type_f80"),
+        ("binary_fn_t", ["type_f80", "type_f80"], "type_f80"),
+        ("compare_fn_t", ["type_f80", "type_f80"], "type_i32"),
+        ("integer_to_f80_fn_t", ["type_i64"], "type_f80"),
+        ("f80_to_integer_fn_t", ["type_f80"], "type_i64"),
+        ("f64_to_f80_fn_t", ["type_f64"], "type_f80"),
+        ("divide_f64_fn_t", ["type_f64", "type_f64"], "type_f64"),
+        ("divide_f32_fn_t", ["type_f32", "type_f32"], "type_f32"),
+        ("asm_control_word_fn_t", ["type_pointer_u16"], "type_void"),
+        ("plain_fn_t", ["type_f80", "type_f80"], "type_f80"),
+        ("integer_f80_fn_t", ["type_i64", "type_f80"], "type_f80"),
     ]
     for name, parameter_types, result_type in signatures:
         top.append(builder.let(name, _function_type(builder, llvm, parameter_types, result_type)))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
-    top.append(builder.let("ptr_cast", builder.field(llvm, "ptr_cast")))
-    printf = builder.lower(builder.field(builder.use("c"), "printf"))
+    top.append(builder.let("pointer_cast", builder.field(llvm, "pointer_cast")))
+    printf = builder.lower(builder.field(builder.use("libc"), "printf"))
 
     def print_formatted(format_binding, *arguments):
         return builder.call(printf, builder.tuple(_lower_use(builder, format_binding), *arguments))
 
     def c_string(binding, text):
-        top.append(builder.let(binding, builder.call_method(builder.use("llvm_module"), "cstr", builder.string(text))))
+        top.append(
+            builder.let(binding, builder.call_method(builder.use("llvm_module"), "c_string", builder.string(text)))
+        )
 
     def declare(binding, kind, *fields):
         top.append(builder.let(binding, builder.call(builder.field(llvm, kind), builder.record(*fields))))
 
     def initializer(form, *args):
-        return builder.call(builder.field(llvm, "init_" + form), args[0] if args else builder.tuple())
+        return builder.call(builder.field(llvm, "initializer_" + form), args[0] if args else builder.tuple())
 
     def func(name, params, function_type, body_, kind):
         declare(
@@ -132,7 +137,7 @@ def module(builder, mode=APP):
     def global_definition(name, type_name, initializer_value):
         declare(
             name,
-            "global_def",
+            "global_variable_definition",
             builder.entry("module", builder.use("llvm_module")),
             builder.entry("name", builder.string(name)),
             builder.entry("type", builder.use(type_name)),
@@ -140,13 +145,13 @@ def module(builder, mode=APP):
         )
 
     def pointer(value, to):
-        return target_mb.convert(builder, _lower_use(builder, "ptr_cast"), value, _lower_use(builder, to))
+        return target_mb.convert(builder, _lower_use(builder, "pointer_cast"), value, _lower_use(builder, to))
 
     def f80(value):
-        return builder.module_builder.as_(value, _lower_use(builder, "t_f80"))
+        return builder.module_builder.as_(value, _lower_use(builder, "type_f80"))
 
     def u16(value):
-        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "t_u16"))
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_u16"))
 
     def call(function_name, *args):
         return builder.call(_lower_use(builder, function_name), args[0] if len(args) == 1 else builder.tuple(*args))
@@ -163,29 +168,29 @@ def module(builder, mode=APP):
         return top
 
     # Scratch globals: the f80 being printed, an f32 result, the control word fldcw loads and the one fnstcw stores.
-    global_definition("global_f80", "t_f80", initializer("zero"))
-    global_definition("global_f32", "t_f32", initializer("zero"))
-    global_definition("global_control_word", "t_u16", initializer("zero"))
-    global_definition("global_control_word_read", "t_u16", initializer("zero"))
-    global_definition("global_initialized", "t_f80", initializer("float", builder.number(0.1)))
+    global_definition("global_f80", "type_f80", initializer("zero"))
+    global_definition("global_f32", "type_f32", initializer("zero"))
+    global_definition("global_control_word", "type_u16", initializer("zero"))
+    global_definition("global_control_word_read", "type_u16", initializer("zero"))
+    global_definition("global_initialized", "type_f80", initializer("float", builder.number(0.1)))
     # A constant f80 list (its literals encoded by the factory's host code): its declaration points to the data.
     declare(
         "table",
         "const_list",
         builder.entry("module", builder.use("llvm_module")),
         builder.entry("name", builder.string("table")),
-        builder.entry("element", builder.use("t_f80")),
+        builder.entry("element", builder.use("type_f80")),
         builder.entry(
             "values",
             initializer("floats", builder.list_new(builder.types_double(), *[builder.number(v) for v in LIST])),
         ),
     )
     top.append(
-        builder.let("f80_size", builder.call(builder.field(builder.use("values"), "size"), builder.use("t_f80")))
+        builder.let("f80_size", builder.call(builder.field(builder.use("values"), "size"), builder.use("type_f80")))
     )
     top.append(
         builder.let(
-            "f80_alignment", builder.call(builder.field(builder.use("values"), "alignment"), builder.use("t_f80"))
+            "f80_alignment", builder.call(builder.field(builder.use("values"), "alignment"), builder.use("type_f80"))
         )
     )
 
@@ -201,7 +206,7 @@ def module(builder, mode=APP):
     c_string("string_newline", "\n")
 
     # print_f80(label): prints the label and global_f80's value bytes, most significant first.
-    printed_bytes = pointer(_lower_use(builder, "global_f80"), "t_pu8")
+    printed_bytes = pointer(_lower_use(builder, "global_f80"), "type_pointer_u8")
     func(
         "print_f80",
         ["label"],
@@ -213,7 +218,7 @@ def module(builder, mode=APP):
                     "string_hex_byte",
                     builder.call(
                         builder.field(target_mb.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
-                        _lower_use(builder, "t_i32"),
+                        _lower_use(builder, "type_i32"),
                     ),
                 )
                 for i in range(9, -1, -1)
@@ -226,7 +231,7 @@ def module(builder, mode=APP):
     def load_control_word(control_word):
         return [
             builder.module_builder.set(_lower_use(builder, "global_control_word"), control_word),
-            call("fldcw", pointer(_lower_use(builder, "global_control_word"), "t_pu16")),
+            call("fldcw", pointer(_lower_use(builder, "global_control_word"), "type_pointer_u16")),
         ]
 
     restore = load_control_word(u16(CONTROL_WORD_NEAREST))
@@ -249,7 +254,7 @@ def module(builder, mode=APP):
         "control_word_fn_t",
         builder.sequence(
             *load_control_word(builder.use("control_word")),
-            call("fnstcw", pointer(_lower_use(builder, "global_control_word_read"), "t_pu16")),
+            call("fnstcw", pointer(_lower_use(builder, "global_control_word_read"), "type_pointer_u16")),
             *restore,
         ),
         "internal_strict_function",
@@ -261,7 +266,7 @@ def module(builder, mode=APP):
         builder.sequence(
             *load_control_word(builder.use("control_word")),
             builder.let(
-                "result", builder.call(builder.field(builder.use("left"), "to_float"), _lower_use(builder, "t_f32"))
+                "result", builder.call(builder.field(builder.use("left"), "to_float"), _lower_use(builder, "type_f32"))
             ),
             *restore,
             builder.return_(builder.use("result")),
@@ -274,8 +279,8 @@ def module(builder, mode=APP):
         "compare_fn_t",
         builder.if_else(
             builder.module_builder.operator_lt(builder.use("left"), builder.use("right")),
-            builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32")),
-            builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32")),
+            builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32")),
+            builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32")),
         ),
         "internal_strict_function",
     )
@@ -283,21 +288,21 @@ def module(builder, mode=APP):
         "i2f",
         ["value"],
         "integer_to_f80_fn_t",
-        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
+        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "type_f80")),
         "internal_strict_function",
     )
     func(
         "f2i",
         ["value"],
         "f80_to_integer_fn_t",
-        builder.call(builder.field(builder.use("value"), "trunc"), _lower_use(builder, "t_i64")),
+        builder.call(builder.field(builder.use("value"), "trunc"), _lower_use(builder, "type_i64")),
         "internal_strict_function",
     )
     func(
         "d2f",
         ["value"],
         "f64_to_f80_fn_t",
-        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
+        builder.module_builder.as_(builder.use("value"), _lower_use(builder, "type_f80")),
         "internal_strict_function",
     )
     # -((a * b - a) / b + a % b): every f80 operator in one strict function.
@@ -362,7 +367,9 @@ def module(builder, mode=APP):
         body.append(
             print_formatted(
                 "string_hex_word",
-                target_mb.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
+                target_mb.pointer_at(
+                    builder, pointer(_lower_use(builder, "global_f32"), "type_pointer_u32"), builder.number(0)
+                ),
             )
         )
 
@@ -380,25 +387,27 @@ def module(builder, mode=APP):
         ),
     )
     show(
-        "zero", builder.call(builder.lower(builder.field(builder.use("values"), "zero")), _lower_use(builder, "t_f80"))
+        "zero",
+        builder.call(builder.lower(builder.field(builder.use("values"), "zero")), _lower_use(builder, "type_f80")),
     )
     show("global", _lower_use(builder, "global_initialized"))
     for i in range(len(LIST)):
         show(
             "list " + str(i),
-            target_mb.pointer_at(builder, pointer(_lower_use(builder, "table"), "t_pf80"), builder.number(i)),
+            target_mb.pointer_at(builder, pointer(_lower_use(builder, "table"), "type_pointer_f80"), builder.number(i)),
         )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("size")))))
     body.append(
         print_formatted(
-            "string_decimal", builder.module_builder.as_(_lower_use(builder, "f80_size"), _lower_use(builder, "t_i32"))
+            "string_decimal",
+            builder.module_builder.as_(_lower_use(builder, "f80_size"), _lower_use(builder, "type_i32")),
         )
     )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("align")))))
     body.append(
         print_formatted(
             "string_decimal",
-            builder.module_builder.as_(_lower_use(builder, "f80_alignment"), _lower_use(builder, "t_i32")),
+            builder.module_builder.as_(_lower_use(builder, "f80_alignment"), _lower_use(builder, "type_i32")),
         )
     )
     control_words = [
@@ -423,7 +432,7 @@ def module(builder, mode=APP):
         print_formatted(
             "string_decimal",
             builder.call(
-                builder.field(_lower_use(builder, "global_control_word_read"), "wrap"), _lower_use(builder, "t_i32")
+                builder.field(_lower_use(builder, "global_control_word_read"), "wrap"), _lower_use(builder, "type_i32")
             ),
         )
     )
@@ -435,12 +444,12 @@ def module(builder, mode=APP):
     body.append(print_formatted("string_decimal", call("less_than", third_up, third_down)))
     # 2^53 + 1 (made in target code: host numbers are doubles): no f64 holds it, an f80 does.
     big = builder.module_builder.operator_add(
-        builder.module_builder.as_(builder.number(2.0**53), _lower_use(builder, "t_i64")), builder.number(1)
+        builder.module_builder.as_(builder.number(2.0**53), _lower_use(builder, "type_i64")), builder.number(1)
     )
     show("i2f", call("i2f", big))
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("f2i")))))
     body.append(print_formatted("string_long_decimal", call("f2i", call("i2f", big))))
-    show("d2f", call("d2f", builder.module_builder.as_(builder.number(0.1), _lower_use(builder, "t_f64"))))
+    show("d2f", call("d2f", builder.module_builder.as_(builder.number(0.1), _lower_use(builder, "type_f64"))))
     third = call("divide_control_word", u16(CONTROL_WORD_NEAREST), f80(builder.number(1)), f80(builder.number(3)))
     for control_word_name, control_word in [
         ("nearest", CONTROL_WORD_NEAREST),
@@ -457,8 +466,8 @@ def module(builder, mode=APP):
             _lower_use(builder, "global_f32"),
             call(
                 "divide_f32",
-                builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_f32")),
-                builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_f32")),
+                builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_f32")),
+                builder.module_builder.as_(builder.number(3), _lower_use(builder, "type_f32")),
             ),
         )
     )
@@ -466,7 +475,9 @@ def module(builder, mode=APP):
     body.append(
         print_formatted(
             "string_hex_word",
-            target_mb.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
+            target_mb.pointer_at(
+                builder, pointer(_lower_use(builder, "global_f32"), "type_pointer_u32"), builder.number(0)
+            ),
         )
     )
     show(
@@ -475,8 +486,8 @@ def module(builder, mode=APP):
             "d2f",
             call(
                 "divide_f64",
-                builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_f64")),
-                builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_f64")),
+                builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_f64")),
+                builder.module_builder.as_(builder.number(3), _lower_use(builder, "type_f64")),
             ),
         ),
     )

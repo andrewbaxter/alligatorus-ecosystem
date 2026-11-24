@@ -29,12 +29,12 @@ def big_integers(text_kit, top):
     limb = text_kit.limb
 
     def count(big_integer):
-        return text_kit.wrap("t_i32", count_place(big_integer))
+        return text_kit.wrap("type_i32", count_place(big_integer))
 
     def set_count(big_integer, value):
         if isinstance(value, int):
             value = text_kit.i32(value)
-        return kit.set(count_place(big_integer), text_kit.wrap("t_u32", value))
+        return kit.set(count_place(big_integer), text_kit.wrap("type_u32", value))
 
     def normalize(big_integer):
         """Drops the leading zero limbs."""
@@ -54,17 +54,17 @@ def big_integers(text_kit, top):
         return text_kit.if_else(condition, value, text_kit.i64(0))
 
     text_kit.dependency(
-        top, "big_integer_zero", ["value"], [text_kit.big_integer_type], "t_void", set_count(use("value"), 0)
+        top, "big_integer_zero", ["value"], [text_kit.big_integer_type], "type_void", set_count(use("value"), 0)
     )
     text_kit.dependency(
         top,
         "big_integer_set",
         ["value", "number"],
-        [text_kit.big_integer_type, "t_i64"],
-        "t_void",
-        kit.set(limb(use("value"), 0), text_kit.wrap("t_u32", use("number"))),
+        [text_kit.big_integer_type, "type_i64"],
+        "type_void",
+        kit.set(limb(use("value"), 0), text_kit.wrap("type_u32", use("number"))),
         kit.set(
-            limb(use("value"), 1), text_kit.wrap("t_u32", kit.shift_right_unsigned(use("number"), text_kit.i64(32)))
+            limb(use("value"), 1), text_kit.wrap("type_u32", kit.shift_right_unsigned(use("number"), text_kit.i64(32)))
         ),
         set_count(use("value"), 2),
         normalize(use("value")),
@@ -74,7 +74,7 @@ def big_integers(text_kit, top):
         "big_integer_copy",
         ["destination", "source"],
         [text_kit.big_integer_type, text_kit.big_integer_type],
-        "t_void",
+        "type_void",
         set_count(use("destination"), count(use("source"))),
         kit.for_(
             "i",
@@ -88,10 +88,10 @@ def big_integers(text_kit, top):
         top,
         "big_integer_multiply",
         ["value", "multiplier"],
-        [text_kit.big_integer_type, "t_u32"],
-        "t_void",
+        [text_kit.big_integer_type, "type_u32"],
+        "type_void",
         builder.let("carry", text_kit.i64(0)),
-        builder.let("multiplier_i64", text_kit.wrap("t_i64", use("multiplier"))),
+        builder.let("multiplier_i64", text_kit.wrap("type_i64", use("multiplier"))),
         kit.for_(
             "i",
             0,
@@ -100,17 +100,17 @@ def big_integers(text_kit, top):
             builder.let(
                 "limb_result",
                 kit.add(
-                    kit.multiply(text_kit.wrap("t_i64", limb(use("value"), use("i"))), use("multiplier_i64")),
+                    kit.multiply(text_kit.wrap("type_i64", limb(use("value"), use("i"))), use("multiplier_i64")),
                     use("carry"),
                 ),
             ),
-            kit.set(limb(use("value"), use("i")), text_kit.wrap("t_u32", use("limb_result"))),
+            kit.set(limb(use("value"), use("i")), text_kit.wrap("type_u32", use("limb_result"))),
             builder.module_builder.set(use("carry"), kit.shift_right_unsigned(use("limb_result"), text_kit.i64(32))),
         ),
         kit.if_(
             kit.not_equal(use("carry"), text_kit.i64(0)),
             kit.if_(kit.greater_equal(count(use("value")), builder.number(LIMBS)), text_kit.trap()),
-            kit.set(limb(use("value"), count(use("value"))), text_kit.wrap("t_u32", use("carry"))),
+            kit.set(limb(use("value"), count(use("value"))), text_kit.wrap("type_u32", use("carry"))),
             set_count(use("value"), kit.add(count(use("value")), builder.number(1))),
         ),
     )
@@ -120,8 +120,8 @@ def big_integers(text_kit, top):
         top,
         "big_integer_shift_left",
         ["value", "bits"],
-        [text_kit.big_integer_type, "t_i32"],
-        "t_void",
+        [text_kit.big_integer_type, "type_i32"],
+        "type_void",
         kit.if_(kit.equal(count(use("value")), builder.number(0)), kit.return_()),
         builder.let("words", kit.divide(use("bits"), builder.number(32))),
         builder.let("bit_shift", kit.remainder(use("bits"), builder.number(32))),
@@ -137,23 +137,23 @@ def big_integers(text_kit, top):
             builder.module_builder.set(use("i"), kit.subtract(use("i"), builder.number(1))),
             builder.let(
                 "high",
-                i64_or_zero(kit.less(use("i"), use("number")), text_kit.wrap("t_i64", limb(use("value"), use("i")))),
+                i64_or_zero(kit.less(use("i"), use("number")), text_kit.wrap("type_i64", limb(use("value"), use("i")))),
             ),
             builder.let(
                 "low",
                 i64_or_zero(
                     kit.greater(use("i"), builder.number(0)),
-                    text_kit.wrap("t_i64", limb(use("value"), kit.subtract(use("i"), builder.number(1)))),
+                    text_kit.wrap("type_i64", limb(use("value"), kit.subtract(use("i"), builder.number(1)))),
                 ),
             ),
             builder.let(
                 "word",
                 kit.shift_right_unsigned(
                     kit.or_(kit.shift_left(use("high"), text_kit.i64(32)), use("low")),
-                    text_kit.wrap("t_i64", kit.subtract(builder.number(32), use("bit_shift"))),
+                    text_kit.wrap("type_i64", kit.subtract(builder.number(32), use("bit_shift"))),
                 ),
             ),
-            kit.set(limb(use("value"), kit.add(use("i"), use("words"))), text_kit.wrap("t_u32", use("word"))),
+            kit.set(limb(use("value"), kit.add(use("i"), use("words"))), text_kit.wrap("type_u32", use("word"))),
         ),
         kit.for_("j", 0, use("words"), "zero", kit.set(limb(use("value"), use("j")), text_kit.u32(0))),
         set_count(use("value"), kit.add(kit.add(use("number"), use("words")), builder.number(1))),
@@ -163,8 +163,8 @@ def big_integers(text_kit, top):
         top,
         "big_integer_power_of_10",
         ["value", "power"],
-        [text_kit.big_integer_type, "t_i32"],
-        "t_void",
+        [text_kit.big_integer_type, "type_i32"],
+        "type_void",
         builder.let("remaining", use("power")),
         kit.loop(
             "big",
@@ -184,7 +184,7 @@ def big_integers(text_kit, top):
         "big_integer_add",
         ["value", "other"],
         [text_kit.big_integer_type, text_kit.big_integer_type],
-        "t_void",
+        "type_void",
         builder.let(
             "number",
             text_kit.if_else(
@@ -205,19 +205,19 @@ def big_integers(text_kit, top):
                 "limb_result",
                 kit.add(
                     kit.add(
-                        text_kit.wrap("t_i64", limb(use("value"), use("i"))),
+                        text_kit.wrap("type_i64", limb(use("value"), use("i"))),
                         i64_or_zero(
                             kit.less(use("i"), count(use("other"))),
-                            text_kit.wrap("t_i64", limb(use("other"), use("i"))),
+                            text_kit.wrap("type_i64", limb(use("other"), use("i"))),
                         ),
                     ),
                     use("carry"),
                 ),
             ),
-            kit.set(limb(use("value"), use("i")), text_kit.wrap("t_u32", use("limb_result"))),
+            kit.set(limb(use("value"), use("i")), text_kit.wrap("type_u32", use("limb_result"))),
             builder.module_builder.set(use("carry"), kit.shift_right_unsigned(use("limb_result"), text_kit.i64(32))),
         ),
-        kit.set(limb(use("value"), use("number")), text_kit.wrap("t_u32", use("carry"))),
+        kit.set(limb(use("value"), use("number")), text_kit.wrap("type_u32", use("carry"))),
         set_count(use("value"), kit.add(use("number"), builder.number(1))),
         normalize(use("value")),
     )
@@ -226,7 +226,7 @@ def big_integers(text_kit, top):
         "big_integer_subtract",
         ["value", "other"],
         [text_kit.big_integer_type, text_kit.big_integer_type],
-        "t_void",
+        "type_void",
         builder.let("borrow", text_kit.i64(0)),
         kit.for_(
             "i",
@@ -237,16 +237,16 @@ def big_integers(text_kit, top):
                 "limb_result",
                 kit.subtract(
                     kit.subtract(
-                        text_kit.wrap("t_i64", limb(use("value"), use("i"))),
+                        text_kit.wrap("type_i64", limb(use("value"), use("i"))),
                         i64_or_zero(
                             kit.less(use("i"), count(use("other"))),
-                            text_kit.wrap("t_i64", limb(use("other"), use("i"))),
+                            text_kit.wrap("type_i64", limb(use("other"), use("i"))),
                         ),
                     ),
                     use("borrow"),
                 ),
             ),
-            kit.set(limb(use("value"), use("i")), text_kit.wrap("t_u32", use("limb_result"))),
+            kit.set(limb(use("value"), use("i")), text_kit.wrap("type_u32", use("limb_result"))),
             builder.module_builder.set(
                 use("borrow"),
                 text_kit.if_else(kit.less(use("limb_result"), text_kit.i64(0)), text_kit.i64(1), text_kit.i64(0)),
@@ -260,7 +260,7 @@ def big_integers(text_kit, top):
         "big_integer_compare",
         ["value", "other"],
         [text_kit.big_integer_type, text_kit.big_integer_type],
-        "t_i32",
+        "type_i32",
         kit.if_(kit.greater(count(use("value")), count(use("other"))), kit.return_(text_kit.i32(1))),
         kit.if_(kit.less(count(use("value")), count(use("other"))), kit.return_(text_kit.i32(-1))),
         builder.let("i", count(use("value"))),
@@ -268,8 +268,8 @@ def big_integers(text_kit, top):
             "compare",
             kit.if_(kit.equal(use("i"), builder.number(0)), kit.break_("compare")),
             builder.module_builder.set(use("i"), kit.subtract(use("i"), builder.number(1))),
-            builder.let("left_limb", text_kit.wrap("t_i64", limb(use("value"), use("i")))),
-            builder.let("right_limb", text_kit.wrap("t_i64", limb(use("other"), use("i")))),
+            builder.let("left_limb", text_kit.wrap("type_i64", limb(use("value"), use("i")))),
+            builder.let("right_limb", text_kit.wrap("type_i64", limb(use("other"), use("i")))),
             kit.if_(kit.greater(use("left_limb"), use("right_limb")), kit.return_(text_kit.i32(1))),
             kit.if_(kit.less(use("left_limb"), use("right_limb")), kit.return_(text_kit.i32(-1))),
         ),
@@ -280,7 +280,7 @@ def big_integers(text_kit, top):
         "big_integer_digit",
         ["remaining", "denominator"],
         [text_kit.big_integer_type, text_kit.big_integer_type],
-        "t_i32",
+        "type_i32",
         builder.let("quotient", text_kit.i32(0)),
         kit.loop(
             "divide",
@@ -322,7 +322,7 @@ def f64_text(text_kit, top):
 
     def put(i, digit):
         """Writes the digit byte `digit` (an i32 expression) at position `i` of `float_digits`."""
-        return kit.set(digit_at(i), text_kit.wrap("t_u8", digit))
+        return kit.set(digit_at(i), text_kit.wrap("type_u8", digit))
 
     def two_or_one(condition):
         return text_kit.if_else(condition, text_kit.i32(2), text_kit.i32(1))
@@ -337,8 +337,8 @@ def f64_text(text_kit, top):
         top,
         "f64_digits",
         ["mantissa", "exponent", "unequal"],
-        ["t_i64", "t_i32", text_kit.bool_type],
-        "t_i32",
+        ["type_i64", "type_i32", text_kit.bool_type],
+        "type_i32",
         builder.let("numerator", text_kit.block("big_integer_numerator")),
         builder.let("denominator", text_kit.block("big_integer_denominator")),
         builder.let("margin_plus", text_kit.block("big_integer_margin_plus")),
@@ -393,7 +393,7 @@ def f64_text(text_kit, top):
                             kit.call_method(
                                 kit.add(use("exponent"), kit.subtract(use("bit_length"), builder.number(1))),
                                 "to_float",
-                                kit.lower_use("t_f64"),
+                                kit.lower_use("type_f64"),
                             ),
                             text_kit.f64(LOG10_2),
                         ),
@@ -401,7 +401,7 @@ def f64_text(text_kit, top):
                     )
                 ),
                 "trunc",
-                kit.lower_use("t_i32"),
+                kit.lower_use("type_i32"),
             ),
         ),
         text_kit.if_else(
@@ -519,14 +519,14 @@ def f64_text(text_kit, top):
         top,
         "f64_text",
         ["out", "value"],
-        ["bytes_mut", "t_f64"],
+        ["bytes_mut", "type_f64"],
         "string_type",
         kit.set(text_kit.bits_f64(), use("value")),
         builder.let("bits", text_kit.bits_i64()),
         builder.let(
             "exponent_bits",
             text_kit.wrap(
-                "t_i32", kit.and_(kit.shift_right_unsigned(use("bits"), text_kit.i64(52)), text_kit.i64(0x7FF))
+                "type_i32", kit.and_(kit.shift_right_unsigned(use("bits"), text_kit.i64(52)), text_kit.i64(0x7FF))
             ),
         ),
         builder.let("fraction", kit.and_(use("bits"), text_kit.i64(0xFFFFFFFFFFFFF))),

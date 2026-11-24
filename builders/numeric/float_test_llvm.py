@@ -89,20 +89,20 @@ def module(builder):
         extra,
         "show",
         ["value"],
-        ["t_f64"],
-        "t_void",
+        ["type_f64"],
+        "type_void",
         fresh(),
         builder.let("text", f64_text(use("value"))),
         line(builder, kit, use("text")),
         parsed_line(use("text")),
     )
-    kit.dependency(extra, "show_parse", ["text"], ["string_type"], "t_void", fresh(), parsed_line(use("text")))
+    kit.dependency(extra, "show_parse", ["text"], ["string_type"], "type_void", fresh(), parsed_line(use("text")))
     kit.dependency(
         extra,
         "show_fields",
         ["value"],
-        ["t_f64"],
-        "t_void",
+        ["type_f64"],
+        "type_void",
         fresh(),
         fresh("out_second"),
         line(
@@ -117,7 +117,7 @@ def module(builder):
             ),
         ),
     )
-    body = [kit.call("show_fields", kit.number(4.35, "t_f64"))]
-    body += [kit.call("show", kit.number(value, "t_f64")) for value in FLOATS]
+    body = [kit.call("show_fields", kit.number(4.35, "type_f64"))]
+    body += [kit.call("show", kit.number(value, "type_f64")) for value in FLOATS]
     body += [kit.call("show_parse", string_constant(builder, kit, name)) for name, _ in FLOAT_PARSES]
     return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)

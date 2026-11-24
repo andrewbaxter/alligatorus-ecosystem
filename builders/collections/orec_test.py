@@ -184,20 +184,24 @@ def module(builder, mode=APP):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "usize", "void"]:
-        top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("t_void"))))
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
+        top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
+    top.append(
+        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+    )
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(library, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -208,8 +212,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("return_type", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("type_pointer_void"))),
+                    builder.entry("return_type", builder.use("type_void")),
                 ),
             ),
         )
@@ -220,7 +224,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "allocation_dependency"),
                 builder.record(
-                    builder.entry("name", builder.string("destroy_count")), builder.entry("type", builder.use("t_i32"))
+                    builder.entry("name", builder.string("destroy_count")),
+                    builder.entry("type", builder.use("type_i32")),
                 ),
             ),
         )
@@ -231,9 +236,9 @@ def module(builder, mode=APP):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
-                _lower_use(builder, "t_pi32"),
+                _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -246,11 +251,11 @@ def module(builder, mode=APP):
         function_dependency(
             "destroy",
             ["pointer"],
-            ["t_pointer_void"],
-            "t_void",
+            ["type_pointer_void"],
+            "type_void",
             builder.sequence(
                 builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
-                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("pointer")),
+                builder.call(builder.field(_lower_use(builder, "libc"), "free"), builder.use("pointer")),
             ),
         )
     )
@@ -261,7 +266,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
@@ -273,7 +278,7 @@ def module(builder, mode=APP):
     for member in ["type", "own", "ref", "mut"]:
         top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
     fields = builder.record(
-        builder.entry("block", builder.use("block_type")), builder.entry("number", builder.use("t_i32"))
+        builder.entry("block", builder.use("block_type")), builder.entry("number", builder.use("type_i32"))
     )
     top.append(builder.let("row_type", builder.call(builder.field(library, "record"), fields)))
     top.append(
@@ -284,7 +289,7 @@ def module(builder, mode=APP):
                 builder.record(
                     builder.entry("block", builder.use("block_type")),
                     builder.entry("extra_block", builder.use("block_type")),
-                    builder.entry("number", builder.use("t_i32")),
+                    builder.entry("number", builder.use("type_i32")),
                 ),
             ),
         )
@@ -329,7 +334,8 @@ def module(builder, mode=APP):
                     builder.entry(
                         "payloads",
                         builder.record(
-                            builder.entry("row", builder.use("row_type")), builder.entry("none", builder.use("t_i32"))
+                            builder.entry("row", builder.use("row_type")),
+                            builder.entry("none", builder.use("type_i32")),
                         ),
                     ),
                 ),
@@ -362,7 +368,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "record"),
                 builder.record(
-                    builder.entry("union", builder.use("row_union_type")), builder.entry("number", builder.use("t_i32"))
+                    builder.entry("union", builder.use("row_union_type")),
+                    builder.entry("number", builder.use("type_i32")),
                 ),
             ),
         )
@@ -459,7 +466,7 @@ def module(builder, mode=APP):
                 builder.field(library, "record"),
                 builder.record(
                     builder.entry("option", builder.field(builder.use("block_option"), "type")),
-                    builder.entry("number", builder.use("t_i32")),
+                    builder.entry("number", builder.use("type_i32")),
                 ),
             ),
         )
@@ -499,20 +506,24 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(function_dependency("union_sink", ["parameter"], ["row_union_type"], "t_void", builder.sequence()))
-    top.append(function_dependency("union_rows_sink", ["parameter"], ["union_rows_type"], "t_void", builder.sequence()))
-    top.append(function_dependency("sink", ["parameter"], ["row_type"], "t_void", builder.sequence()))
-    top.append(function_dependency("option_row_sink", ["parameter"], ["option_row_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("union_sink", ["parameter"], ["row_union_type"], "type_void", builder.sequence()))
+    top.append(
+        function_dependency("union_rows_sink", ["parameter"], ["union_rows_type"], "type_void", builder.sequence())
+    )
+    top.append(function_dependency("sink", ["parameter"], ["row_type"], "type_void", builder.sequence()))
+    top.append(
+        function_dependency("option_row_sink", ["parameter"], ["option_row_type"], "type_void", builder.sequence())
+    )
     top.append(
         function_dependency(
             "take_block",
             ["parameter"],
             ["row_type"],
-            "t_void",
+            "type_void",
             builder.sequence(builder.let("taken_block", builder.field(builder.use("parameter"), "block"))),
         )
     )
-    top.append(function_dependency("block_sink", ["parameter"], ["block_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("block_sink", ["parameter"], ["block_type"], "type_void", builder.sequence()))
     top.append(
         builder.let(
             "owned_row",
@@ -530,17 +541,17 @@ def module(builder, mode=APP):
     for member in ["type", "own", "ref", "mut"]:
         top.append(builder.let("owned_row_" + member, builder.field(builder.use("owned_row"), member)))
     top.append(
-        function_dependency("two_block_sink", ["parameter"], ["two_block_row_type"], "t_void", builder.sequence())
+        function_dependency("two_block_sink", ["parameter"], ["two_block_row_type"], "type_void", builder.sequence())
     )
     top.append(
         builder.let(
             "plain_row_type",
             builder.call(
-                builder.field(library, "record"), builder.record(builder.entry("number", builder.use("t_i32")))
+                builder.field(library, "record"), builder.record(builder.entry("number", builder.use("type_i32")))
             ),
         )
     )
-    top.append(function_dependency("plain_sink", ["parameter"], ["plain_row_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("plain_sink", ["parameter"], ["plain_row_type"], "type_void", builder.sequence()))
     top.append(
         builder.let(
             "owned_plain_row",
@@ -558,13 +569,13 @@ def module(builder, mode=APP):
     )
     for member in ["type", "own"]:
         top.append(builder.let("owned_plain_row_" + member, builder.field(builder.use("owned_plain_row"), member)))
-    top.append(function_dependency("owned_sink", ["parameter"], ["owned_row_type"], "t_void", builder.sequence()))
+    top.append(function_dependency("owned_sink", ["parameter"], ["owned_row_type"], "type_void", builder.sequence()))
     top.append(
         function_dependency(
             "owned_borrow_sink",
             ["parameter"],
             ["owned_row_ref"],
-            "t_void",
+            "type_void",
             builder.sequence(
                 builder.let("read_number", builder.field(builder.use("parameter"), "number")),
                 builder.let(
@@ -583,7 +594,7 @@ def module(builder, mode=APP):
                 "parameter_move",
                 ["parameter"],
                 ["owned_row_ref"],
-                "t_void",
+                "type_void",
                 builder.sequence(
                     builder.let(
                         "owner",
@@ -597,7 +608,7 @@ def module(builder, mode=APP):
 
     def block():
         return builder.module_builder.as_(
-            builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16)),
+            builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16)),
             _lower_use(builder, "block_own"),
         )
 
@@ -605,7 +616,7 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(
             builder.record(
                 builder.entry("block", block()),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
             ),
             _lower_use(builder, type_name),
         )
@@ -614,7 +625,7 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(
             builder.record(
                 builder.entry("block", block()),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
                 builder.entry("extra_block", block()),
             ),
             _lower_use(builder, "two_block_row_type"),
@@ -722,7 +733,7 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(
             builder.record(
                 builder.entry("option", builder.call(_lower_use(builder, "block_option_some"), block())),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32"))),
+                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
             ),
             _lower_use(builder, "option_row_type"),
         )
@@ -733,7 +744,7 @@ def module(builder, mode=APP):
     def first_row():
         return builder.call(
             builder.field(builder.use("rows_value"), "at"),
-            builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_usize")),
+            builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_usize")),
         )
 
     def let_union_rows():
@@ -746,11 +757,12 @@ def module(builder, mode=APP):
 
     def first_element(vector):
         return builder.call(
-            builder.field(vector, "at"), builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_usize"))
+            builder.field(vector, "at"),
+            builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_usize")),
         )
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "t_i32"))
+        return builder.module_builder.as_(builder.number(number), _lower_use(builder, "type_i32"))
 
     def fail(code):
         return builder.if_only(
@@ -1089,7 +1101,7 @@ def module(builder, mode=APP):
                         builder.use("borrow"),
                         builder.module_builder.set(
                             builder.field(builder.use("it"), "number"),
-                            builder.module_builder.as_(builder.number(7), _lower_use(builder, "t_i32")),
+                            builder.module_builder.as_(builder.number(7), _lower_use(builder, "type_i32")),
                         ),
                     ),
                 ),
@@ -1304,7 +1316,7 @@ def module(builder, mode=APP):
                             "option_value",
                             builder.call(
                                 builder.field(builder.use("rows_value"), "remove"),
-                                builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_usize")),
+                                builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_usize")),
                             ),
                         ),
                         builder.let("number_read", builder.field(builder.use("it"), "number")),

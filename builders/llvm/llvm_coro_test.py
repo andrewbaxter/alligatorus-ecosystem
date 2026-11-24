@@ -9,7 +9,7 @@ an owned value inside a `foreach` body destroyed there (the loop body's binding 
 (`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop, caught by `main`, and awaited
 by another throwing coroutine whose exception the awaiter's `resume` raises in turn; a coroutine with an owned parameter
 destroyed before its first step (the parameter drops once) and run to completion; `new` frames moved while unstarted and
-awaited in place through `llvm.addr_of`; the exit status is the number of failed checks.
+awaited in place through `llvm.address_of`; the exit status is the number of failed checks.
 """
 
 from .. import target_mb
@@ -21,12 +21,12 @@ def module(builder, mode=APP):
     top = []
     llvm_setup(builder, top)
     for name, parameter_types, result_type in [
-        ("count_function_type", ["t_i32"], "t_i32"),
-        ("outer_function_type", ["t_i32"], "t_i32"),
-        ("sum_range_function_type", ["t_i32"], "t_i32"),
-        ("held_function_type", ["t_i32"], "t_i32"),
-        ("held_loop_function_type", ["t_i32"], "t_i32"),
-        ("main_function_type", [], "t_i32"),
+        ("count_function_type", ["type_i32"], "type_i32"),
+        ("outer_function_type", ["type_i32"], "type_i32"),
+        ("sum_range_function_type", ["type_i32"], "type_i32"),
+        ("held_function_type", ["type_i32"], "type_i32"),
+        ("held_loop_function_type", ["type_i32"], "type_i32"),
+        ("main_function_type", [], "type_i32"),
     ]:
         top.append(
             builder.let(
@@ -50,9 +50,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("t_i32"))),
-                    builder.entry("return_type", builder.use("t_i32")),
-                    builder.entry("throws", builder.use("t_i32")),
+                    builder.entry("parameters", builder.tuple(builder.use("type_i32"))),
+                    builder.entry("return_type", builder.use("type_i32")),
+                    builder.entry("throws", builder.use("type_i32")),
                 ),
             ),
         )
@@ -65,7 +65,7 @@ def module(builder, mode=APP):
         return builder.lower(builder.field(builder.use(base), name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def suspend():
         return builder.call(lower_field("llvm", "suspend"), builder.tuple())
@@ -125,7 +125,7 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("count_frame")),
-                    builder.entry("type", builder.field(builder.use("count"), "frame_t")),
+                    builder.entry("type", builder.field(builder.use("count"), "frame_type")),
                 ),
             ),
         )
@@ -159,14 +159,14 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("outer_frame")),
-                    builder.entry("type", builder.field(builder.use("outer"), "frame_t")),
+                    builder.entry("type", builder.field(builder.use("outer"), "frame_type")),
                 ),
             ),
         )
     )
 
     # sum_range(limit): the sum of 0..limit-1 iterated with foreach over range, suspending once per element.
-    top.append(builder.let("range_i32", builder.call_method(builder.use("llvm"), "range", builder.use("t_i32"))))
+    top.append(builder.let("range_i32", builder.call_method(builder.use("llvm"), "range", builder.use("type_i32"))))
     top.append(
         coroutine(
             "sum_range",
@@ -196,7 +196,7 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("sum_range_frame")),
-                    builder.entry("type", builder.field(builder.use("sum_range"), "frame_t")),
+                    builder.entry("type", builder.field(builder.use("sum_range"), "frame_type")),
                 ),
             ),
         )
@@ -209,7 +209,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
-                    builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("t_i32"))
+                    builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -225,7 +225,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_i32")),
+                    builder.entry("under", builder.use("type_i32")),
                     builder.entry(
                         "destroy",
                         builder.stage(
@@ -268,7 +268,7 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("held_frame")),
-                    builder.entry("type", builder.field(builder.use("held"), "frame_t")),
+                    builder.entry("type", builder.field(builder.use("held"), "frame_type")),
                 ),
             ),
         )
@@ -302,7 +302,7 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.field(builder.use("token_types"), "type"))),
-                    builder.entry("return_type", builder.use("t_i32")),
+                    builder.entry("return_type", builder.use("type_i32")),
                 ),
             ),
         )
@@ -354,13 +354,15 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "count_frame_pointer",
-            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("count"), "frame_t")),
+            builder.call(
+                builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("count"), "frame_type")
+            ),
         )
     )
 
     def address_of(name):
         return builder.call(
-            lower_field("llvm", "addr_of"),
+            lower_field("llvm", "address_of"),
             builder.record(
                 builder.entry("value", builder.use(name)), builder.entry("to", lower_use("count_frame_pointer"))
             ),
@@ -505,7 +507,7 @@ def module(builder, mode=APP):
                 builder.module_builder.set(builder.use("caught"), i32(-1)),
             ),
             "error",
-            lower_use("t_i32"),
+            lower_use("type_i32"),
             builder.module_builder.set(builder.use("caught"), builder.use("error")),
         ),
         check(builder.equal(builder.use("caught"), builder.number(5))),
@@ -519,7 +521,7 @@ def module(builder, mode=APP):
                 )
             ),
             "error",
-            lower_use("t_i32"),
+            lower_use("type_i32"),
             builder.module_builder.set(builder.use("resume_finished"), i32(-1)),
         ),
         check(builder.equal(builder.use("resume_finished"), builder.number(1))),
@@ -535,7 +537,7 @@ def module(builder, mode=APP):
                     builder.call(lower_field("thrower", "result"), builder.use("thrower_frame_value")),
                 ),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 i32(-1),
             ),
         ),
@@ -557,7 +559,7 @@ def module(builder, mode=APP):
                     i32(-1),
                 ),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 builder.use("error"),
             ),
         ),
@@ -571,7 +573,7 @@ def module(builder, mode=APP):
                 )
             ),
             "error",
-            lower_use("t_i32"),
+            lower_use("type_i32"),
             builder.module_builder.set(builder.use("awaiter_resume_finished"), i32(-1)),
         ),
         check(builder.equal(builder.use("awaiter_resume_finished"), builder.number(1))),
@@ -586,7 +588,7 @@ def module(builder, mode=APP):
                     builder.call(lower_field("awaiter", "result"), builder.use("awaiter_frame_value")),
                 ),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 i32(-1),
             ),
         ),
@@ -633,7 +635,7 @@ def module(builder, mode=APP):
         drive(
             "count",
             builder.call(
-                lower_field("llvm", "addr_of"),
+                lower_field("llvm", "address_of"),
                 builder.record(
                     builder.entry("value", builder.use("moved_frame_value")),
                     builder.entry("to", lower_use("count_frame_pointer")),

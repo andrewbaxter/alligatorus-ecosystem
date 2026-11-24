@@ -32,14 +32,14 @@ def module(builder, route):
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     use = builder.use
 
     def forget(name):
         return target_mb.sys_forget(builder, use(name), kit.lower_field("destructor", "forget_key"))
 
     def i32(number):
-        return kit.number(number, "t_i32")
+        return kit.number(number, "type_i32")
 
     def import_(name, project, file):
         top.append(builder.let(name, builder.import_local(project, file)))
@@ -51,9 +51,9 @@ def module(builder, route):
         import_("vec", "vec", "vec-llvm.atz")
     if route in ["box", "option"]:
         import_("box", "box", "box-llvm.atz")
-        type_of("box_i32", "box", use("t_i32"))
+        type_of("box_i32", "box", use("type_i32"))
     if route == "vec":
-        type_of("ints", "vec", use("t_i32"))
+        type_of("ints", "vec", use("type_i32"))
         body = [
             builder.let("lost", kit.library_call("ints", "new", builder.tuple())),
             kit.call_method(use("lost"), "push", i32(7)),
@@ -63,11 +63,13 @@ def module(builder, route):
         body = [builder.let("lost", kit.library_call("box_i32", "new", i32(5))), forget("lost")]
     elif route == "shared":
         import_("shared", "shared", "shared-llvm.atz")
-        type_of("shared_i32", "shared", use("t_i32"))
+        type_of("shared_i32", "shared", use("type_i32"))
         body = [builder.let("lost", kit.library_call("shared_i32", "new", i32(5))), forget("lost")]
     elif route == "record":
         import_("record", "record", "record-llvm.atz")
-        type_of("record_i32", "record", builder.record(entry("fields", builder.record(entry("number", use("t_i32"))))))
+        type_of(
+            "record_i32", "record", builder.record(entry("fields", builder.record(entry("number", use("type_i32")))))
+        )
         body = [
             builder.let("lost", kit.library_call("record_i32", "new", builder.record(entry("number", i32(5))))),
             forget("lost"),
@@ -94,7 +96,7 @@ def module(builder, route):
         ]
     elif route == "json":
         import_("json", "json", "json-llvm.atz")
-        type_of("bytes", "vec", use("t_u8"))
+        type_of("bytes", "vec", use("type_u8"))
         for function_name in ["new", "null"]:
             top.append(
                 builder.let(
@@ -109,7 +111,7 @@ def module(builder, route):
         ]
     elif route == "executor":
         tasks.bind_libraries(builder, kit, top)
-        top.append(builder.let("lose_function_type", kit.function_type(["t_i32"], "t_void")))
+        top.append(builder.let("lose_function_type", kit.function_type(["type_i32"], "type_void")))
         io = tasks.Io(builder, kit)
         tasks.coroutine(
             builder,
@@ -119,7 +121,7 @@ def module(builder, route):
             ["argument"],
             "lose_function_type",
             builder.sequence(
-                builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "t_usize"))), forget("buffer")
+                builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "type_usize"))), forget("buffer")
             ),
         )
         body = [
@@ -128,13 +130,17 @@ def module(builder, route):
             io.executor_call("teardown", builder.tuple()),
         ]
     elif route == "libc":
-        import_("c", "libc", "libc-hosted.atz")
+        import_("libc", "libc", "libc-hosted.atz")
         kit.text(top, "dot_text", ".")
-        body = [builder.let("lost", kit.library_call("c", "realpath", kit.c_string("dot_text"), kit.null("t_pu8")))]
+        body = [
+            builder.let(
+                "lost", kit.library_call("libc", "realpath", kit.c_string("dot_text"), kit.null("type_pointer_u8"))
+            )
+        ]
     elif route == "uv":
         tasks.bind_libraries(builder, kit, top)
         kit.text(top, "host_text", "127.0.0.1")
-        top.append(builder.let("look_function_type", kit.function_type(["t_i32"], "t_void")))
+        top.append(builder.let("look_function_type", kit.function_type(["type_i32"], "type_void")))
         io = tasks.Io(builder, kit)
         tasks.coroutine(
             builder,
@@ -146,7 +152,7 @@ def module(builder, route):
             builder.sequence(
                 builder.let("host_buffer", io.text_buffer("host_text")),
                 builder.let(
-                    "resolved", io.resolve(use("host_buffer"), kit.number(80, "t_u16"), kit.number(5000, "t_u64"))
+                    "resolved", io.resolve(use("host_buffer"), kit.number(80, "type_u16"), kit.number(5000, "type_u64"))
                 ),
             ),
         )

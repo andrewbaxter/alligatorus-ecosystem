@@ -41,7 +41,7 @@ def module(builder, error=None):
     top.append(
         builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
     )
-    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
 
     def static(name, type_name):
         """A zeroed static block of the type binding `type_name`."""
@@ -57,7 +57,7 @@ def module(builder, error=None):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, block), builder.tuple()),
                 _lower_use(builder, pointer_type),
             ),

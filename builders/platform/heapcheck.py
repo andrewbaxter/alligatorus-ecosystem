@@ -34,7 +34,7 @@ HEAP_FUNCTIONS = ["malloc", "calloc", "realloc", "free"]
 OPTIMIZER_ARGUMENTS = ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FUNCTIONS]]
 # The C functions the exit handler reports through.
 EXTERNS = [
-    Extern("dprintf", ["i32", "pu8"], "i32", True),
+    Extern("dprintf", ["i32", "pointer_u8"], "i32", True),
     Extern("atexit", ["pointer_void"], "i32", False),
     Extern("_exit", ["i32"], "void", False),
 ]
@@ -117,7 +117,7 @@ class HeapCheck:
                     extern.declare(builder, self.llvm("extern_function"), builder.use(extern.name + "_function_type")),
                 )
             )
-        self.global_zeroed("heap_live", "t_i64")
+        self.global_zeroed("heap_live", "type_i64")
         self.definitions.append(
             builder.let(
                 "heap_live_text",
@@ -161,7 +161,7 @@ class HeapCheck:
             "heap_at_exit",
             [],
             [],
-            "t_void",
+            "type_void",
             *before,
             dependency_kit.if_(
                 dependency_kit.not_equal(live, baseline),

@@ -4866,7 +4866,9 @@ def _declaration_functions(builder, out):
             body(
                 builder,
                 builder.return_(
-                    builder.call(builder.field(builder.lower_use("k"), "core_" + kind), builder.record(*arguments))
+                    builder.call(
+                        builder.field(builder.lower_use("type_stage"), "core_" + kind), builder.record(*arguments)
+                    )
                 ),
             ),
         )
@@ -5636,7 +5638,7 @@ def module(builder):
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_statements = []
-    host_statements.append(builder.let("k", builder.lower(builder.module_builder.sequence(core_statements))))
+    host_statements.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(core_statements))))
     exported = []
     for kind in KINDS:
         exported.append(kind)
@@ -5696,7 +5698,7 @@ def module(builder):
     host_statements.append(
         builder.object_implementation(
             builder.use("module_object"),
-            builder.record(builder.entry("module", builder.field(builder.use("k"), "module_type"))),
+            builder.record(builder.entry("module", builder.field(builder.use("type_stage"), "module_type"))),
         )
     )
     host_statements.append(
@@ -5714,7 +5716,7 @@ def module(builder):
             builder.use("module_object"),
             "module",
             builder.tuple(),
-            builder.option_type_some(builder.field(builder.use("k"), "module_type")),
+            builder.option_type_some(builder.field(builder.use("type_stage"), "module_type")),
             builder.module_builder.option_none_type(),
             builder.stage(inner_field(builder, "module")),
         ),
@@ -5743,7 +5745,8 @@ def module(builder):
                     "module_object",
                     builder.record(
                         builder.entry(
-                            "module", builder.call(builder.field(builder.lower_use("k"), "new"), builder.tuple())
+                            "module",
+                            builder.call(builder.field(builder.lower_use("type_stage"), "new"), builder.tuple()),
                         )
                     ),
                 )
@@ -5755,14 +5758,14 @@ def module(builder):
     host_definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
     host_definitions.append(builder.entry("module_type", builder.field(builder.use("module_object"), "type")))
     for name in ["function", "description", "struct", "field_type", "field_new"]:
-        host_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        host_definitions.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
     host_definitions.append(builder.entry("builtins", builder.use("builtin_values")))
     host_statements.append(builder.return_(builder.record(*host_definitions)))
 
     top = []
-    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(host_statements))))
+    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(host_statements))))
     exports = []
     for name in [
         "new",
@@ -5774,9 +5777,9 @@ def module(builder):
         "field_new",
         "builtins",
     ]:
-        exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        exports.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     for name in exported:
-        exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        exports.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     top.append(builder.return_(builder.record(*exports)))
     return top
 

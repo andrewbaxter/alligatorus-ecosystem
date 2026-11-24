@@ -44,9 +44,9 @@ EXTERNS = [
     Extern("calloc", ["usize", "usize"], "pointer_void", False),
     Extern("realloc", ["pointer_void", "usize"], "pointer_void", False),
     Extern("free", ["pointer_void"], "void", False),
-    Extern("strlen", ["pu8"], "usize", False),
+    Extern("strlen", ["pointer_u8"], "usize", False),
     Extern("memcmp", ["pointer_void", "pointer_void", "usize"], "i32", False),
-    Extern("strtod", ["pu8", "pointer_void"], "f64", False),
+    Extern("strtod", ["pointer_u8", "pointer_void"], "f64", False),
 ]
 
 

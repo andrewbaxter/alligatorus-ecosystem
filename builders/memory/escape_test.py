@@ -62,8 +62,12 @@ def module(builder, mode=APP):
             builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
-    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
+    top.append(
+        builder.let(
+            "type_pointer_i32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_i32"))
+        )
+    )
+    top.append(builder.let("pointer_cast", builder.field(builder.use("llvm"), "pointer_cast")))
     top.append(
         builder.let(
             "block",
@@ -74,7 +78,7 @@ def module(builder, mode=APP):
                     entry(
                         "destroy",
                         builder.stage(
-                            builder.call(builder.lower(builder.field(builder.use("c"), "free")), builder.use("self"))
+                            builder.call(builder.lower(builder.field(builder.use("libc"), "free")), builder.use("self"))
                         ),
                     ),
                 ),
@@ -88,11 +92,11 @@ def module(builder, mode=APP):
             "record_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(entry("value", builder.use("t_i32")), entry("mark", builder.use("t_i32"))),
+                builder.record(entry("value", builder.use("type_i32")), entry("mark", builder.use("type_i32"))),
             ),
         )
     )
-    for name, of in [("i32_owned_local", "t_i32"), ("record_owned_local", "record_type")]:
+    for name, of in [("i32_owned_local", "type_i32"), ("record_owned_local", "record_type")]:
         top.append(
             builder.let(
                 name,
@@ -100,8 +104,8 @@ def module(builder, mode=APP):
             )
         )
     for name, function, of in [
-        ("i32_reference", "ref_type", "t_i32"),
-        ("i32_mutable", "mut_type", "t_i32"),
+        ("i32_reference", "ref_type", "type_i32"),
+        ("i32_mutable", "mut_type", "type_i32"),
         ("pointer_void_reference", "ref_type", "type_pointer_void"),
         ("pointer_void_mutable", "mut_type", "type_pointer_void"),
     ]:
@@ -113,15 +117,15 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        builder.let("make_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("block_type")))
+        builder.let("make_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("block_type")))
     )
-    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
+    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
     def lower_use(name):
         return builder.lower(builder.use(name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def plain(name, parameters, function_type, *statements):
         top.append(
@@ -315,7 +319,7 @@ def module(builder, mode=APP):
                 [builder.let("borrow", as_mut(builder.use("value"))), builder.return_(as_mut(builder.use("borrow")))],
             ),
         }[error]
-        parameter_type = "i32_mutable" if error == "return_through_parameter" else "t_i32"
+        parameter_type = "i32_mutable" if error == "return_through_parameter" else "type_i32"
         top.append(
             builder.let(
                 "bad_function_type", _function_type(builder, [builder.use(parameter_type)], builder.use(result_type))
@@ -349,7 +353,9 @@ def module(builder, mode=APP):
             ],
         }[error]
         top.append(
-            builder.let("bad_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32")))
+            builder.let(
+                "bad_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("type_i32"))
+            )
         )
         plain(
             "bad",

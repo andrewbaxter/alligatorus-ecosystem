@@ -14,7 +14,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -23,7 +23,7 @@ def module(builder):
     top = []
     llvm_top_start(builder, top, setup)
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     for member in ["type", "new"]:
         top.append(builder.let("ints_" + member, builder.field(builder.use("ints"), member)))
     body = builder.sequence(

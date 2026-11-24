@@ -135,7 +135,7 @@ def module(builder, error_variant=None):
                 ),
             )
         )
-    top.append(builder.let("start_function_type", kit.function_type([], "t_void")))
+    top.append(builder.let("start_function_type", kit.function_type([], "type_void")))
     # the callback signatures behind the object pointer: the owned event in (an `Event`, a `PointerEvent`, a
     # `KeyboardEvent`), nothing out
     for callback, handle in [
@@ -149,7 +149,7 @@ def module(builder, error_variant=None):
                 builder.call(
                     builder.field(use("closure"), "callable"),
                     builder.record(
-                        builder.entry("arg", builder.field(use(handle), "type")), builder.entry("ret", use("t_void"))
+                        builder.entry("arg", builder.field(use(handle), "type")), builder.entry("ret", use("type_void"))
                     ),
                 ),
             )
@@ -205,7 +205,7 @@ def module(builder, error_variant=None):
                 builder.call(
                     kit.llvm("array"),
                     builder.record(
-                        builder.entry("element", use("t_u8")), builder.entry("count", builder.number(capacity))
+                        builder.entry("element", use("type_u8")), builder.entry("count", builder.number(capacity))
                     ),
                 ),
             )
@@ -213,11 +213,11 @@ def module(builder, error_variant=None):
         kit.global_zeroed(top, name, "type_" + name)
 
     def buffer(name):
-        return kit.cast(kit.global_pointer(name), "t_pu8")
+        return kit.cast(kit.global_pointer(name), "type_pointer_u8")
 
     def text(name):
         """A text dependency as a hook's text argument: (ptr(u8), usize)."""
-        return [kit.c_string("text_" + name), kit.number(len(name.encode()), "t_usize")]
+        return [kit.c_string("text_" + name), kit.number(len(name.encode()), "type_usize")]
 
     def captured(field):
         """The handle the closure captures as `field`, as the raw handle of its interface."""
@@ -283,7 +283,7 @@ def module(builder, error_variant=None):
             builder.let("pointer_event", listener_event),
             builder.let(
                 "pressure",
-                builder.module_builder.as_(kit.call("hook_pressure", use("pointer_event")), kit.lower_use("t_f64")),
+                builder.module_builder.as_(kit.call("hook_pressure", use("pointer_event")), kit.lower_use("type_f64")),
             ),
             *number("power_buffer", kit.call("hook_pow", use("pressure"), builder.number(1))),
             kit.call(
@@ -299,7 +299,7 @@ def module(builder, error_variant=None):
             ),
             # getAttribute yields an option of the string handle (null for a missing attribute); its text is copied
             # into the key buffer, NUL-terminated for strtod
-            builder.let("attribute_length", builder.module_builder.as_(builder.number(0), kit.lower_use("t_u32"))),
+            builder.let("attribute_length", builder.module_builder.as_(builder.number(0), kit.lower_use("type_u32"))),
             builder.match_of(
                 kit.call("hook_get_attribute", captured("body"), *text("data-p")),
                 "attribute_string",
@@ -318,14 +318,14 @@ def module(builder, error_variant=None):
                 ),
                 builder.entry("none", builder.sequence()),
             ),
-            kit.set(kit.at(buffer("key_buffer"), use("attribute_length")), kit.number(0, "t_u8")),
+            kit.set(kit.at(buffer("key_buffer"), use("attribute_length")), kit.number(0, "type_u8")),
             builder.let("parsed_pressure", kit.library_call("libc", "strtod", buffer("key_buffer"), kit.null())),
             kit.call(
                 "hook_width",
                 captured("canvas"),
                 builder.call(
                     builder.field(kit.multiply(use("parsed_pressure"), builder.number(1000)), "trunc"),
-                    kit.lower_use("t_u32"),
+                    kit.lower_use("type_u32"),
                 ),
             ),
             kit.call(
@@ -333,7 +333,7 @@ def module(builder, error_variant=None):
                 captured("canvas"),
                 builder.call(
                     builder.field(kit.add(kit.call("hook_tilt_x", use("pointer_event")), builder.number(100)), "wrap"),
-                    kit.lower_use("t_u32"),
+                    kit.lower_use("type_u32"),
                 ),
             ),
             builder.let("coalesced_events", kit.call("hook_coalesced", use("pointer_event"))),
@@ -342,13 +342,13 @@ def module(builder, error_variant=None):
                 captured("body"),
                 builder.call(
                     builder.field(kit.call("hook_sequence_length", use("coalesced_events")), "wrap"),
-                    kit.lower_use("t_i32"),
+                    kit.lower_use("type_i32"),
                 ),
             ),
             # a coalesced event is any handle (a sequence's element): borrowed as a `PointerEvent` by the borrow cast,
             # its pressure's text into the body's `data-c`
             builder.let(
-                "first_coalesced", kit.call("hook_sequence_get", use("coalesced_events"), kit.number(0, "t_u32"))
+                "first_coalesced", kit.call("hook_sequence_get", use("coalesced_events"), kit.number(0, "type_u32"))
             ),
             # the cast's result bound (it borrows `c0` while bound), then matched
             builder.let(
@@ -360,7 +360,7 @@ def module(builder, error_variant=None):
                 *number(
                     "coalesced_buffer",
                     builder.module_builder.as_(
-                        kit.call("hook_pressure", use("first_coalesced_borrowed")), kit.lower_use("t_f64")
+                        kit.call("hook_pressure", use("first_coalesced_borrowed")), kit.lower_use("type_f64")
                     ),
                 ),
                 kit.call(
@@ -544,7 +544,7 @@ def module(builder, error_variant=None):
     error_statements = {
         "error_i32": lambda: [
             builder.let(
-                "forged", builder.module_builder.as_(kit.number(3, "t_i32"), kit.lower_field("body_handle", "raw"))
+                "forged", builder.module_builder.as_(kit.number(3, "type_i32"), kit.lower_field("body_handle", "raw"))
             )
         ],
         "error_adopt": lambda: [
@@ -555,7 +555,7 @@ def module(builder, error_variant=None):
                 ),
             )
         ],
-        "error_downcast": lambda: [kit.call("hook_width", use("canvas_element"), kit.number(1, "t_u32"))],
+        "error_downcast": lambda: [kit.call("hook_width", use("canvas_element"), kit.number(1, "type_u32"))],
         "error_outlive": lambda: [
             builder.let(
                 "second_canvas", kit.call("hook_create", use("document"), *text("canvas"), kit.none("option_bytes"))
@@ -564,7 +564,7 @@ def module(builder, error_variant=None):
                 kit.call("hook_reference_canvas", use("second_canvas")),
                 "second_canvas_borrowed",
                 builder.let("gone", builder.call(builder.field(use("second_canvas"), "move"), builder.tuple())),
-                kit.call("hook_width", use("second_canvas_borrowed"), kit.number(1, "t_u32")),
+                kit.call("hook_width", use("second_canvas_borrowed"), kit.number(1, "type_u32")),
             ),
         ],
         "error_outlive_bound": lambda: [
@@ -576,7 +576,7 @@ def module(builder, error_variant=None):
             must(
                 use("second_canvas_borrow_cast"),
                 "second_canvas_borrowed",
-                kit.call("hook_width", use("second_canvas_borrowed"), kit.number(1, "t_u32")),
+                kit.call("hook_width", use("second_canvas_borrowed"), kit.number(1, "type_u32")),
             ),
         ],
         "error_return": lambda: [builder.let("leaked", builder.call(kit.lower_use("leak_reference"), builder.tuple()))],
@@ -589,7 +589,7 @@ def module(builder, error_variant=None):
             "leak_reference",
             [],
             [],
-            "t_i32",
+            "type_i32",
             builder.let("leak_window", builder.call(kit.lower_field("webidl", "global"), builder.tuple())),
             builder.let("leak_document", kit.call("hook_document", use("leak_window"))),
             builder.let(

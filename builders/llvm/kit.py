@@ -35,7 +35,7 @@ class Kit:
         out.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
         bind_types(builder, out, llvm_field_accessor(builder))
         # the boolean: the 1-bit integer comparisons yield and `if` reads
-        out.append(builder.let("t_bool", builder.use("t_i1")))
+        out.append(builder.let("type_bool", builder.use("type_i1")))
 
     def llvm(self, name):
         return self.builder.field(self.builder.use("llvm"), name)
@@ -45,7 +45,7 @@ class Kit:
         return self.builder.call(self.llvm("pointer"), self.builder.use(to))
 
     def function_type(self, parameters, result):
-        """A function type from type binding names (`t_i32`, ...)."""
+        """A function type from type binding names (`type_i32`, ...)."""
         builder = self.builder
         return builder.call(
             self.llvm("function"),
@@ -115,7 +115,7 @@ class Kit:
         )
 
     def tuple_type(self, names):
-        """A tuple type over type binding names (`t_f64`, ...)."""
+        """A tuple type over type binding names (`type_f64`, ...)."""
         builder = self.builder
         return builder.call(self.llvm("tuple"), builder.tuple(*[builder.use(n) for n in names]))
 
@@ -193,15 +193,15 @@ class Kit:
         return builder.module_builder.as_(value, self.lower_use(type_name))
 
     def i32(self, value):
-        return self.number(value, "t_i32")
+        return self.number(value, "type_i32")
 
     def f64(self, value):
-        return self.number(value, "t_f64")
+        return self.number(value, "type_f64")
 
     def boolean(self, value):
         """A boolean constant (i1: what comparisons yield and `if` reads)."""
         builder = self.builder
-        return builder.module_builder.as_(builder.boolean(value), self.lower_use("t_bool"))
+        return builder.module_builder.as_(builder.boolean(value), self.lower_use("type_bool"))
 
     def make(self, type_name, **fields):
         """A record literal of the record type bound as `type_name`, its fields by keyword."""
@@ -246,14 +246,14 @@ class Kit:
             builder.let(
                 count,
                 self.library_call(
-                    "c", "snprintf", buffer, self.number(size, "t_usize"), self.c_string(text), *arguments
+                    "libc", "snprintf", buffer, self.number(size, "type_usize"), self.c_string(text), *arguments
                 ),
             ),
             self.if_(self.less(builder.use(count), builder.number(0)), self.trap()),
-            builder.let(name, self.number(size - 1, "t_usize")),
+            builder.let(name, self.number(size - 1, "type_usize")),
             self.if_(
                 self.less(builder.use(count), builder.number(size)),
-                self.set(builder.use(name), self.numeric_cast(builder.use(count), "t_usize")),
+                self.set(builder.use(name), self.numeric_cast(builder.use(count), "type_usize")),
             ),
         ]
 
@@ -268,11 +268,11 @@ class Kit:
 
     def to_f64(self, value):
         """An integer value converted to f64."""
-        return self.call_method(value, "to_float", self.lower_use("t_f64"))
+        return self.call_method(value, "to_float", self.lower_use("type_f64"))
 
     def truncate(self, value):
         """An f64 truncated toward zero to i32."""
-        return self.call_method(value, "trunc", self.lower_use("t_i32"))
+        return self.call_method(value, "trunc", self.lower_use("type_i32"))
 
     def floor(self, value):
         """libm's `floor` (libc-hosted.atz bound as `libc`), as the other f64 functions."""
@@ -297,7 +297,7 @@ class Kit:
         """The trap statement."""
         return self.builder.call(self.lower_field("llvm", "trap"), self.builder.tuple())
 
-    def null(self, type_name="t_pointer_void"):
+    def null(self, type_name="type_pointer_void"):
         """The null pointer of the pointer type binding `type_name`."""
         return self.null_of_type(self.lower_use(type_name))
 
@@ -312,34 +312,40 @@ class Kit:
 
     def cast_to(self, value, type_expression):
         """The pointer `value` retagged as the pointer type `type_expression` (an expression at this depth)."""
-        return convert(self.builder, self.lower_field("llvm", "ptr_cast"), value, type_expression)
+        return convert(self.builder, self.lower_field("llvm", "pointer_cast"), value, type_expression)
 
     def null_of_type(self, type_expression):
         """The null pointer of the pointer type `type_expression` (an expression at this depth)."""
-        return convert(self.builder, self.lower_field("llvm", "int_to_ptr"), self.number(0, "t_isize"), type_expression)
+        return convert(
+            self.builder, self.lower_field("llvm", "integer_to_pointer"), self.number(0, "type_isize"), type_expression
+        )
 
     def function_pointer(self, function):
         """The module-level function `function` as a `ptr(void)` (a C callback)."""
         return convert(
             self.builder,
-            self.lower_field("llvm", "fn_to_ptr"),
+            self.lower_field("llvm", "function_to_pointer"),
             self.lower_use(function),
-            self.lower_use("t_pointer_void"),
+            self.lower_use("type_pointer_void"),
         )
 
     def function_of(self, pointer, function_type):
         """The function pointer `pointer` as the function type binding `function_type` (callable: an indirect call)."""
-        return convert(self.builder, self.lower_field("llvm", "ptr_to_fn"), pointer, self.lower_use(function_type))
+        return convert(
+            self.builder, self.lower_field("llvm", "pointer_to_function"), pointer, self.lower_use(function_type)
+        )
 
     def to_integer(self, pointer):
         """A pointer's address (`isize`)."""
-        return convert(self.builder, self.lower_field("llvm", "ptr_to_int"), pointer, self.lower_use("t_isize"))
+        return convert(
+            self.builder, self.lower_field("llvm", "pointer_to_integer"), pointer, self.lower_use("type_isize")
+        )
 
     def size_of(self, pointer_type_expression):
         """The byte size (`usize`) of the pointee of the pointer type `pointer_type_expression` (an expression at this
         depth): the address one element past a null pointer."""
         return self.numeric_cast(
-            self.to_integer(self.add(self.null_of_type(pointer_type_expression), self.builder.number(1))), "t_usize"
+            self.to_integer(self.add(self.null_of_type(pointer_type_expression), self.builder.number(1))), "type_usize"
         )
 
     def wrap(self, value, type_name):
@@ -348,7 +354,7 @@ class Kit:
 
     def numeric_cast(self, value, type_name):
         """The C numeric conversion of `value` to the type binding `type_name`."""
-        return convert(self.builder, self.lower_field("llvm", "num_cast"), value, self.lower_use(type_name))
+        return convert(self.builder, self.lower_field("llvm", "numeric_cast"), value, self.lower_use(type_name))
 
     def at(self, pointer, index=0):
         """The place of element `index` after the typed pointer `pointer`."""
@@ -449,7 +455,7 @@ class Kit:
         `break_`/`continue_` with `label`."""
         builder = self.builder
         return builder.sequence(
-            builder.let(variable, self.number(start, "t_i32") if isinstance(start, int) else start),
+            builder.let(variable, self.number(start, "type_i32") if isinstance(start, int) else start),
             builder.module_builder.labeled(
                 label,
                 builder.module_builder.loop(
@@ -490,9 +496,11 @@ class Kit:
 
 def library(builder, statements, type_exports, exports):
     """A library module: its statements `statements`, returning `type_exports` by name and the dependencies `exports` as
-    function values. Every dependency it made whose body failed fails the module (`llvm.deps_check`), used or not."""
+    function values. Every dependency it made whose body failed fails the module (`llvm.dependencies_check`), used or
+    not.
+    """
     return statements + [
-        builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()),
+        builder.call(builder.field(builder.use("llvm"), "dependencies_check"), builder.tuple()),
         builder.return_(
             builder.record(
                 *[entry(n, builder.use(n)) for n in type_exports], *[entry(n, builder.use(n)) for n in exports]

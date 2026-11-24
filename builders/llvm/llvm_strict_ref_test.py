@@ -1,7 +1,8 @@
-"""llvm-strict-ref-test.atz / llvm-strict-ref-test-ir.atz: a function dependency taken as a value (`fn_to_ptr`, then
-called through `ptr_to_fn`) is defined with its own strictness: `strict_half` (`function_dependency_strict`) carries
-`strictfp` and constrains its division, `plain_half` (`function_dependency`) does neither. The app exits with the number
-of failed checks; its `-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
+"""llvm-strict-ref-test.atz / llvm-strict-ref-test-ir.atz: a function dependency taken as a value
+(`function_to_pointer`, then called through `pointer_to_function`) is defined with its own strictness: `strict_half`
+(`function_dependency_strict`) carries `strictfp` and constrains its division, `plain_half` (`function_dependency`) does
+neither. The app exits with the number of failed checks; its `-ir` variant logs the IR
+(tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
 """
 
 from .app import fails_check, llvm_setup
@@ -14,14 +15,17 @@ DEPENDENCIES = [("strict_half", "function_dependency_strict"), ("plain_half", "f
 def module(builder, mode=APP):
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("t_f64", builder.field(builder.use("llvm"), "f64")))
+    top.append(builder.let("type_f64", builder.field(builder.use("llvm"), "f64")))
     top.append(
         builder.let(
-            "t_pointer_void",
+            "type_pointer_void",
             builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
-    for name, parameter_types, result_type in [("half_fn_t", ["t_f64"], "t_f64"), ("main_function_type", [], "t_i32")]:
+    for name, parameter_types, result_type in [
+        ("half_fn_t", ["type_f64"], "type_f64"),
+        ("main_function_type", [], "type_i32"),
+    ]:
         top.append(
             builder.let(
                 name,
@@ -74,14 +78,16 @@ def module(builder, mode=APP):
     checks = []
     for name, _ in DEPENDENCIES:
         pointer_name = name + "_pointer"
-        checks.append(builder.let(pointer_name, convert("fn_to_ptr", lower_use(name), lower_use("t_pointer_void"))))
+        checks.append(
+            builder.let(pointer_name, convert("function_to_pointer", lower_use(name), lower_use("type_pointer_void")))
+        )
         called = builder.call(
-            convert("ptr_to_fn", builder.use(pointer_name), lower_use("half_fn_t")),
-            builder.module_builder.as_(builder.number(5), lower_use("t_f64")),
+            convert("pointer_to_function", builder.use(pointer_name), lower_use("half_fn_t")),
+            builder.module_builder.as_(builder.number(5), lower_use("type_f64")),
         )
         checks.append(check(builder.equal(called, builder.number(2.5))))
     body = builder.sequence(
-        builder.let("fails", builder.module_builder.as_(builder.number(0), lower_use("t_i32"))),
+        builder.let("fails", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
         *checks,
         builder.return_(builder.use("fails"))
     )

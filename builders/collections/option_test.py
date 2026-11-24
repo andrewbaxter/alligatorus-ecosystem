@@ -29,7 +29,7 @@ def _checks(builder, lower_use, check, decrement):
     """The checks over `decrement`, the function mapping `some(payload)` to `some(payload - 1)` and `none` to `none`."""
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     def value_of(option):
         """The payload of `option`, or -1 for none (an exhaustive match)."""
@@ -153,13 +153,16 @@ def owned_checks(builder, lower_use, check, make, empty, make_key, empty_key):
     `match` arms `make_key` and `empty_key`), counting destroys in the cell."""
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     def cell():
         return target_mb.pointer_at(
             builder,
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -284,17 +287,19 @@ OWNED_DESTROYS = 11
 
 def _destroy_lets(builder, top, library, count_argument):
     """Setup statements: the destroy-count cell (a zeroed block) and the counting destroy dependency over
-    `t_pointer_void`."""
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
+    `type_pointer_void`."""
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
     top.append(
         builder.let(
             "destroy_function_type",
             builder.call(
                 builder.field(library, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("return_type", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("type_pointer_void"))),
+                    builder.entry("return_type", builder.use("type_void")),
                 ),
             ),
         )
@@ -314,9 +319,9 @@ def _destroy_lets(builder, top, library, count_argument):
             builder,
             target_mb.convert(
                 builder,
-                builder.lower(builder.use("ptr_cast")),
+                builder.lower(builder.use("pointer_cast")),
                 builder.call(builder.lower(builder.use("count")), builder.tuple()),
-                builder.lower(builder.use("t_pi32")),
+                builder.lower(builder.use("type_pointer_i32")),
             ),
             builder.number(0),
         )
@@ -338,7 +343,7 @@ def _destroy_lets(builder, top, library, count_argument):
                                     cell(), builder.module_builder.operator_add(cell(), builder.number(1))
                                 ),
                                 builder.call(
-                                    builder.field(builder.lower(builder.use("c")), "free"), builder.use("pointer")
+                                    builder.field(builder.lower(builder.use("libc")), "free"), builder.use("pointer")
                                 ),
                             )
                         ),
@@ -358,7 +363,7 @@ def _block_type_lets(builder, top):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
@@ -382,9 +387,11 @@ def eat_lets(builder, top, library, owned_type):
                 name,
                 ["eaten"],
                 [parameter_type],
-                "t_i32",
+                "type_i32",
                 builder.sequence(
-                    builder.return_(builder.module_builder.as_(builder.number(0), builder.lower(builder.use("t_i32"))))
+                    builder.return_(
+                        builder.module_builder.as_(builder.number(0), builder.lower(builder.use("type_i32")))
+                    )
                 ),
             )
         )
@@ -408,7 +415,7 @@ def _option_lets(builder, top, library):
     """Binds the option type and constructors for i32 (`option_type`, `some`, `none`, `of`) and for the pair (i32, i32)
     (`pair_option_type`, `some_of_pair`, `none_of_pair`), `library` the target module's binding name."""
     top.append(
-        builder.let("int_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_i32")))
+        builder.let("int_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_i32")))
     )
     top.append(builder.let("option_type", builder.field(builder.use("int_option"), "type")))
     for kind in ["some", "none", "of"]:
@@ -417,7 +424,8 @@ def _option_lets(builder, top, library):
         builder.let(
             "pair_type",
             builder.call(
-                builder.field(builder.use(library), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+                builder.field(builder.use(library), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
             ),
         )
     )
@@ -447,17 +455,17 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
     top = []
     llvm_setup(builder, top)
     top.append(builder.let(library[0], builder.import_local(library[0], library[1])))
-    top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
+    top.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     top.append(
         builder.let(
-            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
         )
     )
     lets(builder, top, "llvm")
-    _destroy_lets(builder, top, builder.use("llvm"), builder.entry("type", builder.use("t_i32")))
+    _destroy_lets(builder, top, builder.use("llvm"), builder.entry("type", builder.use("type_i32")))
     name, parameter, type_name, body_of = function
     for function_type_name, parameter_names, result in [
-        ("main_function_type", [], "t_i32"),
+        ("main_function_type", [], "type_i32"),
         (name + "_function_type", [type_name], type_name),
     ]:
         top.append(

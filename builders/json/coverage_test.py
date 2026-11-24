@@ -1,7 +1,7 @@
 """coverage-json.atz: json-llvm.atz's coverage app (apps.py `coverage_app`): a parser and a writer over a plain
 pointer argument (`ptr(void)`: a reader yielding the end of input, a sink dropping its byte), then
-`llvm.deps_check(())`, so a dependency they make whose body does not compile fails the build although nothing calls
-it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
+`llvm.dependencies_check(())`, so a dependency they make whose body does not compile fails the build although nothing
+calls it. The library's own byte-vec parser and writer (their arguments drop) are checked as it compiles."""
 
 from ..llvm.app import coverage_app
 from ..eco_mb import entry
@@ -25,7 +25,7 @@ def module(builder):
                     "read_type",
                     builder.sequence(
                         builder.return_(
-                            builder.module_builder.as_(builder.number(-1), builder.lower(builder.use("t_i32")))
+                            builder.module_builder.as_(builder.number(-1), builder.lower(builder.use("type_i32")))
                         )
                     ),
                 ),
@@ -41,7 +41,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string("coverage")),
                         entry("read", builder.use("coverage_read")),
-                        entry("context", builder.use("t_pointer_void")),
+                        entry("context", builder.use("type_pointer_void")),
                     ),
                 ),
             ),
@@ -52,7 +52,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string("coverage")),
                         entry("write", builder.use("coverage_write")),
-                        entry("context", builder.use("t_pointer_void")),
+                        entry("context", builder.use("type_pointer_void")),
                     ),
                 ),
             ),

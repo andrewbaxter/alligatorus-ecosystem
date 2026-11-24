@@ -89,8 +89,12 @@ def module(builder, mode=APP):
             builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
-    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
+    top.append(
+        builder.let(
+            "type_pointer_i32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_i32"))
+        )
+    )
+    top.append(builder.let("pointer_cast", builder.field(builder.use("llvm"), "pointer_cast")))
     top.append(
         builder.let(
             "block",
@@ -101,7 +105,7 @@ def module(builder, mode=APP):
                     entry(
                         "destroy",
                         builder.stage(
-                            builder.call(builder.lower(builder.field(builder.use("c"), "free")), builder.use("self"))
+                            builder.call(builder.lower(builder.field(builder.use("libc"), "free")), builder.use("self"))
                         ),
                     ),
                 ),
@@ -122,7 +126,7 @@ def module(builder, mode=APP):
             "record_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(entry("value", builder.use("t_i32")), entry("mark", builder.use("t_i32"))),
+                builder.record(entry("value", builder.use("type_i32")), entry("mark", builder.use("type_i32"))),
             ),
         )
     )
@@ -136,26 +140,28 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.let(
-            "i32_reference", builder.call(builder.field(builder.use("lifetimes"), "ref_type"), builder.use("t_i32"))
+            "i32_reference", builder.call(builder.field(builder.use("lifetimes"), "ref_type"), builder.use("type_i32"))
         )
     )
-    top.append(builder.let("i32_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32"))))
+    top.append(
+        builder.let("i32_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("type_i32")))
+    )
     top.append(
         builder.let(
             "throws_function_type",
-            _function_throws_type(builder, [builder.use("t_i32")], builder.use("t_i32"), builder.use("t_i32")),
+            _function_throws_type(builder, [builder.use("type_i32")], builder.use("type_i32"), builder.use("type_i32")),
         )
     )
     top.append(
-        builder.let("take_function_type", _function_type(builder, [builder.use("block_type")], builder.use("t_i32")))
+        builder.let("take_function_type", _function_type(builder, [builder.use("block_type")], builder.use("type_i32")))
     )
-    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
+    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
     def lower_use(name):
         return builder.lower(builder.use(name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def plain(name, parameters, function_type, *statements):
         top.append(
@@ -252,7 +258,7 @@ def module(builder, mode=APP):
                     builder.module_builder.return_to("__caught", tried[-1]),
                 ),
             ),
-            ("error", lower_use("t_i32"), block_ref("first_block")),
+            ("error", lower_use("type_i32"), block_ref("first_block")),
             None,
         )
 
@@ -381,7 +387,7 @@ def module(builder, mode=APP):
         (
             builder.module_builder.try_catch_finally(
                 builder.sequence(*checks),
-                ("error", lower_use("t_i32"), builder.module_builder.set(builder.use("fails"), i32(100))),
+                ("error", lower_use("type_i32"), builder.module_builder.set(builder.use("fails"), i32(100))),
                 None,
             )
             if any(name in throwing for name in called)

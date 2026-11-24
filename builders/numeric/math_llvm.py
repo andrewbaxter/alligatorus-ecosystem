@@ -45,8 +45,8 @@ def module(builder):
         top,
         "math_clamp",
         ["value", "low", "high"],
-        ["t_f64", "t_f64", "t_f64"],
-        "t_f64",
+        ["type_f64", "type_f64", "type_f64"],
+        "type_f64",
         kit.return_(
             kit.library_call("libc", "fmin", kit.library_call("libc", "fmax", use("value"), use("low")), use("high"))
         ),
@@ -55,8 +55,8 @@ def module(builder):
         top,
         "math_lerp",
         ["start", "end", "fraction"],
-        ["t_f64", "t_f64", "t_f64"],
-        "t_f64",
+        ["type_f64", "type_f64", "type_f64"],
+        "type_f64",
         kit.return_(kit.add(use("start"), kit.multiply(kit.subtract(use("end"), use("start")), use("fraction")))),
     )
     return top + [builder.return_(builder.record(*[entry(name, use(name)) for name in EXPORTS]))]

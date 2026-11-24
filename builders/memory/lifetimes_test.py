@@ -36,7 +36,7 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -91,7 +91,9 @@ def module(builder, mode):
             )
         )
 
-    top.append(builder.let("text_ok", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("ok"))))
+    top.append(
+        builder.let("text_ok", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("ok")))
+    )
     # A function taking a `level_1` reference: the parameter is live at level 1 inside it and released when it returns.
     top.append(
         builder.let(
@@ -145,7 +147,7 @@ def module(builder, mode):
 
     def malloc(size):
         return builder.call(
-            builder.lower(builder.field(builder.use("c"), "malloc")),
+            builder.lower(builder.field(builder.use("libc"), "malloc")),
             builder.module_builder.as_(
                 builder.number(size), builder.lower(builder.field(builder.use("llvm"), "usize"))
             ),
@@ -159,7 +161,7 @@ def module(builder, mode):
 
     def free(ref):
         return builder.call(
-            builder.lower(builder.field(builder.use("c"), "free")),
+            builder.lower(builder.field(builder.use("libc"), "free")),
             builder.module_builder.as_(ref, _lower_use(builder, "type_pointer_void")),
         )
 
@@ -167,7 +169,7 @@ def module(builder, mode):
         # `earlier` (declared first, dropped last) is the longer-lived level 0; `later` is level 1.
         flag = builder.use("flag")
         body = builder.sequence(
-            builder.let("flag", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+            builder.let("flag", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
             *owners(),
             # a level reference to `earlier` in a block, used there (the block freed through it): it drops at the
             # block's end, so `earlier` can be reassigned after
@@ -193,7 +195,7 @@ def module(builder, mode):
             # an early exit: its cleanup chain drops forked bindings speculatively, which must not disturb the check
             builder.if_only(
                 builder.not_(builder.equal(flag, builder.number(0))),
-                builder.return_(builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_i32"))),
+                builder.return_(builder.module_builder.as_(builder.number(2), _lower_use(builder, "type_i32"))),
             ),
             # a branch binding another reference to `later`, dropped at the branch's end
             builder.if_else(
@@ -210,12 +212,12 @@ def module(builder, mode):
                         ),
                     ),
                     builder.module_builder.set(
-                        flag, builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))
+                        flag, builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))
                     ),
                 ),
                 builder.sequence(
                     builder.module_builder.set(
-                        flag, builder.module_builder.as_(builder.number(3), _lower_use(builder, "t_i32"))
+                        flag, builder.module_builder.as_(builder.number(3), _lower_use(builder, "type_i32"))
                     )
                 ),
             ),
@@ -238,8 +240,8 @@ def module(builder, mode):
             # references act as their underlying type; the owners have no destroy, so the app frees both blocks
             free(builder.use("level_1_reference")),
             free(builder.use("level_0_reference")),
-            builder.call(builder.lower(builder.field(builder.use("c"), "puts")), _lower_use(builder, "text_ok")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+            builder.call(builder.lower(builder.field(builder.use("libc"), "puts")), _lower_use(builder, "text_ok")),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         )
         top.append(
             builder.let(

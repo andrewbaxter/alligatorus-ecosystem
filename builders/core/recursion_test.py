@@ -8,7 +8,7 @@ from ..target_mb import library_function_implementation
 
 def module(builder):
     app = AppTest(builder)
-    app.function_type("i32_function_type", ["t_i32"], "t_i32")
+    app.function_type("i32_function_type", ["type_i32"], "type_i32")
     app.top_start()
     llvm = app.target_use()
     lower_use = app.lower_use
@@ -38,7 +38,7 @@ def module(builder):
         "fact",
         builder.if_else(
             builder.module_builder.operator_le(parameter, builder.number(1)),
-            builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+            builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
             builder.module_builder.operator_mul(
                 parameter, call_dependency("fact", builder.module_builder.operator_sub(parameter, builder.number(1)))
             ),
@@ -48,7 +48,7 @@ def module(builder):
         "even",
         builder.if_else(
             builder.equal(parameter, builder.number(0)),
-            builder.module_builder.as_(builder.number(1), lower_use("t_i32")),
+            builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
             call_dependency("odd", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
@@ -56,16 +56,16 @@ def module(builder):
         "odd",
         builder.if_else(
             builder.equal(parameter, builder.number(0)),
-            builder.module_builder.as_(builder.number(0), lower_use("t_i32")),
+            builder.module_builder.as_(builder.number(0), lower_use("type_i32")),
             call_dependency("even", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
     return app.exit(
         builder.module_builder.operator_add(
-            call_dependency("fact", builder.module_builder.as_(builder.number(4), lower_use("t_i32"))),
+            call_dependency("fact", builder.module_builder.as_(builder.number(4), lower_use("type_i32"))),
             builder.module_builder.operator_mul(
                 builder.number(100),
-                call_dependency("even", builder.module_builder.as_(builder.number(10), lower_use("t_i32"))),
+                call_dependency("even", builder.module_builder.as_(builder.number(10), lower_use("type_i32"))),
             ),
         )
     )

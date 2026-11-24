@@ -541,7 +541,7 @@ def function_type_of(builder, library, parameters, result_type):
 def lowered_type_instance(builder, object_name, call_argument):
     """An instance of the lowered type object `object_name` (made by `k.<object_name>_new(call_argument)`) as a type."""
     return builder.module_builder.as_(
-        builder.call(builder.field(builder.use("k"), object_name + "_new"), call_argument), eval_type(builder)
+        builder.call(builder.field(builder.use("type_stage"), object_name + "_new"), call_argument), eval_type(builder)
     )
 
 
@@ -3388,8 +3388,8 @@ def named_conversion(builder, out, bind, name, source_ok, to_ok, make):
 
 def allocate_or_trap(builder, allocation, to_int, address_int_type, trap):
     """`allocation` (a pointer expression) when it is not null, else `trap` (a statement): `to_int` is the target's
-    `ptr_to_int` and `address_int_type` its address-sized integer type, both resolved for the staging depth. Allocation
-    failure is never a value to handle: nothing in the language can recover from it."""
+    `pointer_to_integer` and `address_int_type` its address-sized integer type, both resolved for the staging depth.
+    Allocation failure is never a value to handle: nothing in the language can recover from it."""
     return builder.module_builder.labeled(
         "allocated",
         builder.sequence(
@@ -3404,8 +3404,8 @@ def allocate_or_trap(builder, allocation, to_int, address_int_type, trap):
 
 
 def convert(builder, function, value, to):
-    """A call of a named conversion `function` (`ptr_cast`, `ptr_to_int`, `int_to_ptr`, `fn_to_ptr`, resolved for the
-    caller's staging depth) of `value` to the type `to`."""
+    """A call of a named conversion `function` (`pointer_cast`, `pointer_to_integer`, `integer_to_pointer`,
+    `function_to_pointer`, resolved for the caller's staging depth) of `value` to the type `to`."""
     return builder.call(function, builder.record(entry("value", value), entry("to", to)))
 
 
@@ -4641,22 +4641,21 @@ def handle_type(
 ):
     """A handle type over a representation (the field `under`: a pointer, or a tuple): its field aspect gives the
     places (`places` maps a name to the staged place over `self_as`, the handle as its representation or, through
-    `ptr_cast`, a host expression for the target's pointer conversion bound as the host local `ptr_cast`, as one of
-    its other pointer-typed fields) and the methods;
-    it delegates the rest to the representation and retags from its values. With `from_under`, a value of exactly
-    the representation type casts to the handle (a pointer handle is made from its pointer); without, only the handle
-    itself does, and the module offers a constructor. `description_expression` is the type's description when it is not
-    the constant `description`; `identity` names the field that two handle types must agree on to be equal (the element
-    or key type), else any two are; `identity_equal(mine, theirs)` compares the identity field when it is not a type.
-    `field`, when given, is `(field body, keys)` replacing the field aspect made from `places` and `methods` (a
-    handle whose members are not fixed when its type object is defined); `extra_dispatch` is further (aspect id,
-    aspect value) pairs the type answers itself (values.atz's aspects, say) instead of through its representation;
-    Each method gets its own bound method type (`method_object(object_name, name)`, over the handle type `handle_type`
-    and the receiver; `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver,
-    `(self, result)` with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and
-    `mr_*` kinds, answered through `method_kind_aspect`), else the methods are plain (their receiver is not tracked).
-    `place_keys` maps a place's name to the expression of the constkey it is reached by instead of its name (a sys-only
-    unique, say).
+    `pointer_cast`, a host expression for the target's pointer conversion bound as the host local `pointer_cast`, as one
+    of its other pointer-typed fields) and the methods; it delegates the rest to the representation and retags from its
+    values. With `from_under`, a value of exactly the representation type casts to the handle (a pointer handle is made
+    from its pointer); without, only the handle itself does, and the module offers a constructor.
+    `description_expression` is the type's description when it is not the constant `description`; `identity` names the
+    field that two handle types must agree on to be equal (the element or key type), else any two are;
+    `identity_equal(mine, theirs)` compares the identity field when it is not a type. `field`, when given, is `(field
+    body, keys)` replacing the field aspect made from `places` and `methods` (a handle whose members are not fixed when
+    its type object is defined); `extra_dispatch` is further (aspect id, aspect value) pairs the type answers itself
+    (values.atz's aspects, say) instead of through its representation; Each method gets its own bound method type
+    (`method_object(object_name, name)`, over the handle type `handle_type` and the receiver; `handle_methods`
+    implements the calls); `kinds` maps each method to how it borrows the receiver, `(self, result)` with `self`
+    "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*` kinds, answered
+    through `method_kind_aspect`), else the methods are plain (their receiver is not tracked). `place_keys` maps a
+    place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
     """
     place_keys = place_keys or {}
     define_interface(builder, out, interface, *fields)
@@ -4845,7 +4844,10 @@ def handle_type(
         if ptr_cast is None:
             raise ValueError(object_name + ": places over " + type_field + " need the handle type's ptr_cast")
         return convert(
-            builder, builder.lower(builder.use("ptr_cast")), as_under, builder.lower(inner_field(builder, type_field))
+            builder,
+            builder.lower(builder.use("pointer_cast")),
+            as_under,
+            builder.lower(inner_field(builder, type_field)),
         )
 
     if field is not None:
@@ -4863,7 +4865,7 @@ def handle_type(
             "field",
             body(
                 builder,
-                *([] if ptr_cast is None else [builder.let("ptr_cast", ptr_cast)]),
+                *([] if ptr_cast is None else [builder.let("pointer_cast", ptr_cast)]),
                 *[
                     builder.if_only(
                         (
@@ -6189,13 +6191,13 @@ def function_const_type(builder, library, parameters, return_type_name):
 def header_cell(builder, header, index, slot_type, depth, cast_depth=None):
     """Cell `index` of the header at the pointer `header` (a `pointer_void`), read through the pointer type bound as
     `slot_type` (`pi32` for an i32 cell, `ppv` for a pointer slot); the pointer types are host locals `depth` stages up,
-    as is `ptr_cast` (or `cast_depth` up when it is bound elsewhere)."""
+    as is `pointer_cast` (or `cast_depth` up when it is bound elsewhere)."""
     cast_depth = depth if cast_depth is None else cast_depth
     return pointer_at(
         builder,
         convert(
             builder,
-            lower_times(builder, builder.use("ptr_cast"), cast_depth),
+            lower_times(builder, builder.use("pointer_cast"), cast_depth),
             builder.module_builder.as_(header, lower_times(builder, builder.use("pointer_void"), depth)),
             lower_times(builder, builder.use(slot_type), depth),
         ),
@@ -7434,7 +7436,7 @@ def siphash_value(
                         builder.entry("loc", argument(builder, "loc")),
                         builder.entry("module", current_module_must),
                         builder.entry("cv", key_code_value),
-                        builder.entry("type", builder.use("pi64")),
+                        builder.entry("type", builder.use("pointer_i64")),
                     ),
                 ),
                 builder.let(
@@ -7544,7 +7546,7 @@ class TargetLlvm:
                 lower_times(builder, builder.field(builder.use("heap"), "malloc"), depth),
                 self.size(builder, byte_count, depth),
             ),
-            lower_times(builder, builder.use("ptr_to_int"), depth),
+            lower_times(builder, builder.use("pointer_to_integer"), depth),
             self.address_integer(builder, depth),
             self.trap(builder, depth),
         )
@@ -7557,7 +7559,7 @@ class TargetLlvm:
         conversion name is a host local): the base viewed as `pointer_type`, `index` elements on.
         """
         return builder.module_builder.operator_add(
-            convert(builder, builder.lower(builder.use("ptr_cast")), base, pointer_type), index
+            convert(builder, builder.lower(builder.use("pointer_cast")), base, pointer_type), index
         )
 
     def memory_fill(self, builder, destination, byte_count, depth):

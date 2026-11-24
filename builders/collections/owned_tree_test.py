@@ -1,6 +1,6 @@
 """owned-tree-test.atz: an llvm app exercising a recursive owned structure on record-llvm.atz: a node record
 `{value: i32, next: ptr(void)}` (the raw node type is the struct's pointer: a next link converts to and from it with
-`ptr_cast`) whose drop dependency is declared (`llvm.function_declare`, at the level that lowers it:
+`pointer_cast`) whose drop dependency is declared (`llvm.function_declare`, at the level that lowers it:
 a declaration does not cross a level) before `record.owning` makes the owned node type over it, and given its body
 after: it adopts the next node as an owned node, so dropping the
 root destroys the whole chain (counted into a cell). The exit status is the number of failed checks.
@@ -19,25 +19,25 @@ def module(builder):
     app.setup.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.primitive("void")
-    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("type_pointer_void", "type_void")
     app.let(
         "null_pointer",
         builder.call(
             builder.field(library, "reference_function"),
             builder.record(
-                builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("t_pointer_void"))
+                builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("type_pointer_void"))
             ),
         ),
     )
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(library, "ptr_cast"))
-    app.block("count", "t_i32")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(library, "pointer_cast"))
+    app.block("count", "type_i32")
     app.let(
         "node_struct",
         builder.call(
             builder.field(library, "record"),
             builder.record(
-                builder.entry("value", builder.use("t_i32")), builder.entry("next", builder.use("t_pointer_void"))
+                builder.entry("value", builder.use("type_i32")), builder.entry("next", builder.use("type_pointer_void"))
             ),
         ),
     )
@@ -45,7 +45,7 @@ def module(builder):
         builder.let("node_over", builder.call(builder.field(builder.use("record"), "over"), builder.use("node_struct")))
     )
     app.let("node_raw", builder.field(builder.use("node_over"), "raw"))
-    app.function_type("drop_function_type", ["node_raw"], "t_void")
+    app.function_type("drop_function_type", ["node_raw"], "type_void")
     check = app.top_start()
     app.top.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.top.append(
@@ -89,13 +89,18 @@ def module(builder):
     lower_use = app.lower_use
     counter = target_mb.pointer_at(
         builder,
-        convert(builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")),
+        convert(
+            builder,
+            lower_use("pointer_cast"),
+            builder.call(lower_use("count"), builder.tuple()),
+            lower_use("type_pointer_i32"),
+        ),
         builder.number(0),
     )
     null = lower_use("null_pointer")
 
     def as_raw(pointer):
-        return convert(builder, lower_use("ptr_cast"), pointer, lower_use("node_raw"))
+        return convert(builder, lower_use("pointer_cast"), pointer, lower_use("node_raw"))
 
     def as_node(pointer):
         return builder.module_builder.as_(as_raw(pointer), lower_use("node_own"))
@@ -137,11 +142,11 @@ def module(builder):
     def forgotten(name):
         return convert(
             builder,
-            lower_use("ptr_cast"),
+            lower_use("pointer_cast"),
             target_mb.sys_forget(
                 builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "forget_key"))
             ),
-            lower_use("t_pointer_void"),
+            lower_use("type_pointer_void"),
         )
 
     return app.finish(

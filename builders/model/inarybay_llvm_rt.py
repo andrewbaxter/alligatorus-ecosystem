@@ -180,10 +180,10 @@ def _element_at(builder, pointer, index):
 def types(builder, top):
     """Module-level type bindings: the llvm primitives as `type_<name>`, `type_pointer_u8`, `type_pointer_f32`,
     `type_pointer_f64`, `type_pointer_void`; `usize_bits`, the bit width of the triple's `usize` (a host number); the
-    conversions `ptr_cast` and `ptr_to_int`; `type_scratch`, the stack block a float's bytes go through (a struct of one
-    i64: 8 bytes, 8-byte aligned); `type_input`, the input a reader reads (slice-llvm.atz's slice of u8: a borrowed
-    view, never copied); `type_option_usize`, an option of a usize (option-llvm.atz: a position that may be absent),
-    `option_usize_some`/`option_usize_none` its constructors.
+    conversions `pointer_cast` and `pointer_to_integer`; `type_scratch`, the stack block a float's bytes go through (a
+    struct of one i64: 8 bytes, 8-byte aligned); `type_input`, the input a reader reads (slice-llvm.atz's slice of u8: a
+    borrowed view, never copied); `type_option_usize`, an option of a usize (option-llvm.atz: a position that may be
+    absent), `option_usize_some`/`option_usize_none` its constructors.
     """
     for name in PRIMITIVES:
         top.append(builder.let("type_" + name, builder.field(builder.use("lib"), name)))
@@ -209,8 +209,8 @@ def types(builder, top):
         ("type_pointer_void", "type_void"),
     ]:
         top.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "pointer"), builder.use(element))))
-    top.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
-    top.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
+    top.append(builder.let("pointer_cast", builder.field(builder.use("lib"), "pointer_cast")))
+    top.append(builder.let("pointer_to_integer", builder.field(builder.use("lib"), "pointer_to_integer")))
     top.append(
         builder.let(
             "type_scratch",
@@ -378,7 +378,7 @@ def _bodies(builder):
             builder.let(
                 "scratch_pointer",
                 builder.call(
-                    builder.lower(builder.field(builder.use("lib"), "addr_of")),
+                    builder.lower(builder.field(builder.use("lib"), "address_of")),
                     builder.record(
                         entry("value", builder.use("scratch_block")), entry("to", lower_use(builder, "type_pointer_u8"))
                     ),
@@ -412,7 +412,7 @@ def _bodies(builder):
                     builder,
                     convert(
                         builder,
-                        lower_use(builder, "ptr_cast"),
+                        lower_use(builder, "pointer_cast"),
                         builder.use("scratch_pointer"),
                         lower_use(builder, pointer_type),
                     ),
@@ -433,7 +433,7 @@ def _bodies(builder):
                     builder,
                     convert(
                         builder,
-                        lower_use(builder, "ptr_cast"),
+                        lower_use(builder, "pointer_cast"),
                         builder.use("scratch_pointer"),
                         lower_use(builder, pointer_type),
                     ),

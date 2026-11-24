@@ -238,7 +238,7 @@ class Crt:
         top = self.top = []
         kit.bind(top)
         top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
-        top.append(builder.let("t_pi32", kit.pointer_type("t_i32")))
+        top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
         top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
         self.externs = []
         self.globals = []
@@ -247,7 +247,7 @@ class Crt:
         self.dlmalloc_flags = []
         self.types = {extern.name: extern for extern in libc_core.EXTERNS}
         self.types["sbrk"] = Extern("sbrk", ["isize"], "pointer_void", False)
-        self.types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
+        self.types["___errno_location"] = Extern("___errno_location", [], "pointer_i32", False)
         self.extern(
             "intrinsic_memcpy", f"llvm.memcpy.p0.p0.i{BITS}", ["pointer_void", "pointer_void", "usize", "i1"], "void"
         )
@@ -262,7 +262,7 @@ class Crt:
                 self.extern(
                     f"intrinsic_{operation}_{float_type}", f"llvm.{operation}.{float_type}", [float_type], float_type
                 )
-        self.global_zeroed("errno", "t_i32")
+        self.global_zeroed("errno", "type_i32")
         self._own_functions()
 
     def extern(self, name, symbol, parameters, return_type):
@@ -292,16 +292,16 @@ class Crt:
         def byte_loop(label, *body):
             """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
             return [
-                builder.let("i", kit.number(0, "t_usize")),
+                builder.let("i", kit.number(0, "type_usize")),
                 kit.loop(label, *body, kit.set(i, kit.add(i, builder.number(1)))),
             ]
 
         def minus_one():
             return target_mb.convert(
                 builder,
-                kit.lower_field("llvm", "int_to_ptr"),
-                kit.number(-1, "t_isize"),
-                kit.lower_use("t_pointer_void"),
+                kit.lower_field("llvm", "integer_to_pointer"),
+                kit.number(-1, "type_isize"),
+                kit.lower_use("type_pointer_void"),
             )
 
         self.function(
@@ -324,7 +324,7 @@ class Crt:
             "memset",
             ["destination", "value", "size"],
             [
-                kit.call("intrinsic_memset", use("destination"), kit.wrap(use("value"), "t_i8"), size, not_volatile),
+                kit.call("intrinsic_memset", use("destination"), kit.wrap(use("value"), "type_i8"), size, not_volatile),
                 kit.return_(use("destination")),
             ],
         )
@@ -332,13 +332,13 @@ class Crt:
             "memcmp",
             ["left", "right", "size"],
             [
-                builder.let("left_bytes", kit.cast(use("left"), "t_pu8")),
-                builder.let("right_bytes", kit.cast(use("right"), "t_pu8")),
+                builder.let("left_bytes", kit.cast(use("left"), "type_pointer_u8")),
+                builder.let("right_bytes", kit.cast(use("right"), "type_pointer_u8")),
                 *byte_loop(
                     "each_byte",
                     kit.if_(kit.greater_equal(i, size), kit.break_("each_byte")),
-                    builder.let("left_byte", kit.numeric_cast(kit.at(use("left_bytes"), i), "t_i32")),
-                    builder.let("right_byte", kit.numeric_cast(kit.at(use("right_bytes"), i), "t_i32")),
+                    builder.let("left_byte", kit.numeric_cast(kit.at(use("left_bytes"), i), "type_i32")),
+                    builder.let("right_byte", kit.numeric_cast(kit.at(use("right_bytes"), i), "type_i32")),
                     kit.if_(
                         kit.not_equal(use("left_byte"), use("right_byte")),
                         kit.return_(kit.subtract(use("left_byte"), use("right_byte"))),
@@ -376,16 +376,16 @@ class Crt:
                     ),
                 ),
                 kit.if_(
-                    kit.equal(use("previous_pages"), kit.number(-1, "t_isize")),
+                    kit.equal(use("previous_pages"), kit.number(-1, "type_isize")),
                     kit.set(kit.at(kit.global_pointer("errno")), kit.i32(ENOMEM)),
                     kit.return_(minus_one()),
                 ),
                 kit.return_(
                     target_mb.convert(
                         builder,
-                        kit.lower_field("llvm", "int_to_ptr"),
+                        kit.lower_field("llvm", "integer_to_pointer"),
                         kit.multiply(use("previous_pages"), builder.number(PAGE)),
-                        kit.lower_use("t_pointer_void"),
+                        kit.lower_use("type_pointer_void"),
                     )
                 ),
             ],
@@ -408,9 +408,11 @@ class Crt:
                             entry("name", builder.string(symbol)),
                             entry(
                                 "type",
-                                kit.function_type(["t_" + type_name for type_name in parameters], "t_" + return_type),
+                                kit.function_type(
+                                    ["type_" + type_name for type_name in parameters], "type_" + return_type
+                                ),
                             ),
-                            entry("libs", builder.tuple()),
+                            entry("libraries", builder.tuple()),
                         ),
                     ),
                 )
@@ -437,11 +439,11 @@ class Crt:
                             entry(
                                 "type",
                                 kit.function_type(
-                                    ["t_" + type_name for type_name in extern.parameters], "t_" + extern.result
+                                    ["type_" + type_name for type_name in extern.parameters], "type_" + extern.result
                                 ),
                             ),
                             entry("body", builder.stage(kit.function_body(body))),
-                            entry("attrs", builder.string('"no-builtins"')),
+                            entry("attributes", builder.string('"no-builtins"')),
                         ),
                     ),
                 )

@@ -18,7 +18,7 @@ def module(builder):
     for name in heapcheck.HEAP_FUNCTIONS:
         extern = next(candidate for candidate in libc_core.EXTERNS if candidate.name == name)
         crt.extern("dl" + name, "dl" + name, extern.parameters, extern.result)
-    crt.global_zeroed("heap_live", "t_i32")
+    crt.global_zeroed("heap_live", "type_i32")
     live = kit.at(kit.global_pointer("heap_live"))
     for name, parameters, statements in heapcheck.counting_functions(
         builder,
@@ -28,6 +28,6 @@ def module(builder):
         kit.return_,
     ):
         crt.function(name, parameters, statements)
-    crt.host_function("heap_live", kit.function_type([], "t_i32"), [kit.return_(live)])
+    crt.host_function("heap_live", kit.function_type([], "type_i32"), [kit.return_(live)])
     crt.dlmalloc_flags.append("-DUSE_DL_PREFIX")
     return crt.finish()

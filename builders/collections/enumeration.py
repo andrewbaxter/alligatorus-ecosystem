@@ -289,7 +289,7 @@ def _delegated(builder, key):
     """Whether the aspect `key` is one an enumeration takes from its i32."""
     ids = [
         builder.lower(builder.field(builder.use("lib"), "type_id")),
-        builder.lower(builder.field(builder.use("lib"), "int_id")),
+        builder.lower(builder.field(builder.use("lib"), "integer_id")),
     ]
     ids += [
         builder.lower(builder.field(builder.use("values"), name))

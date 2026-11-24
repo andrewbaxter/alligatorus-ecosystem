@@ -96,19 +96,19 @@ MADE_FIELDS = [
     ("alpha_uniform", "uniform_location_type"),
 ]
 FIELDS = MADE_FIELDS + [
-    ("grid_on", "t_bool"),
-    ("panning", "t_bool"),
-    ("device_width", "t_i32"),
-    ("device_height", "t_i32"),
-    ("area_width", "t_f64"),
-    ("area_height", "t_f64"),
-    ("device_pixel_ratio", "t_f64"),
-    ("center_x", "t_f64"),
-    ("center_y", "t_f64"),
-    ("scale", "t_f64"),
-    ("pan_x", "t_f64"),
-    ("pan_y", "t_f64"),
-    ("unit_scale", "t_f64"),
+    ("grid_on", "type_bool"),
+    ("panning", "type_bool"),
+    ("device_width", "type_i32"),
+    ("device_height", "type_i32"),
+    ("area_width", "type_f64"),
+    ("area_height", "type_f64"),
+    ("device_pixel_ratio", "type_f64"),
+    ("center_x", "type_f64"),
+    ("center_y", "type_f64"),
+    ("scale", "type_f64"),
+    ("pan_x", "type_f64"),
+    ("pan_y", "type_f64"),
+    ("unit_scale", "type_f64"),
 ]
 # The component: its controls (dropped first, in order: the pointer listeners, the toolbar's recenter, fit and grid
 # buttons, the resize observer) and the state's owner.
@@ -401,7 +401,7 @@ def module(builder):
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
                     entry("background", builder.use("rgba_type")),
-                    entry("units", builder.use("t_f64")),
+                    entry("units", builder.use("type_f64")),
                     entry("blend", builder.use("canvas_blend_type")),
                 ),
             ),
@@ -438,7 +438,7 @@ def module(builder):
                                     method,
                                     builder.record(
                                         entry("arg", builder.use("pointer_type")),
-                                        entry("ret", builder.use("t_void")),
+                                        entry("ret", builder.use("type_void")),
                                         entry("self", builder.string("mut")),
                                     ),
                                 )
@@ -499,7 +499,9 @@ def module(builder):
             "resize_callable_definition",
             builder.call(
                 builder.field(builder.use("closure"), "callable"),
-                builder.record(entry("arg", builder.use("resize_arguments_type")), entry("ret", builder.use("t_void"))),
+                builder.record(
+                    entry("arg", builder.use("resize_arguments_type")), entry("ret", builder.use("type_void"))
+                ),
             ),
         )
     )
@@ -548,7 +550,7 @@ def module(builder):
         "resize_stop",
         ["observer_record"],
         ["resize_raw"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.call(
                 builder.lower(builder.use("host_resize_observer_disconnect")),
@@ -579,7 +581,7 @@ def module(builder):
             "rectangle_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(field, builder.use("t_f64")) for field in editor_types.RECTANGLE_FIELDS]),
+                builder.record(*[entry(field, builder.use("type_f64")) for field in editor_types.RECTANGLE_FIELDS]),
             ),
         )
     )
@@ -673,7 +675,7 @@ def module(builder):
         return state_field(name)
 
     def f64(value):
-        return builder.module_builder.as_(value, kit.lower_use("t_f64"))
+        return builder.module_builder.as_(value, kit.lower_use("type_f64"))
 
     def return_payload(option):
         """Returns the payload of the option `option`, a downcast that holds here (none traps)."""
@@ -707,7 +709,7 @@ def module(builder):
         statements,
         "canvas_context",
         ["canvas_element", "kind", "length"],
-        ["canvas_element_ref", "t_pu8", "t_usize"],
+        ["canvas_element_ref", "type_pointer_u8", "type_usize"],
         "any_type",
         builder.match_of(
             kit.call("host_context", use("canvas_element"), use("kind"), use("length"), kit.call("any_none")),
@@ -721,7 +723,7 @@ def module(builder):
         statements,
         "canvas_shader",
         ["gl", "kind"],
-        ["gl_ref", "t_u32"],
+        ["gl_ref", "type_u32"],
         "shader_type",
         builder.match_of(
             kit.call("gl_create_shader", use("gl"), use("kind")),
@@ -735,7 +737,7 @@ def module(builder):
         statements,
         "canvas_uniform_location",
         ["gl", "program", "name", "length"],
-        ["gl_ref", "program_ref", "t_pu8", "t_usize"],
+        ["gl_ref", "program_ref", "type_pointer_u8", "type_usize"],
         "uniform_location_type",
         builder.match_of(
             kit.call("gl_uniform_location", use("gl"), use("program"), use("name"), use("length")),
@@ -755,7 +757,7 @@ def module(builder):
             statements,
             name,
             ["canvas_element", "kind", "length"],
-            ["canvas_element_ref", "t_pu8", "t_usize"],
+            ["canvas_element_ref", "type_pointer_u8", "type_usize"],
             return_type,
             builder.sequence(
                 builder.let("any", kit.call("canvas_context", use("canvas_element"), use("kind"), use("length"))),
@@ -783,8 +785,8 @@ def module(builder):
         "canvas_scale",
         ["canvas"],
         ["canvas_ref"],
-        "t_f64",
-        builder.return_(kit.value_copy(state_field("scale"), "t_f64")),
+        "type_f64",
+        builder.return_(kit.value_copy(state_field("scale"), "type_f64")),
     )
     # The area captures the pointer of `event` (a child's drag goes on outside the area).
 
@@ -858,7 +860,7 @@ def module(builder):
         "canvas_grid_draw",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             # the step: down to a power of ten under 24 pixels, then up through 1, 2, 5 to the first at or over
             builder.let("step", kit.f64(1)),
@@ -936,7 +938,7 @@ def module(builder):
         "canvas_measure",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let(
                 "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
@@ -951,7 +953,7 @@ def module(builder):
         "canvas_begin",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let(
                 "window", builder.call(builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple())
@@ -977,12 +979,12 @@ def module(builder):
                         kit.call(
                             "host_set_width",
                             state_field(canvas_name),
-                            kit.call_method(use("device_width"), "wrap", kit.lower_use("t_u32")),
+                            kit.call_method(use("device_width"), "wrap", kit.lower_use("type_u32")),
                         ),
                         kit.call(
                             "host_set_height",
                             state_field(canvas_name),
-                            kit.call_method(use("device_height"), "wrap", kit.lower_use("t_u32")),
+                            kit.call_method(use("device_height"), "wrap", kit.lower_use("type_u32")),
                         ),
                     )
                     for canvas_name in ["grid_canvas", "gl_canvas", "overlay_canvas"]
@@ -1039,11 +1041,11 @@ def module(builder):
         statements,
         "canvas_css",
         ["buffer", "red", "green", "blue", "opacity"],
-        ["bytes_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
-        "t_void",
+        ["bytes_mut", "type_f64", "type_f64", "type_f64", "type_f64"],
+        "type_void",
         builder.sequence(
             kit.call_method(
-                use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lower_use("t_u8"))
+                use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lower_use("type_u8"))
             ),
             hex_push(use("buffer"), use("red")),
             hex_push(use("buffer"), use("green")),
@@ -1057,8 +1059,8 @@ def module(builder):
         statements,
         "canvas_style",
         ["canvas", "color", "width", "blend"],
-        ["canvas_mut", "rgba_type", "t_f64", "canvas_blend_type"],
-        "t_void",
+        ["canvas_mut", "rgba_type", "type_f64", "canvas_blend_type"],
+        "type_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
             kit.call(
@@ -1101,8 +1103,8 @@ def module(builder):
         statements,
         "canvas_rectangle",
         ["canvas", "x0", "y0", "x1", "y1", "fill"],
-        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_f64", "t_bool"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64", "type_f64", "type_f64", "type_bool"],
+        "type_void",
         builder.sequence(
             kit.call("context_begin", state_context("overlay_context")),
             kit.call(
@@ -1125,8 +1127,8 @@ def module(builder):
         statements,
         "canvas_polygon",
         ["canvas", "coordinates", "fill"],
-        ["canvas_mut", "f64s_ref", "t_bool"],
-        "t_void",
+        ["canvas_mut", "f64s_ref", "type_bool"],
+        "type_void",
         builder.sequence(
             builder.let("count", kit.divide(builder.field(use("coordinates"), "len"), builder.number(2))),
             kit.if_(kit.less(use("count"), builder.number(2)), kit.return_()),
@@ -1139,7 +1141,7 @@ def module(builder):
             ),
             kit.for_(
                 "i",
-                kit.number(1, "t_usize"),
+                kit.number(1, "type_usize"),
                 use("count"),
                 "points",
                 kit.call(
@@ -1164,8 +1166,8 @@ def module(builder):
         statements,
         "canvas_text",
         ["canvas", "x", "y", "text"],
-        ["canvas_mut", "t_f64", "t_f64", "string_type"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64", "string_type"],
+        "type_void",
         builder.sequence(
             builder.let(
                 "pixel_x",
@@ -1208,8 +1210,8 @@ def module(builder):
         statements,
         "canvas_line",
         ["canvas", "x0", "y0", "x1", "y1"],
-        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64", "type_f64", "type_f64"],
+        "type_void",
         builder.sequence(
             kit.call("context_begin", state_context("overlay_context")),
             kit.call("context_move", state_context("overlay_context"), use("x0"), use("y0")),
@@ -1221,8 +1223,8 @@ def module(builder):
         statements,
         "canvas_circle",
         ["canvas", "x", "y", "radius", "fill"],
-        ["canvas_mut", "t_f64", "t_f64", "t_f64", "t_bool"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64", "type_f64", "type_bool"],
+        "type_void",
         builder.sequence(
             kit.call("context_begin", state_context("overlay_context")),
             kit.call(
@@ -1247,8 +1249,8 @@ def module(builder):
         statements,
         "canvas_move",
         ["canvas", "x", "y"],
-        ["canvas_mut", "t_f64", "t_f64"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64"],
+        "type_void",
         builder.sequence(
             kit.call("context_begin", state_context("overlay_context")),
             kit.call("context_move", state_context("overlay_context"), use("x"), use("y")),
@@ -1258,8 +1260,8 @@ def module(builder):
         statements,
         "canvas_line_to",
         ["canvas", "x", "y"],
-        ["canvas_mut", "t_f64", "t_f64"],
-        "t_void",
+        ["canvas_mut", "type_f64", "type_f64"],
+        "type_void",
         kit.call("context_line", state_context("overlay_context"), use("x"), use("y")),
     )
     kit.dependency(
@@ -1267,7 +1269,7 @@ def module(builder):
         "canvas_stroke",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         kit.call("context_stroke", state_context("overlay_context")),
     )
     kit.dependency(
@@ -1325,7 +1327,9 @@ def module(builder):
             builder.let(
                 "byte_count",
                 kit.multiply(
-                    kit.multiply(kit.wrap(use("image_width"), "t_usize"), kit.wrap(use("image_height"), "t_usize")),
+                    kit.multiply(
+                        kit.wrap(use("image_width"), "type_usize"), kit.wrap(use("image_height"), "type_usize")
+                    ),
                     builder.number(4),
                 ),
             ),
@@ -1336,8 +1340,8 @@ def module(builder):
         statements,
         "canvas_texture_set",
         ["canvas", "texture", "image_width", "image_height", "pixels"],
-        ["canvas_mut", "texture_ref", "t_i32", "t_i32", "bytes_ref"],
-        "t_void",
+        ["canvas_mut", "texture_ref", "type_i32", "type_i32", "bytes_ref"],
+        "type_void",
         builder.sequence(
             *pixels_checked(),
             kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
@@ -1367,8 +1371,8 @@ def module(builder):
         statements,
         "canvas_texture_sub_image",
         ["canvas", "texture", "x", "y", "image_width", "image_height", "pixels"],
-        ["canvas_mut", "texture_ref", "t_i32", "t_i32", "t_i32", "t_i32", "bytes_ref"],
-        "t_void",
+        ["canvas_mut", "texture_ref", "type_i32", "type_i32", "type_i32", "type_i32", "bytes_ref"],
+        "type_void",
         builder.sequence(
             *pixels_checked(),
             kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
@@ -1403,14 +1407,14 @@ def module(builder):
         )
 
     def f32(value):
-        return kit.call_method(value, "to_float", kit.lower_use("t_f32"))
+        return kit.call_method(value, "to_float", kit.lower_use("type_f32"))
 
     kit.dependency(
         statements,
         "canvas_image",
         ["canvas", "texture", "x0", "y0", "x1", "y1", "alpha"],
-        ["canvas_mut", "texture_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
-        "t_void",
+        ["canvas_mut", "texture_ref", "type_f64", "type_f64", "type_f64", "type_f64", "type_f64"],
+        "type_void",
         builder.sequence(
             kit.call("gl_bind_texture", gl(), webgl_constant("TEXTURE_2D"), kit.call("texture_some", use("texture"))),
             kit.call(
@@ -1465,7 +1469,7 @@ def module(builder):
                     entry("py", use("offset_y")),
                     entry(
                         "button",
-                        builder.module_builder.as_(kit.call("host_button", mouse_event), kit.lower_use("t_i32")),
+                        builder.module_builder.as_(kit.call("host_button", mouse_event), kit.lower_use("type_i32")),
                     ),
                     entry("pressure", pen(lambda pointer_event: given(f64(kit.call("host_pressure", pointer_event))))),
                     entry(
@@ -1548,14 +1552,15 @@ def module(builder):
         "canvas_pointer",
         ["canvas", "event", "kind"],
         ["canvas_mut", "pointer_event_ref", "pointer_kind_type"],
-        "t_bool",
+        "type_bool",
         builder.sequence(
             builder.let("client_x", f64(kit.call("host_client_x", use("event")))),
             builder.let("client_y", f64(kit.call("host_client_y", use("event")))),
             kit.if_(
                 kit.equal(use("kind"), constant(builder, kit, "pointer_kind", "down")),
                 builder.let(
-                    "button", builder.module_builder.as_(kit.call("host_button", use("event")), kit.lower_use("t_i32"))
+                    "button",
+                    builder.module_builder.as_(kit.call("host_button", use("event")), kit.lower_use("type_i32")),
                 ),
                 kit.if_(
                     kit.and_(
@@ -1605,13 +1610,13 @@ def module(builder):
         "canvas_wheel",
         ["canvas", "event"],
         ["canvas_mut", "wheel_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             ui_call("prevent", use("event")),
             builder.let("delta_y", kit.call("host_delta_y", use("event"))),
             # lines and pages as about 16 and 400 pixels
             builder.let(
-                "mode", kit.call_method(kit.call("host_delta_mode", use("event")), "wrap", kit.lower_use("t_i32"))
+                "mode", kit.call_method(kit.call("host_delta_mode", use("event")), "wrap", kit.lower_use("type_i32"))
             ),
             kit.if_(
                 kit.equal(use("mode"), builder.number(1)),
@@ -1659,7 +1664,7 @@ def module(builder):
         "canvas_recenter",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.set(state_field("center_x"), kit.f64(0)),
             kit.set(state_field("center_y"), kit.f64(0)),
@@ -1671,7 +1676,7 @@ def module(builder):
         "canvas_fit",
         ["canvas", "rectangle"],
         ["canvas_mut", "rectangle_option_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("x0", kit.f64(0)),
             builder.let("y0", kit.f64(0)),
@@ -1717,7 +1722,7 @@ def module(builder):
         "canvas_grid",
         ["canvas"],
         ["canvas_mut"],
-        "t_void",
+        "type_void",
         kit.set(state_field("grid_on"), kit.not_(state_field("grid_on"))),
     )
     # The canvas's closures (editor-ui's `event_callable`), each owning a share of its state (the pointer ones a share
@@ -1850,7 +1855,7 @@ def module(builder):
                     one(builder.use("arg")),
                     kit.for_(
                         "i",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         use("count"),
                         "coalesced",
                         builder.let("coalesced_handle", kit.call("host_sequence_get", use("sequence"), use("i"))),
@@ -1969,7 +1974,7 @@ def module(builder):
                 builder.let("css", kit.call("bytes_new", builder.tuple())),
                 *[
                     kit.call_method(
-                        use("css"), "push", builder.module_builder.as_(builder.number(byte), kit.lower_use("t_u8"))
+                        use("css"), "push", builder.module_builder.as_(builder.number(byte), kit.lower_use("type_u8"))
                     )
                     for byte in b"background: "
                 ],

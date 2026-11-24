@@ -71,19 +71,19 @@ def module(builder):
             )
         )
     types = {
-        "function_void_type": ([], "t_void"),
-        "function_allocate_type": (["t_usize"], "t_pu8"),
-        "function_return_pointer_type": ([], "t_pu8"),
-        "function_return_length_type": ([], "t_usize"),
-        "function_document_type": (["t_pu8", "t_usize"], "t_void"),
-        "function_level_type": (["t_pu8", "t_usize", "t_i32"], "t_void"),
-        "function_file_type": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
+        "function_void_type": ([], "type_void"),
+        "function_allocate_type": (["type_usize"], "type_pointer_u8"),
+        "function_return_pointer_type": ([], "type_pointer_u8"),
+        "function_return_length_type": ([], "type_usize"),
+        "function_document_type": (["type_pointer_u8", "type_usize"], "type_void"),
+        "function_level_type": (["type_pointer_u8", "type_usize", "type_i32"], "type_void"),
+        "function_file_type": (["type_i32", "type_i32", "type_pointer_u8", "type_usize"], "type_void"),
     }
     for name, (parameters, result) in types.items():
         top.append(builder.let(name, kit.function_type(parameters, result)))
     # `_start` takes the pane's element owned.
     top.append(builder.let("root_type", builder.field(use("root_handle_definition"), "type")))
-    top.append(builder.let("function_start_type", kit.function_type(["root_type"], "t_void")))
+    top.append(builder.let("function_start_type", kit.function_type(["root_type"], "type_void")))
     for name in HOST:
         top.append(
             builder.let(
@@ -104,7 +104,10 @@ def module(builder):
     # document the text is, else null: freed when the text changes and at stop)
     top.append(
         builder.let(
-            "cells_type", kit.struct_type("cells", [("document", "t_pu8"), ("length", "t_usize"), ("held", "t_pu8")])
+            "cells_type",
+            kit.struct_type(
+                "cells", [("document", "type_pointer_u8"), ("length", "type_usize"), ("held", "type_pointer_u8")]
+            ),
         )
     )
     kit.global_zeroed(top, "cells", "cells_type")
@@ -166,7 +169,7 @@ def module(builder):
         return builder.field(builder.module_builder.as_(kit.global_pointer("keep"), kit.lower_use("keep_raw")), "state")
 
     def length(text):
-        return kit.number(len(text.encode()), "t_usize")
+        return kit.number(len(text.encode()), "type_usize")
 
     def show(pointer, byte_count):
         """Sets the paragraph's text to the `byte_count` bytes at `pointer` (the state is set by `_start`; none
@@ -251,7 +254,7 @@ def module(builder):
     def release():
         """Frees the held host buffer (none: null, free does nothing)."""
         return builder.sequence(
-            kit.library_call("memory", "memory_free", cell("held")), kit.set(cell("held"), kit.null("t_pu8"))
+            kit.library_call("memory", "memory_free", cell("held")), kit.set(cell("held"), kit.null("type_pointer_u8"))
         )
 
     on_doc = builder.sequence(
@@ -268,7 +271,7 @@ def module(builder):
         show(cell("document"), cell("length")),
         kit.call(
             "fs_write",
-            kit.number(7, "t_i32"),
+            kit.number(7, "type_i32"),
             kit.c_string("text_output_path"),
             length("out.txt"),
             cell("document"),
@@ -282,7 +285,7 @@ def module(builder):
         kit.set(cell("document"), kit.c_string("text_edited")),
         kit.set(
             cell("length"),
-            builder.if_else(kit.equal(use("redo"), builder.number(0)), kit.number(0, "t_usize"), length(EDITED)),
+            builder.if_else(kit.equal(use("redo"), builder.number(0)), kit.number(0, "type_usize"), length(EDITED)),
         ),
         show(cell("document"), cell("length")),
     )

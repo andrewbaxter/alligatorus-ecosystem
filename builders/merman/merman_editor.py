@@ -35,22 +35,22 @@ MODULE = "merman"
 
 # (name, parameter types, result type) (`pu8` is a pointer, an i32 on wasm32; a byte count is a `usize`, wasm32's u32)
 IMPORTS = [
-    ("fs_read", ["i32", "pu8", "usize"], "void"),
-    ("fs_write", ["i32", "pu8", "usize", "pu8", "usize"], "void"),
-    ("log", ["pu8", "usize"], "void"),
-    ("doc_open", ["pu8", "usize", "pu8", "usize"], "void"),
-    ("doc_edit", ["pu8", "usize"], "void"),
+    ("fs_read", ["i32", "pointer_u8", "usize"], "void"),
+    ("fs_write", ["i32", "pointer_u8", "usize", "pointer_u8", "usize"], "void"),
+    ("log", ["pointer_u8", "usize"], "void"),
+    ("doc_open", ["pointer_u8", "usize", "pointer_u8", "usize"], "void"),
+    ("doc_edit", ["pointer_u8", "usize"], "void"),
 ]
 
 
 # The fields of what `build` takes: the llvm module's render.
-RENDER_FIELDS = ["ir", "libs", "meta", "frames"]
+RENDER_FIELDS = ["ir", "libraries", "meta", "frames"]
 
 
 def _render_field_type(builder, field):
     if field == "meta":
-        return builder.list_type(builder.field(builder.use("llvm"), "meta_t"))
-    if field == "libs":
+        return builder.list_type(builder.field(builder.use("llvm"), "metadata_type"))
+    if field == "libraries":
         return builder.list_type(builder.module_builder.types_string())
     return builder.module_builder.types_string()
 
@@ -62,7 +62,7 @@ def module(builder):
     for name, parameters, result_type in IMPORTS:
         parameter_types = []
         for parameter in parameters:
-            parameter_types.append(builder.use("t_" + parameter))
+            parameter_types.append(builder.use("type_" + parameter))
         entries.append(
             builder.entry(
                 name,
@@ -70,7 +70,7 @@ def module(builder):
                     builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(*parameter_types)),
-                        builder.entry("return_type", builder.use("t_" + result_type)),
+                        builder.entry("return_type", builder.use("type_" + result_type)),
                     ),
                 ),
             )

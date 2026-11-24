@@ -31,7 +31,7 @@ def module(builder, mode=APP):
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
+    top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
@@ -40,14 +40,18 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "ints_new",
-            builder.field(builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32")), "new"),
+            builder.field(builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32")), "new"),
         )
     )
-    top.append(builder.let("holder_function_type", kit.function_type(["t_event", "t_i32"], "t_void")))
-    top.append(builder.let("reader_function_type", kit.function_type(["t_event", "t_i32", "t_i32", "t_i32"], "t_void")))
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_i32"], "t_void")))
-    top.append(builder.let("descriptor_function_type", kit.function_type(["t_i32"], "t_void")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
+    top.append(builder.let("holder_function_type", kit.function_type(["type_event", "type_i32"], "type_void")))
+    top.append(
+        builder.let(
+            "reader_function_type", kit.function_type(["type_event", "type_i32", "type_i32", "type_i32"], "type_void")
+        )
+    )
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_i32"], "type_void")))
+    top.append(builder.let("descriptor_function_type", kit.function_type(["type_i32"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     for name, text in [
         ("string_x", "x"),
         ("string_y", "y"),
@@ -65,7 +69,7 @@ def module(builder, mode=APP):
             "fails",
             builder.call(
                 kit.llvm("allocation_dependency"),
-                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
+                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("type_i32"))),
             ),
         )
     )
@@ -86,13 +90,13 @@ def module(builder, mode=APP):
         return kit.if_(builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))))
 
     def u64(value):
-        return kit.number(value, "t_u64")
+        return kit.number(value, "type_u64")
 
     def usize(value):
-        return kit.number(value, "t_usize")
+        return kit.number(value, "type_usize")
 
     def i32(value):
-        return kit.number(value, "t_i32")
+        return kit.number(value, "type_i32")
 
     def pipe_stream(name, descriptor):
         return [
@@ -224,7 +228,7 @@ def module(builder, mode=APP):
                 let(
                     "pending_read",
                     io.executor_call(
-                        "fs_read", use("directory_file"), use("buffer"), usize(0), usize(16), kit.number(0, "t_i64")
+                        "fs_read", use("directory_file"), use("buffer"), usize(0), usize(16), kit.number(0, "type_i64")
                     ),
                 ),
                 let("pending_path", io.executor_call("fs_realpath", use("dot"), use("path_buffer"))),
@@ -244,7 +248,7 @@ def module(builder, mode=APP):
                     "stdout_write",
                     use("unawaited_text"),
                     usize(0),
-                    kit.number(kit.c_string_length("string_unawaited"), "t_usize"),
+                    kit.number(kit.c_string_length("string_unawaited"), "type_usize"),
                 ),
             ),
         ),
@@ -254,7 +258,7 @@ def module(builder, mode=APP):
         check(kit.equal(io.await_operation(io.executor_call("signal_next", use("signal_watch"))), user_signal_1)),
         check(kit.equal(io.await_operation(io.executor_call("signal_next", use("signal_watch"))), user_signal_1)),
         let("owned_buffer", io.executor_call("buffer_new", usize(4))),
-        kit.set(kit.call_method(use("owned_buffer"), "at", usize(0)), kit.number(ord("z"), "t_u8")),
+        kit.set(kit.call_method(use("owned_buffer"), "at", usize(0)), kit.number(ord("z"), "type_u8")),
         check(
             kit.equal(
                 io.await_operation(
@@ -310,7 +314,7 @@ def module(builder, mode=APP):
         """The pointer to descriptor `i` in the vec's storage: a `pipe` call's pair."""
         return kit.cast(
             kit.add(builder.module_builder.field(use("descriptors"), kit.lower_use("vec_data_key")), builder.number(i)),
-            "t_pointer_void",
+            "type_pointer_void",
         )
 
     body = tasks.main_body(

@@ -36,7 +36,7 @@ def _lowered(builder, name):
 
 def _byte(builder, byte):
     """The i32 (or constant) `byte` as a u8: a constant casts (range-checked), a runtime value wraps."""
-    return int_as(builder, byte, _lowered(builder, "t_u8"))
+    return int_as(builder, byte, _lowered(builder, "type_u8"))
 
 
 def _json_bindings(builder, top, lib_file, vec_file, slice_file, u8_type):
@@ -163,7 +163,7 @@ def _body(builder, docs, write_byte, i32_type, error_step=None):
     def print_vec(i):
         return builder.sequence(
             builder.let("length", builder.field(builder.use(f"output_{i}"), "len")),
-            builder.let("j", builder.module_builder.as_(builder.number(0), _lowered(builder, "t_usize"))),
+            builder.let("j", builder.module_builder.as_(builder.number(0), _lowered(builder, "type_usize"))),
             builder.module_builder.labeled(
                 "out",
                 builder.module_builder.loop(
@@ -236,14 +236,16 @@ def module(builder, mode=APP):
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
-        setup.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
-    setup.append(builder.let("main_function_type", function_const_type(builder, "llvm", [], "t_i32")))
+        setup.append(builder.let("type_" + prim, builder.field(builder.use("llvm"), prim)))
+    setup.append(builder.let("main_function_type", function_const_type(builder, "llvm", [], "type_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
         top.append(
-            builder.let(f"document_{i}", builder.call_method(builder.use("llvm_module"), "cstr", builder.string(doc)))
+            builder.let(
+                f"document_{i}", builder.call_method(builder.use("llvm_module"), "c_string", builder.string(doc))
+            )
         )
-    _json_bindings(builder, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
+    _json_bindings(builder, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "type_u8")
 
     def write_byte(byte):
         return builder.sequence(
@@ -254,7 +256,9 @@ def module(builder, mode=APP):
     error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     if error_step is not None:
         mode = APP
-    body = builder.sequence(_body(builder, docs, write_byte, "t_i32", error_step), builder.return_(builder.number(0)))
+    body = builder.sequence(
+        _body(builder, docs, write_byte, "type_i32", error_step), builder.return_(builder.number(0))
+    )
     top.append(platform_let(builder))
     top.append(
         builder.let(

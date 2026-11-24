@@ -363,14 +363,14 @@ def module(builder):
     top.append(platform_let(builder))
     top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl-uniforms.atz")))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    top.append(builder.let("start_function_type", kit.function_type([], "t_void")))
+    top.append(builder.let("start_function_type", kit.function_type([], "type_void")))
     top.append(
         builder.let(
             "frame_callback_type",
             builder.field(
                 builder.call(
                     builder.field(use("closure"), "callable"),
-                    builder.record(builder.entry("arg", use("t_f64")), builder.entry("ret", use("t_void"))),
+                    builder.record(builder.entry("arg", use("type_f64")), builder.entry("ret", use("type_void"))),
                 ),
                 "type",
             ),
@@ -528,8 +528,8 @@ def module(builder):
                 builder.let(
                     "pixels", kit.truncate(kit.multiply(kit.to_f64(use("client_width")), use("device_pixel_ratio")))
                 ),
-                kit.call("hook_width", use("canvas"), int_as(builder, pixels, kit.lower_use("t_u32"))),
-                kit.call("hook_height", use("canvas"), int_as(builder, pixels, kit.lower_use("t_u32"))),
+                kit.call("hook_width", use("canvas"), int_as(builder, pixels, kit.lower_use("type_u32"))),
+                kit.call("hook_height", use("canvas"), int_as(builder, pixels, kit.lower_use("type_u32"))),
                 must(
                     kit.call("hook_get_context", use("canvas"), *text("text_webgl2"), kit.none("any_handle")),
                     "context",
@@ -594,8 +594,8 @@ def module(builder):
                                 builder.module_builder.set(
                                     builder.field(memory_block, "resolution"),
                                     builder.tuple(
-                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("t_f32")),
-                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("t_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("type_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("type_f32")),
                                     ),
                                 ),
                                 # The frame closure moves into the callback's handle; the handle, the window and the
@@ -645,7 +645,7 @@ def module(builder):
         builder.module_builder.set(
             builder.field(memory_block, "time"),
             builder.call(
-                builder.field(kit.multiply(use("arg"), builder.number(0.001)), "to_float"), kit.lower_use("t_f32")
+                builder.field(kit.multiply(use("arg"), builder.number(0.001)), "to_float"), kit.lower_use("type_f32")
             ),
         ),
         # the state, borrowed from the global (set before the first frame runs)
@@ -663,7 +663,7 @@ def module(builder):
                         kit.some(
                             "option_bytes",
                             builder.tuple(
-                                kit.cast(builder.field(memory_block, "pointer"), "t_pu8"),
+                                kit.cast(builder.field(memory_block, "pointer"), "type_pointer_u8"),
                                 builder.field(memory_block, "size"),
                             ),
                         ),

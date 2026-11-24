@@ -60,18 +60,18 @@ LIBRARIES = [
 ]
 
 FUNCTION_TYPES = {
-    "function_void_type": ([], "t_void"),
+    "function_void_type": ([], "type_void"),
     # the protocol's byte counts are `usize` (the triple's: wasm32's u32)
-    "function_allocate_type": (["t_usize"], "t_pu8"),
-    "function_return_pointer_type": ([], "t_pu8"),
-    "function_return_length_type": ([], "t_usize"),
-    "function_document_type": (["t_pu8", "t_usize"], "t_void"),
-    "function_level_type": (["t_pu8", "t_usize", "t_i32"], "t_void"),
-    "function_file_type": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
+    "function_allocate_type": (["type_usize"], "type_pointer_u8"),
+    "function_return_pointer_type": ([], "type_pointer_u8"),
+    "function_return_length_type": ([], "type_usize"),
+    "function_document_type": (["type_pointer_u8", "type_usize"], "type_void"),
+    "function_level_type": (["type_pointer_u8", "type_usize", "type_i32"], "type_void"),
+    "function_file_type": (["type_i32", "type_i32", "type_pointer_u8", "type_usize"], "type_void"),
 }
 
 # The editor-ui and editor-types names the app and its code bind by name.
-UI_TYPES = editor_ui.TYPE_EXPORTS + ["t_pu8"]
+UI_TYPES = editor_ui.TYPE_EXPORTS + ["type_pointer_u8"]
 TYPES_NAMES = [n for n in editor_types.EXPORTS if n not in UI_TYPES]
 # The record's own fields before the editor's: the root element and the document's copy for merman (`doc_ptr`);
 # the handlers follow the editor's fields (whose listeners borrow them), and the store comes last (the components
@@ -82,8 +82,8 @@ STORE_FIELD = ("store", "state.store_type")
 
 class App:
     def __init__(self, builder, doc_name, doc_key, libraries, fields):
-        """`libs`: further (binding, file) imports; `fields`: the editor's record fields, a list of (name, type)
-        where the type is a binding name at the record's level (`t_i32`, `t_f64`, an editor-ui type, or a type an
+        """`libraries`: further (binding, file) imports; `fields`: the editor's record fields, a list of (name, type)
+        where the type is a binding name at the record's level (`type_i32`, `type_f64`, an editor-ui type, or a type an
         imported library exports as `<lib>.<name>`, written `"lib.name"`)."""
         self.builder = builder
         self.kit = Kit(builder)
@@ -127,13 +127,13 @@ class App:
         # the file protocol's status (`on_fs`)
         component.enum(builder, statements, "file_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
-        statements.append(builder.let("function_start_type", kit.function_type(["element_type"], "t_void")))
+        statements.append(builder.let("function_start_type", kit.function_type(["element_type"], "type_void")))
         self.statements = statements
         self.text("app_document_name", doc_name)
         self.text("app_document_key", doc_key)
 
     def _type(self, type_):
-        """A type by its binding name at the level it is used (`t_i32`, an editor-ui type, or `lib.name`)."""
+        """A type by its binding name at the level it is used (`type_i32`, an editor-ui type, or `lib.name`)."""
         builder = self.builder
         if "." in type_:
             library, name = type_.split(".", 1)
@@ -280,8 +280,8 @@ class App:
                 self.module_statements,
                 name + "_" + method,
                 ["self", param],
-                ["t_pointer_void", param_type],
-                "t_void",
+                ["type_pointer_void", param_type],
+                "type_void",
                 self.with_app(body_),
             )
         # the upcast under its own name (`<name>_up` would be the `up` method's dependency), bound here so the
@@ -295,7 +295,7 @@ class App:
                         builder.record(
                             entry("iface", self._type(interface)),
                             # over the cell's address: the implementations own nothing (the app is the cell's)
-                            entry("self", use("t_pointer_void")),
+                            entry("self", use("type_pointer_void")),
                             entry(
                                 "methods",
                                 builder.record(*[entry(method, use(name + "_" + method)) for method, *_ in methods]),
@@ -476,7 +476,9 @@ class App:
             self.with_app(
                 kit.set(self.field("document_copy"), kit.library_call("state", "store_document", self.store())),
                 kit.return_(
-                    kit.value_copy(builder.field(kit.bytes_string(self.field("document_copy")), "data"), "t_pu8")
+                    kit.value_copy(
+                        builder.field(kit.bytes_string(self.field("document_copy")), "data"), "type_pointer_u8"
+                    )
                 ),
             ),
         )
@@ -484,7 +486,7 @@ class App:
             "doc_len",
             [],
             "function_return_length_type",
-            self.with_app(kit.return_(kit.value_copy(builder.field(self.field("document_copy"), "len"), "t_usize"))),
+            self.with_app(kit.return_(kit.value_copy(builder.field(self.field("document_copy"), "len"), "type_usize"))),
         )
         self._export(
             "on_doc",
@@ -612,7 +614,7 @@ class App:
         component taking it (the upcast's result, owned)."""
         kit = self.kit
         assert self.implementations.count(name) == 1, name
-        return kit.call(name + "_upcast", kit.cast(kit.global_pointer("app_cell"), "t_pointer_void"))
+        return kit.call(name + "_upcast", kit.cast(kit.global_pointer("app_cell"), "type_pointer_void"))
 
     def string(self, name):
         """The text `name` as a `str` value."""

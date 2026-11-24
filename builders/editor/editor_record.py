@@ -109,7 +109,7 @@ def module(builder):
     enum(builder, statements, "point_channel", [CHANNEL_VARIANTS[channel] for channel in CHANNELS])
     record(builder, statements, "point", [(channel, "option_f64_type") for channel in CHANNELS])
     vec(builder, statements, "points", "point_type")
-    record(builder, statements, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_type")])
+    record(builder, statements, "stroke", [("id", "type_i32"), ("stamp", "type_i32"), ("points", "points_type")])
     vec(builder, statements, "strokes", "stroke_type", library="idmap")
     record(
         builder,
@@ -120,8 +120,8 @@ def module(builder):
             ("section", "section_type"),
             ("strokes", "strokes_type"),
             ("live", "stroke_type"),
-            ("drawing", "t_bool"),
-            ("stamp", "t_i32"),
+            ("drawing", "type_bool"),
+            ("stamp", "type_i32"),
         ],
     )
     for name, text in TEXTS.items():
@@ -147,7 +147,7 @@ def module(builder):
         return kit.string_constant(name)
 
     def to_f64(value):
-        return builder.module_builder.as_(value, kit.lower_use("t_f64"))
+        return builder.module_builder.as_(value, kit.lower_use("type_f64"))
 
     def new_stroke(id_):
         """A new stroke record (raw) with the id `id_` and no points."""
@@ -217,7 +217,7 @@ def module(builder):
         "recorder_sample",
         ["recorder", "pointer"],
         ["recorder_mut", "pointer_type"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("live", kit.mut(recorder_field("live"), "stroke")),
             kit.call_method(
@@ -281,7 +281,7 @@ def module(builder):
                 json_call("json_writer_array_begin", use("writer")),
                 kit.for_(
                     "j",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     count(use("live")),
                     "samples",
                     json_call("json_writer_array_begin", use("writer")),
@@ -315,8 +315,8 @@ def module(builder):
         statements,
         "recorder_has",
         ["recorder", "id"],
-        ["recorder_ref", "t_i32"],
-        "t_bool",
+        ["recorder_ref", "type_i32"],
+        "type_bool",
         builder.return_(
             builder.match_of(
                 kit.call_method(recorder_field("strokes"), "index_of", use("id")),
@@ -332,12 +332,12 @@ def module(builder):
         "recorder_sync",
         ["recorder"],
         ["recorder_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("strokes", kit.mut(recorder_field("strokes"), "strokes")),
             kit.for_(
                 "changed_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 state_call("store_changed_count", recorder_field("store"), recorder_field("section")),
                 "changed",
                 builder.let(
@@ -441,12 +441,12 @@ def module(builder):
         "recorder_clear",
         ["recorder"],
         ["recorder_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("strokes", kit.ref(recorder_field("strokes"), "strokes")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("strokes"), "len"),
                 "all",
                 state_call(
@@ -463,24 +463,24 @@ def module(builder):
         "recorder_count",
         ["recorder"],
         ["recorder_ref"],
-        "t_usize",
-        builder.return_(kit.value_copy(builder.field(recorder_field("strokes"), "len"), "t_usize")),
+        "type_usize",
+        builder.return_(kit.value_copy(builder.field(recorder_field("strokes"), "len"), "type_usize")),
     )
     kit.dependency(
         statements,
         "recorder_id",
         ["recorder", "i"],
-        ["recorder_ref", "t_usize"],
-        "t_i32",
+        ["recorder_ref", "type_usize"],
+        "type_i32",
         builder.return_(kit.call_method(recorder_field("strokes"), "id_at", use("i"))),
     )
     kit.dependency(
         statements,
         "recorder_stamp",
         ["recorder", "i"],
-        ["recorder_ref", "t_usize"],
-        "t_i32",
-        with_stroke(use("i"), kit.return_(kit.value_copy(builder.field(use("stroke"), "stamp"), "t_i32"))),
+        ["recorder_ref", "type_usize"],
+        "type_i32",
+        with_stroke(use("i"), kit.return_(kit.value_copy(builder.field(use("stroke"), "stamp"), "type_i32"))),
     )
     # Field `channel` (a `point_channel`) of sample `j` of the stroke `stroke` (a borrow: `recorder.strokes.get(id)`'s
     # place).
@@ -488,7 +488,7 @@ def module(builder):
         statements,
         "recorder_stroke_channel",
         ["stroke", "channel", "j"],
-        ["stroke_ref", "point_channel_type", "t_usize"],
+        ["stroke_ref", "point_channel_type", "type_usize"],
         "option_f64_type",
         builder.return_(
             builder.match_of(
@@ -517,14 +517,14 @@ def module(builder):
             builder.let("any", kit.boolean(False)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(recorder_field("strokes"), "len"),
                 "strokes",
                 with_stroke(
                     use("i"),
                     kit.for_(
                         "j",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         count(use("stroke")),
                         "samples",
                         # a sample without a position does not join
@@ -573,11 +573,11 @@ def module(builder):
         statements,
         "recorder_draw_stroke",
         ["stroke", "canvas", "alpha"],
-        ["stroke_ref", "canvas_shared_ref", "t_f64"],
-        "t_void",
+        ["stroke_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
         kit.for_(
             "j",
-            kit.number(1, "t_usize"),
+            kit.number(1, "type_usize"),
             count(use("stroke")),
             "segments",
             builder.let("pen_width", kit.add(builder.number(0.2), or_zero(at(use("stroke"), "pressure", use("j"))))),
@@ -602,12 +602,12 @@ def module(builder):
         statements,
         "recorder_draw",
         ["recorder", "canvas", "alpha"],
-        ["recorder_ref", "canvas_shared_ref", "t_f64"],
-        "t_void",
+        ["recorder_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
         builder.sequence(
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 kit.call("recorder_count", use("recorder")),
                 "strokes",
                 with_stroke(use("i"), kit.call("recorder_draw_stroke", use("stroke"), use("canvas"), use("alpha"))),

@@ -753,7 +753,7 @@ def module(builder):
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
     for prim in ["i32", "u8", "u16", "u64", "usize", "i1"]:
-        top.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
+        top.append(builder.let("type_" + prim, builder.field(builder.use("llvm"), prim)))
     error_lets(builder, top)
     node_functions = functions(builder)
     top += [

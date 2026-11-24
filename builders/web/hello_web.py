@@ -45,7 +45,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("target"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_void"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_void"))
                 ),
             ),
         )

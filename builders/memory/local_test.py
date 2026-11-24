@@ -43,19 +43,19 @@ def module(builder, mode=APP):
             "record_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(entry("value", builder.use("t_i32")), entry("mark", builder.use("t_i32"))),
+                builder.record(entry("value", builder.use("type_i32")), entry("mark", builder.use("type_i32"))),
             ),
         )
     )
     for name, owned, of in [
-        ("i32_local", "i32_owned_local", "t_i32"),
+        ("i32_local", "i32_owned_local", "type_i32"),
         ("record_local", "record_owned_local", "record_type"),
     ]:
         top.append(builder.let(name, builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of))))
         top.append(builder.let(owned, builder.field(builder.use(name), "own")))
     for name, of in [
-        ("i32_mutable", ("mut_type", "t_i32")),
-        ("i32_reference", ("ref_type", "t_i32")),
+        ("i32_mutable", ("mut_type", "type_i32")),
+        ("i32_reference", ("ref_type", "type_i32")),
         ("record_mutable", ("mut_type", "record_type")),
         ("record_reference", ("ref_type", "record_type")),
     ]:
@@ -63,23 +63,24 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "set_i32_function_type",
-            _function_type(builder, [builder.use("i32_mutable"), builder.use("t_i32")], builder.use("type_void")),
+            _function_type(builder, [builder.use("i32_mutable"), builder.use("type_i32")], builder.use("type_void")),
         )
     )
     top.append(
         builder.let(
-            "get_i32_function_type", _function_type(builder, [builder.use("i32_reference")], builder.use("t_i32"))
+            "get_i32_function_type", _function_type(builder, [builder.use("i32_reference")], builder.use("type_i32"))
         )
     )
     top.append(
         builder.let(
             "set_value_function_type",
-            _function_type(builder, [builder.use("record_mutable"), builder.use("t_i32")], builder.use("type_void")),
+            _function_type(builder, [builder.use("record_mutable"), builder.use("type_i32")], builder.use("type_void")),
         )
     )
     top.append(
         builder.let(
-            "get_value_function_type", _function_type(builder, [builder.use("record_reference")], builder.use("t_i32"))
+            "get_value_function_type",
+            _function_type(builder, [builder.use("record_reference")], builder.use("type_i32")),
         )
     )
     top.append(
@@ -88,14 +89,16 @@ def module(builder, mode=APP):
             _function_type(builder, [builder.use("i32_mutable"), builder.use("i32_mutable")], builder.use("type_void")),
         )
     )
-    top.append(builder.let("i32_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32"))))
-    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
+    top.append(
+        builder.let("i32_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("type_i32")))
+    )
+    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
     def lower_use(name):
         return builder.lower(builder.use(name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def record_value(first, second):
         return builder.record(entry("value", i32(first)), entry("mark", i32(second)))

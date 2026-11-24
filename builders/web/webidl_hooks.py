@@ -126,14 +126,14 @@ def _callback_triple(builder, call_type):
     the object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
     typed = [
         builder.call(builder.lower(builder.field(builder.use("target"), "host_pointer")), call_type),
-        builder.lower_use("t_pointer_void"),
+        builder.lower_use("type_pointer_void"),
         builder.call(
             builder.lower(builder.field(builder.use("target"), "host_pointer")),
             builder.call(
                 builder.lower(builder.field(builder.use("target"), "host_function")),
                 builder.record(
-                    entry("parameters", builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void"))),
-                    entry("return_type", builder.lower_use("t_void")),
+                    entry("parameters", builder.list_new(eval_type(builder), builder.lower_use("type_pointer_void"))),
+                    entry("return_type", builder.lower_use("type_void")),
                 ),
             ),
         ),
@@ -169,20 +169,20 @@ HOOK_KINDS = [k for k in HOOK_KINDS_ALL if k != "global"]
 # the bytes record when it may be absent: the caller's choice), and of a result (a string or handle result is the
 # new handle's i32; a buffer result is refused by `signature`).
 WASM_PARAMETER_TYPES = [
-    ("handle", "t_i32"),
-    ("bool", "t_i1"),
-    ("i8", "t_i8"),
-    ("u8", "t_u8"),
-    ("i16", "t_i16"),
-    ("u16", "t_u16"),
-    ("i32", "t_i32"),
-    ("u32", "t_u32"),
-    ("i64", "t_i64"),
-    ("u64", "t_u64"),
-    ("f32", "t_f32"),
-    ("f64", "t_f64"),
+    ("handle", "type_i32"),
+    ("bool", "type_i1"),
+    ("i8", "type_i8"),
+    ("u8", "type_u8"),
+    ("i16", "type_i16"),
+    ("u16", "type_u16"),
+    ("i32", "type_i32"),
+    ("u32", "type_u32"),
+    ("i64", "type_i64"),
+    ("u64", "type_u64"),
+    ("f32", "type_f32"),
+    ("f64", "type_f64"),
 ]
-WASM_RESULT_TYPES = [("void", "t_void"), ("str", "t_i32")] + WASM_PARAMETER_TYPES
+WASM_RESULT_TYPES = [("void", "type_void"), ("str", "type_i32")] + WASM_PARAMETER_TYPES
 
 
 def _kind_is(builder, *kinds):
@@ -261,7 +261,7 @@ def _raw_of(builder, name):
             builder,
             "handle_raw",
             entry("name", name),
-            entry("under", builder.lower(builder.use("t_i32"))),
+            entry("under", builder.lower(builder.use("type_i32"))),
             entry(
                 "ancestors",
                 builder.match_of(
@@ -506,7 +506,7 @@ def _global_hook(builder, out):
                     builder,
                     builder.lower(builder.use("target")),
                     [],
-                    builder.module_builder.as_(builder.lower_use("t_i32"), eval_type(builder)),
+                    builder.module_builder.as_(builder.lower_use("type_i32"), eval_type(builder)),
                 ),
             ),
             builder.let(
@@ -748,7 +748,7 @@ def _handle_adopter(builder, name):
     any handle) of an import's i32."""
     return _adopter(
         builder,
-        builder.lower(builder.use("t_i32")),
+        builder.lower(builder.use("type_i32")),
         _raw_of(builder, name),
         builder.field(_handle_types(builder, name), "own"),
     )
@@ -1145,7 +1145,7 @@ def module(builder):
             "bytes_type",
             builder.call(
                 builder.field(builder.use("target"), "tuple"),
-                builder.tuple(builder.use("t_pu8"), builder.use("t_usize")),
+                builder.tuple(builder.use("type_pointer_u8"), builder.use("type_usize")),
             ),
         )
     )
@@ -1159,8 +1159,8 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("target"), "function"),
                 builder.record(
-                    entry("parameters", builder.tuple(builder.use("t_i32"))),
-                    entry("return_type", builder.use("t_void")),
+                    entry("parameters", builder.tuple(builder.use("type_i32"))),
+                    entry("return_type", builder.use("type_void")),
                 ),
             ),
         )
@@ -1837,7 +1837,7 @@ def module(builder):
                             count_loop(builder, "callback_parameter_count", builder.use("callback_parameters")),
                             builder.let(
                                 "function_parameters",
-                                builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void")),
+                                builder.list_new(eval_type(builder), builder.lower_use("type_pointer_void")),
                             ),
                             builder.if_only(
                                 builder.equal(
@@ -1921,8 +1921,8 @@ def module(builder):
                                         builder, builder.use("argument_bytes"), builder.not_(builder.use("absent_able"))
                                     ),
                                     builder.sequence(
-                                        push(builder, builder.use("parameters"), builder.lower_use("t_pu8")),
-                                        push(builder, builder.use("parameters"), builder.lower_use("t_usize")),
+                                        push(builder, builder.use("parameters"), builder.lower_use("type_pointer_u8")),
+                                        push(builder, builder.use("parameters"), builder.lower_use("type_usize")),
                                     ),
                                     builder.module_builder.labeled(
                                         "__argument_option",
@@ -1943,7 +1943,7 @@ def module(builder):
                                                         builder.if_else(
                                                             _kind_is(builder, "cast_ref"),
                                                             builder.module_builder.as_(
-                                                                builder.lower_use("t_i32"), eval_type(builder)
+                                                                builder.lower_use("type_i32"), eval_type(builder)
                                                             ),
                                                             _raw_of(
                                                                 builder,
@@ -1990,7 +1990,7 @@ def module(builder):
                                 builder.lower(builder.field(builder.use("target"), "host_tuple")),
                                 builder.list_new(
                                     eval_type(builder),
-                                    builder.module_builder.as_(builder.lower_use("t_i32"), eval_type(builder)),
+                                    builder.module_builder.as_(builder.lower_use("type_i32"), eval_type(builder)),
                                     _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
                                 ),
                             ),
@@ -2297,7 +2297,7 @@ def module(builder):
     definitions.append(entry("handle", builder.field(builder.use("handle_definition"), "func")))
     definitions.append(entry("handle_any", builder.field(builder.use("handle_any_definition"), "func")))
     definitions.append(entry("global_hook", builder.field(builder.use("global_hook_definition"), "func")))
-    definitions.append(entry("t_i32", builder.use("t_i32")))
+    definitions.append(entry("type_i32", builder.use("type_i32")))
     definitions.append(entry("bytes_type", builder.use("bytes_type")))
     definitions.append(entry("release_type", builder.use("release_type")))
     out.append(builder.return_(builder.record(*definitions)))
@@ -2307,7 +2307,7 @@ def module(builder):
     top = []
     top.extend(_target_imports(builder))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
-    top.append(builder.let("k", builder.lower(builder.module_builder.sequence(out))))
+    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(out))))
     exports = []
     exports.append(entry("module", builder.string(MODULE)))
     top.append(builder.let("definer_hooks", builder.define()))
@@ -2317,7 +2317,7 @@ def module(builder):
             builder.let(
                 kind + "_object",
                 builder.call(
-                    builder.field(builder.use("k"), "hook_kind_new"),
+                    builder.field(builder.use("type_stage"), "hook_kind_new"),
                     builder.record(
                         entry(
                             "kind",
@@ -2356,9 +2356,9 @@ def module(builder):
             definer_name="definer_hooks",
         )
         exports.append(entry(kind, builder.field(builder.use(kind + "_definition"), "func")))
-    exports.append(entry("handle", builder.field(builder.use("k"), "handle")))
-    exports.append(entry("handle_any", builder.field(builder.use("k"), "handle_any")))
-    exports.append(entry("bytes_type", builder.field(builder.use("k"), "bytes_type")))
+    exports.append(entry("handle", builder.field(builder.use("type_stage"), "handle")))
+    exports.append(entry("handle_any", builder.field(builder.use("type_stage"), "handle_any")))
+    exports.append(entry("bytes_type", builder.field(builder.use("type_stage"), "bytes_type")))
     # `global` is a set of its own: code that calls it (in a function body) reaches only it, not the hook kinds
     # (whose definitions reach the spec table).
     top.append(builder.let("definer_global", builder.define()))
@@ -2366,7 +2366,9 @@ def module(builder):
         top.append(
             builder.let(
                 special + "_object",
-                builder.field(builder.call(builder.field(builder.use("k"), "global_hook"), builder.tuple()), "hook"),
+                builder.field(
+                    builder.call(builder.field(builder.use("type_stage"), "global_hook"), builder.tuple()), "hook"
+                ),
             )
         )
         const_function(

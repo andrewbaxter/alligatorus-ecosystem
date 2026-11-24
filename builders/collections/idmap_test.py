@@ -13,22 +13,22 @@ ABSENT_LENGTH = 1000
 def module(builder):
     setup = []
     llvm_setup(builder, setup)
-    setup.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
-    setup.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
+    setup.append(builder.let("type_i1", builder.field(builder.use("llvm"), "i1")))
+    setup.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
     setup.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
     # the owned value type, a constant for the idmap over it
     setup.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
+    setup.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
     setup.append(builder.let("ints_type", builder.field(builder.use("ints"), "type")))
     setup.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
 
@@ -36,7 +36,7 @@ def module(builder):
     printf = llvm_top_start(builder, top, setup)
     top.append(builder.let("idmap", builder.import_local("idmap", FILE)))
     top.append(
-        builder.let("number_map", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("t_i32")))
+        builder.let("number_map", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("type_i32")))
     )
     top.append(builder.let("number_map_new", builder.field(builder.use("number_map"), "new")))
     top.append(
@@ -85,10 +85,10 @@ def module(builder):
                 "some",
                 builder.module_builder.as_(
                     builder.field(target_mb.pointer_at(builder, builder.use("pointer"), builder.number(0)), "len"),
-                    lower_use("t_usize"),
+                    lower_use("type_usize"),
                 ),
             ),
-            builder.entry("none", builder.module_builder.as_(builder.number(ABSENT_LENGTH), lower_use("t_usize"))),
+            builder.entry("none", builder.module_builder.as_(builder.number(ABSENT_LENGTH), lower_use("type_usize"))),
         )
 
     def at(binding, id_, index):
@@ -111,7 +111,7 @@ def module(builder):
         )
 
     def i1(flag):
-        return builder.module_builder.as_(builder.boolean(flag), lower_use("t_i1"))
+        return builder.module_builder.as_(builder.boolean(flag), lower_use("type_i1"))
 
     checks = [
         builder.sequence(

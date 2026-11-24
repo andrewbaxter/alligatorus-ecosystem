@@ -17,7 +17,7 @@ def _checks(builder, lower_use, check, bump):
 
     def of(number):
         return builder.call(
-            lower_use("seconds_of"), builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
+            lower_use("seconds_of"), builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
         )
 
     def raw(handle):
@@ -63,7 +63,7 @@ def module(builder, mode=APP):
     app = AppTest(builder)
     app.setup.append(builder.let("handle", builder.import_local("handle", "handle-llvm.atz")))
     app.setup.append(
-        builder.let("seconds", builder.call(builder.field(builder.use("handle"), "type"), builder.use("t_i32")))
+        builder.let("seconds", builder.call(builder.field(builder.use("handle"), "type"), builder.use("type_i32")))
     )
     app.let("seconds_type", builder.field(builder.use("seconds"), "type"))
     for name in ["of", "raw"]:

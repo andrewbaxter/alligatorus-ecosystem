@@ -45,7 +45,7 @@ def module(builder, triple):
         builder.call(
             heap_check.llvm("array"),
             builder.record(
-                builder.entry("element", builder.use("t_i64")), builder.entry("count", builder.number(MUTEX_WORDS))
+                builder.entry("element", builder.use("type_i64")), builder.entry("count", builder.number(MUTEX_WORDS))
             ),
         ),
     )
@@ -55,19 +55,19 @@ def module(builder, triple):
         heap_check.definitions,
         "heap_count",
         ["delta"],
-        ["t_i64"],
-        "t_void",
+        ["type_i64"],
+        "type_void",
         dependency_kit.call(
-            "pthread_mutex_lock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "t_pointer_void")
+            "pthread_mutex_lock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "type_pointer_void")
         ),
         dependency_kit.set(live, dependency_kit.add(live, builder.use("delta"))),
         dependency_kit.call(
-            "pthread_mutex_unlock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "t_pointer_void")
+            "pthread_mutex_unlock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "type_pointer_void")
         ),
     )
     heap_check.exit_handler([dependency_kit.call("__libc_freeres", builder.tuple())], builder.number(0), [])
     export_kit = heap_check.export_kit
-    heap_check.counting("heapcheck_", lambda delta: export_kit.call("heap_count", export_kit.number(delta, "t_i64")))
+    heap_check.counting("heapcheck_", lambda delta: export_kit.call("heap_count", export_kit.number(delta, "type_i64")))
     use = builder.use
     heap_check.export(
         "__wrap_main",

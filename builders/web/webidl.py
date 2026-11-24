@@ -4492,7 +4492,7 @@ def module(builder):
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_out = []
-    host_out.append(builder.let("k", builder.lower(builder.module_builder.sequence(out))))
+    host_out.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(out))))
     texts = []
     for file in SPEC_FILES:
         texts.append(
@@ -4522,18 +4522,21 @@ def module(builder):
         texts.append(builder.string("\n"))
     host_out.append(builder.let("text", builder.concatenate(*texts)))
     host_out.append(
-        builder.let("spec_definitions", builder.call(builder.field(builder.use("k"), "parse"), builder.use("text")))
+        builder.let(
+            "spec_definitions", builder.call(builder.field(builder.use("type_stage"), "parse"), builder.use("text"))
+        )
     )
     host_out.append(
         builder.let(
-            "event_declarations", builder.call(builder.field(builder.use("k"), "events"), _event_reads(builder))
+            "event_declarations",
+            builder.call(builder.field(builder.use("type_stage"), "events"), _event_reads(builder)),
         )
     )
     host_out.append(
         builder.let(
             "spec",
             builder.call(
-                builder.field(builder.use("k"), "table"),
+                builder.field(builder.use("type_stage"), "table"),
                 builder.record(
                     builder.entry("definitions", builder.use("spec_definitions")),
                     builder.entry("events", builder.use("event_declarations")),
@@ -4569,7 +4572,7 @@ def module(builder):
     ]
     host_exports = []
     for name in names:
-        host_exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        host_exports.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     host_exports.append(builder.entry("spec_definitions", builder.use("spec_definitions")))
     host_exports.append(builder.entry("spec", builder.use("spec")))
     host_out.append(builder.return_(builder.record(*host_exports)))

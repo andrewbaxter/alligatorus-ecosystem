@@ -126,10 +126,10 @@ class _Target(TargetLlvm):
         """`base` plus `offset` bytes, as `pointer_type` (the byte-pointer type is a host local)."""
         return convert(
             builder,
-            builder.lower(builder.use("ptr_cast")),
+            builder.lower(builder.use("pointer_cast")),
             builder.module_builder.operator_add(
                 convert(
-                    builder, builder.lower(builder.use("ptr_cast")), base, builder.lower(builder.use("pointer_u8"))
+                    builder, builder.lower(builder.use("pointer_cast")), base, builder.lower(builder.use("pointer_u8"))
                 ),
                 builder.number(offset),
             ),
@@ -158,7 +158,7 @@ def _as_plain_pointer(builder, pointer, depth):
     """A typed array pointer (`pointer_key`, `pointer_u8`, `pointer_value`) as `pointer_void`, what the heap frees."""
     return convert(
         builder,
-        lower_times(builder, builder.use("ptr_cast"), depth),
+        lower_times(builder, builder.use("pointer_cast"), depth),
         pointer,
         lower_times(builder, builder.use("pointer_void"), depth),
     )
@@ -169,7 +169,7 @@ def _pointer_cell(builder, header, index):
         builder,
         convert(
             builder,
-            builder.lower(builder.use("ptr_cast")),
+            builder.lower(builder.use("pointer_cast")),
             builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
             builder.lower(builder.use("pointer_pointer")),
         ),
@@ -182,7 +182,7 @@ def _size_cell(builder, header, index):
         builder,
         convert(
             builder,
-            builder.lower(builder.use("ptr_cast")),
+            builder.lower(builder.use("pointer_cast")),
             builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
             builder.lower(builder.use("pointer_usize")),
         ),
@@ -192,7 +192,7 @@ def _size_cell(builder, header, index):
 
 def _typed(builder, pointer_expression, type_name):
     return convert(
-        builder, builder.lower(builder.use("ptr_cast")), pointer_expression, builder.lower(builder.use(type_name))
+        builder, builder.lower(builder.use("pointer_cast")), pointer_expression, builder.lower(builder.use(type_name))
     )
 
 
@@ -953,7 +953,7 @@ def _get_body(builder, target, layout, module_depth, host_depth):
                         builder.module_builder.as_(
                             convert(
                                 builder,
-                                lower_times(builder, builder.use("ptr_cast"), host_depth),
+                                lower_times(builder, builder.use("pointer_cast"), host_depth),
                                 target.element_pointer(
                                     builder,
                                     _pointer_cell(builder, builder.use("table"), layout.values),
@@ -1190,7 +1190,7 @@ def _table_handle_type(builder, statements, target, layout, with_values):
             builder.string(label + "("), type_description(builder, inner_field(builder, "key")), builder.string(")")
         ),
         identity="key",
-        ptr_cast=builder.lower(builder.use("ptr_cast")),
+        ptr_cast=builder.lower(builder.use("pointer_cast")),
         kinds={method: KINDS[method] for method in methods},
         extra_dispatch=[levels_dispatch(builder)],
     )
@@ -1259,7 +1259,7 @@ def _value_pointer_handle_type(builder, statements):
             builder.string("ptr("), type_description(builder, inner_field(builder, "value")), builder.string(")")
         ),
         identity="value",
-        ptr_cast=builder.lower(builder.use("ptr_cast")),
+        ptr_cast=builder.lower(builder.use("pointer_cast")),
         kinds={"at": ("inherit", "borrow")},
     )
 
@@ -1268,7 +1268,7 @@ def _value_pointer_handle_type(builder, statements):
             builder,
             convert(
                 builder,
-                builder.lower(builder.use("ptr_cast")),
+                builder.lower(builder.use("pointer_cast")),
                 self_value(builder),
                 builder.lower(builder.use("pointer_value")),
             ),
@@ -1293,7 +1293,7 @@ def _value_pointer_handle_type(builder, statements):
         ["at"],
         method_body,
         host=("at",),
-        prelude=lambda: [builder.let("ptr_cast", builder.lower(builder.field(builder.use("lib"), "ptr_cast")))],
+        prelude=lambda: [builder.let("pointer_cast", builder.lower(builder.field(builder.use("lib"), "pointer_cast")))],
     )
 
 
@@ -1347,7 +1347,7 @@ def module(builder, with_values):
             builder.call(builder.field(builder.use("lib"), "pointer"), builder.field(builder.use("lib"), "u8")),
         )
     )
-    for name in ["ptr_cast", "ptr_to_int"]:
+    for name in ["pointer_cast", "pointer_to_integer"]:
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     for name, parameters, return_type in [
         ("rehash_type", ["pointer_void"], "void"),
@@ -1510,8 +1510,8 @@ def module(builder, with_values):
         "pointer_pointer",
         "pointer_u8",
         "void",
-        "ptr_cast",
-        "ptr_to_int",
+        "pointer_cast",
+        "pointer_to_integer",
     ]:
         parts.append(builder.let(type_name, builder.lower(builder.use(type_name))))
     parts.append(

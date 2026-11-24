@@ -92,7 +92,7 @@ def module(builder):
             builder.let("worst", kit.f64(0)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 count(use("samples")),
                 "circle",
                 builder.let(

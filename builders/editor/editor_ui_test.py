@@ -131,7 +131,7 @@ def module(builder):
     sync = builder.sequence(
         kit.for_(
             "i",
-            kit.number(0, "t_usize"),
+            kit.number(0, "type_usize"),
             state_call("store_changed_count", app.store(), app.field("section")),
             "changed",
             builder.let("id", state_call("store_changed_at", app.store(), app.field("section"), use("i"))),

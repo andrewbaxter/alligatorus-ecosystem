@@ -701,7 +701,7 @@ def rest_parts(builder):
                         lower_times(builder, builder.field(builder.use("heap"), "free"), BODY_MODULE),
                         convert(
                             builder,
-                            lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
+                            lower_times(builder, builder.use("pointer_cast"), BODY_MODULE),
                             builder.module_builder.as_(
                                 graft(builder, builder.use("handle_code_value")),
                                 builder.lower(
@@ -916,7 +916,7 @@ def record_constructors(builder, statements, target):
                                 "__pointer",
                                 convert(
                                     builder,
-                                    lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
+                                    lower_times(builder, builder.use("pointer_cast"), BODY_MODULE),
                                     allocate(builder, target, builder.lower(inner_field(builder, "size"))),
                                     builder.lower(
                                         aspect_call(
@@ -1192,7 +1192,7 @@ def destroy_body(builder, drop_constructor, hooks):
             lower_times(builder, builder.field(builder.use("heap"), "free"), BODY_MODULE),
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), BODY_MODULE),
+                lower_times(builder, builder.use("pointer_cast"), BODY_MODULE),
                 builder.module_builder.as_(
                     builder.use("self"), lower_times(builder, builder.use("layout_pointer"), BODY_HOST)
                 ),
@@ -1217,9 +1217,9 @@ def module_lets(builder, statements, target):
     statements.append(
         builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
-    statements.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
-    statements.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
-    statements.append(builder.let("int_to_ptr", builder.field(builder.use("lib"), "int_to_ptr")))
+    statements.append(builder.let("pointer_cast", builder.field(builder.use("lib"), "pointer_cast")))
+    statements.append(builder.let("pointer_to_integer", builder.field(builder.use("lib"), "pointer_to_integer")))
+    statements.append(builder.let("integer_to_pointer", builder.field(builder.use("lib"), "integer_to_pointer")))
     # the null pointer: a declaration
     statements.append(
         builder.let(

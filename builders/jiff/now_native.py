@@ -115,14 +115,16 @@ class Code:
 
     def cast(self, value, type_binding):
         """The pointer `value` as the pointer type binding `type_binding`."""
-        return self.conversion("ptr_cast", value, self.lower_use(type_binding))
+        return self.conversion("pointer_cast", value, self.lower_use(type_binding))
 
     def is_null(self, pointer):
-        return self.builder.equal(self.conversion("ptr_to_int", pointer, self.type_("isize")), self.number(0, "isize"))
+        return self.builder.equal(
+            self.conversion("pointer_to_integer", pointer, self.type_("isize")), self.number(0, "isize")
+        )
 
     def function_pointer(self, function):
         """The module-level function `function` as a `ptr(void)` (a C callback)."""
-        return self.conversion("fn_to_ptr", self.lower_use(function), self.lower_use("type_void_pointer"))
+        return self.conversion("function_to_pointer", self.lower_use(function), self.lower_use("type_void_pointer"))
 
     def call(self, callable, *arguments):
         """A call of the module-level callable `callable`."""

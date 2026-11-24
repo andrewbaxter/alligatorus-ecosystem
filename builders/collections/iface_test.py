@@ -19,14 +19,14 @@ def module(builder):
     app = AppTest(builder)
     library = app.target_use()
     app.primitive("void")
-    app.pointer_type("t_pointer_void", "t_void")
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(library, "ptr_cast"))
-    app.function_type("unary_function_type", ["t_pointer_void"], "t_void")
-    app.function_type("binary_function_type", ["t_pointer_void", "t_i32"], "t_void")
-    app.function_type("getter_function_type", ["t_pointer_void"], "t_i32")
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(library, "pointer_cast"))
+    app.function_type("unary_function_type", ["type_pointer_void"], "type_void")
+    app.function_type("binary_function_type", ["type_pointer_void", "type_i32"], "type_void")
+    app.function_type("getter_function_type", ["type_pointer_void"], "type_i32")
     for name in CELLS:
-        app.block(name, "t_i32")
+        app.block(name, "type_i32")
     check = app.top_start()
     top = app.top
     lower_use = app.lower_use
@@ -34,13 +34,15 @@ def module(builder):
     # The dependencies' bodies lower the top's values.
     def cell(pointer):
         return target_mb.pointer_at(
-            builder, convert(builder, lower_use("ptr_cast"), pointer, lower_use("t_pi32")), builder.number(0)
+            builder,
+            convert(builder, lower_use("pointer_cast"), pointer, lower_use("type_pointer_i32")),
+            builder.number(0),
         )
 
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         static_block = builder.call(lower_use(name), builder.tuple())
-        return convert(builder, lower_use("ptr_cast"), static_block, lower_use("t_pointer_void"))
+        return convert(builder, lower_use("pointer_cast"), static_block, lower_use("type_pointer_void"))
 
     def dependency(name, parameters, type_name, body):
         library_function_dependency(
@@ -95,7 +97,7 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("destructor"), "type"),
                     builder.record(
-                        entry("under", builder.use("t_pointer_void")),
+                        entry("under", builder.use("type_pointer_void")),
                         entry(
                             "destroy",
                             builder.stage(builder.call(builder.lower(builder.use(destroy)), builder.use("self"))),
@@ -120,16 +122,16 @@ def module(builder):
                                 (
                                     builder.string("increment"),
                                     builder.record(
-                                        entry("arg", builder.use("t_i32")),
-                                        entry("ret", builder.use("t_void")),
+                                        entry("arg", builder.use("type_i32")),
+                                        entry("ret", builder.use("type_void")),
                                         entry("self", builder.string("mut")),
                                     ),
                                 ),
                                 (
                                     builder.number(0),
                                     builder.record(
-                                        entry("arg", builder.use("t_void")),
-                                        entry("ret", builder.use("t_i32")),
+                                        entry("arg", builder.use("type_void")),
+                                        entry("ret", builder.use("type_i32")),
                                         entry("self", builder.string("shared")),
                                     ),
                                 ),
@@ -146,7 +148,7 @@ def module(builder):
     for name, self_type, increment in [
         ("adder", "adder_type", "adder_increment"),
         ("multiplier", "multiplier_type", "multiplier_increment"),
-        ("plain", "t_pointer_void", "adder_increment"),
+        ("plain", "type_pointer_void", "adder_increment"),
     ]:
         top.append(
             builder.let(
@@ -177,7 +179,10 @@ def module(builder):
         return target_mb.pointer_at(
             builder,
             convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use(name), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
             builder.number(0),
         )

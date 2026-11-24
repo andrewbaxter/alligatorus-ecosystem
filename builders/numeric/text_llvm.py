@@ -47,7 +47,7 @@ EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 def _out_length(builder, kit):
     """The length of the `out` buffer, in a formatter's body: a usize value (the buffer's `len` is a read-only
     place)."""
-    return builder.module_builder.as_(builder.field(builder.use("out"), "len"), kit.lower_use("t_usize"))
+    return builder.module_builder.as_(builder.field(builder.use("out"), "len"), kit.lower_use("type_usize"))
 
 
 def _out_byte(builder, kit, i):
@@ -58,8 +58,8 @@ def _out_byte(builder, kit, i):
 def _push(builder, kit, character):
     """Appends `character` (a character, or an integer expression of the byte's value) to the `out` buffer."""
     if isinstance(character, str):
-        character = kit.number(ord(character), "t_i32")
-    return kit.call_method(builder.use("out"), "push", kit.wrap(character, "t_u8"))
+        character = kit.number(ord(character), "type_i32")
+    return kit.call_method(builder.use("out"), "push", kit.wrap(character, "type_u8"))
 
 
 def _appended(builder, kit, start):
@@ -72,7 +72,7 @@ def _appended(builder, kit, start):
 
 def _character(builder, kit, text, i):
     """Byte `i` (a usize) of the `str` `text`, as an i32 (a character code)."""
-    return builder.module_builder.as_(kit.call_method(text, "at", i), kit.lower_use("t_i32"))
+    return builder.module_builder.as_(kit.call_method(text, "at", i), kit.lower_use("type_i32"))
 
 
 def module(builder):
@@ -84,46 +84,48 @@ def module(builder):
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(
-        builder.let("string_types", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
+        builder.let("string_types", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8")))
     )
     top.append(builder.let("string_type", builder.field(builder.use("string_types"), "type")))
     top.append(builder.let("string_of", builder.field(builder.use("string_types"), "of")))
-    top.append(builder.let("bytes_types", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
+    top.append(
+        builder.let("bytes_types", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_u8")))
+    )
     for suffix, field in [("type", "type"), ("mut", "mut"), ("new", "new")]:
         top.append(builder.let("bytes_" + suffix, builder.field(builder.use("bytes_types"), field)))
     top.append(
         builder.let(
-            "option_i32_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_i32"))
+            "option_i32_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_i32"))
         )
     )
     for suffix, field in [("type", "type"), ("some", "some"), ("none", "none")]:
         top.append(builder.let("option_i32_" + suffix, builder.field(builder.use("option_i32_types"), field)))
     top.append(
         builder.let(
-            "option_f64_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))
+            "option_f64_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_f64"))
         )
     )
     for suffix, field in [("type", "type"), ("some", "some"), ("none", "none")]:
         top.append(builder.let("option_f64_" + suffix, builder.field(builder.use("option_f64_types"), field)))
-    top.append(builder.let("t_pu32", kit.pointer_type("t_u32")))
-    top.append(builder.let("t_pi32", kit.pointer_type("t_i32")))
-    top.append(builder.let("t_pi64", kit.pointer_type("t_i64")))
-    top.append(builder.let("t_pf64", kit.pointer_type("t_f64")))
+    top.append(builder.let("type_pointer_u32", kit.pointer_type("type_u32")))
+    top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
+    top.append(builder.let("type_pointer_i64", kit.pointer_type("type_i64")))
+    top.append(builder.let("type_pointer_f64", kit.pointer_type("type_f64")))
     top.append(
         builder.let(
-            "t_big_integer",
+            "type_big_integer",
             builder.call(
                 kit.llvm("array"),
-                builder.record(entry("element", builder.use("t_u32")), entry("count", builder.number(1 + LIMBS))),
+                builder.record(entry("element", builder.use("type_u32")), entry("count", builder.number(1 + LIMBS))),
             ),
         )
     )
     top.append(
         builder.let(
-            "t_digits",
+            "type_digits",
             builder.call(
                 kit.llvm("array"),
-                builder.record(entry("element", builder.use("t_u8")), entry("count", builder.number(DIGITS))),
+                builder.record(entry("element", builder.use("type_u8")), entry("count", builder.number(DIGITS))),
             ),
         )
     )
@@ -148,13 +150,14 @@ def _int_text(builder, kit, top):
         top,
         "int_text",
         ["out", "value"],
-        ["bytes_mut", "t_i32"],
+        ["bytes_mut", "type_i32"],
         "string_type",
         builder.let("start", _out_length(builder, kit)),
         builder.let(
             "magnitude",
             kit.wrap(
-                kit.if_else(kit.less(use("value"), builder.number(0)), kit.negate(use("value")), use("value")), "t_u32"
+                kit.if_else(kit.less(use("value"), builder.number(0)), kit.negate(use("value")), use("value")),
+                "type_u32",
             ),
         ),
         kit.loop(
@@ -190,9 +193,9 @@ def _int_parse(builder, kit, top):
         ["string_type"],
         "option_i32_type",
         builder.let("length", builder.field(use("text"), "len")),
-        builder.let("value", kit.number(0, "t_i32")),
-        builder.let("i", kit.number(0, "t_usize")),
-        builder.let("negative", kit.number(0, "t_i32")),
+        builder.let("value", kit.number(0, "type_i32")),
+        builder.let("i", kit.number(0, "type_usize")),
+        builder.let("negative", kit.number(0, "type_i32")),
         kit.if_(
             kit.and_(
                 kit.greater(use("length"), builder.number(0)),
@@ -248,25 +251,25 @@ class TextLlvm:
     """text_digits's text kit over the llvm kit `kit`: the big integers are `ptr(u32)` to zeroed globals, the digit
     buffer, the decimal point's position and the double's bits globals of their own; `ceil` is libm's."""
 
-    STORAGE = {"big_integer": "t_big_integer", "digits": "t_digits", "f64": "t_f64", "i32": "t_i32"}
-    big_integer_type = "t_pu32"
-    bool_type = "t_i1"
+    STORAGE = {"big_integer": "type_big_integer", "digits": "type_digits", "f64": "type_f64", "i32": "type_i32"}
+    big_integer_type = "type_pointer_u32"
+    bool_type = "type_i1"
 
     def __init__(self, builder, kit):
         self.builder = builder
         self.kit = kit
 
     def i32(self, number):
-        return self.kit.number(number, "t_i32")
+        return self.kit.number(number, "type_i32")
 
     def i64(self, number):
-        return self.kit.number(number, "t_i64")
+        return self.kit.number(number, "type_i64")
 
     def u32(self, number):
-        return self.kit.number(number, "t_u32")
+        return self.kit.number(number, "type_u32")
 
     def f64(self, number):
-        return self.kit.number(number, "t_f64")
+        return self.kit.number(number, "type_f64")
 
     def wrap(self, type_name, value):
         return self.kit.wrap(value, type_name)
@@ -287,7 +290,7 @@ class TextLlvm:
         self.kit.global_zeroed(out, name, self.STORAGE[kind])
 
     def block(self, name):
-        return self.kit.cast(self.kit.global_pointer(name), "t_pu32")
+        return self.kit.cast(self.kit.global_pointer(name), "type_pointer_u32")
 
     def count_place(self, big_integer):
         return self.kit.at(big_integer, 0)
@@ -298,7 +301,7 @@ class TextLlvm:
         return self.kit.at(big_integer, self.kit.add(i, self.builder.number(1)))
 
     def digit_at(self, i):
-        return self.kit.at(self.kit.cast(self.kit.global_pointer("float_digits"), "t_pu8"), i)
+        return self.kit.at(self.kit.cast(self.kit.global_pointer("float_digits"), "type_pointer_u8"), i)
 
     def decimal_point(self):
         return self.kit.at(self.kit.global_pointer("decimal_point"), 0)
@@ -307,7 +310,7 @@ class TextLlvm:
         return self.kit.at(self.kit.global_pointer("float_bits"), 0)
 
     def bits_i64(self):
-        return self.kit.at(self.kit.cast(self.kit.global_pointer("float_bits"), "t_pi64"), 0)
+        return self.kit.at(self.kit.cast(self.kit.global_pointer("float_bits"), "type_pointer_i64"), 0)
 
     def push(self, character):
         return _push(self.builder, self.kit, character)
@@ -359,7 +362,7 @@ def _f64_parse(builder, kit, top):
         ["string_type"],
         "option_f64_type",
         builder.let("length", builder.field(use("text"), "len")),
-        builder.let("i", kit.number(0, "t_usize")),
+        builder.let("i", kit.number(0, "type_usize")),
         kit.if_(at_is("-"), builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1)))),
         *digits("int"),
         kit.if_(
@@ -375,7 +378,7 @@ def _f64_parse(builder, kit, top):
         builder.let("terminated", kit.call("bytes_new", builder.tuple())),
         kit.for_(
             "copy_index",
-            kit.number(0, "t_usize"),
+            kit.number(0, "type_usize"),
             use("length"),
             "copy",
             kit.call_method(use("terminated"), "push", kit.call_method(use("text"), "at", use("copy_index"))),
@@ -392,8 +395,8 @@ def _f64_parse(builder, kit, top):
         ),
         kit.if_(
             kit.or_(
-                kit.greater(use("result"), kit.number(F64_MAX, "t_f64")),
-                kit.less(use("result"), kit.number(-F64_MAX, "t_f64")),
+                kit.greater(use("result"), kit.number(F64_MAX, "type_f64")),
+                kit.less(use("result"), kit.number(-F64_MAX, "type_f64")),
             ),
             none,
         ),
@@ -406,4 +409,4 @@ F64_MAX = 1.7976931348623157e308
 
 def _push_to(builder, kit, vec_name, byte):
     """Appends the byte `byte` (a Python int) to the byte vec bound as `vec_name`."""
-    return kit.call_method(builder.use(vec_name), "push", kit.number(byte, "t_u8"))
+    return kit.call_method(builder.use(vec_name), "push", kit.number(byte, "type_u8"))

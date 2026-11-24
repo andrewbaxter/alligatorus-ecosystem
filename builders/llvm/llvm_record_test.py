@@ -18,7 +18,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
-                    builder.entry("first", builder.use("t_i32")), builder.entry("second", builder.use("t_i32"))
+                    builder.entry("first", builder.use("type_i32")), builder.entry("second", builder.use("type_i32"))
                 ),
             ),
         )
@@ -27,15 +27,16 @@ def module(builder):
         builder.let(
             "pair_t",
             builder.call(
-                builder.field(builder.use("llvm"), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+                builder.field(builder.use("llvm"), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
             ),
         )
     )
     for name, parameter_types, result_type in [
-        ("make_point_fn_t", ["t_i32"], "point_t"),
-        ("sum_fn_t", ["point_t"], "t_i32"),
-        ("difference_fn_t", ["pair_t"], "t_i32"),
-        ("main_function_type", [], "t_i32"),
+        ("make_point_fn_t", ["type_i32"], "point_t"),
+        ("sum_fn_t", ["point_t"], "type_i32"),
+        ("difference_fn_t", ["pair_t"], "type_i32"),
+        ("main_function_type", [], "type_i32"),
     ]:
         top.append(
             builder.let(
@@ -78,7 +79,7 @@ def module(builder):
         return builder.module_builder.field(base, builder.string(name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     number = builder.use("number")
     # make_point(number) = {first: number, second: number + 2} (the literal names second first: the record's layout is

@@ -35,7 +35,7 @@ def module(builder, triple):
             Extern("fflush", ["pointer_void"], "i32", False),
         ],
     )
-    heap_check.global_zeroed("heap_base", "t_i64")
+    heap_check.global_zeroed("heap_base", "type_i64")
     dependency_kit = heap_check.dependency_kit
     heap_check.exit_handler(
         [dependency_kit.call("__wasilibc_reset_preopens", builder.tuple())],

@@ -94,7 +94,7 @@ STATE_FIELDS = [
     ("selected", "option_i32_type"),
     ("amount_input", "input_type"),
     ("own_input", "input_type"),
-    ("stamp", "t_i32"),
+    ("stamp", "type_i32"),
     ("track", "track_type"),
     ("speeds", "f64s_type"),
 ]
@@ -183,10 +183,10 @@ def module(builder):
         statements,
         "fit",
         [
-            ("id", "t_i32"),
+            ("id", "type_i32"),
             ("raw_stamp", "option_i32_type"),
-            ("stamp", "t_i32"),
-            ("amount", "t_f64"),
+            ("stamp", "type_i32"),
+            ("amount", "type_f64"),
             ("spline", "spline_type"),
             ("segments", "segments_type"),
         ],
@@ -251,7 +251,7 @@ def module(builder):
         statements,
         "smooth_entry_inner",
         ["smooth", "section", "id"],
-        ["smooth_ref", "section_type", "t_i32"],
+        ["smooth_ref", "section_type", "type_i32"],
         "option_f64_type",
         builder.match_of(
             state_call("store_get", smooth_field("store"), use("section"), use("id")),
@@ -296,7 +296,7 @@ def module(builder):
         "smooth_layer",
         ["smooth"],
         ["smooth_ref"],
-        "t_f64",
+        "type_f64",
         builder.return_(
             builder.match_of(
                 kit.call("smooth_entry_inner", use("smooth"), smooth_field("layer_section"), kit.i32(0)),
@@ -312,8 +312,8 @@ def module(builder):
         statements,
         "smooth_amount",
         ["smooth", "id"],
-        ["smooth_ref", "t_i32"],
-        "t_f64",
+        ["smooth_ref", "type_i32"],
+        "type_f64",
         builder.return_(
             builder.match_of(
                 kit.call("smooth_entry_inner", use("smooth"), smooth_field("section"), use("id")),
@@ -328,8 +328,8 @@ def module(builder):
         statements,
         "smooth_put_inner",
         ["smooth", "section", "id", "amount"],
-        ["smooth_mut", "section_type", "t_i32", "t_f64"],
-        "t_void",
+        ["smooth_mut", "section_type", "type_i32", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
             json_call("json_writer_object_begin", use("writer")),
@@ -346,7 +346,7 @@ def module(builder):
 
     def channel_count():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return kit.number(builder.field(smooth_field("map"), "len"), "t_usize")
+        return kit.number(builder.field(smooth_field("map"), "len"), "type_usize")
 
     def widget_element(name):
         """A range control's input element (`amount_input`, `own_input`) as a reference."""
@@ -358,7 +358,7 @@ def module(builder):
         "smooth_show",
         ["smooth"],
         ["smooth_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             ui_call("set_value", widget_element("amount_input"), kit.call("smooth_layer", use("smooth"))),
             builder.match_of(
@@ -385,7 +385,7 @@ def module(builder):
         "smooth_select",
         ["smooth", "id"],
         ["smooth_mut", "option_i32_type"],
-        "t_void",
+        "type_void",
         builder.sequence(kit.set(smooth_field("selected"), use("id")), kit.call("smooth_show", use("smooth"))),
     )
     # The controls' handlers: the layer's amount, the selected stroke's own amount, back to the shared amount.
@@ -394,7 +394,7 @@ def module(builder):
         "smooth_on_amount",
         ["smooth"],
         ["smooth_mut"],
-        "t_void",
+        "type_void",
         # the section is read before the call (as in smooth_on_own): a call's arguments coexist, so
         # `smooth.layer_section` beside `smooth` borrowed mutably is refused
         builder.sequence(
@@ -413,7 +413,7 @@ def module(builder):
         "smooth_on_own",
         ["smooth"],
         ["smooth_mut"],
-        "t_void",
+        "type_void",
         builder.match_of(
             smooth_field("selected"),
             "stroke_id",
@@ -439,7 +439,7 @@ def module(builder):
         "smooth_on_shared",
         ["smooth"],
         ["smooth_mut"],
-        "t_void",
+        "type_void",
         builder.match_of(
             smooth_field("selected"),
             "stroke_id",
@@ -602,8 +602,8 @@ def module(builder):
         statements,
         "smooth_has",
         ["smooth", "id"],
-        ["smooth_ref", "t_i32"],
-        "t_bool",
+        ["smooth_ref", "type_i32"],
+        "type_bool",
         builder.return_(
             builder.match_of(
                 kit.call_method(smooth_field("fits"), "index_of", use("id")),
@@ -621,22 +621,22 @@ def module(builder):
         "smooth_track",
         ["smooth", "stroke"],
         ["smooth_mut", "stroke_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("track", kit.mut(smooth_field("track"), "track")),
             builder.let("speeds", kit.mut(smooth_field("speeds"), "f64s")),
             builder.let("points", kit.ref(builder.field(use("stroke"), "points"), "points")),
             kit.call_method(use("track"), "clear", builder.tuple()),
-            builder.let("sample_count", kit.number(builder.field(use("points"), "len"), "t_usize")),
+            builder.let("sample_count", kit.number(builder.field(use("points"), "len"), "type_usize")),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "samples",
                 builder.let("sample_channels", kit.call("f64s_new", builder.tuple())),
                 kit.for_(
                     "channel",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     channel_count(),
                     "channels",
                     kit.call_method(
@@ -680,12 +680,12 @@ def module(builder):
             fit_call("fit_speeds", use("track"), use("speeds")),
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("sample_count"),
                 "speeds",
                 kit.for_(
                     "channel",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     channel_count(),
                     "channels",
                     builder.match_of(
@@ -710,13 +710,13 @@ def module(builder):
         "smooth_sync",
         ["smooth", "recorder"],
         ["smooth_mut", "recorder_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             state_call("store_changed_clear", smooth_field("store"), smooth_field("section")),
             # fits of strokes no longer recorded go (from the end: the positions shift)
             builder.sequence(
                 builder.let("fits", kit.mut(smooth_field("fits"), "fits")),
-                builder.let("i", kit.number(builder.field(use("fits"), "len"), "t_usize")),
+                builder.let("i", kit.number(builder.field(use("fits"), "len"), "type_usize")),
                 kit.loop(
                     "gone",
                     kit.if_(kit.less_equal(use("i"), builder.number(0)), kit.break_("gone")),
@@ -730,7 +730,7 @@ def module(builder):
             ),
             kit.for_(
                 "stroke_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 recorder_call("recorder_count", use("recorder")),
                 "strokes",
                 builder.let("id", recorder_call("recorder_id", use("recorder"), use("stroke_index"))),
@@ -824,38 +824,38 @@ def module(builder):
         "smooth_count",
         ["smooth"],
         ["smooth_ref"],
-        "t_usize",
-        builder.return_(kit.value_copy(builder.field(smooth_field("fits"), "len"), "t_usize")),
+        "type_usize",
+        builder.return_(kit.value_copy(builder.field(smooth_field("fits"), "len"), "type_usize")),
     )
     kit.dependency(
-        statements, "smooth_channel_count", ["smooth"], ["smooth_ref"], "t_usize", builder.return_(channel_count())
+        statements, "smooth_channel_count", ["smooth"], ["smooth_ref"], "type_usize", builder.return_(channel_count())
     )
     kit.dependency(
         statements,
         "smooth_id",
         ["smooth", "i"],
-        ["smooth_ref", "t_usize"],
-        "t_i32",
+        ["smooth_ref", "type_usize"],
+        "type_i32",
         builder.return_(kit.call_method(smooth_field("fits"), "id_at", use("i"))),
     )
     kit.dependency(
         statements,
         "smooth_stamp",
         ["smooth", "i"],
-        ["smooth_ref", "t_usize"],
-        "t_i32",
+        ["smooth_ref", "type_usize"],
+        "type_i32",
         with_fit(
             kit.call_method(smooth_field("fits"), "id_at", use("i")),
             "ref",
-            kit.return_(kit.value_copy(builder.field(use("current_fit"), "stamp"), "t_i32")),
+            kit.return_(kit.value_copy(builder.field(use("current_fit"), "stamp"), "type_i32")),
         ),
     )
     kit.dependency(
         statements,
         "smooth_draw",
         ["smooth", "canvas", "alpha"],
-        ["smooth_ref", "canvas_shared_ref", "t_f64"],
-        "t_void",
+        ["smooth_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
         builder.sequence(
             canvas_call(
                 "canvas_style",
@@ -866,7 +866,7 @@ def module(builder):
             ),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 kit.call("smooth_count", use("smooth")),
                 "fits",
                 with_fit(
@@ -884,9 +884,9 @@ def module(builder):
         "smooth_stale",
         ["smooth", "recorder"],
         ["smooth_mut", "recorder_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
-            builder.let("i", kit.number(0, "t_usize")),
+            builder.let("i", kit.number(0, "type_usize")),
             kit.loop(
                 "entries",
                 kit.if_(

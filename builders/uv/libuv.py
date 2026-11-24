@@ -5,9 +5,10 @@ data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), 
 as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
 (`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`), `addrinfo`
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
-`ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
-run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal numbers
-(Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
+`ptr(void)` parameters (a function through `llvm.function_to_pointer`). Constants are ints: the handle and request
+kinds, the run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal
+numbers (Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over
+it.
 """
 
 from collections import namedtuple
@@ -23,9 +24,9 @@ EXTERNS = [
     Extern("uv_library_shutdown", [], "void", False),
     Extern("uv_now", ["pointer_void"], "u64", False),
     Extern("uv_hrtime", [], "u64", False),
-    Extern("uv_gettimeofday", ["p_timeval64"], "i32", False),
-    Extern("uv_strerror", ["i32"], "pu8", False),
-    Extern("uv_err_name", ["i32"], "pu8", False),
+    Extern("uv_gettimeofday", ["pointer_timeval64"], "i32", False),
+    Extern("uv_strerror", ["i32"], "pointer_u8", False),
+    Extern("uv_err_name", ["i32"], "pointer_u8", False),
     Extern("uv_handle_size", ["i32"], "usize", False),
     Extern("uv_req_size", ["i32"], "usize", False),
     Extern("uv_handle_set_data", ["pointer_void", "pointer_void"], "void", False),
@@ -38,37 +39,46 @@ EXTERNS = [
     Extern("uv_timer_start", ["pointer_void", "pointer_void", "u64", "u64"], "i32", False),
     Extern("uv_timer_stop", ["pointer_void"], "i32", False),
     Extern("uv_tcp_init", ["pointer_void", "pointer_void"], "i32", False),
-    Extern("uv_tcp_bind", ["pointer_void", "p_sockaddr_in", "u32"], "i32", False),
+    Extern("uv_tcp_bind", ["pointer_void", "pointer_sockaddr_in", "u32"], "i32", False),
     Extern("uv_tcp_nodelay", ["pointer_void", "i32"], "i32", False),
     Extern("uv_tcp_connect", ["pointer_void", "pointer_void", "pointer_void", "pointer_void"], "i32", False),
     Extern("uv_tcp_getsockname", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
     Extern(
-        "uv_getaddrinfo", ["pointer_void", "pointer_void", "pointer_void", "pu8", "pu8", "pointer_void"], "i32", False
+        "uv_getaddrinfo",
+        ["pointer_void", "pointer_void", "pointer_void", "pointer_u8", "pointer_u8", "pointer_void"],
+        "i32",
+        False,
     ),
     Extern("uv_freeaddrinfo", ["pointer_void"], "void", False),
-    Extern("uv_ip4_addr", ["pu8", "i32", "p_sockaddr_in"], "i32", False),
+    Extern("uv_ip4_addr", ["pointer_u8", "i32", "pointer_sockaddr_in"], "i32", False),
     Extern("uv_pipe_init", ["pointer_void", "pointer_void", "i32"], "i32", False),
     Extern("uv_pipe_open", ["pointer_void", "i32"], "i32", False),
     Extern("uv_listen", ["pointer_void", "i32", "pointer_void"], "i32", False),
     Extern("uv_accept", ["pointer_void", "pointer_void"], "i32", False),
     Extern("uv_read_start", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
     Extern("uv_read_stop", ["pointer_void"], "i32", False),
-    Extern("uv_write", ["pointer_void", "pointer_void", "p_uv_buf", "u32", "pointer_void"], "i32", False),
-    Extern("uv_try_write", ["pointer_void", "p_uv_buf", "u32"], "i32", False),
+    Extern("uv_write", ["pointer_void", "pointer_void", "pointer_uv_buf", "u32", "pointer_void"], "i32", False),
+    Extern("uv_try_write", ["pointer_void", "pointer_uv_buf", "u32"], "i32", False),
     Extern("uv_shutdown", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
     Extern("uv_cancel", ["pointer_void"], "i32", False),
-    Extern("uv_fs_open", ["pointer_void", "pointer_void", "pu8", "i32", "i32", "pointer_void"], "i32", False),
+    Extern("uv_fs_open", ["pointer_void", "pointer_void", "pointer_u8", "i32", "i32", "pointer_void"], "i32", False),
     Extern("uv_fs_close", ["pointer_void", "pointer_void", "i32", "pointer_void"], "i32", False),
     Extern(
-        "uv_fs_read", ["pointer_void", "pointer_void", "i32", "p_uv_buf", "u32", "i64", "pointer_void"], "i32", False
+        "uv_fs_read",
+        ["pointer_void", "pointer_void", "i32", "pointer_uv_buf", "u32", "i64", "pointer_void"],
+        "i32",
+        False,
     ),
     Extern(
-        "uv_fs_write", ["pointer_void", "pointer_void", "i32", "p_uv_buf", "u32", "i64", "pointer_void"], "i32", False
+        "uv_fs_write",
+        ["pointer_void", "pointer_void", "i32", "pointer_uv_buf", "u32", "i64", "pointer_void"],
+        "i32",
+        False,
     ),
     Extern("uv_fs_fstat", ["pointer_void", "pointer_void", "i32", "pointer_void"], "i32", False),
     Extern("uv_fs_get_result", ["pointer_void"], "isize", False),
-    Extern("uv_fs_get_statbuf", ["pointer_void"], "p_stat", False),
-    Extern("uv_fs_realpath", ["pointer_void", "pointer_void", "pu8", "pointer_void"], "i32", False),
+    Extern("uv_fs_get_statbuf", ["pointer_void"], "pointer_stat", False),
+    Extern("uv_fs_realpath", ["pointer_void", "pointer_void", "pointer_u8", "pointer_void"], "i32", False),
     Extern("uv_fs_get_ptr", ["pointer_void"], "pointer_void", False),
     Extern("uv_fs_req_cleanup", ["pointer_void"], "void", False),
     Extern("uv_signal_init", ["pointer_void", "pointer_void"], "i32", False),
@@ -83,7 +93,7 @@ _TIMESPEC = [_Field("sec", "i64"), _Field("nsec", "i64")]
 
 # (name, fields): every struct a pointer type `p_<name>` too.
 STRUCTS = [
-    ("uv_buf", [_Field("base", "pu8"), _Field("len", "usize")]),
+    ("uv_buf", [_Field("base", "pointer_u8"), _Field("len", "usize")]),
     ("timeval64", [_Field("sec", "i64"), _Field("usec", "i32")]),
     ("timespec", _TIMESPEC),
     (
@@ -120,7 +130,7 @@ STRUCTS = [
             _Field("protocol", "i32"),
             _Field("addrlen", "u32"),
             _Field("addr", "pointer_void"),
-            _Field("canonname", "pu8"),
+            _Field("canonname", "pointer_u8"),
             _Field("next", "pointer_void"),
         ],
     ),
@@ -191,14 +201,14 @@ def module(builder):
                 llvm("field"),
                 builder.record(
                     builder.entry("key", builder.string(field.name)),
-                    builder.entry("type", builder.use("t_" + field.type_name)),
+                    builder.entry("type", builder.use("type_" + field.type_name)),
                 ),
             )
             for field in fields
         ]
         top.append(
             builder.let(
-                "t_" + name,
+                "type_" + name,
                 builder.call(
                     llvm("struct"),
                     builder.record(
@@ -208,7 +218,7 @@ def module(builder):
                 ),
             )
         )
-        top.append(builder.let("t_p_" + name, builder.call(llvm("pointer"), builder.use("t_" + name))))
+        top.append(builder.let("type_pointer_" + name, builder.call(llvm("pointer"), builder.use("type_" + name))))
     for extern in EXTERNS:
         top.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
     fields = []
@@ -220,8 +230,8 @@ def module(builder):
             )
         )
     for name, _ in STRUCTS:
-        fields.append(builder.entry(name, builder.use("t_" + name)))
-        fields.append(builder.entry("pointer_" + name, builder.use("t_p_" + name)))
+        fields.append(builder.entry(name, builder.use("type_" + name)))
+        fields.append(builder.entry("pointer_" + name, builder.use("type_pointer_" + name)))
     for name, value in CONSTANTS:
         fields.append(builder.entry(name, builder.number(value)))
     top.append(builder.return_(builder.record(*fields)))

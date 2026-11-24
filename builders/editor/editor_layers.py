@@ -73,16 +73,16 @@ ROW_FIELDS = [
     ("check", "input_type"),
     ("range", "input_type"),
     ("properties", "element_type"),
-    ("visible", "t_bool"),
-    ("opacity", "t_f64"),
-    ("id", "t_i32"),
+    ("visible", "type_bool"),
+    ("opacity", "type_f64"),
+    ("id", "type_i32"),
 ]
 # The row's listeners (in the component; each owns its closure, a share of the state), by the layer's id.
 LISTENER_ROW_FIELDS = [
     ("select_listener", "listener_type"),
     ("check_listener", "listener_type"),
     ("range_listener", "listener_type"),
-    ("id", "t_i32"),
+    ("id", "type_i32"),
 ]
 # The state: the elements, the rows and the selection.
 STATE_FIELDS = [
@@ -255,12 +255,12 @@ def module(builder):
         statements,
         "layers_find",
         ["layers", "id"],
-        ["layers_ref", "t_i32"],
+        ["layers_ref", "type_i32"],
         "option_usize_type",
         builder.sequence(
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(layers_field("rows"), "len"),
                 "rows",
                 *row_at(use("i")),
@@ -275,10 +275,10 @@ def module(builder):
         "layers_show",
         ["layers"],
         ["layers_ref"],
-        "t_void",
+        "type_void",
         kit.for_(
             "i",
-            kit.number(0, "t_usize"),
+            kit.number(0, "type_usize"),
             builder.field(layers_field("rows"), "len"),
             "rows",
             *row_at(use("i")),
@@ -296,8 +296,8 @@ def module(builder):
         statements,
         "layers_put",
         ["layers", "id"],
-        ["layers_mut", "t_i32"],
-        "t_void",
+        ["layers_mut", "type_i32"],
+        "type_void",
         with_row(
             use("id"),
             "ref",
@@ -319,8 +319,8 @@ def module(builder):
         statements,
         "layers_on_visible",
         ["layers", "id"],
-        ["layers_mut", "t_i32"],
-        "t_void",
+        ["layers_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             with_row(use("id"), "mut", kit.set(row_field("visible"), ui_call("checked", row_field("check")))),
             kit.call("layers_put", use("layers"), use("id")),
@@ -330,8 +330,8 @@ def module(builder):
         statements,
         "layers_on_opacity",
         ["layers", "id"],
-        ["layers_mut", "t_i32"],
-        "t_void",
+        ["layers_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             with_row(use("id"), "mut", kit.set(row_field("opacity"), ui_call("value", row_field("range")))),
             kit.call("layers_put", use("layers"), use("id")),
@@ -341,8 +341,8 @@ def module(builder):
         statements,
         "layers_select",
         ["layers", "id"],
-        ["layers_mut", "t_i32"],
-        "t_void",
+        ["layers_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             kit.set(layers_field("selected"), kit.call("option_i32_some", use("id"))),
             kit.call("layers_show", use("layers")),
@@ -385,7 +385,7 @@ def module(builder):
                                 "capture",
                                 builder.record(
                                     entry("layers", builder.use("layers_type")),
-                                    entry("id", builder.use("t_i32")),
+                                    entry("id", builder.use("type_i32")),
                                     entry("change", builder.use("change_type")),
                                 ),
                             ),
@@ -419,8 +419,8 @@ def module(builder):
         statements,
         "layers_add",
         ["layers_component", "id", "name"],
-        ["layers_component_mut", "t_i32", "string_type"],
-        "t_void",
+        ["layers_component_mut", "type_i32", "string_type"],
+        "type_void",
         builder.sequence(
             # the row's listeners come out of the block holding the state's writer (it borrows through
             # `layers_component`), then go to the component
@@ -515,13 +515,13 @@ def module(builder):
         statements,
         "layers_remove",
         ["layers_component", "id"],
-        ["layers_component_mut", "t_i32"],
-        "t_void",
+        ["layers_component_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             # the row's listeners, by the id (before the state's writer is taken: it borrows through `layers_component`)
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(builder.field(use("layers_component"), "listener_rows"), "len"),
                 "listener_rows",
                 kit.if_(
@@ -578,8 +578,8 @@ def module(builder):
         statements,
         "layers_move",
         ["layers_component", "id", "to"],
-        ["layers_component_mut", "t_i32", "t_usize"],
-        "t_void",
+        ["layers_component_mut", "type_i32", "type_usize"],
+        "type_void",
         over(
             "mut",
             found(
@@ -617,7 +617,7 @@ def module(builder):
         statements,
         "layers_properties",
         ["layers_component", "id"],
-        ["layers_component_ref", "t_i32"],
+        ["layers_component_ref", "type_i32"],
         "element_type",
         over(
             "ref",
@@ -637,17 +637,17 @@ def module(builder):
         statements,
         "layers_visible",
         ["layers_component", "id"],
-        ["layers_component_ref", "t_i32"],
-        "t_bool",
-        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("visible"), "t_bool")))),
+        ["layers_component_ref", "type_i32"],
+        "type_bool",
+        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("visible"), "type_bool")))),
     )
     kit.dependency(
         statements,
         "layers_opacity",
         ["layers_component", "id"],
-        ["layers_component_ref", "t_i32"],
-        "t_f64",
-        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("opacity"), "t_f64")))),
+        ["layers_component_ref", "type_i32"],
+        "type_f64",
+        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("opacity"), "type_f64")))),
     )
     kit.dependency(
         statements,
@@ -662,12 +662,12 @@ def module(builder):
         "layers_sync",
         ["layers_component"],
         ["layers_component_mut"],
-        "t_void",
+        "type_void",
         over(
             "mut",
             kit.for_(
                 "changed_index",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 state_call("store_changed_count", layers_field("store"), layers_field("section")),
                 "changed",
                 builder.let(

@@ -20,7 +20,7 @@ REFUSALS = {
 def bind_libraries(builder, kit, top):
     """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `executor`, the
     byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
     top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
@@ -33,7 +33,9 @@ def bind_text(builder, top):
     top.append(
         builder.let(
             "byte_slice_of",
-            builder.field(builder.call(builder.field(builder.use("slice_module"), "type"), builder.use("t_u8")), "of"),
+            builder.field(
+                builder.call(builder.field(builder.use("slice_module"), "type"), builder.use("type_u8")), "of"
+            ),
         )
     )
 
@@ -139,7 +141,7 @@ class Io:
         return builder.module_builder.labeled(
             "__text_buffer",
             builder.sequence(
-                builder.let("__text_buffer_bytes", self.executor_call("buffer_new", kit.number(0, "t_usize"))),
+                builder.let("__text_buffer_bytes", self.executor_call("buffer_new", kit.number(0, "type_usize"))),
                 self.append(builder.use("__text_buffer_bytes"), pointer, length),
                 builder.module_builder.return_to(
                     "__text_buffer",
@@ -229,7 +231,9 @@ class Io:
         return builder.sequence(
             builder.let("__printed", self.text_buffer(text)),
             self.stdout_write(
-                builder.use("__printed"), kit.number(0, "t_usize"), kit.number(kit.c_string_length(text), "t_usize")
+                builder.use("__printed"),
+                kit.number(0, "type_usize"),
+                kit.number(kit.c_string_length(text), "type_usize"),
             ),
         )
 
@@ -244,7 +248,7 @@ class Http:
     LIB_NAMES = [
         "connection",
         "error",
-        "t_Response",
+        "type_Response",
         "bytes",
         "bytes_ref",
         "bytes_mut",
@@ -280,9 +284,9 @@ class Http:
             top,
             "push_u64",
             ["destination", "number"],
-            ["bytes_mut", "t_u64"],
-            "t_void",
-            builder.let("divisor", kit.number(1, "t_u64")),
+            ["bytes_mut", "type_u64"],
+            "type_void",
+            builder.let("divisor", kit.number(1, "type_u64")),
             kit.loop(
                 "widen",
                 kit.if_(kit.less(kit.divide(use("number"), use("divisor")), builder.number(10)), kit.break_("widen")),
@@ -293,8 +297,10 @@ class Http:
                 self.push(
                     use("destination"),
                     kit.add(
-                        kit.wrap(kit.remainder(kit.divide(use("number"), use("divisor")), builder.number(10)), "t_u8"),
-                        kit.number(ord("0"), "t_u8"),
+                        kit.wrap(
+                            kit.remainder(kit.divide(use("number"), use("divisor")), builder.number(10)), "type_u8"
+                        ),
+                        kit.number(ord("0"), "type_u8"),
                     ),
                 ),
                 kit.if_(kit.equal(use("divisor"), builder.number(1)), kit.break_("digits")),
@@ -323,7 +329,7 @@ class Http:
 
     def byte_length(self, bytes_):
         """The length (usize) of the byte vec `bytes_`."""
-        return self.kit.number(self.builder.field(bytes_, "len"), "t_usize")
+        return self.kit.number(self.builder.field(bytes_, "len"), "type_usize")
 
     def byte_at(self, bytes_, i):
         """Byte `i` of the byte vec `bytes_`, in place (bounds-checked)."""
@@ -335,7 +341,7 @@ class Http:
     def push_text(self, bytes_, name):
         """Statement: the text dependency `name`'s bytes (no NUL) pushed onto the byte vec `bytes_`."""
         kit = self.kit
-        return self.io.append(bytes_, kit.c_string(name), kit.number(kit.c_string_length(name), "t_usize"))
+        return self.io.append(bytes_, kit.c_string(name), kit.number(kit.c_string_length(name), "type_usize"))
 
     def push_u64(self, bytes_, number):
         """Statement: the decimal digits of `number` (a u64) pushed onto the byte vec `bytes_`."""
@@ -385,7 +391,7 @@ class Http:
         """Statement: the byte vec `bytes_name` (a binding's name) written whole to stdout (awaited)."""
         builder = self.builder
         return self.io.stdout_write(
-            builder.use(bytes_name), self.kit.number(0, "t_usize"), self.byte_length(builder.use(bytes_name))
+            builder.use(bytes_name), self.kit.number(0, "type_usize"), self.byte_length(builder.use(bytes_name))
         )
 
     # --- responses ---
@@ -416,11 +422,11 @@ class Http:
         return builder.module_builder.as_(
             builder.record(
                 entry("version", self.text("string_http11")),
-                entry("status", self.kit.number(status, "t_u16")),
+                entry("status", self.kit.number(status, "type_u16")),
                 entry("reason", self.text("string_reason_%d" % status)),
                 entry("headers", header_list),
             ),
-            self.kit.lower_use("t_Response"),
+            self.kit.lower_use("type_Response"),
         )
 
     def send(self, status, header_list, head_only):
@@ -500,9 +506,9 @@ class Http:
             kit.lower_field("uv", "sig_pipe"),
             convert(
                 self.builder,
-                kit.lower_field("llvm", "int_to_ptr"),
-                kit.number(SIG_IGN, "t_i64"),
-                kit.lower_use("t_pointer_void"),
+                kit.lower_field("llvm", "integer_to_pointer"),
+                kit.number(SIG_IGN, "type_i64"),
+                kit.lower_use("type_pointer_void"),
             ),
         )
 
@@ -515,13 +521,15 @@ class Http:
         use = builder.use
         string_name = name + "_string"
         return [
-            builder.let(string_name, kit.library_call("c", "getenv", kit.c_string("string_" + name + "_environment"))),
-            builder.let(name, kit.number(default, "t_u64")),
+            builder.let(
+                string_name, kit.library_call("libc", "getenv", kit.c_string("string_" + name + "_environment"))
+            ),
+            builder.let(name, kit.number(default, "type_u64")),
             kit.if_(
                 builder.not_(kit.is_null(use(string_name))),
                 builder.let(
                     name + "_bytes",
-                    self.io.bytes_of(use(string_name), kit.library_call("c", "strlen", use(string_name))),
+                    self.io.bytes_of(use(string_name), kit.library_call("libc", "strlen", use(string_name))),
                 ),
                 builder.let(
                     name + "_valid",
@@ -552,8 +560,8 @@ class Http:
                 kit.if_(
                     builder.not_(use(name + "_valid")),
                     # (printf is variadic: its arguments are always a tuple)
-                    builder.call(kit.lower_field("c", "printf"), builder.tuple(kit.c_string(message))),
-                    builder.module_builder.return_to("main", kit.number(1, "t_i32")),
+                    builder.call(kit.lower_field("libc", "printf"), builder.tuple(kit.c_string(message))),
+                    builder.module_builder.return_to("main", kit.number(1, "type_i32")),
                 ),
             ),
         ]

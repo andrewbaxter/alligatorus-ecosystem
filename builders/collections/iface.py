@@ -16,10 +16,10 @@ function dependency, given as its type, or any function value the table takes) o
 interface value over the `self` value `object`. A `self` that drops (values.atz's `drop_aspect`; an owned handle,
 destructor.atz) is taken by move (`upcast(binding)` moves an owned binding `binding`; a temporary is taken as it is):
 its object passes to the interface value, which drops it when dropped (the vtable's destroy takes the object as a `self`
-value, which its parameter drops). A `self` that does not drop (a pointer, `ptr_cast` to the object pointer, or a value
-that casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive them (a
-stateless implementation's self is the null pointer). The vtable is one constant table per implementation and module
-(`fnptr_dep_keys`).
+value, which its parameter drops). A `self` that does not drop (a pointer, `pointer_cast` to the object pointer, or a
+value that casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive
+them (a stateless implementation's self is the null pointer). The vtable is one constant table per implementation and
+module (`function_pointer_dependency_keys`).
 
 Method arguments and results are scalars (an i32 handle, a pointer, a number); tuples are not taken.
 
@@ -103,18 +103,18 @@ def vtable(builder, name, entry_type, keys):
     """Host expression: the vtable data dependency `name` over the function keys `keys` (in order), `entry_type` the
     host's `ptr(void)` (the entry type)."""
     return builder.call(
-        builder.lower(builder.field(builder.use("lib"), "fnptr_dep_keys")),
+        builder.lower(builder.field(builder.use("lib"), "function_pointer_dependency_keys")),
         builder.record(entry("name", builder.string(name)), entry("element", entry_type), entry("keys", keys)),
     )
 
 
 def entry_function(builder, vtable_value, index, function_type):
     """Staged in a body (two stages below the module): the vtable `vtable_value`'s entry `index`, a function pointer, as
-    the callable of the function type `function_type` (`ptr_to_fn`: an indirect call); called where it stands (a
-    function value does not bind)."""
+    the callable of the function type `function_type` (`pointer_to_function`: an indirect call); called where it stands
+    (a function value does not bind)."""
     return convert(
         builder,
-        lower_times(builder, builder.field(builder.use("lib"), "ptr_to_fn"), BODY_MODULE),
+        lower_times(builder, builder.field(builder.use("lib"), "pointer_to_function"), BODY_MODULE),
         target_mb.pointer_at(builder, vtable_value, index),
         function_type,
     )
@@ -122,9 +122,12 @@ def entry_function(builder, vtable_value, index, function_type):
 
 def object_pointer(builder, value, pointer_type):
     """Staged in a dependency body: `value` (the implementation's under) as the object pointer `pointer_type` (the
-    pointer retag, `ptr_cast`)."""
+    pointer retag, `pointer_cast`)."""
     return convert(
-        builder, lower_times(builder, builder.field(builder.use("lib"), "ptr_cast"), BODY_MODULE), value, pointer_type
+        builder,
+        lower_times(builder, builder.field(builder.use("lib"), "pointer_cast"), BODY_MODULE),
+        value,
+        pointer_type,
     )
 
 
@@ -822,7 +825,9 @@ def _implement(builder, statements):
     )
     parts.append(builder.let("methods_code_value", field(builder, builder.use("fields"), "methods")))
     parts += record_fields(builder, "iface.implement", builder.use("methods_code_value"), "method_fields")
-    parts.append(builder.let("keys", builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")))))
+    parts.append(
+        builder.let("keys", builder.list_new(builder.lower(builder.field(builder.use("lib"), "function_key_type"))))
+    )
     parts.append(
         builder.let(
             "pointer_void",
@@ -839,12 +844,12 @@ def _implement(builder, statements):
         """The key of the function `wrapper` (a lowering wrapper: the method as the implementation's host code holds
         it)."""
         return target_mb.library_call_method(
-            builder, "lib", "fn_key", entry("type", target_mb.wrapper_type(builder, wrapper))
+            builder, "lib", "function_key", entry("type", target_mb.wrapper_type(builder, wrapper))
         )
 
     def key_function(key):
         return builder.call(
-            builder.lower(builder.field(builder.use("lib"), "key_fn")),
+            builder.lower(builder.field(builder.use("lib"), "key_function")),
             builder.record(entry("xx", xx(builder)), entry("key", key)),
         )
 
@@ -931,7 +936,7 @@ def _implement(builder, statements):
         builder.let(
             "destroy_key",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "dep_key")),
+                builder.lower(builder.field(builder.use("lib"), "dependency_key")),
                 builder.record(entry("dep", builder.use("destroy_dependency"))),
             ),
         )

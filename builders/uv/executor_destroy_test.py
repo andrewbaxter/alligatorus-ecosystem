@@ -17,15 +17,15 @@ def module(builder):
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("event_function_type", kit.function_type(["t_event"], "t_void")))
-    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
+    top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
+    top.append(builder.let("event_function_type", kit.function_type(["type_event"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     top.append(
         builder.let(
             "fails",
             builder.call(
                 kit.llvm("allocation_dependency"),
-                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
+                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("type_i32"))),
             ),
         )
     )
@@ -41,7 +41,7 @@ def module(builder):
 
     def holding(name, *statements):
         """A body: a buffer of 16 bytes bound as `name`, then `statements`."""
-        return builder.sequence(let(name, io.executor_call("buffer_new", kit.number(16, "t_usize"))), *statements)
+        return builder.sequence(let(name, io.executor_call("buffer_new", kit.number(16, "type_usize"))), *statements)
 
     tasks.coroutine(
         builder,
@@ -70,7 +70,7 @@ def module(builder):
     body = tasks.main_body(
         builder,
         kit,
-        kit.set(fails(), kit.number(0, "t_i32")),
+        kit.set(fails(), kit.number(0, "type_i32")),
         let("event", io.executor_call("event_new", builder.tuple())),
         tasks.spawn(builder, kit, "outer", io.executor_call("event_clone", use("event"))),
         count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(1))),

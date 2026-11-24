@@ -39,7 +39,7 @@ def module(builder):
     top.append(
         builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
     )
-    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
     top.append(
         builder.let(
             "count",
@@ -58,7 +58,7 @@ def module(builder):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
                 _lower_use(builder, "type_pointer_i32"),
             ),
@@ -199,7 +199,7 @@ def module(builder):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 target_mb.sys_raw(builder, block, builder.lower(builder.field(builder.use("destructor"), "raw_key"))),
                 _lower_use(builder, "type_pointer_i32"),
             ),

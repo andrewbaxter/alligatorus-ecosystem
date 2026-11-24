@@ -283,7 +283,7 @@ def module(builder, case_name):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -315,7 +315,7 @@ def module(builder, case_name):
         return builder.lower(builder.field(builder.use("sqlite"), name))
 
     def i32(number):
-        return builder.module_builder.as_(builder.number(number), lowered("t_i32"))
+        return builder.module_builder.as_(builder.number(number), lowered("type_i32"))
 
     def i64(number):
         return builder.module_builder.as_(builder.number(number), lowered("type_i64"))
@@ -338,7 +338,7 @@ def module(builder, case_name):
             arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    puts = builder.lower(builder.field(builder.use("c"), "puts"))
+    puts = builder.lower(builder.field(builder.use("libc"), "puts"))
 
     case_names = []
     for case in [candidate for candidate in spec.CASES if candidate["name"] == case_name]:
@@ -547,7 +547,7 @@ def module(builder, case_name):
                     statements.append(
                         builder.module_builder.try_catch_finally(
                             builder.sequence(call("step", builder.use(statement_name)), failed(where + " succeeded")),
-                            ("err", lowered("t_i32"), builder.sequence()),
+                            ("err", lowered("type_i32"), builder.sequence()),
                             None,
                         )
                     )
@@ -575,7 +575,7 @@ def module(builder, case_name):
                 builder.sequence(*statements),
                 (
                     "err",
-                    lowered("t_i32"),
+                    lowered("type_i32"),
                     failed("threw"),
                 ),
                 None,

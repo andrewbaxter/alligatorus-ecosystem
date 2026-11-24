@@ -4,8 +4,8 @@ target).
 `str` (`string_type`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`string_of` makes one
 from the pair; `string_equal(left, b)` compares two; `Kit.string_constant`/`Kit.string_of`); `bytes` (`bytes_type`,
 `bytes_new`, `bytes_ref`, `bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned);
-`t_pu8` is `ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the Kit views
-a buffer's contents as a `str`.
+`type_pointer_u8` is `ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the
+Kit views a buffer's contents as a `str`.
 
 `integers` (`integers_type`, `integers_new`, `integers_ref`, `integers_mut`) is `vec(i32)`, `usizes` (...) `vec(usize)`
 (positions), `f64s` (`f64s_type`, ...) `vec(f64)` and `f32s`
@@ -31,7 +31,7 @@ FILE = "editor-types.atz"
 RECTANGLE_FIELDS = ["x0", "y0", "x1", "y1"]
 
 EXPORTS = [
-    "t_pu8",
+    "type_pointer_u8",
     "string_type",
     "string_of",
     "option_i32_type",
@@ -76,18 +76,18 @@ STYLUS_FIELDS = [
 POINTER_FIELDS = (
     [
         ("kind", "pointer_kind_type"),
-        ("x", "t_f64"),
-        ("y", "t_f64"),
-        ("px", "t_f64"),
-        ("py", "t_f64"),
-        ("button", "t_i32"),
+        ("x", "type_f64"),
+        ("y", "type_f64"),
+        ("px", "type_f64"),
+        ("py", "type_f64"),
+        ("button", "type_i32"),
     ]
     + [(channel, "option_f64_type") for channel in STYLUS_FIELDS]
     + [
-        ("time", "t_f64"),
-        ("shift", "t_bool"),
-        ("control", "t_bool"),
-        ("alt", "t_bool"),
+        ("time", "type_f64"),
+        ("shift", "type_bool"),
+        ("control", "type_bool"),
+        ("alt", "type_bool"),
     ]
 )
 
@@ -106,18 +106,18 @@ def module(builder):
     statements.append(
         builder.let(
             "rgb_type",
-            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("t_f64")] * 3)),
+            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("type_f64")] * 3)),
         )
     )
     statements.append(
         builder.let(
             "rgba_type",
-            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("t_f64")] * 4)),
+            builder.call(builder.field(builder.use("llvm"), "tuple"), builder.tuple(*[builder.use("type_f64")] * 4)),
         )
     )
     component.enum(builder, statements, "canvas_blend", ["normal", "difference"])
     # an optional value (an id) and an optional position or count
-    for prefix, element in [("option_i32", "t_i32"), ("option_usize", "t_usize")]:
+    for prefix, element in [("option_i32", "type_i32"), ("option_usize", "type_usize")]:
         statements.append(
             builder.let(
                 prefix + "_definition", builder.call(builder.field(builder.use("option"), "type"), builder.use(element))
@@ -128,7 +128,7 @@ def module(builder):
     # an optional number (a recorded sample's field the device did not give)
     statements.append(
         builder.let(
-            "option_f64_definition", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))
+            "option_f64_definition", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_f64"))
         )
     )
     for part, key in [("type", "type"), ("some", "some"), ("none", "none")]:
@@ -143,16 +143,18 @@ def module(builder):
         )
     )
     statements.append(
-        builder.let("string_definition", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
+        builder.let(
+            "string_definition", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8"))
+        )
     )
     statements.append(builder.let("string_type", builder.field(builder.use("string_definition"), "type")))
     statements.append(builder.let("string_of", builder.field(builder.use("string_definition"), "of")))
     for prefix, element in [
-        ("bytes", "t_u8"),
-        ("integers", "t_i32"),
-        ("usizes", "t_usize"),
-        ("f64s", "t_f64"),
-        ("f32s", "t_f32"),
+        ("bytes", "type_u8"),
+        ("integers", "type_i32"),
+        ("usizes", "type_usize"),
+        ("f64s", "type_f64"),
+        ("f32s", "type_f32"),
     ]:
         statements.append(
             builder.let(
@@ -172,7 +174,7 @@ def module(builder):
         "string_equal",
         ["left", "right"],
         ["string_type", "string_type"],
-        "t_bool",
+        "type_bool",
         builder.sequence(
             kit.if_(
                 kit.not_equal(builder.field(use("left"), "len"), builder.field(use("right"), "len")),
@@ -180,7 +182,7 @@ def module(builder):
             ),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("left"), "len"),
                 "bytes",
                 kit.if_(
@@ -197,11 +199,11 @@ def module(builder):
         statements,
         "integers_lower_bound",
         ["sorted", "value"],
-        ["integers_ref", "t_i32"],
-        "t_usize",
+        ["integers_ref", "type_i32"],
+        "type_usize",
         builder.sequence(
-            builder.let("low", kit.number(0, "t_usize")),
-            builder.let("high", kit.number(builder.field(use("sorted"), "len"), "t_usize")),
+            builder.let("low", kit.number(0, "type_usize")),
+            builder.let("high", kit.number(builder.field(use("sorted"), "len"), "type_usize")),
             kit.loop(
                 "search",
                 kit.if_(kit.greater_equal(use("low"), use("high")), kit.break_("search")),
@@ -219,8 +221,8 @@ def module(builder):
         statements,
         "integers_add",
         ["sorted", "value"],
-        ["integers_mut", "t_i32"],
-        "t_void",
+        ["integers_mut", "type_i32"],
+        "type_void",
         builder.sequence(
             builder.let("low", kit.call("integers_lower_bound", use("sorted"), use("value"))),
             kit.if_(

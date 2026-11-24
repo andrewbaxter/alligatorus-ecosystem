@@ -114,7 +114,7 @@ def module(builder):
                 builder.let("dabs", kit.library_call("brush", "dabs_new", builder.tuple())),
                 kit.for_(
                     "j",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     builder.field(use("copy"), "len"),
                     "dabs",
                     kit.call_method(
@@ -203,7 +203,7 @@ def module(builder):
             ]
 
         def png_byte(i):
-            return builder.module_builder.as_(kit.call_method(use("png"), "at", i), kit.lower_use("t_i32"))
+            return builder.module_builder.as_(kit.call_method(use("png"), "at", i), kit.lower_use("type_i32"))
 
         out = [
             builder.let(

@@ -36,18 +36,22 @@ def _lower_use(builder, name):
 def module(builder, mode):
     setup = []
     llvm_setup(builder, setup)
-    setup.append(builder.let("t_u8", builder.field(builder.use("llvm"), "u8")))
-    setup.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
-    setup.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
-    setup.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
-    setup.append(builder.let("t_pu8", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_u8"))))
+    setup.append(builder.let("type_u8", builder.field(builder.use("llvm"), "u8")))
+    setup.append(builder.let("type_i1", builder.field(builder.use("llvm"), "i1")))
+    setup.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
+    setup.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
+    setup.append(
+        builder.let(
+            "type_pointer_u8", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_u8"))
+        )
+    )
     setup.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -55,9 +59,9 @@ def module(builder, mode):
 
     top = []
     printf = llvm_top_start(builder, top, setup)
-    puts = builder.lower(builder.field(builder.use("c"), "puts"))
+    puts = builder.lower(builder.field(builder.use("libc"), "puts"))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    for vector_name, element in [("ints", "t_i32"), ("bytes", "t_u8"), ("bits", "t_i1")]:
+    for vector_name, element in [("ints", "type_i32"), ("bytes", "type_u8"), ("bits", "type_i1")]:
         top.append(
             builder.let(vector_name, builder.call(builder.field(builder.use("vec"), "type"), builder.use(element)))
         )
@@ -84,12 +88,12 @@ def module(builder, mode):
             "pushed",
             ["values"],
             ["ints_mut"],
-            "t_void",
+            "type_void",
             builder.sequence(
                 builder.let(
                     "length",
                     builder.module_builder.as_(
-                        builder.field(builder.use("values"), "len"), _lower_use(builder, "t_usize")
+                        builder.field(builder.use("values"), "len"), _lower_use(builder, "type_usize")
                     ),
                 ),
                 builder.call(builder.field(builder.use("values"), "push"), builder.number(1)),
@@ -97,7 +101,7 @@ def module(builder, mode):
                 builder.call(builder.field(builder.use("values"), "push"), builder.number(3)),
                 builder.module_builder.set(
                     builder.call(builder.field(builder.use("values"), "at"), builder.use("length")),
-                    builder.module_builder.as_(builder.number(7), _lower_use(builder, "t_i32")),
+                    builder.module_builder.as_(builder.number(7), _lower_use(builder, "type_i32")),
                 ),
             ),
         )
@@ -113,7 +117,7 @@ def module(builder, mode):
             "pushed_via",
             ["values"],
             ["ints_mut"],
-            "t_void",
+            "type_void",
             builder.sequence(
                 builder.if_only(
                     builder.module_builder.operator_gt(builder.field(builder.use("values"), "len"), builder.number(0)),
@@ -122,13 +126,13 @@ def module(builder, mode):
                 builder.let(
                     "length",
                     builder.module_builder.as_(
-                        builder.field(builder.use("values"), "len"), _lower_use(builder, "t_usize")
+                        builder.field(builder.use("values"), "len"), _lower_use(builder, "type_usize")
                     ),
                 ),
                 builder.call(builder.field(builder.use("values"), "push"), builder.number(4)),
                 builder.module_builder.set(
                     builder.call(builder.field(builder.use("values"), "at"), builder.use("length")),
-                    builder.module_builder.as_(builder.number(8), _lower_use(builder, "t_i32")),
+                    builder.module_builder.as_(builder.number(8), _lower_use(builder, "type_i32")),
                 ),
             ),
         )
@@ -142,7 +146,7 @@ def module(builder, mode):
             arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
-    def counted_loop(label, limit, body, int_type_name="t_i32"):
+    def counted_loop(label, limit, body, int_type_name="type_i32"):
         return app.counted_loop(
             builder, _lower_use(builder, "loop"), _lower_use(builder, int_type_name), label, limit, body
         )
@@ -168,7 +172,7 @@ def module(builder, mode):
         check(method("bit_values", "at", builder.number(0))),
         check(builder.not_(method("bit_values", "at", builder.number(1)))),
         check(method("bit_values", "at", builder.number(2))),
-        builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+        builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         counted_loop(
             "sum",
             COUNT,
@@ -176,12 +180,12 @@ def module(builder, mode):
                 builder.use("sum"),
                 builder.module_builder.operator_add(builder.use("sum"), method("values", "at", builder.use("i"))),
             ),
-            "t_usize",
+            "type_usize",
         ),
         check(builder.equal(builder.use("sum"), builder.number(COUNT * (COUNT - 1) // 2))),
         builder.let("whole_slice", method("values", "slice", builder.tuple())),
         check(builder.equal(builder.field(builder.use("whole_slice"), "len"), builder.number(COUNT))),
-        builder.let("slice_sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+        builder.let("slice_sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         counted_loop(
             "slice_sum",
             COUNT,
@@ -192,7 +196,7 @@ def module(builder, mode):
                     builder.call(builder.field(builder.use("whole_slice"), "at"), builder.use("i")),
                 ),
             ),
-            "t_usize",
+            "type_usize",
         ),
         check(builder.equal(builder.use("slice_sum"), builder.number(COUNT * (COUNT - 1) // 2))),
         builder.let(
@@ -218,7 +222,9 @@ def module(builder, mode):
                     "popped",
                     None,
                     builder.entry("some", builder.use("popped")),
-                    builder.entry("none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_i32"))),
+                    builder.entry(
+                        "none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32"))
+                    ),
                 ),
                 builder.number(COUNT - 1),
             )
@@ -235,7 +241,9 @@ def module(builder, mode):
                     "popped",
                     None,
                     builder.entry("some", builder.use("popped")),
-                    builder.entry("none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_i32"))),
+                    builder.entry(
+                        "none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32"))
+                    ),
                 ),
                 builder.number(-1),
             )
@@ -267,12 +275,12 @@ def module(builder, mode):
                         ),
                         (
                             builder.module_builder.as_(
-                                method("values", "at", builder.number(at)), _lower_use(builder, "t_i32")
+                                method("values", "at", builder.number(at)), _lower_use(builder, "type_i32")
                             )
                             if cast
                             else method("values", "at", builder.number(at))
                         ),
-                        builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_i32")),
+                        builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32")),
                     ),
                     builder.number(want),
                 )
@@ -284,7 +292,7 @@ def module(builder, mode):
             builder.equal(
                 builder.if_else(
                     builder.module_builder.operator_gt(builder.number(4), builder.field(builder.use("values"), "len")),
-                    builder.module_builder.as_(builder.number(-1), _lower_use(builder, "t_i32")),
+                    builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32")),
                     method("values", "at", builder.number(4)),
                 ),
                 builder.number(6),
@@ -325,7 +333,7 @@ def module(builder, mode):
                     builder.sequence(
                         method("values", "push", builder.number(1)),
                         builder.module_builder.return_to(
-                            "__block", builder.module_builder.as_(builder.number(5), _lower_use(builder, "t_i32"))
+                            "__block", builder.module_builder.as_(builder.number(5), _lower_use(builder, "type_i32"))
                         ),
                     ),
                 ),

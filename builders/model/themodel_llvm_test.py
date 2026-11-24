@@ -95,20 +95,20 @@ def module(builder):
             )
 
     def f64(value):
-        return module_builder.as_(builder.number(value), lower_use("t_f64"))
+        return module_builder.as_(builder.number(value), lower_use("type_f64"))
 
     def i32(value):
-        return module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def i64(value):
-        return module_builder.as_(builder.number(value), lower_use("t_i64"))
+        return module_builder.as_(builder.number(value), lower_use("type_i64"))
 
     def usize(value):
         """A usize: the number `value`, or the expression `value` (a length) as one."""
-        return module_builder.as_(builder.number(value) if isinstance(value, int) else value, lower_use("t_usize"))
+        return module_builder.as_(builder.number(value) if isinstance(value, int) else value, lower_use("type_usize"))
 
     def i1(value):
-        return module_builder.as_(builder.boolean(value), lower_use("t_i1"))
+        return module_builder.as_(builder.boolean(value), lower_use("type_i1"))
 
     def method(value, name, *arguments):
         return builder.call(
@@ -283,7 +283,9 @@ def module(builder):
                     None,
                     entry(
                         "circle",
-                        module_builder.as_(builder.field(builder.use("circle_payload"), "radius"), lower_use("t_f64")),
+                        module_builder.as_(
+                            builder.field(builder.use("circle_payload"), "radius"), lower_use("type_f64")
+                        ),
                     ),
                     entry("poly", f64(-1)),
                     entry("empty", f64(-1)),
@@ -305,9 +307,9 @@ def module(builder):
             )
         ),
         # recursion: which types are boxed (decided when the graph was built)
-        check(module_builder.as_(lower_use("boxed_node"), lower_use("t_i1"))),
-        check(module_builder.as_(lower_use("boxed_a_"), lower_use("t_i1"))),
-        check(builder.not_(module_builder.as_(lower_use("boxed_b_"), lower_use("t_i1")))),
+        check(module_builder.as_(lower_use("boxed_node"), lower_use("type_i1"))),
+        check(module_builder.as_(lower_use("boxed_a_"), lower_use("type_i1"))),
+        check(builder.not_(module_builder.as_(lower_use("boxed_b_"), lower_use("type_i1")))),
         # a chain of two nodes: the second boxed into the first's `next`; read through the box (the option's payload,
         # matched through a borrow, is a borrow of the box: `get()` the node's place)
         builder.let(
@@ -342,7 +344,7 @@ def module(builder):
                             builder.field(
                                 builder.call(builder.field(builder.use("next_box"), "get"), builder.tuple()), "value"
                             ),
-                            lower_use("t_i64"),
+                            lower_use("type_i64"),
                         ),
                     ),
                     entry("none", i64(-1)),

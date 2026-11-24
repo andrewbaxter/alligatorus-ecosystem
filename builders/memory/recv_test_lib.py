@@ -52,7 +52,7 @@ def _cell(builder, pointer):
         builder,
         convert(
             builder,
-            lower_times(builder, builder.use("ptr_cast"), BODY_HOST),
+            lower_times(builder, builder.use("pointer_cast"), BODY_HOST),
             pointer,
             lower_times(builder, builder.use("pointer_i32"), BODY_HOST),
         ),
@@ -81,7 +81,7 @@ def _dependency(builder, name, parameters, parameter_types, result_type, *body_)
 
 def _setup(builder, out, target):
     """In the const function's host body: the dependencies, the handle value, the owned type and the result."""
-    for name in ["i32", "void", "ptr_cast", "pointer_void", "pointer_i32"]:
+    for name in ["i32", "void", "pointer_cast", "pointer_void", "pointer_i32"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     out.append(
         _dependency(
@@ -204,7 +204,7 @@ def module(builder):
     bind_value_aspects(builder, out)
     out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
-    for name in ["i32", "void", "ptr_cast", "ptr_to_int"]:
+    for name in ["i32", "void", "pointer_cast", "pointer_to_integer"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
     out.append(
         builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))

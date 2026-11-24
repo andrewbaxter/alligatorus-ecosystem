@@ -23,12 +23,12 @@ def module(builder):
     app.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz"))
     for primitive in ["void", "isize"]:
         app.primitive(primitive)
-    app.pointer_type("t_pointer_void", "t_void")
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("pair_t", kit.record_type([("a", "t_i32"), ("b", "t_i32")]))
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pair_t", kit.record_type([("a", "type_i32"), ("b", "type_i32")]))
     app.function_type("pair_fn_t", [], "pair_t")
-    app.function_type("add_fn_t", ["t_i32", "t_i32"], "t_i32")
-    app.block("slot", "t_pointer_void")
+    app.function_type("add_fn_t", ["type_i32", "type_i32"], "type_i32")
+    app.block("slot", "type_pointer_void")
     check = app.top_start()
     # the exported function with the aggregate result
     app.top.append(
@@ -79,16 +79,16 @@ def module(builder):
         check(builder.equal(use("added"), builder.number(sum(ADDENDS)))),
         # one page more: the growth yields the size before, the new page is addressable
         builder.let("before", memory_call("memory_size", kit.i32(0))),
-        builder.let("grown", memory_call("memory_grow", kit.i32(0), kit.number(1, "t_isize"))),
+        builder.let("grown", memory_call("memory_grow", kit.i32(0), kit.number(1, "type_isize"))),
         check(builder.equal(use("grown"), use("before"))),
         check(builder.equal(memory_call("memory_size", kit.i32(0)), kit.add(use("before"), builder.number(1)))),
         builder.let(
             "fresh",
             target_mb.convert(
                 builder,
-                kit.lower_field("llvm", "int_to_ptr"),
+                kit.lower_field("llvm", "integer_to_pointer"),
                 kit.multiply(use("before"), builder.number(PAGE)),
-                lower_use("t_pi32"),
+                lower_use("type_pointer_i32"),
             ),
         ),
         kit.set(kit.at(use("fresh")), kit.i32(42)),

@@ -278,7 +278,7 @@ def host_definitions(builder, statements):
                 argument(builder, "insts"),
                 "instruction",
                 builder.match_of(
-                    builder.call_method(builder.use("instruction"), "k", builder.tuple()),
+                    builder.call_method(builder.use("instruction"), "kind", builder.tuple()),
                     "p",
                     push(builder, builder.use("out"), builder.use("instruction")),
                     entry(
@@ -345,7 +345,7 @@ def host_definitions(builder, statements):
                 argument(builder, "insts"),
                 "instruction",
                 builder.match_of(
-                    builder.call_method(builder.use("instruction"), "k", builder.tuple()),
+                    builder.call_method(builder.use("instruction"), "kind", builder.tuple()),
                     "p",
                     push(builder, builder.use("out"), builder.use("instruction")),
                     entry(
@@ -376,7 +376,7 @@ def host_definitions(builder, statements):
                                     builder,
                                     "instruction",
                                     entry(
-                                        "k",
+                                        "kind",
                                         builder.call(
                                             builder.lower_use("instruction_throw"),
                                             builder.record(entry("exception", parameter_field(builder, "exception"))),
@@ -526,7 +526,7 @@ def host_definitions(builder, statements):
                 argument(builder, "insts"),
                 "instruction",
                 builder.match_of(
-                    builder.call_method(builder.use("instruction"), "k", builder.tuple()),
+                    builder.call_method(builder.use("instruction"), "kind", builder.tuple()),
                     "p",
                     push(builder, builder.use("out"), builder.use("instruction")),
                     entry("ret", exit_statements("false", parameter_field(builder, "value"), builder.int_of(1))),

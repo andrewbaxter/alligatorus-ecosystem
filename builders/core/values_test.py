@@ -21,8 +21,8 @@ def _check(builder, hash_expr):
     """1 when the hash misses the vector, else 0 (an i32)."""
     return builder.if_else(
         builder.equal(hash_expr, builder.number(EXPECTED)),
-        builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32")),
-        builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32")),
+        builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32")),
+        builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32")),
     )
 
 
@@ -30,9 +30,9 @@ def _i64(builder, high, low):
     """A 64-bit constant from two 32-bit halves (host numbers are doubles)."""
     return builder.module_builder.operator_or(
         builder.module_builder.operator_shl(
-            builder.module_builder.as_(builder.number(high), _lower_use(builder, "t_i64")), builder.number(32)
+            builder.module_builder.as_(builder.number(high), _lower_use(builder, "type_i64")), builder.number(32)
         ),
-        builder.module_builder.as_(builder.number(low), _lower_use(builder, "t_i64")),
+        builder.module_builder.as_(builder.number(low), _lower_use(builder, "type_i64")),
     )
 
 
@@ -42,9 +42,9 @@ def _seed_and_hash(builder, hash_function):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "key"), builder.tuple()),
-                _lower_use(builder, "t_pi64"),
+                _lower_use(builder, "type_pointer_i64"),
             ),
             builder.number(i),
         )
@@ -62,21 +62,21 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     llvm = builder.use("llvm")
     for type_name in ["i32", "i64"]:
-        top.append(builder.let("t_" + type_name, builder.field(llvm, type_name)))
+        top.append(builder.let("type_" + type_name, builder.field(llvm, type_name)))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(llvm, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
-    top.append(builder.let("t_pi64", builder.call(builder.field(llvm, "pointer"), builder.use("t_i64"))))
-    top.append(builder.let("ptr_cast", builder.field(llvm, "ptr_cast")))
+    top.append(builder.let("type_pointer_i64", builder.call(builder.field(llvm, "pointer"), builder.use("type_i64"))))
+    top.append(builder.let("pointer_cast", builder.field(llvm, "pointer_cast")))
     # The module's own key block (an alloc dependency is its instance, so a block of the same name would be another).
     top.append(builder.let("key", builder.call_method(builder.use("llvm_module"), "siphash_key", builder.tuple())))
     hash_function = builder.lower(builder.field(builder.use("values"), "hash"))

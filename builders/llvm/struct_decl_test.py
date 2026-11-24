@@ -19,10 +19,10 @@ def _types(builder, app, implement):
     """The declared records and their pointer types; `implement` gives them their fields (the error module skips
     `node`'s)."""
     lib = app.target_use()
-    app.let("ptr_cast", builder.field(lib, "ptr_cast"))
+    app.let("pointer_cast", builder.field(lib, "pointer_cast"))
     for name in ["node", "record_a", "record_b"]:
         app.let(name, builder.call(builder.field(lib, "record_declare"), builder.string(name)))
-        app.pointer_type("t_p" + name, name)
+        app.pointer_type("type_pointer_" + name, name)
 
     def implement_record(name, fields):
         app.setup.append(
@@ -36,15 +36,22 @@ def _types(builder, app, implement):
 
     if implement:
         implement_record(
-            "node", [builder.entry("next", builder.use("t_pnode")), builder.entry("value", builder.use("t_i32"))]
+            "node",
+            [builder.entry("next", builder.use("type_pointer_node")), builder.entry("value", builder.use("type_i32"))],
         )
     implement_record(
         "record_a",
-        [builder.entry("pointer_b", builder.use("t_precord_b")), builder.entry("number_a", builder.use("t_i32"))],
+        [
+            builder.entry("pointer_b", builder.use("type_pointer_record_b")),
+            builder.entry("number_a", builder.use("type_i32")),
+        ],
     )
     implement_record(
         "record_b",
-        [builder.entry("pointer_a", builder.use("t_precord_a")), builder.entry("number_b", builder.use("t_i32"))],
+        [
+            builder.entry("pointer_a", builder.use("type_pointer_record_a")),
+            builder.entry("number_b", builder.use("type_i32")),
+        ],
     )
 
 
@@ -57,7 +64,7 @@ def _checks(builder, lower_use, check, error):
 
     def block(name, to):
         return target_mb.convert(
-            builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to)
+            builder, lower_use("pointer_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to)
         )
 
     first_node, second_node, record_a_pointer, record_b_pointer = (
@@ -68,12 +75,12 @@ def _checks(builder, lower_use, check, error):
     )
     if error:
         return [
-            builder.let("first_node", block("first_node_block", "t_pnode")),
+            builder.let("first_node", block("first_node_block", "type_pointer_node")),
             check(builder.equal(field_of(first_node, "value"), builder.number(1))),
         ]
     return [
-        builder.let("first_node", block("first_node_block", "t_pnode")),
-        builder.let("second_node", block("second_node_block", "t_pnode")),
+        builder.let("first_node", block("first_node_block", "type_pointer_node")),
+        builder.let("second_node", block("second_node_block", "type_pointer_node")),
         # a self-referencing record: the pointer field is a place, and the pointee is read through it
         builder.module_builder.set(field_of(first_node, "value"), builder.number(1)),
         builder.module_builder.set(field_of(first_node, "next"), second_node),
@@ -84,8 +91,8 @@ def _checks(builder, lower_use, check, error):
         check(builder.equal(field_of(field_of(field_of(first_node, "next"), "next"), "value"), builder.number(1))),
         check(builder.equal(field_of(field_of(second_node, "next"), "value"), builder.number(1))),
         # two mutually referencing records
-        builder.let("record_a_pointer", block("record_a_block", "t_precord_a")),
-        builder.let("record_b_pointer", block("record_b_block", "t_precord_b")),
+        builder.let("record_a_pointer", block("record_a_block", "type_pointer_record_a")),
+        builder.let("record_b_pointer", block("record_b_block", "type_pointer_record_b")),
         builder.module_builder.set(field_of(record_a_pointer, "number_a"), builder.number(10)),
         builder.module_builder.set(field_of(record_a_pointer, "pointer_b"), record_b_pointer),
         builder.module_builder.set(field_of(record_b_pointer, "number_b"), builder.number(20)),

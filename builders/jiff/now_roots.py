@@ -76,7 +76,7 @@ def _native(builder, now_file):
         builder.lower(builder.field(use("libc"), "write")),
         builder.tuple(
             builder.module_builder.as_(builder.number(1), library_type("i32")),
-            target_mb.convert(builder, library_type("ptr_cast"), data, lower_use("type_void_pointer")),
+            target_mb.convert(builder, library_type("pointer_cast"), data, lower_use("type_void_pointer")),
             builder.field(use("out"), "len"),
         ),
     )

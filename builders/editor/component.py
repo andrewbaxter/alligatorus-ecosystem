@@ -271,7 +271,7 @@ class StateKit(Kit):
                     "__state",
                     kind,
                     operation_call,
-                    return_type != "t_void",
+                    return_type != "type_void",
                 ),
             )
 
@@ -374,7 +374,9 @@ def check_utf8(kit, builder, value, text):
         out.append(
             kit.check(
                 kit.equal(
-                    builder.module_builder.as_(kit.call_method(value, "at", builder.number(i)), kit.lower_use("t_i32")),
+                    builder.module_builder.as_(
+                        kit.call_method(value, "at", builder.number(i)), kit.lower_use("type_i32")
+                    ),
                     builder.number(byte),
                 )
             )

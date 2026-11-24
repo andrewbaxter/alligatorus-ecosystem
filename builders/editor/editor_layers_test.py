@@ -114,8 +114,8 @@ def module(builder):
                     "json_writer_int",
                     use("writer"),
                     kit.subtract(
-                        kit.call_method(use("after"), "wrap", kit.lower_use("t_i32")),
-                        kit.call_method(use("before"), "wrap", kit.lower_use("t_i32")),
+                        kit.call_method(use("after"), "wrap", kit.lower_use("type_i32")),
+                        kit.call_method(use("before"), "wrap", kit.lower_use("type_i32")),
                     ),
                 ),
                 builder.let("buffer", written(builder, use("writer"))),

@@ -174,7 +174,7 @@ class _Target(TargetLlvm):
                 ),
             )
         )
-        out.append(builder.let("null_cast", lower_times(builder, builder.use("ptr_cast"), depth)))
+        out.append(builder.let("null_cast", lower_times(builder, builder.use("pointer_cast"), depth)))
 
     def null_pointer(self, builder, pointer_type):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pointer_type` is the lowered
@@ -1493,7 +1493,7 @@ def module(builder):
     statements.append(
         builder.let("pointer_u8", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("u8")))
     )
-    statements.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
+    statements.append(builder.let("pointer_cast", builder.field(builder.use("lib"), "pointer_cast")))
     statements.append(
         builder.let(
             "event_tuple_type",
@@ -1543,8 +1543,8 @@ def module(builder):
     for name in INNER_EXPORTS:
         outer_statements.append(builder.let(name, builder.field(builder.use("inner_module"), name)))
     _over_bytes(builder, outer_statements)
-    # every dependency the module's own parsers and writers made compiles (llvm.atz's `deps_check`)
-    outer_statements.append(builder.call(builder.field(builder.use("lib"), "deps_check"), builder.tuple()))
+    # every dependency the module's own parsers and writers made compiles (llvm.atz's `dependencies_check`)
+    outer_statements.append(builder.call(builder.field(builder.use("lib"), "dependencies_check"), builder.tuple()))
     outer_statements.append(
         builder.return_(
             builder.record(

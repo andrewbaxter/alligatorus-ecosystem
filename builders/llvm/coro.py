@@ -34,7 +34,7 @@ unit `<symbol>.<part>` (its cell), so a module using any of them links it, as a 
 stores) are made again in `resume` and `destroy`, whose bodies and glue use them; `init` alone holds the stores.
 
 The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller
-sizes at compile time (`allocation_dependency` over `frame_t`), and `destroy` runs the compiler's drop glue per
+sizes at compile time (`allocation_dependency` over `frame_type`), and `destroy` runs the compiler's drop glue per
 suspension, which the passes' frame (opaque size, no per-state destroy) does not express.
 
 Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is
@@ -193,7 +193,7 @@ def host_definitions(builder, statements):
             builder,
             builder.let("out", builder.list_new(string_type(builder))),
             builder.match_of(
-                builder.call_method(builder.use("arg"), "k", builder.tuple()),
+                builder.call_method(builder.use("arg"), "kind", builder.tuple()),
                 "p",
                 builder.sequence(),
                 entry("load", push(builder, out, parameter_field(builder, "pointer"))),
@@ -210,7 +210,7 @@ def host_definitions(builder, statements):
             builder,
             builder.let("out", builder.list_new(string_type(builder))),
             builder.match_of(
-                builder.call_method(builder.use("arg"), "k", builder.tuple()),
+                builder.call_method(builder.use("arg"), "kind", builder.tuple()),
                 "p",
                 None,
                 entry("label", builder.sequence()),
@@ -315,7 +315,7 @@ def host_definitions(builder, statements):
             builder,
             builder.return_(
                 builder.match_of(
-                    builder.call_method(builder.use("arg"), "k", builder.tuple()),
+                    builder.call_method(builder.use("arg"), "kind", builder.tuple()),
                     "p",
                     None,
                     entry("label", none),
@@ -403,7 +403,7 @@ def host_definitions(builder, statements):
             builder,
             builder.return_(
                 builder.match_of(
-                    builder.call_method(argument(builder, "instruction"), "k", builder.tuple()),
+                    builder.call_method(argument(builder, "instruction"), "kind", builder.tuple()),
                     "p",
                     None,
                     entry("label", argument(builder, "instruction")),
@@ -614,7 +614,7 @@ def suspend_instruction(builder, loc_, state_number):
         builder,
         "instruction",
         entry(
-            "k", builder.call(builder.lower_use("instruction_suspend"), builder.record(entry("state", state_number)))
+            "kind", builder.call(builder.lower_use("instruction_suspend"), builder.record(entry("state", state_number)))
         ),
         entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
     )
@@ -663,8 +663,8 @@ def type_definitions(builder, statements):
         return graft(builder, code_value_of(builder, code_none(builder, loc(builder)), builder.use(name)))
 
     def suspension(instructions, glue):
-        """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
-        instruction, numbered, with `glue` (a code) its drop glue."""
+        """Host statements of a suspension's call: the instructions `prelude_instructions` (a host list) then the
+        `suspend` instruction, numbered, with `glue` (a code) its drop glue."""
         return [
             builder.let("module", llvm_ir._current_module(builder)),
             builder.let("state_number", builder.call_method(builder.use("module"), "fresh_number", builder.tuple())),
@@ -1302,7 +1302,7 @@ def await_function_definition(builder, statements):
 def result_type(builder):
     """`coro_at`'s result: the frame type, the four functions' symbols and their types."""
     return builder.record(
-        entry("frame_t", eval_type(builder)),
+        entry("frame_type", eval_type(builder)),
         entry("init", string_type(builder)),
         entry("resume", string_type(builder)),
         entry("destroy", string_type(builder)),
@@ -1330,9 +1330,9 @@ def function_type(builder, parameters, result, throws):
 
 
 def split_tail(builder, ok_type):
-    """`coro_at`'s end (after the body compile: `out` its instructions, `pre` the parameter stores, `sig` the
-    parameter signature, `sstart` the first slot index, `glue0` the start's drop glue, `throws` the coroutine's
-    exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
+    """`coro_at`'s end (after the body compile: `out` its instructions, `prelude_instructions` the parameter stores,
+    `signature` the parameter signature, `slot_start` the first slot index, `glue0` the start's drop glue, `throws` the
+    coroutine's exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
     loc_ = builder.use("loc")
     i32 = builder.use("i32")
     i1 = builder.use("i1")
@@ -1358,7 +1358,7 @@ def split_tail(builder, ok_type):
                     builder, construct(builder, "type_pointer", entry("pointee", pointee)), register
                 ),
             ),
-            entry("base", builder.use("frame_t")),
+            entry("base", builder.use("frame_type")),
             entry("pointer", builder.string(FRAME)),
             entry("indices", builder.list_new(llvm_value_type, value_i32(builder.string("0")), value_i32(index))),
         )
@@ -1413,7 +1413,7 @@ def split_tail(builder, ok_type):
         return construct(
             builder,
             "instruction",
-            entry("k", builder.call(builder.lower_use("instruction_trap"), builder.tuple())),
+            entry("kind", builder.call(builder.lower_use("instruction_trap"), builder.tuple())),
             entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
         )
 
@@ -1443,7 +1443,7 @@ def split_tail(builder, ok_type):
         )
 
     def kind(instruction):
-        return builder.call_method(instruction, "k", builder.tuple())
+        return builder.call_method(instruction, "kind", builder.tuple())
 
     def map_get_integer(mapping, key):
         return builder.module_builder.as_(builder.call_method(mapping, "get", key), builder.module_builder.types_int())
@@ -1526,12 +1526,12 @@ def split_tail(builder, ok_type):
             builder.record(
                 entry("name", name),
                 entry("return_type", result),
-                entry("sig", signature),
+                entry("signature", signature),
                 entry("insts", instructions),
                 entry("allocas", allocas),
                 entry("loc", loc_),
                 entry("public", builder.boolean(False)),
-                entry("attrs", builder.string_constant("")),
+                entry("attributes", builder.string_constant("")),
             ),
         )
 
@@ -1620,12 +1620,12 @@ def split_tail(builder, ok_type):
         ]
 
     def parameter_places(output, suffix):
-        """Statements: onto `output`, the registers the parameter stores (`pre`) define: the places of an aggregate
-        parameter's parts, addresses over its slot (which the prologue gives under its own name), that the body and
-        the glue use; `init` alone holds the stores."""
+        """Statements: onto `output`, the registers the parameter stores (`prelude_instructions`) define: the places of
+        an aggregate parameter's parts, addresses over its slot (which the prologue gives under its own name), that the
+        body and the glue use; `init` alone holds the stores."""
         return [
             builder.foreach(
-                builder.use("pre"),
+                builder.use("prelude_instructions"),
                 "parameter_place" + suffix,
                 builder.if_only(
                     builder.field(definition_of(builder.use("parameter_place" + suffix)), "is_some"),
@@ -1666,7 +1666,7 @@ def split_tail(builder, ok_type):
     return [
         builder.let("i32", llvm_ir._integer_type(builder, "i32")),
         builder.let("i1", llvm_ir._integer_type(builder, "i1")),
-        # The function's slots from `sstart` (the parameters' first).
+        # The function's slots from `slot_start` (the parameters' first).
         builder.let("slot_types", builder.map_new(string_type(builder), eval_type(builder))),
         builder.let("slot_names", builder.list_new(string_type(builder))),
         builder.let("parameter_slots", builder.list_new(string_type(builder))),
@@ -1676,7 +1676,7 @@ def split_tail(builder, ok_type):
             "slot_entry",
             builder.sequence(
                 builder.if_only(
-                    builder.module_builder.operator_ge(counter("slot_index"), counter("sstart")),
+                    builder.module_builder.operator_ge(counter("slot_index"), counter("slot_start")),
                     builder.sequence(
                         builder.let(
                             "slot_name", builder.call_method(builder.use("slot_entry"), "name", builder.tuple())
@@ -1689,7 +1689,7 @@ def split_tail(builder, ok_type):
                         ),
                         builder.if_only(
                             builder.module_builder.operator_lt(
-                                builder.module_builder.operator_sub(counter("slot_index"), counter("sstart")),
+                                builder.module_builder.operator_sub(counter("slot_index"), counter("slot_start")),
                                 builder.field(argument(builder, "parameters"), "len"),
                             ),
                             push(builder, builder.use("parameter_slots"), builder.use("slot_name")),
@@ -2183,16 +2183,18 @@ def split_tail(builder, ok_type):
             ),
         ),
         builder.let(
-            "frame_t",
+            "frame_type",
             construct(
                 builder,
                 "type_struct",
-                entry("name", builder.concatenate(builder.use("fname"), builder.string(".frame"))),
+                entry("name", builder.concatenate(builder.use("function_name"), builder.string(".frame"))),
                 entry("fields", builder.use("fields")),
                 entry("tail", builder.option_none(lowered_object_type(builder, "struct_tail"))),
             ),
         ),
-        builder.let("frame_pointer_type", construct(builder, "type_pointer", entry("pointee", builder.use("frame_t")))),
+        builder.let(
+            "frame_pointer_type", construct(builder, "type_pointer", entry("pointee", builder.use("frame_type")))
+        ),
         # The label after each suspension, by its state number.
         builder.let("resume_labels", builder.map_new(string_type(builder), string_type(builder))),
         builder.foreach(
@@ -2355,7 +2357,7 @@ def split_tail(builder, ok_type):
         ),
         builder.let("resume_abi", exc.abi_result(builder, builder.use("body_context"), i1, builder.use("throws"))),
         define(
-            builder.concatenate(builder.use("fname"), builder.string(".resume")),
+            builder.concatenate(builder.use("function_name"), builder.string(".resume")),
             builder.use("resume_abi"),
             builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
             host_call_record(
@@ -2448,7 +2450,7 @@ def split_tail(builder, ok_type):
             ),
         ),
         define(
-            builder.concatenate(builder.use("fname"), builder.string(".destroy")),
+            builder.concatenate(builder.use("function_name"), builder.string(".destroy")),
             construct_with(builder, "type_void", builder.tuple()),
             builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
             builder.use("destroy_instructions"),
@@ -2470,7 +2472,7 @@ def split_tail(builder, ok_type):
             ),
         ),
         builder.foreach(
-            builder.use("pre"),
+            builder.use("prelude_instructions"),
             "parameter_store",
             push(builder, builder.use("init_instructions"), builder.use("parameter_store")),
         ),
@@ -2488,12 +2490,12 @@ def split_tail(builder, ok_type):
         push(builder, builder.use("init_instructions"), return_void()),
         builder.let("init_signature", builder.list_new(string_type(builder), builder.string("ptr " + FRAME))),
         builder.foreach(
-            builder.use("sig"),
+            builder.use("signature"),
             "signature_entry",
             push(builder, builder.use("init_signature"), builder.use("signature_entry")),
         ),
         define(
-            builder.concatenate(builder.use("fname"), builder.string(".init")),
+            builder.concatenate(builder.use("function_name"), builder.string(".init")),
             construct_with(builder, "type_void", builder.tuple()),
             builder.use("init_signature"),
             builder.use("init_instructions"),
@@ -2579,7 +2581,7 @@ def split_tail(builder, ok_type):
             ),
         ),
         define(
-            builder.concatenate(builder.use("fname"), builder.string(".result")),
+            builder.concatenate(builder.use("function_name"), builder.string(".result")),
             builder.use("function_result_type"),
             builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
             builder.use("result_instructions"),
@@ -2587,7 +2589,7 @@ def split_tail(builder, ok_type):
         ),
         builder.let("init_parameters", builder.list_new(eval_type(builder), builder.use("frame_pointer_type"))),
         builder.foreach(
-            builder.use("ptypes"),
+            builder.use("parameter_types"),
             "parameter_type",
             push(builder, builder.use("init_parameters"), builder.use("parameter_type")),
         ),
@@ -2612,7 +2614,7 @@ def split_tail(builder, ok_type):
         ),
         count_let(builder, "new_argument_index"),
         builder.foreach(
-            builder.use("ptypes"),
+            builder.use("parameter_types"),
             "parameter_type",
             builder.sequence(
                 push(
@@ -2643,7 +2645,7 @@ def split_tail(builder, ok_type):
                     llvm_ir._llvm_value_new(
                         builder,
                         builder.use("init_function_type"),
-                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init")),
+                        builder.concatenate(builder.string("@"), builder.use("function_name"), builder.string(".init")),
                     ),
                 ),
                 entry("arguments", builder.use("new_arguments")),
@@ -2653,7 +2655,7 @@ def split_tail(builder, ok_type):
         push(
             builder,
             builder.use("new_instructions"),
-            load(builder.use("new_frame_value"), builder.use("frame_t"), builder.string(NEW_FRAME)),
+            load(builder.use("new_frame_value"), builder.use("frame_type"), builder.string(NEW_FRAME)),
         ),
         push(
             builder,
@@ -2661,14 +2663,14 @@ def split_tail(builder, ok_type):
             return_instruction(
                 builder.option_some(
                     llvm_value_type,
-                    llvm_ir._llvm_value_new(builder, builder.use("frame_t"), builder.use("new_frame_value")),
+                    llvm_ir._llvm_value_new(builder, builder.use("frame_type"), builder.use("new_frame_value")),
                 )
             ),
         ),
         define(
-            builder.concatenate(builder.use("fname"), builder.string(".new")),
-            builder.use("frame_t"),
-            builder.use("sig"),
+            builder.concatenate(builder.use("function_name"), builder.string(".new")),
+            builder.use("frame_type"),
+            builder.use("signature"),
             builder.use("new_instructions"),
             builder.list_new(
                 lowered_object_type(builder, "function_slot"),
@@ -2676,7 +2678,7 @@ def split_tail(builder, ok_type):
                     builder,
                     "function_slot",
                     entry("name", builder.string(NEW_FRAME)),
-                    entry("type", builder.use("frame_t")),
+                    entry("type", builder.use("frame_type")),
                 ),
             ),
         ),
@@ -2684,21 +2686,28 @@ def split_tail(builder, ok_type):
             builder.eresult_ok(
                 ok_type,
                 builder.record(
-                    entry("frame_t", builder.use("frame_t")),
+                    entry("frame_type", builder.use("frame_type")),
                     entry(
-                        "init", builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init"))
+                        "init",
+                        builder.concatenate(builder.string("@"), builder.use("function_name"), builder.string(".init")),
                     ),
                     entry(
                         "resume",
-                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".resume")),
+                        builder.concatenate(
+                            builder.string("@"), builder.use("function_name"), builder.string(".resume")
+                        ),
                     ),
                     entry(
                         "destroy",
-                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".destroy")),
+                        builder.concatenate(
+                            builder.string("@"), builder.use("function_name"), builder.string(".destroy")
+                        ),
                     ),
                     entry(
                         "result",
-                        builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".result")),
+                        builder.concatenate(
+                            builder.string("@"), builder.use("function_name"), builder.string(".result")
+                        ),
                     ),
                     entry("init_type", builder.use("init_function_type")),
                     entry("resume_type", builder.use("resume_type")),
@@ -2721,14 +2730,15 @@ def split_tail(builder, ok_type):
                         ),
                     ),
                     entry(
-                        "new", builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".new"))
+                        "new",
+                        builder.concatenate(builder.string("@"), builder.use("function_name"), builder.string(".new")),
                     ),
                     entry(
                         "new_type",
                         function_type(
                             builder,
-                            builder.use("ptypes"),
-                            builder.use("frame_t"),
+                            builder.use("parameter_types"),
+                            builder.use("frame_type"),
                             builder.option_none(eval_type(builder)),
                         ),
                     ),
@@ -2750,7 +2760,7 @@ def coroutine_result_type(builder):
     """What `coroutine_function` and `coroutine_dependency` yield: the frame type, the five functions, the `await`,
     whether the coroutine throws and returns, where its body is."""
     return builder.record(
-        entry("frame_t", eval_type(builder)),
+        entry("frame_type", eval_type(builder)),
         *[entry(part, builder.module_builder.eval_value()) for part in DEPENDENCY_PARTS],
         entry("await", builder.module_builder.eval_value()),
         entry("call", builder.module_builder.eval_value()),
@@ -2887,7 +2897,7 @@ def dependency_definitions(builder, statements):
             *dependency_of("new", argument(builder, "parameters")),
             builder.return_(
                 builder.record(
-                    entry("frame_t", builder.field(builder.use("split"), "frame_t")),
+                    entry("frame_type", builder.field(builder.use("split"), "frame_type")),
                     *[
                         (
                             entry(
@@ -2940,7 +2950,7 @@ def dependency_definitions(builder, statements):
 
 
 def outer_stage_definitions(builder, statements, exported, module_type):
-    """`llvm.suspend` and `llvm.coroutine_function{module, name, parameters, type, body}` → `{frame_t, init, resume,
+    """`llvm.suspend` and `llvm.coroutine_function{module, name, parameters, type, body}` → `{frame_type, init, resume,
     destroy, result, await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other
     coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is
     where its body is (what a library checking a coroutine it takes reports errors at)."""
@@ -2970,7 +2980,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         """Host expression: the global type naming the constant symbol `ref` of `base`."""
         return builder.module_builder.as_(
             builder.call(
-                builder.field(builder.lower_use("k"), "type_global_new"),
+                builder.field(builder.lower_use("type_stage"), "type_global_new"),
                 builder.record(entry("ref", reference), entry("base", base), entry("mem", builder.boolean(False))),
             ),
             eval_type(builder),
@@ -2981,7 +2991,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         return lower_wrapper(
             builder,
             builder.call(
-                builder.field(builder.lower_use("k"), "type_coroutine_in_new"),
+                builder.field(builder.lower_use("type_stage"), "type_coroutine_in_new"),
                 builder.record(entry("fn", builder.use(function_name))),
             ),
         )
@@ -3050,7 +3060,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
             ),
             builder.return_(
                 builder.record(
-                    entry("frame_t", builder.field(builder.use("split"), "frame_t")),
+                    entry("frame_type", builder.field(builder.use("split"), "frame_type")),
                     entry("init", coroutine_in("init_global")),
                     entry(
                         "resume", builder.call(builder.module_builder.eval_lower_empty(), builder.use("resume_global"))
@@ -3071,7 +3081,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                         lower_wrapper(
                             builder,
                             builder.call(
-                                builder.field(builder.lower_use("k"), "type_await_new"),
+                                builder.field(builder.lower_use("type_stage"), "type_await_new"),
                                 builder.record(
                                     entry("resume", builder.use("resume_global")),
                                     entry("result", builder.use("result_global")),
@@ -3084,7 +3094,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                         lower_wrapper(
                             builder,
                             builder.call(
-                                builder.field(builder.lower_use("k"), "type_call_new"),
+                                builder.field(builder.lower_use("type_stage"), "type_call_new"),
                                 builder.record(
                                     entry("new", builder.use("new_global")),
                                     entry("resume", builder.use("resume_global")),

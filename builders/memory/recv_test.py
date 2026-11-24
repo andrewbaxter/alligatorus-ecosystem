@@ -27,7 +27,7 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -62,7 +62,7 @@ def module(builder, mode):
                 check(
                     builder.equal(
                         method("first", "get"),
-                        builder.module_builder.as_(builder.number(2), _lower_use(builder, "t_i32")),
+                        builder.module_builder.as_(builder.number(2), _lower_use(builder, "type_i32")),
                     )
                 ),
             ],
@@ -72,13 +72,13 @@ def module(builder, mode):
         body = builder.sequence(
             builder.let("first", new()),
             method("first", "add", as_ref("first")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         )
     elif mode == ERROR_BORROW:
         body = builder.sequence(
             builder.let("first", new()),
             builder.let("second", method("first", "make")),
-            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32"))),
+            builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         )
     else:
         raise AssertionError(mode)

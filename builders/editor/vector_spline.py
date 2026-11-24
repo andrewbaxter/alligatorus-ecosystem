@@ -151,12 +151,12 @@ def draw_segments(builder, kit, spline_call, canvas_call, canvas, segments):
     use = builder.use
     return kit.for_(
         "segment_index",
-        kit.number(0, "t_usize"),
+        kit.number(0, "type_usize"),
         builder.field(segments, "len"),
         "segments",
         kit.for_(
             "j",
-            kit.number(0, "t_usize"),
+            kit.number(0, "type_usize"),
             builder.number(17),
             "steps",
             builder.let(
@@ -197,7 +197,7 @@ def module(builder):
             "point_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(*[entry(field, builder.use("t_f64")) for field in POINT_FIELDS]),
+                builder.record(*[entry(field, builder.use("type_f64")) for field in POINT_FIELDS]),
             ),
         )
     )
@@ -207,7 +207,7 @@ def module(builder):
             "nearest_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
-                builder.record(entry("segment", builder.use("t_usize")), entry("u", builder.use("t_f64"))),
+                builder.record(entry("segment", builder.use("type_usize")), entry("u", builder.use("type_f64"))),
             ),
         )
     )
@@ -228,17 +228,20 @@ def module(builder):
         builder,
         statements,
         "node",
-        [(column, "t_f64") for column in NODE_COLUMNS]
+        [(column, "type_f64") for column in NODE_COLUMNS]
         + [("geometry", "geometry_type"), ("channels", "f64s_type"), ("interpolations", "interpolations_type")],
     )
     record(
-        builder, statements, "segment", [(column, "t_f64") for column in CONTROL_COLUMNS] + [("lengths", "f64s_type")]
+        builder,
+        statements,
+        "segment",
+        [(column, "type_f64") for column in CONTROL_COLUMNS] + [("lengths", "f64s_type")],
     )
     record(
         builder,
         statements,
         "sample",
-        [(column, "t_f64") for column in SAMPLE_COLUMNS] + [("segment", "t_usize"), ("channels", "f64s_type")],
+        [(column, "type_f64") for column in SAMPLE_COLUMNS] + [("segment", "type_usize"), ("channels", "f64s_type")],
     )
     # the vecs of those (their constructors are the `*_new` dependencies below, so the vec's own is `_vec_new`)
     for name, element in [("segments", "segment_type"), ("samples", "sample_type")]:
@@ -256,7 +259,7 @@ def module(builder):
             )
         statements.append(builder.let(name + "_vec_new", builder.field(builder.use(name + "_definition"), "new")))
     vec(builder, statements, "nodes", "node_type")
-    record(builder, statements, "spline", [("nodes", "nodes_type"), ("channel_count", "t_usize")])
+    record(builder, statements, "spline", [("nodes", "nodes_type"), ("channel_count", "type_usize")])
     use = builder.use
     f64 = kit.f64
 
@@ -309,7 +312,7 @@ def module(builder):
         statements,
         "spline_new",
         ["channel_count"],
-        ["t_usize"],
+        ["type_usize"],
         "spline_type",
         builder.return_(
             kit.call(
@@ -325,9 +328,11 @@ def module(builder):
         "spline_count",
         ["spline"],
         ["spline_ref"],
-        "t_usize",
+        "type_usize",
         builder.return_(
-            builder.module_builder.as_(builder.field(field_of(use("spline"), "nodes"), "len"), kit.lower_use("t_usize"))
+            builder.module_builder.as_(
+                builder.field(field_of(use("spline"), "nodes"), "len"), kit.lower_use("type_usize")
+            )
         ),
     )
     # The geometries and interpolations by name (a document's), and back; an unknown name traps.
@@ -376,8 +381,8 @@ def module(builder):
             "spline_%s_index" % name,
             ["value"],
             [name + "_type"],
-            "t_i32",
-            builder.return_(builder.module_builder.as_(use("value"), kit.lower_use("t_i32"))),
+            "type_i32",
+            builder.return_(builder.module_builder.as_(use("value"), kit.lower_use("type_i32"))),
         )
     # A zeroed node of the spline's channel count (owned).
     kit.dependency(
@@ -391,7 +396,7 @@ def module(builder):
             builder.let("interpolation_values", kit.call("interpolations_new", builder.tuple())),
             kit.for_(
                 "__channel",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channels",
                 kit.call_method(use("channel_values"), "push", f64(0)),
@@ -415,7 +420,7 @@ def module(builder):
         "spline_push",
         ["spline"],
         ["spline_mut"],
-        "t_usize",
+        "type_usize",
         builder.sequence(
             builder.let("i", kit.call("spline_count", use("spline"))),
             kit.call_method(field_of(use("spline"), "nodes"), "push", kit.call("spline_node_new", use("spline"))),
@@ -426,8 +431,8 @@ def module(builder):
         statements,
         "spline_insert",
         ["spline", "i"],
-        ["spline_mut", "t_usize"],
-        "t_void",
+        ["spline_mut", "type_usize"],
+        "type_void",
         kit.call_method(
             field_of(use("spline"), "nodes"),
             "insert",
@@ -438,8 +443,8 @@ def module(builder):
         statements,
         "spline_remove",
         ["spline", "i"],
-        ["spline_mut", "t_usize"],
-        "t_void",
+        ["spline_mut", "type_usize"],
+        "type_void",
         # the removed node, bound so it drops (an owned temporary cannot be dropped in place)
         builder.sequence(builder.let("gone", kit.call_method(field_of(use("spline"), "nodes"), "remove", use("i")))),
     )
@@ -448,7 +453,7 @@ def module(builder):
         "spline_clear",
         ["spline"],
         ["spline_mut"],
-        "t_void",
+        "type_void",
         kit.call_method(field_of(use("spline"), "nodes"), "clear", builder.tuple()),
     )
     kit.dependency(
@@ -456,13 +461,13 @@ def module(builder):
         "spline_copy",
         ["destination", "source"],
         ["spline_mut", "spline_ref"],
-        "t_void",
+        "type_void",
         builder.sequence(
             kit.call("spline_clear", use("destination")),
             kit.set(field_of(use("destination"), "channel_count"), field_of(use("source"), "channel_count")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 kit.call("spline_count", use("source")),
                 "nodes",
                 builder.let("j", kit.call("spline_push", use("destination"))),
@@ -474,7 +479,7 @@ def module(builder):
                 ],
                 kit.for_(
                     "channel",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     field_of(use("source"), "channel_count"),
                     "channels",
                     kit.set(
@@ -523,13 +528,13 @@ def module(builder):
         statements,
         "segments_resize",
         ["segments", "count"],
-        ["segments_mut", "t_usize"],
-        "t_void",
+        ["segments_mut", "type_usize"],
+        "type_void",
         builder.sequence(
             kit.call_method(use("segments"), "clear", builder.tuple()),
             kit.for_(
                 "__zero",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("count"),
                 "zeros",
                 kit.call_method(use("segments"), "push", kit.call("segment_zero")),
@@ -558,8 +563,8 @@ def module(builder):
         statements,
         "spline_catmull",
         [point + axis for point in "abcd" for axis in "xy"] + ["segments", "i"],
-        ["t_f64"] * 8 + ["segments_mut", "t_usize"],
-        "t_void",
+        ["type_f64"] * 8 + ["segments_mut", "type_usize"],
+        "type_void",
         builder.sequence(
             # knot intervals: square roots of the chords (centripetal), never zero
             builder.let(
@@ -703,7 +708,7 @@ def module(builder):
         statements,
         "spline_point",
         ["segments", "i", "u"],
-        ["segments_ref", "t_usize", "t_f64"],
+        ["segments_ref", "type_usize", "type_f64"],
         "point_type",
         builder.sequence(
             *[builder.let(column, element_field(use("segments"), column, use("i"))) for column in CONTROL_COLUMNS],
@@ -733,8 +738,8 @@ def module(builder):
         statements,
         "spline_measure",
         ["segments", "i"],
-        ["segments_mut", "t_usize"],
-        "t_void",
+        ["segments_mut", "type_usize"],
+        "type_void",
         builder.sequence(
             builder.let("accumulated", f64(0)),
             builder.let("previous_x", element_field(use("segments"), "x0", use("i"))),
@@ -742,7 +747,7 @@ def module(builder):
             kit.set(length_entry(use("segments"), use("i"), builder.number(0)), f64(0)),
             kit.for_(
                 "j",
-                kit.number(1, "t_usize"),
+                kit.number(1, "type_usize"),
                 builder.number(SUBDIVISIONS + 1),
                 "steps",
                 builder.let(
@@ -784,8 +789,8 @@ def module(builder):
         statements,
         "spline_natural",
         ["spline", "segments", "from", "to"],
-        ["spline_ref", "segments_mut", "t_usize", "t_usize"],
-        "t_void",
+        ["spline_ref", "segments_mut", "type_usize", "type_usize"],
+        "type_void",
         builder.sequence(
             builder.let("segment_count", kit.subtract(use("to"), use("from"))),
             # per node j: chord (chord to the next), second_x, second_y (second derivatives), c' and dx', dy' of the
@@ -797,7 +802,7 @@ def module(builder):
             ],
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "chords",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
@@ -821,7 +826,7 @@ def module(builder):
             # forward elimination over the interior nodes 1..n-1 (the ends' second derivatives are 0)
             kit.for_(
                 "j",
-                kit.number(1, "t_usize"),
+                kit.number(1, "type_usize"),
                 use("segment_count"),
                 "forward",
                 builder.let("previous_chord", scratch("chord", kit.subtract(use("j"), builder.number(1)))),
@@ -837,7 +842,8 @@ def module(builder):
                     kit.if_else(
                         kit.greater(use("j"), builder.number(1)),
                         builder.module_builder.as_(
-                            scratch("modified_upper", kit.subtract(use("j"), builder.number(1))), kit.lower_use("t_f64")
+                            scratch("modified_upper", kit.subtract(use("j"), builder.number(1))),
+                            kit.lower_use("type_f64"),
                         ),
                         f64(0),
                     ),
@@ -877,7 +883,7 @@ def module(builder):
                                 kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
                                     scratch("modified_right_" + axis, kit.subtract(use("j"), builder.number(1))),
-                                    kit.lower_use("t_f64"),
+                                    kit.lower_use("type_f64"),
                                 ),
                                 f64(0),
                             ),
@@ -919,7 +925,7 @@ def module(builder):
             # each segment's Bézier: the end derivatives of its cubic
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("chord", scratch("chord", use("j"))),
@@ -1015,8 +1021,8 @@ def module(builder):
         statements,
         "spline_hobby_velocity",
         ["departure", "arrival"],
-        ["t_f64", "t_f64"],
-        "t_f64",
+        ["type_f64", "type_f64"],
+        "type_f64",
         builder.sequence(
             builder.let("sine_departure", math_call("math_sin", use("departure"))),
             builder.let("sine_arrival", math_call("math_sin", use("arrival"))),
@@ -1067,8 +1073,8 @@ def module(builder):
         statements,
         "spline_hobby",
         ["spline", "segments", "from", "to"],
-        ["spline_ref", "segments_mut", "t_usize", "t_usize"],
-        "t_void",
+        ["spline_ref", "segments_mut", "type_usize", "type_usize"],
+        "type_void",
         builder.sequence(
             builder.let("segment_count", kit.subtract(use("to"), use("from"))),
             # per node j: chord_length and chord_angle (the chord to the next node: length and angle), turning, the row
@@ -1090,7 +1096,7 @@ def module(builder):
             ],
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "chords",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
@@ -1114,7 +1120,7 @@ def module(builder):
             kit.set(hobby_value("turning", use("segment_count")), f64(0)),
             kit.for_(
                 "j",
-                kit.number(1, "t_usize"),
+                kit.number(1, "type_usize"),
                 use("segment_count"),
                 "turns",
                 builder.let("previous_index", kit.subtract(kit.add(use("from"), use("j")), builder.number(1))),
@@ -1165,7 +1171,7 @@ def module(builder):
                     # the rows of th_1..th_n-1
                     kit.for_(
                         "j",
-                        kit.number(1, "t_usize"),
+                        kit.number(1, "type_usize"),
                         use("segment_count"),
                         "rows",
                         builder.let(
@@ -1220,7 +1226,7 @@ def module(builder):
                     # forward elimination
                     kit.for_(
                         "j",
-                        kit.number(1, "t_usize"),
+                        kit.number(1, "type_usize"),
                         use("segment_count"),
                         "forward",
                         builder.let(
@@ -1229,7 +1235,7 @@ def module(builder):
                                 kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
                                     hobby_value("modified_upper", kit.subtract(use("j"), builder.number(1))),
-                                    kit.lower_use("t_f64"),
+                                    kit.lower_use("type_f64"),
                                 ),
                                 f64(0),
                             ),
@@ -1240,7 +1246,7 @@ def module(builder):
                                 kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
                                     hobby_value("departure", kit.subtract(use("j"), builder.number(1))),
-                                    kit.lower_use("t_f64"),
+                                    kit.lower_use("type_f64"),
                                 ),
                                 f64(0),
                             ),
@@ -1300,7 +1306,7 @@ def module(builder):
             # each segment's Bézier
             kit.for_(
                 "j",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
@@ -1369,7 +1375,7 @@ def module(builder):
         "spline_prepare",
         ["spline", "segments"],
         ["spline_ref", "segments_mut"],
-        "t_void",
+        "type_void",
         builder.sequence(
             builder.let("node_count", kit.call("spline_count", use("spline"))),
             builder.let(
@@ -1377,13 +1383,13 @@ def module(builder):
                 kit.if_else(
                     kit.greater(use("node_count"), builder.number(0)),
                     kit.subtract(use("node_count"), builder.number(1)),
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                 ),
             ),
             kit.call("segments_resize", use("segments"), use("segment_count")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("b", use("i")),
@@ -1533,7 +1539,7 @@ def module(builder):
                     builder.let("run", kit.call("option_usize_none")),
                     kit.for_(
                         "i",
-                        kit.number(0, "t_usize"),
+                        kit.number(0, "type_usize"),
                         kit.add(use("segment_count"), builder.number(1)),
                         "runs",
                         builder.let(
@@ -1575,7 +1581,7 @@ def module(builder):
             ],
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "measure",
                 kit.call("spline_measure", use("segments"), use("i")),
@@ -1587,12 +1593,12 @@ def module(builder):
         "spline_length",
         ["segments"],
         ["segments_ref"],
-        "t_f64",
+        "type_f64",
         builder.sequence(
             builder.let("accumulated", f64(0)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("segments"), "len"),
                 "sum",
                 assign(
@@ -1609,8 +1615,8 @@ def module(builder):
         statements,
         "spline_channel",
         ["spline", "i", "u", "channel"],
-        ["spline_ref", "t_usize", "t_f64", "t_usize"],
-        "t_f64",
+        ["spline_ref", "type_usize", "type_f64", "type_usize"],
+        "type_f64",
         builder.sequence(
             builder.let("node_count", kit.call("spline_count", use("spline"))),
             builder.let("value_start", channel_place(use("spline"), use("i"), use("channel"))),
@@ -1703,12 +1709,12 @@ def module(builder):
         statements,
         "spline_parameter",
         ["segments", "i", "length"],
-        ["segments_ref", "t_usize", "t_f64"],
-        "t_f64",
+        ["segments_ref", "type_usize", "type_f64"],
+        "type_f64",
         builder.sequence(
             kit.for_(
                 "j",
-                kit.number(1, "t_usize"),
+                kit.number(1, "type_usize"),
                 builder.number(SUBDIVISIONS + 1),
                 "find",
                 builder.let("length_at", length_entry(use("segments"), use("i"), use("j"))),
@@ -1745,14 +1751,14 @@ def module(builder):
         statements,
         "spline_fill",
         ["spline", "segments", "i", "u", "s", "out"],
-        ["spline_ref", "segments_ref", "t_usize", "t_f64", "t_f64", "samples_mut"],
-        "t_void",
+        ["spline_ref", "segments_ref", "type_usize", "type_f64", "type_f64", "samples_mut"],
+        "type_void",
         builder.sequence(
             builder.let("point", kit.call("spline_point", use("segments"), use("i"), use("u"))),
             builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
             kit.for_(
                 "channel",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channels",
                 kit.call_method(
@@ -1790,20 +1796,20 @@ def module(builder):
         statements,
         "spline_sample",
         ["spline", "segments", "spacing", "out"],
-        ["spline_ref", "segments_ref", "t_f64", "samples_mut"],
-        "t_void",
+        ["spline_ref", "segments_ref", "type_f64", "samples_mut"],
+        "type_void",
         builder.sequence(
             kit.call_method(use("out"), "clear", builder.tuple()),
             builder.let(
                 "segment_count",
-                builder.module_builder.as_(builder.field(use("segments"), "len"), kit.lower_use("t_usize")),
+                builder.module_builder.as_(builder.field(use("segments"), "len"), kit.lower_use("type_usize")),
             ),
             kit.if_(kit.equal(use("segment_count"), builder.number(0)), kit.return_()),
             builder.let("base", f64(0)),
             builder.let("next", f64(0)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("segment_length", length_entry(use("segments"), use("i"), builder.number(SUBDIVISIONS))),
@@ -1848,15 +1854,15 @@ def module(builder):
         statements,
         "spline_nearest_node",
         ["spline", "x", "y"],
-        ["spline_ref", "t_f64", "t_f64"],
+        ["spline_ref", "type_f64", "type_f64"],
         "option_usize_type",
         builder.sequence(
             builder.let("best", f64(1e300)),
             builder.let("found", kit.boolean(False)),
-            builder.let("best_index", kit.number(0, "t_usize")),
+            builder.let("best_index", kit.number(0, "type_usize")),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 kit.call("spline_count", use("spline")),
                 "nodes",
                 builder.let(
@@ -1885,21 +1891,21 @@ def module(builder):
         statements,
         "spline_nearest_segment",
         ["segments", "x", "y"],
-        ["segments_ref", "t_f64", "t_f64"],
+        ["segments_ref", "type_f64", "type_f64"],
         "nearest_option_type",
         builder.sequence(
             builder.let("best", f64(1e300)),
             builder.let("found", kit.boolean(False)),
-            builder.let("best_index", kit.number(0, "t_usize")),
+            builder.let("best_index", kit.number(0, "type_usize")),
             builder.let("best_parameter", f64(0)),
             kit.for_(
                 "i",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 builder.field(use("segments"), "len"),
                 "segments",
                 kit.for_(
                     "j",
-                    kit.number(0, "t_usize"),
+                    kit.number(0, "type_usize"),
                     builder.number(SUBDIVISIONS + 1),
                     "steps",
                     builder.let("u", kit.divide(kit.to_f64(use("j")), builder.number(SUBDIVISIONS))),
@@ -2018,8 +2024,8 @@ def module(builder):
         statements,
         "spline_split",
         ["spline", "segments", "segment_index", "u"],
-        ["spline_mut", "segments_ref", "t_usize", "t_f64"],
-        "t_void",
+        ["spline_mut", "segments_ref", "type_usize", "type_f64"],
+        "type_void",
         builder.sequence(
             builder.let("point", kit.call("spline_point", use("segments"), use("segment_index"), use("u"))),
             builder.let("split_x", builder.field(use("point"), "x")),
@@ -2105,7 +2111,7 @@ def module(builder):
             builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
             kit.for_(
                 "channel",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channel_values",
                 kit.call_method(
@@ -2121,7 +2127,7 @@ def module(builder):
             kit.set(node_field(use("spline"), "geometry", use("inserted_index")), use("inserted_geometry")),
             kit.for_(
                 "channel",
-                kit.number(0, "t_usize"),
+                kit.number(0, "type_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channel_set",
                 kit.set(

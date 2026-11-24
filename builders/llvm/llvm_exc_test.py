@@ -19,12 +19,12 @@ def module(builder, mode=APP):
     error_mode = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
-    top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
+    top.append(builder.let("type_i64", builder.field(builder.use("llvm"), "i64")))
+    top.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     for name, parameter_types, result_type, throws in [
-        ("check_function_type", ["t_i32"], "t_i32", "t_i32"),
-        ("wide_function_type", ["t_i32"], "t_i64", "t_i64"),
-        ("void_check_function_type", ["t_i32"], "t_void", "t_i32"),
+        ("check_function_type", ["type_i32"], "type_i32", "type_i32"),
+        ("wide_function_type", ["type_i32"], "type_i64", "type_i64"),
+        ("void_check_function_type", ["type_i32"], "type_void", "type_i32"),
     ]:
         top.append(
             builder.let(
@@ -48,7 +48,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -61,7 +61,7 @@ def module(builder, mode=APP):
         return builder.lower(builder.field(builder.use(base), name))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def throw(value):
         return builder.call(lower_field("llvm", "throw"), value)
@@ -92,7 +92,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
-                    builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("t_i32"))
+                    builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -113,7 +113,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_i32")),
+                    builder.entry("under", builder.use("type_i32")),
                     builder.entry(
                         "destroy",
                         builder.stage(
@@ -135,10 +135,10 @@ def module(builder, mode=APP):
                 builder.record(
                     builder.entry(
                         "parameters",
-                        builder.tuple(builder.field(builder.use("token_types"), "type"), builder.use("t_i32")),
+                        builder.tuple(builder.field(builder.use("token_types"), "type"), builder.use("type_i32")),
                     ),
-                    builder.entry("return_type", builder.use("t_i32")),
-                    builder.entry("throws", builder.use("t_i32")),
+                    builder.entry("return_type", builder.use("type_i32")),
+                    builder.entry("throws", builder.use("type_i32")),
                 ),
             ),
         )
@@ -147,19 +147,19 @@ def module(builder, mode=APP):
     # have one).
     top.append(
         builder.let(
-            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
         )
     )
-    top.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
-    top.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
-    top.append(builder.let("t_i8", builder.field(builder.use("llvm"), "i8")))
+    top.append(builder.let("type_i1", builder.field(builder.use("llvm"), "i1")))
+    top.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
+    top.append(builder.let("type_i8", builder.field(builder.use("llvm"), "i8")))
     top.append(
         builder.let(
             "block_types",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(
@@ -167,7 +167,7 @@ def module(builder, mode=APP):
                                 builder.module_builder.set(
                                     drops(), builder.module_builder.operator_add(drops(), builder.number(1))
                                 ),
-                                builder.call(lower_field("c", "free"), builder.use("self")),
+                                builder.call(lower_field("libc", "free"), builder.use("self")),
                             )
                         ),
                     ),
@@ -180,7 +180,9 @@ def module(builder, mode=APP):
     # A union whose `Part` payload is an owned byte vec, a vec of it, and an owned record holding the vec and a block
     # (the element place borrowed shared and matched through the borrow, inside a throwing function taking the record).
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
-    top.append(builder.let("byte_vector", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i8"))))
+    top.append(
+        builder.let("byte_vector", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i8")))
+    )
     for field_name in ["type", "new"]:
         top.append(builder.let("byte_vector_" + field_name, builder.field(builder.use("byte_vector"), field_name)))
     top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
@@ -252,9 +254,11 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("labels_record_type"), builder.use("t_i32"))),
-                    builder.entry("return_type", builder.use("t_i32")),
-                    builder.entry("throws", builder.use("t_i32")),
+                    builder.entry(
+                        "parameters", builder.tuple(builder.use("labels_record_type"), builder.use("type_i32"))
+                    ),
+                    builder.entry("return_type", builder.use("type_i32")),
+                    builder.entry("throws", builder.use("type_i32")),
                 ),
             ),
         )
@@ -267,7 +271,7 @@ def module(builder, mode=APP):
         )
 
     def i1(value):
-        return builder.module_builder.as_(builder.boolean(value), lower_use("t_i1"))
+        return builder.module_builder.as_(builder.boolean(value), lower_use("type_i1"))
 
     # take_record(labels_record, value): takes the record; for each label, matched through a shared borrow of its place:
     # whether it is the end (a match with a fallback), then by variant: holding the `Part` payload reference (its fields
@@ -282,7 +286,7 @@ def module(builder, mode=APP):
             ["labels_record", "value"],
             "take_record_function_type",
             builder.sequence(
-                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("t_usize"))),
+                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("type_usize"))),
                 builder.let("label_count", builder.field(builder.field(builder.use("labels_record"), "labels"), "len")),
                 builder.module_builder.labeled(
                     "labels_loop",
@@ -342,9 +346,11 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("union_vector_type"), builder.use("t_i32"))),
-                    builder.entry("return_type", builder.use("t_i32")),
-                    builder.entry("throws", builder.use("t_i32")),
+                    builder.entry(
+                        "parameters", builder.tuple(builder.use("union_vector_type"), builder.use("type_i32"))
+                    ),
+                    builder.entry("return_type", builder.use("type_i32")),
+                    builder.entry("throws", builder.use("type_i32")),
                 ),
             ),
         )
@@ -358,8 +364,8 @@ def module(builder, mode=APP):
                 builder.call(
                     builder.field(builder.use("llvm"), "function_throws"),
                     builder.record(
-                        builder.entry("parameters", builder.tuple(builder.use("t_i32"))),
-                        builder.entry("return_type", builder.use("t_i32")),
+                        builder.entry("parameters", builder.tuple(builder.use("type_i32"))),
+                        builder.entry("return_type", builder.use("type_i32")),
                         builder.entry("throws", builder.use(throws)),
                     ),
                 ),
@@ -372,7 +378,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
-                    builder.entry("name", builder.string("finally_runs")), builder.entry("type", builder.use("t_i32"))
+                    builder.entry("name", builder.string("finally_runs")),
+                    builder.entry("type", builder.use("type_i32")),
                 ),
             ),
         )
@@ -394,7 +401,7 @@ def module(builder, mode=APP):
             ["vector", "value"],
             "take_vector_function_type",
             builder.sequence(
-                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("t_usize"))),
+                builder.let("i", builder.module_builder.as_(builder.number(0), lower_use("type_usize"))),
                 builder.let("label_count", builder.field(builder.use("vector"), "len")),
                 builder.module_builder.labeled(
                     "labels_loop",
@@ -467,7 +474,7 @@ def module(builder, mode=APP):
                     try_(
                         builder.call(lower_use("take_token"), builder.tuple(builder.use("token"), value)),
                         "error",
-                        lower_use("t_i32"),
+                        lower_use("type_i32"),
                         throw(builder.use("error")),
                     )
                 ),
@@ -502,7 +509,9 @@ def module(builder, mode=APP):
             ["value"],
             "wide_function_type",
             builder.sequence(
-                builder.return_(builder.module_builder.as_(builder.call(lower_use("check"), value), lower_use("t_i64")))
+                builder.return_(
+                    builder.module_builder.as_(builder.call(lower_use("check"), value), lower_use("type_i64"))
+                )
             ),
         )
     )
@@ -533,7 +542,7 @@ def module(builder, mode=APP):
                     try_(
                         builder.sequence(builder.call(lower_use("void_check"), value), builder.return_(i32(0))),
                         "error",
-                        lower_use("t_i32"),
+                        lower_use("type_i32"),
                         throw(builder.module_builder.operator_add(builder.use("error"), builder.number(1))),
                     ),
                 ),
@@ -555,7 +564,7 @@ def module(builder, mode=APP):
                     builder.module_builder.operator_gt(value, builder.number(2)),
                     throw(
                         builder.module_builder.as_(
-                            builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("own_block")
+                            builder.call(lower_field("libc", "malloc"), builder.number(16)), lower_use("own_block")
                         )
                     ),
                 ),
@@ -618,7 +627,7 @@ def module(builder, mode=APP):
                 builder.let("part_bytes", builder.call(lower_use("byte_vector_new"), builder.tuple())),
                 builder.call(
                     builder.field(builder.use("part_bytes"), "push"),
-                    builder.call(builder.field(value, "wrap"), lower_use("t_i8")),
+                    builder.call(builder.field(value, "wrap"), lower_use("type_i8")),
                 ),
                 builder.if_only(
                     builder.module_builder.operator_gt(value, builder.number(2)),
@@ -708,11 +717,11 @@ def module(builder, mode=APP):
                 "Part",
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_mul(
-                        builder.call(builder.field(builder.field(payload, "len"), "wrap"), lower_use("t_i32")),
+                        builder.call(builder.field(builder.field(payload, "len"), "wrap"), lower_use("type_i32")),
                         builder.number(100),
                     ),
                     builder.module_builder.as_(
-                        builder.call(builder.field(payload, "at"), builder.number(0)), lower_use("t_i32")
+                        builder.call(builder.field(payload, "at"), builder.number(0)), lower_use("type_i32")
                     ),
                 ),
             ),
@@ -730,7 +739,7 @@ def module(builder, mode=APP):
                 builder.let("part_bytes", builder.call(lower_use("byte_vector_new"), builder.tuple())),
                 builder.call(
                     builder.field(builder.use("part_bytes"), "push"),
-                    builder.module_builder.as_(builder.number(7), lower_use("t_i8")),
+                    builder.module_builder.as_(builder.number(7), lower_use("type_i8")),
                 ),
                 builder.let("label_vector", builder.call(lower_use("union_vector_new"), builder.tuple())),
                 builder.call(
@@ -749,7 +758,8 @@ def module(builder, mode=APP):
                             builder.entry(
                                 "token",
                                 builder.module_builder.as_(
-                                    builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("own_block")
+                                    builder.call(lower_field("libc", "malloc"), builder.number(16)),
+                                    lower_use("own_block"),
                                 ),
                             ),
                         ),
@@ -770,7 +780,7 @@ def module(builder, mode=APP):
                 builder.let("part_bytes", builder.call(lower_use("byte_vector_new"), builder.tuple())),
                 builder.call(
                     builder.field(builder.use("part_bytes"), "push"),
-                    builder.module_builder.as_(builder.number(7), lower_use("t_i8")),
+                    builder.module_builder.as_(builder.number(7), lower_use("type_i8")),
                 ),
                 builder.let("label_vector", builder.call(lower_use("union_vector_new"), builder.tuple())),
                 builder.call(
@@ -798,7 +808,7 @@ def module(builder, mode=APP):
             builder.let(
                 "owned_block",
                 builder.module_builder.as_(
-                    builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("own_block")
+                    builder.call(lower_field("libc", "malloc"), builder.number(16)), lower_use("own_block")
                 ),
             ),
             try_(throw(builder.use("owned_block")), "error", lower_use("block_type"), builder.sequence()),
@@ -813,7 +823,7 @@ def module(builder, mode=APP):
             try_(
                 builder.call(lower_use("check"), i32(1)),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 builder.module_builder.operator_add(builder.use("error"), builder.number(100)),
             ),
         ),
@@ -823,7 +833,7 @@ def module(builder, mode=APP):
             try_(
                 builder.call(lower_use("check"), i32(5)),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 builder.module_builder.operator_add(builder.use("error"), builder.number(100)),
             ),
         ),
@@ -834,7 +844,7 @@ def module(builder, mode=APP):
         try_(
             builder.sequence(builder.let("checked_one", builder.call(lower_use("check"), i32(1)))),
             "error",
-            lower_use("t_i32"),
+            lower_use("type_i32"),
             builder.module_builder.set(
                 builder.use("caught"), builder.module_builder.operator_add(builder.use("caught"), builder.number(1))
             ),
@@ -848,7 +858,7 @@ def module(builder, mode=APP):
         try_(
             builder.sequence(builder.let("checked_five", builder.call(lower_use("check"), i32(5)))),
             "error",
-            lower_use("t_i32"),
+            lower_use("type_i32"),
             builder.module_builder.set(
                 builder.use("caught"), builder.module_builder.operator_add(builder.use("caught"), builder.number(1))
             ),
@@ -863,13 +873,13 @@ def module(builder, mode=APP):
         builder.module_builder.set(drops(), i32(0)),
         builder.let(
             "middle_nine_result",
-            try_(builder.call(lower_use("middle"), i32(9)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("middle"), i32(9)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("middle_nine_result"), builder.number(9))),
         check(builder.equal(drops(), builder.number(1))),
         builder.let(
             "middle_one_result",
-            try_(builder.call(lower_use("middle"), i32(1)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("middle"), i32(1)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("middle_one_result"), builder.number(2))),
         check(builder.equal(drops(), builder.number(2))),
@@ -879,7 +889,7 @@ def module(builder, mode=APP):
             try_(
                 builder.call(lower_use("wide"), i32(4)),
                 "error",
-                lower_use("t_i64"),
+                lower_use("type_i64"),
                 builder.module_builder.operator_add(builder.use("error"), builder.number(1000)),
             ),
         ),
@@ -889,7 +899,7 @@ def module(builder, mode=APP):
             try_(
                 builder.call(lower_use("wide"), i32(2)),
                 "error",
-                lower_use("t_i64"),
+                lower_use("type_i64"),
                 builder.module_builder.operator_add(builder.use("error"), builder.number(1000)),
             ),
         ),
@@ -897,24 +907,24 @@ def module(builder, mode=APP):
         # A void throwing function; a throw from a catch leaves the function with the new exception.
         builder.let(
             "rethrow_three_result",
-            try_(builder.call(lower_use("rethrow"), i32(3)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("rethrow"), i32(3)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("rethrow_three_result"), builder.number(4))),
         builder.let(
             "rethrow_one_result",
-            try_(builder.call(lower_use("rethrow"), i32(1)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("rethrow"), i32(1)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("rethrow_one_result"), builder.number(0))),
         # The taken vec of unions drops once (its token with it) whether take_record throws from inside the match arm or
         # not.
         builder.module_builder.set(drops(), i32(0)),
         builder.let(
-            "take_record_nine_result", try_(take_record_call(9), "error", lower_use("t_i32"), builder.use("error"))
+            "take_record_nine_result", try_(take_record_call(9), "error", lower_use("type_i32"), builder.use("error"))
         ),
         check(builder.equal(builder.use("take_record_nine_result"), builder.number(9))),
         check(builder.equal(drops(), builder.number(1))),
         builder.let(
-            "take_record_one_result", try_(take_record_call(1), "error", lower_use("t_i32"), builder.use("error"))
+            "take_record_one_result", try_(take_record_call(1), "error", lower_use("type_i32"), builder.use("error"))
         ),
         check(builder.equal(builder.use("take_record_one_result"), builder.number(1))),
         check(builder.equal(drops(), builder.number(2))),
@@ -927,7 +937,7 @@ def module(builder, mode=APP):
             try_(
                 builder.call(lower_use("take_token"), builder.tuple(builder.use("token_thirteen"), i32(13))),
                 "error",
-                lower_use("t_i32"),
+                lower_use("type_i32"),
                 builder.use("error"),
             ),
         ),
@@ -935,23 +945,23 @@ def module(builder, mode=APP):
         check(builder.equal(drops(), builder.number(1))),
         builder.let(
             "held_fourteen_result",
-            try_(builder.call(lower_use("held"), i32(14)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("held"), i32(14)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("held_fourteen_result"), builder.number(14))),
         check(builder.equal(drops(), builder.number(2))),
         builder.let(
             "held_one_result",
-            try_(builder.call(lower_use("held"), i32(1)), "error", lower_use("t_i32"), builder.use("error")),
+            try_(builder.call(lower_use("held"), i32(1)), "error", lower_use("type_i32"), builder.use("error")),
         ),
         check(builder.equal(builder.use("held_one_result"), builder.number(1))),
         check(builder.equal(drops(), builder.number(3))),
         builder.module_builder.set(drops(), i32(0)),
         builder.let(
-            "take_vector_nine_result", try_(take_vector_call(9), "error", lower_use("t_i32"), builder.use("error"))
+            "take_vector_nine_result", try_(take_vector_call(9), "error", lower_use("type_i32"), builder.use("error"))
         ),
         check(builder.equal(builder.use("take_vector_nine_result"), builder.number(9))),
         builder.let(
-            "take_vector_one_result", try_(take_vector_call(1), "error", lower_use("t_i32"), builder.use("error"))
+            "take_vector_one_result", try_(take_vector_call(1), "error", lower_use("type_i32"), builder.use("error"))
         ),
         check(builder.equal(builder.use("take_vector_one_result"), builder.number(1))),
         # An owned block thrown: swallowed by the catch (dropped once at its end), or not thrown.
@@ -993,7 +1003,7 @@ def module(builder, mode=APP):
             try_(
                 throw(
                     builder.module_builder.as_(
-                        builder.call(lower_field("c", "malloc"), builder.number(16)), lower_use("own_block")
+                        builder.call(lower_field("libc", "malloc"), builder.number(16)), lower_use("own_block")
                     )
                 ),
                 "error",

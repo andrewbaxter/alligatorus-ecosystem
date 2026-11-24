@@ -24,26 +24,30 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
     setup.append(
-        builder.let("readonly_i32", builder.call(builder.field(builder.use("readonly"), "type"), builder.use("t_i32")))
+        builder.let(
+            "readonly_i32", builder.call(builder.field(builder.use("readonly"), "type"), builder.use("type_i32"))
+        )
     )
     setup.append(
-        builder.let("sealed_i32", builder.call(builder.field(builder.use("readonly"), "sealed"), builder.use("t_i32")))
+        builder.let(
+            "sealed_i32", builder.call(builder.field(builder.use("readonly"), "sealed"), builder.use("type_i32"))
+        )
     )
 
     top = []
     llvm_top_start(builder, top, setup)
-    puts = builder.lower(builder.field(builder.use("c"), "puts"))
+    puts = builder.lower(builder.field(builder.use("libc"), "puts"))
     for name, text in [("text_ok", "ok"), ("text_bad", "bad")]:
-        top.append(builder.let(name, builder.call_method(builder.use("llvm_module"), "cstr", builder.string(text))))
+        top.append(builder.let(name, builder.call_method(builder.use("llvm_module"), "c_string", builder.string(text))))
 
     def i32(value):
-        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "t_i32"))
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i32"))
 
     common = [
         builder.let("readonly_value", builder.module_builder.as_(i32(5), _lower_use(builder, "readonly_i32"))),
@@ -58,8 +62,8 @@ def module(builder, mode):
             builder.if_else(
                 builder.equal(
                     builder.module_builder.operator_add(
-                        builder.module_builder.as_(builder.use("readonly_value"), _lower_use(builder, "t_i32")),
-                        builder.module_builder.as_(builder.use("sealed_value"), _lower_use(builder, "t_i32")),
+                        builder.module_builder.as_(builder.use("readonly_value"), _lower_use(builder, "type_i32")),
+                        builder.module_builder.as_(builder.use("sealed_value"), _lower_use(builder, "type_i32")),
                     ),
                     builder.number(12),
                 ),

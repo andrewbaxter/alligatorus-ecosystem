@@ -132,7 +132,7 @@ def _count(builder, block):
 def _element_place(builder, block):
     """The element's place in the block `block` (through the element dependency), as the defined element type
     (`defined_element_pointer`: the declared element's pointer cast to it)."""
-    cast = lower_times(builder, builder.use("ptr_cast"), BODY_HOST)
+    cast = lower_times(builder, builder.use("pointer_cast"), BODY_HOST)
     return target_mb.pointer_at(
         builder,
         convert(
@@ -148,7 +148,7 @@ def _element_place(builder, block):
 def _element_body(builder, variant):
     """element(block) -> ptr(element): the element's address, `offset` bytes into the block (a count before it in a
     shared one)."""
-    cast = lower_times(builder, builder.use("ptr_cast"), BODY_HOST)
+    cast = lower_times(builder, builder.use("pointer_cast"), BODY_HOST)
     element_pointer = lower_times(builder, builder.use("element_pointer"), BODY_HOST)
     if variant == BOX:
         return builder.sequence(builder.return_(convert(builder, cast, builder.use("block"), element_pointer)))
@@ -285,7 +285,7 @@ def _guard_body(builder, kind):
             "pointer",
             convert(
                 builder,
-                lower_times(builder, builder.use("ptr_cast"), BODY_HOST),
+                lower_times(builder, builder.use("pointer_cast"), BODY_HOST),
                 builder.use("block"),
                 lower_times(builder, builder.use("pointer_void"), BODY_MODULE),
             ),
@@ -343,7 +343,7 @@ def _handle(builder, out, object_name, description, kinds):
             builder.string(")"),
         ),
         identity="element",
-        ptr_cast=builder.lower(builder.use("ptr_cast")),
+        ptr_cast=builder.lower(builder.use("pointer_cast")),
         kinds=kinds,
         extra_dispatch=[levels_dispatch(builder)],
     )
@@ -389,7 +389,7 @@ def _lowered(builder):
     """Host statements: the module's llvm bindings a dependency body uses, as host locals."""
     return [
         builder.let(name, builder.lower(builder.use(name)))
-        for name in ["pointer_void", "pointer_i32", "void", "i32", "ptr_cast", "ptr_to_int"]
+        for name in ["pointer_void", "pointer_i32", "void", "i32", "pointer_cast", "pointer_to_integer"]
     ]
 
 
@@ -833,7 +833,7 @@ def module(builder, variant=BOX):
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
     for name, to in [("pointer_void", "void"), ("pointer_i32", "i32"), ("pointer_u8", "u8")]:
         out.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "pointer"), builder.use(to))))
-    for name in ["ptr_cast", "ptr_to_int"]:
+    for name in ["pointer_cast", "pointer_to_integer"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
     _handle(builder, out, "block_handle", variant, KINDS[variant])
     if variant == CELL:

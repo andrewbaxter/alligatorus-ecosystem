@@ -4,7 +4,7 @@ address-width integer, so nothing folds away and the 128-bit
 division and float conversions link against their runtime routines, `__divti3`, `__modti3`, `__floattidf`,
 `__fixdfti`): multiplication across the 64-bit boundary and with a negative operand, signed division and remainder
 of negative operands (truncating toward zero), shifts (`<<`, arithmetic `>>` of the sign bit, logical `>>>`),
-signed comparisons, `num_cast` from and to `i64` at its edges (sign extension, wrapping) and from and to `f64`
+signed comparisons, `numeric_cast` from and to `i64` at its edges (sign extension, wrapping) and from and to `f64`
 (2^100, -2^126, the minimum, truncation of -2.5), and `values.hash` of two values whose low 64 bits are equal (they
 differ above bit 63, so their hashes do) and of one value twice. The exit status is the number of failed checks.
 """
@@ -19,21 +19,21 @@ def module(builder):
     top = []
     llvm_setup(builder, top)
     for name in ["i64", "i128", "f64", "isize"]:
-        top.append(builder.let("t_" + name, builder.field(builder.use("llvm"), name)))
+        top.append(builder.let("type_" + name, builder.field(builder.use("llvm"), name)))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
     top.append(
-        builder.let("string_unset", builder.call_method(builder.use("llvm_module"), "cstr", builder.string(UNSET)))
+        builder.let("string_unset", builder.call_method(builder.use("llvm_module"), "c_string", builder.string(UNSET)))
     )
 
     module_builder = builder.module_builder
@@ -50,7 +50,7 @@ def module(builder):
         )
 
     def cast(value, type_name):
-        return convert("num_cast", value, lower_use(type_name))
+        return convert("numeric_cast", value, lower_use(type_name))
 
     zero = builder.use("zero")
     one = builder.use("one")
@@ -74,16 +74,16 @@ def module(builder):
     check = fails_check(builder)
     equal = builder.equal
     body = builder.sequence(
-        builder.let("fails", module_builder.as_(builder.number(0), lower_use("t_i32"))),
+        builder.let("fails", module_builder.as_(builder.number(0), lower_use("type_i32"))),
         builder.let(
             "zero",
             cast(
                 convert(
-                    "ptr_to_int",
-                    builder.call(lower_field("c", "getenv"), lower_use("string_unset")),
-                    lower_use("t_isize"),
+                    "pointer_to_integer",
+                    builder.call(lower_field("libc", "getenv"), lower_use("string_unset")),
+                    lower_use("type_isize"),
                 ),
-                "t_i128",
+                "type_i128",
             ),
         ),
         builder.let("one", add(zero, builder.number(1))),
@@ -162,30 +162,32 @@ def module(builder):
         check(module_builder.operator_ge(power_of_two(64), power_of_two(64))),
         check(module_builder.operator_ne(power_of_two(64), power_of_two(65))),
         check(module_builder.operator_le(neg(power_of_two(64)), neg(add(power_of_two(63), power_of_two(62))))),
-        # num_cast from and to i64: its minimum and maximum extend by sign; wider values wrap
+        # numeric_cast from and to i64: its minimum and maximum extend by sign; wider values wrap
         builder.let(
             "i64_min",
-            module_builder.operator_shl(module_builder.as_(builder.number(1), lower_use("t_i64")), builder.number(63)),
+            module_builder.operator_shl(
+                module_builder.as_(builder.number(1), lower_use("type_i64")), builder.number(63)
+            ),
         ),
-        check(equal(cast(builder.use("i64_min"), "t_i128"), neg(power_of_two(63)))),
+        check(equal(cast(builder.use("i64_min"), "type_i128"), neg(power_of_two(63)))),
         check(
             equal(
-                cast(module_builder.operator_bit_not(builder.use("i64_min")), "t_i128"),
+                cast(module_builder.operator_bit_not(builder.use("i64_min")), "type_i128"),
                 module_builder.operator_sub(power_of_two(63), builder.number(1)),
             )
         ),
-        check(equal(cast(add(power_of_two(64), builder.number(5)), "t_i64"), builder.number(5))),
-        check(equal(cast(neg(add(power_of_two(64), builder.number(1))), "t_i64"), builder.number(-1))),
-        check(equal(cast(power_of_two(63), "t_i64"), builder.use("i64_min"))),
-        # num_cast from and to f64: exact powers of two both ways, the minimum, truncation toward zero
-        builder.let("two_to_100_f64", cast(power_of_two(100), "t_f64")),
+        check(equal(cast(add(power_of_two(64), builder.number(5)), "type_i64"), builder.number(5))),
+        check(equal(cast(neg(add(power_of_two(64), builder.number(1))), "type_i64"), builder.number(-1))),
+        check(equal(cast(power_of_two(63), "type_i64"), builder.use("i64_min"))),
+        # numeric_cast from and to f64: exact powers of two both ways, the minimum, truncation toward zero
+        builder.let("two_to_100_f64", cast(power_of_two(100), "type_f64")),
         check(equal(builder.use("two_to_100_f64"), builder.number(2.0**100))),
-        check(equal(cast(builder.use("two_to_100_f64"), "t_i128"), power_of_two(100))),
-        check(equal(cast(neg(power_of_two(126)), "t_f64"), builder.number(-(2.0**126)))),
-        check(equal(cast(cast(power_of_two(127), "t_f64"), "t_i128"), power_of_two(127))),
+        check(equal(cast(builder.use("two_to_100_f64"), "type_i128"), power_of_two(100))),
+        check(equal(cast(neg(power_of_two(126)), "type_f64"), builder.number(-(2.0**126)))),
+        check(equal(cast(cast(power_of_two(127), "type_f64"), "type_i128"), power_of_two(127))),
         check(
             equal(
-                cast(module_builder.operator_sub(cast(zero, "t_f64"), builder.number(2.5)), "t_i128"),
+                cast(module_builder.operator_sub(cast(zero, "type_f64"), builder.number(2.5)), "type_i128"),
                 neg(builder.number(2)),
             )
         ),

@@ -27,7 +27,7 @@ def module(builder):
             return kit.str_const(content)
 
         def byte(text_value, index):
-            return builder.module_builder.as_(kit.call_method(text_value, "at", index), kit.lower_use("t_i32"))
+            return builder.module_builder.as_(kit.call_method(text_value, "at", index), kit.lower_use("type_i32"))
 
         def same(buffer, expected):
             return check_utf8(kit, builder, buffer, expected)

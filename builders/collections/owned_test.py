@@ -28,33 +28,37 @@ def module(builder, mode=APP):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
-        top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("t_void"))))
+        top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
+    top.append(
+        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+    )
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(library, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
-    count_argument = builder.entry("type", builder.use("t_i32"))
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
-    top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
+    count_argument = builder.entry("type", builder.use("type_i32"))
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
     top.append(
         builder.let(
             "destroy_function_type",
             builder.call(
                 builder.field(library, "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("return_type", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("type_pointer_void"))),
+                    builder.entry("return_type", builder.use("type_void")),
                 ),
             ),
         )
@@ -74,9 +78,9 @@ def module(builder, mode=APP):
             builder,
             target_mb.convert(
                 builder,
-                _lower_use(builder, "ptr_cast"),
+                _lower_use(builder, "pointer_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
-                _lower_use(builder, "t_pi32"),
+                _lower_use(builder, "type_pointer_i32"),
             ),
             builder.number(0),
         )
@@ -98,7 +102,9 @@ def module(builder, mode=APP):
                                 builder.module_builder.set(
                                     cell(), builder.module_builder.operator_add(cell(), builder.number(1))
                                 ),
-                                builder.call(builder.field(_lower_use(builder, "c"), "free"), builder.use("pointer")),
+                                builder.call(
+                                    builder.field(_lower_use(builder, "libc"), "free"), builder.use("pointer")
+                                ),
                             )
                         ),
                     ),
@@ -117,7 +123,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
-                    builder.entry("under", builder.use("t_pointer_void")),
+                    builder.entry("under", builder.use("type_pointer_void")),
                     builder.entry(
                         "destroy",
                         builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
@@ -153,14 +159,14 @@ def module(builder, mode=APP):
             "block_map",
             builder.call(
                 builder.field(builder.use("map"), "type"),
-                builder.tuple(builder.use("t_i32"), builder.use("block_type")),
+                builder.tuple(builder.use("type_i32"), builder.use("block_type")),
             ),
         )
     )
     top.append(builder.let("block_map_new", builder.field(builder.use("block_map"), "new")))
 
     def allocation():
-        return builder.call(builder.field(_lower_use(builder, "c"), "malloc"), builder.number(16))
+        return builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16))
 
     def block():
         """A fresh owned block (an owned temporary)."""

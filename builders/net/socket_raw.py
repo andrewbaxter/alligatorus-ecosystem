@@ -17,7 +17,7 @@ EXTERNS = [
     Extern("write", ["i32", "pointer_void", "usize"], "isize", False),
     Extern("shutdown", ["i32", "i32"], "i32", False),
     Extern("close", ["i32"], "i32", False),
-    Extern("getaddrinfo", ["pu8", "pu8", "pointer_void", "pointer_void"], "i32", False),
+    Extern("getaddrinfo", ["pointer_u8", "pointer_u8", "pointer_void", "pointer_void"], "i32", False),
     Extern("freeaddrinfo", ["pointer_void"], "void", False),
     Extern("__errno_location", [], "pointer_void", False),
 ]

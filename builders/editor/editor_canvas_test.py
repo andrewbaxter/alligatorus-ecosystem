@@ -49,7 +49,7 @@ def module(builder):
             builder.field(builder.use("llvm"), "data_dependency"),
             builder.record(
                 builder.entry("name", builder.string("pixels")),
-                builder.entry("element", builder.use("t_u8")),
+                builder.entry("element", builder.use("type_u8")),
                 builder.entry(
                     "values",
                     builder.list_new(builder.module_builder.types_int(), *[builder.number(byte) for byte in PIXELS]),
@@ -140,8 +140,8 @@ def module(builder):
                 "json_writer_int",
                 use("writer"),
                 kit.subtract(
-                    kit.call_method(use("after"), "wrap", kit.lower_use("t_i32")),
-                    kit.call_method(use("before"), "wrap", kit.lower_use("t_i32")),
+                    kit.call_method(use("after"), "wrap", kit.lower_use("type_i32")),
+                    kit.call_method(use("before"), "wrap", kit.lower_use("type_i32")),
                 ),
             ),
             builder.let("buffer", written(builder, use("writer"))),
@@ -229,7 +229,7 @@ def module(builder):
                         *[
                             entry(field_name, kit.f64(0))
                             for field_name, field_type in POINTER_FIELDS
-                            if field_type == "t_f64"
+                            if field_type == "type_f64"
                         ],
                         *[
                             entry(field_name, kit.call("option_f64_none", builder.tuple()))
@@ -247,7 +247,7 @@ def module(builder):
     # `tex_set_n(count)` / `tex_sub_n(count)`: the texture's upload (the whole 2x2 / the 1x1 rectangle at (0, 0)) from
     # the first `count` pixel bytes; a length other than 16 / 4 traps (the check calls each with the right length, then
     # with one byte less, on a page of its own)
-    app.let("function_count_type", kit.function_type(["t_usize"], "t_void"))
+    app.let("function_count_type", kit.function_type(["type_usize"], "type_void"))
     for name, function, dimensions in [
         ("tex_set_n", "canvas_texture_set", [2, 2]),
         ("tex_sub_n", "canvas_texture_sub_image", [0, 0, 1, 1]),

@@ -104,7 +104,7 @@ def frame_dependency(builder, coroutine):
             builder.field(builder.use("llvm"), "allocation_dependency"),
             builder.record(
                 builder.entry("name", builder.string(coroutine + "_frame")),
-                builder.entry("type", builder.field(builder.use(coroutine), "frame_t")),
+                builder.entry("type", builder.field(builder.use(coroutine), "frame_type")),
             ),
         ),
     )
@@ -122,12 +122,12 @@ def fails_check(builder):
 
 def llvm_setup(builder, setup):
     """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module
-    `llvm_module`, libc as `c` and `t_i32`."""
+    `llvm_module`, libc as `c` and `type_i32`."""
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(builder))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
-    setup.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("type_i32", builder.field(builder.use("llvm"), "i32")))
 
 
 def llvm_top_start(builder, top, setup):
@@ -137,12 +137,14 @@ def llvm_top_start(builder, top, setup):
 
 
 def llvm_fail_text(builder, top):
-    """The `fail N` text (`s_fail`) over the level's `llvm_module` binding; returns the `printf` expression over its
+    """The `fail N` text (`fail_text`) over the level's `llvm_module` binding; returns the `printf` expression over its
     `c`."""
     top.append(
-        builder.let("s_fail", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("fail %d\n")))
+        builder.let(
+            "fail_text", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("fail %d\n"))
+        )
     )
-    return builder.lower(builder.field(builder.use("c"), "printf"))
+    return builder.lower(builder.field(builder.use("libc"), "printf"))
 
 
 def llvm_check(builder, printf, lowered):
@@ -160,14 +162,14 @@ def llvm_check(builder, printf, lowered):
                     builder.call(
                         printf,
                         builder.tuple(
-                            lowered("s_fail"), builder.module_builder.as_(builder.number(i), lowered("t_i32"))
+                            lowered("fail_text"), builder.module_builder.as_(builder.number(i), lowered("type_i32"))
                         ),
                     ),
                 ),
                 builder.module_builder.set(
                     builder.use("fails"),
                     builder.module_builder.operator_add(
-                        builder.use("fails"), builder.module_builder.as_(builder.number(1), lowered("t_i32"))
+                        builder.use("fails"), builder.module_builder.as_(builder.number(1), lowered("type_i32"))
                     ),
                 ),
             ),
@@ -184,7 +186,7 @@ def llvm_finish(builder, top, checks):
 def llvm_fails_body(builder, checks, lowered):
     """`main`'s body: `fails` (the failed check count) from 0, `checks`, the count returned."""
     return builder.sequence(
-        builder.let("fails", builder.module_builder.as_(builder.number(0), lowered("t_i32"))),
+        builder.let("fails", builder.module_builder.as_(builder.number(0), lowered("type_i32"))),
         builder.sequence(*checks),
         builder.return_(builder.use("fails")),
     )
@@ -199,37 +201,37 @@ def llvm_entry(builder, top, body):
 def coverage_app(builder, imports, instances):
     """A library coverage app (llvm, one level): the libraries `imports` (`(binding, file)`) imported, `instances`
     (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
-    and with one that drops) made, then `llvm.deps_check(())`: a dependency any of them made whose body did not
+    and with one that drops) made, then `llvm.dependencies_check(())`: a dependency any of them made whose body did not
     compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`,
-    `llvm_module`, `c` (libc), `t_i32`, `t_void`, `t_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the
-    owned vec of `i32` (an element that drops)."""
+    `llvm_module`, `c` (libc), `type_i32`, `type_void`, `type_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and
+    `owned_vector_type`, the owned vec of `i32` (an element that drops)."""
     top = []
     llvm_setup(builder, top)
-    top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
+    top.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     top.append(
         builder.let(
-            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
         )
     )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(
         builder.let(
-            "owned_t",
-            builder.field(builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32")), "type"),
+            "owned_vector_type",
+            builder.field(builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32")), "type"),
         )
     )
     for name, file in imports:
         top.append(builder.let(name, builder.import_local(name, file)))
     for name, value in instances:
         top.append(builder.let(name, value))
-    top.append(builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()))
+    top.append(builder.call(builder.field(builder.use("llvm"), "dependencies_check"), builder.tuple()))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "function"),
                 builder.record(
-                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
@@ -238,7 +240,7 @@ def coverage_app(builder, imports, instances):
         builder,
         top,
         builder.sequence(
-            builder.return_(builder.module_builder.as_(builder.number(0), builder.lower(builder.use("t_i32"))))
+            builder.return_(builder.module_builder.as_(builder.number(0), builder.lower(builder.use("type_i32"))))
         ),
     )
     return top
@@ -276,13 +278,13 @@ def typed_function_dependency(builder, target, name, parameters, parameter_types
 
 def option_pointer_value(builder, lowered, option):
     """In a test body: the value a container's `get` result `option` points at (`some` of a pointer handle: its
-    `at(0)`), or -1 as `t_i32` for `none`."""
+    `at(0)`), or -1 as `type_i32` for `none`."""
     return builder.match_of(
         option,
         "p",
         None,
         builder.entry("some", target_mb.pointer_at(builder, builder.use("p"), builder.number(0))),
-        builder.entry("none", builder.module_builder.as_(builder.number(-1), lowered("t_i32"))),
+        builder.entry("none", builder.module_builder.as_(builder.number(-1), lowered("type_i32"))),
     )
 
 
@@ -342,7 +344,7 @@ class AppTest:
         self.setup = []
         self.top = []
         llvm_setup(builder, self.setup)
-        self.function_type("main_function_type", [], "t_i32")
+        self.function_type("main_function_type", [], "type_i32")
 
     def target_use(self):
         return self.builder.use(self.target)
@@ -353,7 +355,7 @@ class AppTest:
 
     def primitive(self, name):
         """The target's primitive type `name` as `t_<name>`."""
-        self.let("t_" + name, self.builder.field(self.target_use(), name))
+        self.let("type_" + name, self.builder.field(self.target_use(), name))
 
     def pointer_type(self, name, to):
         """The pointer type `name` to the type binding `to`."""
@@ -411,4 +413,4 @@ class AppTest:
         return self.builder.lower(self.builder.field(self.builder.use("llvm"), "loop"))
 
     def counted_loop(self, label, limit, body):
-        return counted_loop(self.builder, self.loop(), self.lower_use("t_i32"), label, limit, body)
+        return counted_loop(self.builder, self.loop(), self.lower_use("type_i32"), label, limit, body)

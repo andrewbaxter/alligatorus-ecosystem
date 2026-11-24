@@ -207,7 +207,7 @@ def _checks(builder, check):
     shared_read, keep_mut, assign_through = [builder.lower(builder.field(library, name)) for name in FUNCTIONS]
     lower_use = lambda name: builder.lower(builder.use(name))  # noqa: E731
     out = [
-        builder.let("integer", builder.module_builder.as_(builder.number(5), lower_use("t_i32"))),
+        builder.let("integer", builder.module_builder.as_(builder.number(5), lower_use("type_i32"))),
         check(builder.equal(builder.call(shared_read, builder.use("integer")), builder.number(5))),
         builder.let("assigned", builder.call(assign_through, builder.use("integer"))),
         check(builder.equal(builder.use("integer"), builder.number(7))),
@@ -219,7 +219,10 @@ def _checks(builder, check):
         builder.let(
             "pointer",
             target_mb.convert(
-                builder, lower_use("ptr_cast"), builder.call(lower_use("key"), builder.tuple()), lower_use("t_pi32")
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("key"), builder.tuple()),
+                lower_use("type_pointer_i32"),
             ),
         ),
         builder.module_builder.set(
@@ -242,8 +245,8 @@ def module(builder, kind):
     assert kind == APP, kind
     app = AppTest(builder)
     app.let("lib", builder.import_local("lib", "reference-test-lib.atz"))
-    app.pointer_type("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
     # A memory block to point into: the module's SipHash key block (an alloc dependency of its own).
     app.let("key", builder.call_method(builder.use(app.module_name), "siphash_key", builder.tuple()))
     check = app.top_start()
