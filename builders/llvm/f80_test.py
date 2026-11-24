@@ -184,7 +184,9 @@ def module(builder, mode=APP):
         builder.let("f80_size", builder.call(builder.field(builder.use("values"), "size"), builder.use("t_f80")))
     )
     top.append(
-        builder.let("f80_align", builder.call(builder.field(builder.use("values"), "align"), builder.use("t_f80")))
+        builder.let(
+            "f80_alignment", builder.call(builder.field(builder.use("values"), "alignment"), builder.use("t_f80"))
+        )
     )
 
     asm("fldcw", "fldcw $0", "*m,~{fpcr},~{memory}", "asm_control_word_fn_t", [0])
@@ -395,7 +397,8 @@ def module(builder, mode=APP):
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("align")))))
     body.append(
         print_formatted(
-            "string_decimal", builder.module_builder.as_(_lower_use(builder, "f80_align"), _lower_use(builder, "t_i32"))
+            "string_decimal",
+            builder.module_builder.as_(_lower_use(builder, "f80_alignment"), _lower_use(builder, "t_i32")),
         )
     )
     control_words = [

@@ -7,10 +7,10 @@ Interfaces on values: `retag(type) -> value`, the same dynamic value (same place
 drop binds them part by part, in component order), for a type that keeps its own binding over those parts (a union).
 
 Aspects on types (looked up through the type's aspect dispatch):
-- `drop_i`: `drop({xx, loc, cv}) -> eresult(code)`, answered by a type whose values drop (an owned type, a composite
-  or container holding one): stages the drop of the value `cv`. Every ecosystem target's `drop` asks it, and a
+- `drop_aspect`: `drop({xx, loc, cv}) -> eresult(code)`, answered by a type whose values drop (an owned type, a
+  composite or container holding one): stages the drop of the value `cv`. Every ecosystem target's `drop` asks it, and a
   container asks it of its element type (whether the element drops, and to drop one).
-- `elem_i`: the element aspect, answered by a type whose values a container (a vec, map, record or other
+- `element_aspect`: the element aspect, answered by a type whose values a container (a vec, map, record or other
   aggregate in memory) cannot handle as plain places: an owned type, a composite or union holding one. Its methods
   take the element's place `cv`/`place` (a dynamic place of the type, as the container's storage gives it):
   `use({xx, loc, cv}) -> eresult(cve)` is an access of the element where it is (what `v.at(i)` or a field read
@@ -21,71 +21,72 @@ Aspects on types (looked up through the type's aspect dispatch):
   without the aspect is a plain place: used as it is, put by assignment, taken by reading it; one whose values drop
   must have it (the functions below refuse a dropping type without it). A container drops a stored element by
   dropping what `take` yields.
-- `size_i`: `size(xx) -> int`, the byte size of a stored value of the type, padded to its alignment (as C's sizeof).
-- `align_i`: `align(xx) -> int`, the alignment of a stored value of the type.
-- `hash_i`: `hash({xx, loc, cv}) -> eresult(cve)`, stages a 32-bit integer hash of the value `cv`.
-- `eq_i`: `eq({xx, loc, a, b}) -> eresult(cve)`, stages the target's native comparison of two values (usable as an
-  `if` condition).
-- `zero_i`: `zero({xx, loc}) -> eresult(cve)`, stages the type's zero value (all bits clear: zero numbers, the null
+- `size_aspect`: `size(xx) -> int`, the byte size of a stored value of the type, padded to its alignment (as C's
+  sizeof).
+- `alignment_aspect`: `alignment(xx) -> int`, the alignment of a stored value of the type.
+- `hash_aspect`: `hash({xx, loc, cv}) -> eresult(cve)`, stages a 32-bit integer hash of the value `cv`.
+- `equal_aspect`: `equal({xx, loc, left, right}) -> eresult(cve)`, stages the target's native comparison of two values
+  (usable as an `if` condition).
+- `zero_aspect`: `zero({xx, loc}) -> eresult(cve)`, stages the type's zero value (all bits clear: zero numbers, the null
   pointer, a tuple of zeros), the value a container holds where there is none yet.
-- `leaves_i`: `leaves({xx, loc}) -> eresult(())`, asked by a target of a function body's result type when the value
+- `leaves_aspect`: `leaves({xx, loc}) -> eresult(())`, asked by a target of a function body's result type when the value
   leaves the function; a reference rooted at a binding of that function (destructor.atz's reference to a bound owned
   value, lifetimes.atz's borrows with a root, whatever borrow type they are spelled as) refuses: the binding drops as
   the function returns.
-- `escape_i`: `escape({xx, loc}) -> eresult(())`, asked by a target of an argument passed as a reference parameter of
-  a function that keeps it past the call (a coroutine frame by value: its `new` and `init`, a frame that can be
+- `escape_aspect`: `escape({xx, loc}) -> eresult(())`, asked by a target of an argument passed as a reference parameter
+  of a function that keeps it past the call (a coroutine frame by value: its `new` and `init`, a frame that can be
   spawned or stored); a reference into the borrow tracker (lifetimes.atz's borrow with a root, destructor.atz's
-  reference to an owned binding) refuses: nothing bounds how long the frame holds it. An awaited call lends it
-  instead.
-- `arg_i`: a reference passed as a call's argument, converted to its parameter: `arg_hold({xx, loc}) -> eresult(int)`
-  registers a borrow of its place at its kind for the call's duration (an error when a live borrow conflicts, the
-  call's earlier arguments' among them: every argument borrow of one call coexists), yielding its id;
-  `arg_release({xx, loc, id}) -> int` ends it once the call has all its arguments (nothing else runs before it
-  returns; `loc` the call's).
-  Answered by a reference into the borrow tracker (lifetimes.atz's borrow with a root).
-- `carry_i`: `carry({xx, loc, cv}) -> eresult(cve)`, asked by a target of a value leaving a block for its landing
+  reference to an owned binding) refuses: nothing bounds how long the frame holds it. An awaited call lends it instead.
+- `argument_aspect`: a reference passed as a call's argument, converted to its parameter: `argument_hold({xx, loc}) ->
+  eresult(int)` registers a borrow of its place at its kind for the call's duration (an error when a live borrow
+  conflicts, the call's earlier arguments' among them: every argument borrow of one call coexists), yielding its id;
+  `argument_release({xx, loc, id}) -> int` ends it once the call has all its arguments (nothing else runs before it
+  returns; `loc` the call's). Answered by a reference into the borrow tracker (lifetimes.atz's borrow with a root).
+- `carry_aspect`: `carry({xx, loc, cv}) -> eresult(cve)`, asked by a target of a value leaving a block for its landing
   (the block's result), before the block's bindings drop: a reference into the borrow tracker (lifetimes.atz's
   borrow with a root) registers a borrow of its place at its kind and yields itself holding it, so a root the block
   drops refuses to drop under it (the result would outlive it); the target's conversion of the carried value to the
   landing's type, after the drops, keeps it held by the landing value (the landing's type names it) until that value
   is consumed.
-- `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
-  type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
+- `plain_aspect`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain
+  under type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
-- `mkind_i`: `method_kinds(()) -> {self: mself_t, result: mresult_t}`, answered by a bound method's type (a value
-  whose data is its receiver): how the call borrows the receiver (`self`: `ms_shared`, `ms_mut`, or `ms_inherit`
-  for an accessor whose result is a part of the receiver) and what it yields (`result`: `mr_value`, or `mr_borrow`
-  for a part of the receiver, which keeps the receiver's provenance; destructor.atz checks calls through tracked
-  references). The kinds are closed unions (`bkind_t` with `bk_ref`/`bk_mut` for borrows and uses, `mself_t`,
-  `mresult_t`), read with `match`.
-- `deref_i`: `pointee(()) -> type`, answered by a target's pointer types: the type a pointer's element place has.
-- `under_i`: `under(()) -> type`, answered by a reference type represented as the address of its place
+- `method_kind_aspect`: `method_kinds(()) -> {self: method_self_type, result: method_result_type}`, answered by a bound
+  method's type (a value whose data is its receiver): how the call borrows the receiver (`self`: `method_self_shared`,
+  `method_self_mut`, or `method_self_inherit` for an accessor whose result is a part of the receiver) and what it yields
+  (`result`: `method_result_value`, or `method_result_borrow` for a part of the receiver, which keeps the receiver's
+  provenance; destructor.atz checks calls through tracked references). The kinds are closed unions (`borrow_kind_type`
+  with `borrow_kind_ref`/`borrow_kind_mut` for borrows and uses, `method_self_type`, `method_result_type`), read with
+  `match`.
+- `dereference_aspect`: `pointee(()) -> type`, answered by a target's pointer types: the type a pointer's element place
+  has.
+- `under_aspect`: `under(()) -> type`, answered by a reference type represented as the address of its place
   (lifetimes.atz's borrows): the type of the place it reads as. A target reading a value where nothing fixes its type
   (a pointer offset, an element index) casts a reference to its under, which reads the place.
-- `ident_i`: `ident(()) -> unique`, the identity of the type's kind. A type answers it for itself, never by
+- `identity_aspect`: `identity(()) -> unique`, the identity of the type's kind. A type answers it for itself, never by
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
 
-Host functions: `elem_use_fn({xx, loc, cv})`, `elem_put_fn({xx, loc, place, cv})` and `elem_take_fn({xx, loc,
+Host functions: `element_use_fn({xx, loc, cv})`, `element_put_fn({xx, loc, place, cv})` and `element_take_fn({xx, loc,
 cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a plain place's operation for a
 type without it; `retag_value({xx, loc, cv, type}) -> cve`, the dynamic value of `cv` viewed as `type`, the dynamic
 target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
-`is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
-eresult(int)` and `arg_release({xx, loc, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no
-borrow);
-`carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
-it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the value of a try and
-its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is every type's
-`merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in order;
-every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types answer
-for a list of their own kind.
+`is_dynamic_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `argument_hold({xx, loc, type}) ->
+eresult(int)` and `argument_release({xx, loc, type, id}) -> int`, a call argument's `argument_aspect` (id -1: a type
+holding no borrow); `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_aspect` (the value itself
+for a type without it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the
+value of a try and its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is
+every type's `merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in
+order; every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types
+answer for a list of their own kind.
 
-Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
-operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
-`zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `plain_id`,
-`mkind_id`,
-`deref_id`, `under_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
+Callables for use in target code: `element_use(place)`, `element_put((place, v))` and `element_take(place)` (the element
+operations above), `hash(v)`, `equal((a, b))`, `size(type)` and `alignment(type)` (host integers) and
+`zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_aspect_id`, `element_aspect_id`,
+`size_aspect_id`, `alignment_aspect_id`, `hash_aspect_id`, `equal_aspect_id`, `zero_aspect_id`, `identity_aspect_id`,
+`leaves_aspect_id`, `escape_aspect_id`, `argument_aspect_id`, `carry_aspect_id`, `plain_aspect_id`,
+`method_kind_aspect_id`, `dereference_aspect_id`, `under_aspect_id`, `parts_aspect_id`, `loans_aspect_id`) are exported
+for type dispatch tables.
 """
 
 from .. import target_mb
@@ -170,11 +171,11 @@ def _implementation(builder):
 
 def _plain(builder, var, out):
     """Statements binding `out` to the code value `var` read as a plain value: an element place of a type with the
-    element aspect is used in place first (`elem_i`: an owned element's use is a borrow of it), then a value whose
-    type answers `plain_i` (a borrow of an owned thing, a reference to an owned binding) is read as its plain under:
-    a hash or a comparison reads the value and keeps nothing, as a host import's argument does."""
-    plain_aspect = builder.lower(builder.field(builder.use("plain_i"), "type"))
-    element_aspect = builder.lower(builder.field(builder.use("elem_i"), "type"))
+    element aspect is used in place first (`element_aspect`: an owned element's use is a borrow of it), then a value
+    whose type answers `plain_aspect` (a borrow of an owned thing, a reference to an owned binding) is read as its plain
+    under: a hash or a comparison reads the value and keeps nothing, as a host import's argument does."""
+    plain_aspect = builder.lower(builder.field(builder.use("plain_aspect"), "type"))
+    element_aspect = builder.lower(builder.field(builder.use("element_aspect"), "type"))
     return [
         builder.let(
             out + "_element_implementation",
@@ -230,9 +231,9 @@ def _plain(builder, var, out):
 
 
 def _element_operations(builder, top):
-    """The element aspect's host functions (`elem_use_fn`, `elem_put_fn`, `elem_take_fn`) and their const function
-    twins for target code (`elem_use`, `elem_put`, `elem_take`)."""
-    element_aspect = builder.lower(builder.field(builder.use("elem_i"), "type"))
+    """The element aspect's host functions (`element_use_fn`, `element_put_fn`, `element_take_fn`) and their const
+    function twins for target code (`element_use`, `element_put`, `element_take`)."""
+    element_aspect = builder.lower(builder.field(builder.use("element_aspect"), "type"))
 
     def dispatch(label, method, argument_record, plain):
         """The host body: the method `method` of the element aspect of the place's type (`a.place` for `put`, `a.cv`
@@ -263,7 +264,7 @@ def _element_operations(builder, top):
                         builder,
                         xx(builder),
                         builder.use("place_type"),
-                        builder.lower(builder.field(builder.use("drop_i"), "type")),
+                        builder.lower(builder.field(builder.use("drop_aspect"), "type")),
                     ),
                     "is_some",
                 ),
@@ -275,7 +276,7 @@ def _element_operations(builder, top):
                         builder.concatenate(
                             builder.string(label + ": the element type "),
                             type_description(builder, builder.use("place_type")),
-                            builder.string(" drops but has no element aspect (values.elem_i)"),
+                            builder.string(" drops but has no element aspect (values.element_aspect)"),
                         ),
                     ),
                 ),
@@ -292,7 +293,7 @@ def _element_operations(builder, top):
         entry("place", code_value_type(builder)),
         entry("cv", code_value_type(builder)),
     )
-    for name, argument_type in [("elem_use_fn", one), ("elem_put_fn", pair), ("elem_take_fn", one)]:
+    for name, argument_type in [("element_use_fn", one), ("element_put_fn", pair), ("element_take_fn", one)]:
         function_definition(builder, top, "values", name, argument_type, _eresult_code_value_type(builder))
     one_record = builder.record(
         entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
@@ -301,21 +302,21 @@ def _element_operations(builder, top):
     function_implementation(
         builder,
         top,
-        "elem_use_fn",
-        dispatch("values.elem_use", "use", one_record, ok_code_value(builder, argument(builder, "cv"))),
+        "element_use_fn",
+        dispatch("values.element_use", "use", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
-        "elem_take_fn",
-        dispatch("values.elem_take", "take", one_record, ok_code_value(builder, argument(builder, "cv"))),
+        "element_take_fn",
+        dispatch("values.element_take", "take", one_record, ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
-        "elem_put_fn",
+        "element_put_fn",
         dispatch(
-            "values.elem_put",
+            "values.element_put",
             "put",
             builder.record(
                 entry("xx", xx(builder)),
@@ -336,7 +337,7 @@ def _element_operations(builder, top):
             ),
         ),
     )
-    for name, function_name in [("elem_use", "elem_use_fn"), ("elem_take", "elem_take_fn")]:
+    for name, function_name in [("element_use", "element_use_fn"), ("element_take", "element_take_fn")]:
         const_function(
             builder,
             top,
@@ -360,17 +361,19 @@ def _element_operations(builder, top):
     const_function(
         builder,
         top,
-        "elem_put_b",
-        "values.elem_put",
+        "element_put_b",
+        "values.element_put",
         body(
             builder,
-            *_argument_code_value(builder, "values.elem_put"),
+            *_argument_code_value(builder, "values.element_put"),
             builder.let("tuple_parts", tuple_parts(builder, xx(builder), loc(builder), builder.use("argument_value"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 return_method(
                     builder,
-                    error_code_value(builder, loc(builder), "values.elem_put: argument must be a tuple (place, value)"),
+                    error_code_value(
+                        builder, loc(builder), "values.element_put: argument must be a tuple (place, value)"
+                    ),
                 ),
             ),
             builder.let("parts", builder.list_new(code_value_type(builder))),
@@ -385,12 +388,14 @@ def _element_operations(builder, top):
                 builder.not_(builder.equal(builder.field(builder.use("parts"), "len"), builder.int_of(2))),
                 return_method(
                     builder,
-                    error_code_value(builder, loc(builder), "values.elem_put: argument must be a tuple of two values"),
+                    error_code_value(
+                        builder, loc(builder), "values.element_put: argument must be a tuple of two values"
+                    ),
                 ),
             ),
             builder.return_(
                 builder.call(
-                    builder.lower(builder.use("elem_put_fn")),
+                    builder.lower(builder.use("element_put_fn")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -412,12 +417,12 @@ def module(builder):
     # what it yields (`mresult`: a `value`, or a `borrow` of the receiver). Each is a union of empty variants, read
     # with `match`; its constructors take `()`.
     for union, variants in [
-        ("borrow_kind_union", [("bk_ref", "ref"), ("bk_mut", "mut")]),
+        ("borrow_kind_union", [("borrow_kind_ref", "ref"), ("borrow_kind_mut", "mut")]),
         (
             "method_self_union",
-            [("ms_shared", "shared"), ("ms_mut", "mut"), ("ms_inherit", "inherit")],
+            [("method_self_shared", "shared"), ("method_self_mut", "mut"), ("method_self_inherit", "inherit")],
         ),
-        ("method_result_union", [("mr_value", "value"), ("mr_borrow", "borrow")]),
+        ("method_result_union", [("method_result_value", "value"), ("method_result_borrow", "borrow")]),
     ]:
         top.append(builder.let(union, builder.call_method_no_argument(builder.use("d"), "union")))
         for name, tag in variants:
@@ -480,7 +485,7 @@ def module(builder):
     define_interface(
         builder,
         top,
-        "drop_i",
+        "drop_aspect",
         (
             "drop",
             builder.record(
@@ -488,12 +493,12 @@ def module(builder):
             ),
             builder.call(builder.module_builder.types_eresult(), code_type(builder)),
         ),
-        id_name="drop_id",
+        id_name="drop_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "elem_i",
+        "element_aspect",
         (
             "use",
             builder.record(
@@ -518,14 +523,22 @@ def module(builder):
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="elem_id",
+        id_name="element_aspect_id",
     )
-    define_interface(builder, top, "size_i", ("size", xx_type(builder), int_type(builder)), id_name="size_id")
-    define_interface(builder, top, "align_i", ("align", xx_type(builder), int_type(builder)), id_name="align_id")
+    define_interface(
+        builder, top, "size_aspect", ("size", xx_type(builder), int_type(builder)), id_name="size_aspect_id"
+    )
     define_interface(
         builder,
         top,
-        "hash_i",
+        "alignment_aspect",
+        ("alignment", xx_type(builder), int_type(builder)),
+        id_name="alignment_aspect_id",
+    )
+    define_interface(
+        builder,
+        top,
+        "hash_aspect",
         (
             "hash",
             builder.record(
@@ -533,80 +546,86 @@ def module(builder):
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="hash_id",
+        id_name="hash_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "eq_i",
+        "equal_aspect",
         (
-            "eq",
+            "equal",
             builder.record(
                 entry("xx", xx_type(builder)),
                 entry("loc", loc_type(builder)),
-                entry("a", code_value_type(builder)),
-                entry("b", code_value_type(builder)),
+                entry("left", code_value_type(builder)),
+                entry("right", code_value_type(builder)),
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="eq_id",
+        id_name="equal_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "zero_i",
+        "zero_aspect",
         (
             "zero",
             builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
             _eresult_code_value_type(builder),
         ),
-        id_name="zero_id",
+        id_name="zero_aspect_id",
     )
-    define_interface(builder, top, "ident_i", ("ident", builder.tuple(), unique_type(builder)), id_name="ident_id")
     define_interface(
         builder,
         top,
-        "leaves_i",
+        "identity_aspect",
+        ("identity", builder.tuple(), unique_type(builder)),
+        id_name="identity_aspect_id",
+    )
+    define_interface(
+        builder,
+        top,
+        "leaves_aspect",
         (
             "leaves",
             builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
             builder.call(builder.module_builder.types_eresult(), builder.tuple()),
         ),
-        id_name="leaves_id",
+        id_name="leaves_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "escape_i",
+        "escape_aspect",
         (
             "escape",
             builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
             builder.call(builder.module_builder.types_eresult(), builder.tuple()),
         ),
-        id_name="escape_id",
+        id_name="escape_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "arg_i",
+        "argument_aspect",
         (
-            "arg_hold",
+            "argument_hold",
             builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
             builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box()),
         ),
         (
-            "arg_release",
+            "argument_release",
             builder.record(
                 entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("id", int_type(builder))
             ),
             int_type(builder),
         ),
-        id_name="arg_id",
+        id_name="argument_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "carry_i",
+        "carry_aspect",
         (
             "carry",
             builder.record(
@@ -614,12 +633,12 @@ def module(builder):
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="carry_id",
+        id_name="carry_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "plain_i",
+        "plain_aspect",
         (
             "plain",
             builder.record(
@@ -627,17 +646,17 @@ def module(builder):
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="plain_id",
+        id_name="plain_aspect_id",
     )
-    # `view_i`: the value read as a plain value of its own type without taking it: an owned binding's reference reads
-    # as its owner-typed value (nothing moves), a composite as its parts viewed. What a borrow of a value carries: no
-    # later materialization of it can move a part out of its owner.
-    # Invariant: a view's owner-typed parts are not owners (nothing destroys them, nothing may move them); only a
-    # borrow (`lborrow`) hands them out, as references derived from its root.
+    # `view_aspect`: the value read as a plain value of its own type without taking it: an owned binding's reference
+    # reads as its owner-typed value (nothing moves), a composite as its parts viewed. What a borrow of a value carries:
+    # no later materialization of it can move a part out of its owner. Invariant: a view's owner-typed parts are not
+    # owners (nothing destroys them, nothing may move them); only a borrow (`lborrow`) hands them out, as references
+    # derived from its root.
     define_interface(
         builder,
         top,
-        "view_i",
+        "view_aspect",
         (
             "view",
             builder.record(
@@ -645,43 +664,51 @@ def module(builder):
             ),
             _eresult_code_value_type(builder),
         ),
-        id_name="view_id",
+        id_name="view_aspect_id",
     )
     define_interface(
-        builder, top, "deref_i", ("pointee", builder.tuple(), builder.module_builder.eval_type()), id_name="deref_id"
+        builder,
+        top,
+        "dereference_aspect",
+        ("pointee", builder.tuple(), builder.module_builder.eval_type()),
+        id_name="dereference_aspect_id",
     )
     define_interface(
-        builder, top, "under_i", ("under", builder.tuple(), builder.module_builder.eval_type()), id_name="under_id"
+        builder,
+        top,
+        "under_aspect",
+        ("under", builder.tuple(), builder.module_builder.eval_type()),
+        id_name="under_aspect_id",
     )
-    # `parts_i`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type of
-    # every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
+    # `parts_aspect`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type
+    # of every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
     # (destructor.atz's level floors) needs no code of the target's.
     part_types_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
     define_interface(
         builder,
         top,
-        "parts_i",
+        "parts_aspect",
         ("part_types", builder.tuple(), part_types_type),
-        id_name="parts_id",
+        id_name="parts_aspect_id",
     )
-    # `loans_i`: a value holding loans on bindings (lifetimes.atz: a lifetime function's result) passed to a call:
+    # `loans_aspect`: a value holding loans on bindings (lifetimes.atz: a lifetime function's result) passed to a call:
     # `loans_end({xx, loc})` ends them once the call has its arguments (the call borrows them for its duration only,
     # its parameter knowing nothing of them); yields how many ended.
     define_interface(
         builder,
         top,
-        "loans_i",
+        "loans_aspect",
         (
             "loans_end",
             builder.record(entry("xx", builder.types_expr_context()), entry("loc", builder.types_loc())),
             builder.module_builder.types_int(),
         ),
-        id_name="loans_id",
+        id_name="loans_aspect_id",
     )
     define_interface(
         builder,
         top,
-        "mkind_i",
+        "method_kind_aspect",
         (
             "method_kinds",
             builder.tuple(),
@@ -690,7 +717,7 @@ def module(builder):
                 entry("result", builder.field(builder.use("method_result_union"), "type")),
             ),
         ),
-        id_name="mkind_id",
+        id_name="method_kind_aspect_id",
     )
     const_function(
         builder,
@@ -702,12 +729,16 @@ def module(builder):
             *_argument_code_value(builder, "values.hash"),
             *_plain(builder, "argument_value", "argument_plain"),
             *_need(
-                builder, "values.hash", code_value_value_type(builder, builder.use("argument_plain")), "hash_i", "hash"
+                builder,
+                "values.hash",
+                code_value_value_type(builder, builder.use("argument_plain")),
+                "hash_aspect",
+                "hash",
             ),
             builder.return_(
                 interface_call(
                     builder,
-                    builder.lower(builder.field(builder.use("hash_i"), "type")),
+                    builder.lower(builder.field(builder.use("hash_aspect"), "type")),
                     "hash",
                     _implementation(builder),
                     builder.record(
@@ -720,16 +751,17 @@ def module(builder):
     const_function(
         builder,
         top,
-        "eq_b",
-        "values.eq",
+        "equal_b",
+        "values.equal",
         body(
             builder,
-            *_argument_code_value(builder, "values.eq"),
+            *_argument_code_value(builder, "values.equal"),
             builder.let("tuple_parts", tuple_parts(builder, xx(builder), loc(builder), builder.use("argument_value"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 return_method(
-                    builder, error_code_value(builder, loc(builder), "values.eq: argument must be a tuple (a, b)")
+                    builder,
+                    error_code_value(builder, loc(builder), "values.equal: argument must be a tuple (left, right)"),
                 ),
             ),
             # every part and the count are checked before any failure leaves: the errors of all of them are the
@@ -762,7 +794,7 @@ def module(builder):
                     )
                 ),
                 target_mb.fail_collect(builder, "__equal_errors", builder.sequence())(
-                    "values.eq: argument must be a tuple of two values"
+                    "values.equal: argument must be a tuple of two values"
                 ),
             ),
             target_mb.fail_gathered(builder, "__equal_errors", target_mb.fail_return(builder)),
@@ -770,18 +802,24 @@ def module(builder):
             builder.let("second_value", builder.call_method(builder.use("parts"), "get", builder.int_of(1))),
             *_plain(builder, "first_value", "first_plain"),
             *_plain(builder, "second_value", "second_plain"),
-            *_need(builder, "values.eq", code_value_value_type(builder, builder.use("first_plain")), "eq_i", "eq"),
+            *_need(
+                builder,
+                "values.equal",
+                code_value_value_type(builder, builder.use("first_plain")),
+                "equal_aspect",
+                "equal",
+            ),
             builder.return_(
                 interface_call(
                     builder,
-                    builder.lower(builder.field(builder.use("eq_i"), "type")),
-                    "eq",
+                    builder.lower(builder.field(builder.use("equal_aspect"), "type")),
+                    "equal",
                     _implementation(builder),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
-                        entry("a", builder.use("first_plain")),
-                        entry("b", builder.use("second_plain")),
+                        entry("left", builder.use("first_plain")),
+                        entry("right", builder.use("second_plain")),
                     ),
                 )
             ),
@@ -796,12 +834,12 @@ def module(builder):
             builder,
             *_argument_code_value(builder, "values.size"),
             *const_type_argument(builder, "values.size", builder.use("argument_value"), "argument_type"),
-            *_need(builder, "values.size", builder.use("argument_type"), "size_i", "size"),
+            *_need(builder, "values.size", builder.use("argument_type"), "size_aspect", "size"),
             builder.let(
                 "byte_count",
                 interface_call(
                     builder,
-                    builder.lower(builder.field(builder.use("size_i"), "type")),
+                    builder.lower(builder.field(builder.use("size_aspect"), "type")),
                     "size",
                     _implementation(builder),
                     xx(builder),
@@ -817,19 +855,19 @@ def module(builder):
     const_function(
         builder,
         top,
-        "align_b",
-        "values.align",
+        "alignment_b",
+        "values.alignment",
         body(
             builder,
-            *_argument_code_value(builder, "values.align"),
-            *const_type_argument(builder, "values.align", builder.use("argument_value"), "argument_type"),
-            *_need(builder, "values.align", builder.use("argument_type"), "align_i", "alignment"),
+            *_argument_code_value(builder, "values.alignment"),
+            *const_type_argument(builder, "values.alignment", builder.use("argument_value"), "argument_type"),
+            *_need(builder, "values.alignment", builder.use("argument_type"), "alignment_aspect", "alignment"),
             builder.let(
                 "byte_count",
                 interface_call(
                     builder,
-                    builder.lower(builder.field(builder.use("align_i"), "type")),
-                    "align",
+                    builder.lower(builder.field(builder.use("alignment_aspect"), "type")),
+                    "alignment",
                     _implementation(builder),
                     xx(builder),
                 ),
@@ -842,8 +880,8 @@ def module(builder):
         ),
     )
     _element_operations(builder, top)
-    # `loans_end({xx, loc, type})`: the loans a value of `type` holds end (`loans_i`), those of its parts too (a
-    # composite's, `parts_i`): a call has the value as an argument; yields how many ended.
+    # `loans_end({xx, loc, type})`: the loans a value of `type` holds end (`loans_aspect`), those of its parts too (a
+    # composite's, `parts_aspect`): a call has the value as an argument; yields how many ended.
     function_definition(
         builder,
         top,
@@ -856,8 +894,8 @@ def module(builder):
         ),
         int_type(builder),
     )
-    loans_aspect = builder.lower(builder.field(builder.use("loans_i"), "type"))
-    parts_aspect = builder.lower(builder.field(builder.use("parts_i"), "type"))
+    loans_aspect = builder.lower(builder.field(builder.use("loans_aspect"), "type"))
+    parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
     function_implementation(
         builder,
         top,
@@ -912,14 +950,15 @@ def module(builder):
             builder.return_(builder.field(builder.use("__loans_ended"), "count")),
         ),
     )
-    # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
-    # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
+    # `argument_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for
+    # the call's duration (`argument_aspect`); its id, -1 for a value holding none. `argument_release({xx, loc, type,
+    # id})` ends it.
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     function_definition(
         builder,
         top,
         "values",
-        "arg_hold",
+        "argument_hold",
         builder.record(
             entry("xx", xx_type(builder)),
             entry("loc", loc_type(builder)),
@@ -927,11 +966,11 @@ def module(builder):
         ),
         eresult_int,
     )
-    argument_aspect = builder.lower(builder.field(builder.use("arg_i"), "type"))
+    argument_aspect = builder.lower(builder.field(builder.use("argument_aspect"), "type"))
     function_implementation(
         builder,
         top,
-        "arg_hold",
+        "argument_hold",
         body(
             builder,
             builder.if_only(
@@ -943,7 +982,7 @@ def module(builder):
                     interface_call(
                         builder,
                         argument_aspect,
-                        "arg_hold",
+                        "argument_hold",
                         builder.field(
                             aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
                         ),
@@ -958,7 +997,7 @@ def module(builder):
         builder,
         top,
         "values",
-        "arg_release",
+        "argument_release",
         builder.record(
             entry("xx", xx_type(builder)),
             entry("loc", loc_type(builder)),
@@ -970,7 +1009,7 @@ def module(builder):
     function_implementation(
         builder,
         top,
-        "arg_release",
+        "argument_release",
         body(
             builder,
             builder.if_only(
@@ -980,7 +1019,7 @@ def module(builder):
                     interface_call(
                         builder,
                         argument_aspect,
-                        "arg_release",
+                        "argument_release",
                         builder.field(
                             aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
                         ),
@@ -994,7 +1033,8 @@ def module(builder):
         ),
     )
     # `carry({xx, loc, cv})`: the value `cv` leaving a block for its landing, holding its borrow across the block's
-    # drops and, as the landing value, until it is consumed (`carry_i`); the value itself for a type without the aspect.
+    # drops and, as the landing value, until it is consumed (`carry_aspect`); the value itself for a type without the
+    # aspect.
     function_definition(
         builder,
         top,
@@ -1005,7 +1045,7 @@ def module(builder):
         ),
         _eresult_code_value_type(builder),
     )
-    carry_aspect = builder.lower(builder.field(builder.use("carry_i"), "type"))
+    carry_aspect = builder.lower(builder.field(builder.use("carry_aspect"), "type"))
     function_implementation(
         builder,
         top,
@@ -1045,7 +1085,7 @@ def module(builder):
         builder,
         top,
         "values",
-        "is_runtime_value",
+        "is_dynamic_value",
         builder.record(
             entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
         ),
@@ -1054,7 +1094,7 @@ def module(builder):
     function_implementation(
         builder,
         top,
-        "is_runtime_value",
+        "is_dynamic_value",
         body(
             builder,
             # a target's value object (it retags) or a register (`types.value_dynamic`, as `retag_value` retags it)
@@ -1173,11 +1213,11 @@ def module(builder):
             builder,
             *_argument_code_value(builder, "values.zero"),
             *const_type_argument(builder, "values.zero", builder.use("argument_value"), "argument_type"),
-            *_need(builder, "values.zero", builder.use("argument_type"), "zero_i", "zero"),
+            *_need(builder, "values.zero", builder.use("argument_type"), "zero_aspect", "zero"),
             builder.return_(
                 interface_call(
                     builder,
-                    builder.lower(builder.field(builder.use("zero_i"), "type")),
+                    builder.lower(builder.field(builder.use("zero_aspect"), "type")),
                     "zero",
                     _implementation(builder),
                     builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
@@ -1190,70 +1230,70 @@ def module(builder):
         entry("retag", builder.field(builder.use("retag"), "type")),
         entry("retag_slot", builder.field(builder.use("retag_slot"), "type")),
         entry("binding_parts", builder.field(builder.use("binding_parts"), "type")),
-        entry("drop_i", builder.field(builder.use("drop_i"), "type")),
-        entry("elem_i", builder.field(builder.use("elem_i"), "type")),
-        entry("size_i", builder.field(builder.use("size_i"), "type")),
-        entry("align_i", builder.field(builder.use("align_i"), "type")),
-        entry("hash_i", builder.field(builder.use("hash_i"), "type")),
-        entry("eq_i", builder.field(builder.use("eq_i"), "type")),
-        entry("zero_i", builder.field(builder.use("zero_i"), "type")),
-        entry("ident_i", builder.field(builder.use("ident_i"), "type")),
-        entry("leaves_i", builder.field(builder.use("leaves_i"), "type")),
-        entry("escape_i", builder.field(builder.use("escape_i"), "type")),
-        entry("arg_i", builder.field(builder.use("arg_i"), "type")),
-        entry("carry_i", builder.field(builder.use("carry_i"), "type")),
-        entry("plain_i", builder.field(builder.use("plain_i"), "type")),
-        entry("view_i", builder.field(builder.use("view_i"), "type")),
-        entry("mkind_i", builder.field(builder.use("mkind_i"), "type")),
-        entry("deref_i", builder.field(builder.use("deref_i"), "type")),
-        entry("under_i", builder.field(builder.use("under_i"), "type")),
-        entry("parts_i", builder.field(builder.use("parts_i"), "type")),
-        entry("loans_i", builder.field(builder.use("loans_i"), "type")),
-        entry("bkind_t", builder.field(builder.use("borrow_kind_union"), "type")),
-        entry("bk_ref", builder.use("bk_ref")),
-        entry("bk_mut", builder.use("bk_mut")),
-        entry("mself_t", builder.field(builder.use("method_self_union"), "type")),
-        entry("ms_shared", builder.use("ms_shared")),
-        entry("ms_mut", builder.use("ms_mut")),
-        entry("ms_inherit", builder.use("ms_inherit")),
-        entry("mresult_t", builder.field(builder.use("method_result_union"), "type")),
-        entry("mr_value", builder.use("mr_value")),
-        entry("mr_borrow", builder.use("mr_borrow")),
-        entry("drop_id", builder.use("drop_id")),
-        entry("elem_id", builder.use("elem_id")),
-        entry("size_id", builder.use("size_id")),
-        entry("align_id", builder.use("align_id")),
-        entry("hash_id", builder.use("hash_id")),
-        entry("eq_id", builder.use("eq_id")),
-        entry("zero_id", builder.use("zero_id")),
-        entry("ident_id", builder.use("ident_id")),
-        entry("leaves_id", builder.use("leaves_id")),
-        entry("escape_id", builder.use("escape_id")),
-        entry("arg_id", builder.use("arg_id")),
-        entry("carry_id", builder.use("carry_id")),
-        entry("plain_id", builder.use("plain_id")),
-        entry("view_id", builder.use("view_id")),
-        entry("mkind_id", builder.use("mkind_id")),
-        entry("deref_id", builder.use("deref_id")),
-        entry("under_id", builder.use("under_id")),
-        entry("parts_id", builder.use("parts_id")),
-        entry("loans_id", builder.use("loans_id")),
+        entry("drop_aspect", builder.field(builder.use("drop_aspect"), "type")),
+        entry("element_aspect", builder.field(builder.use("element_aspect"), "type")),
+        entry("size_aspect", builder.field(builder.use("size_aspect"), "type")),
+        entry("alignment_aspect", builder.field(builder.use("alignment_aspect"), "type")),
+        entry("hash_aspect", builder.field(builder.use("hash_aspect"), "type")),
+        entry("equal_aspect", builder.field(builder.use("equal_aspect"), "type")),
+        entry("zero_aspect", builder.field(builder.use("zero_aspect"), "type")),
+        entry("identity_aspect", builder.field(builder.use("identity_aspect"), "type")),
+        entry("leaves_aspect", builder.field(builder.use("leaves_aspect"), "type")),
+        entry("escape_aspect", builder.field(builder.use("escape_aspect"), "type")),
+        entry("argument_aspect", builder.field(builder.use("argument_aspect"), "type")),
+        entry("carry_aspect", builder.field(builder.use("carry_aspect"), "type")),
+        entry("plain_aspect", builder.field(builder.use("plain_aspect"), "type")),
+        entry("view_aspect", builder.field(builder.use("view_aspect"), "type")),
+        entry("method_kind_aspect", builder.field(builder.use("method_kind_aspect"), "type")),
+        entry("dereference_aspect", builder.field(builder.use("dereference_aspect"), "type")),
+        entry("under_aspect", builder.field(builder.use("under_aspect"), "type")),
+        entry("parts_aspect", builder.field(builder.use("parts_aspect"), "type")),
+        entry("loans_aspect", builder.field(builder.use("loans_aspect"), "type")),
+        entry("borrow_kind_type", builder.field(builder.use("borrow_kind_union"), "type")),
+        entry("borrow_kind_ref", builder.use("borrow_kind_ref")),
+        entry("borrow_kind_mut", builder.use("borrow_kind_mut")),
+        entry("method_self_type", builder.field(builder.use("method_self_union"), "type")),
+        entry("method_self_shared", builder.use("method_self_shared")),
+        entry("method_self_mut", builder.use("method_self_mut")),
+        entry("method_self_inherit", builder.use("method_self_inherit")),
+        entry("method_result_type", builder.field(builder.use("method_result_union"), "type")),
+        entry("method_result_value", builder.use("method_result_value")),
+        entry("method_result_borrow", builder.use("method_result_borrow")),
+        entry("drop_aspect_id", builder.use("drop_aspect_id")),
+        entry("element_aspect_id", builder.use("element_aspect_id")),
+        entry("size_aspect_id", builder.use("size_aspect_id")),
+        entry("alignment_aspect_id", builder.use("alignment_aspect_id")),
+        entry("hash_aspect_id", builder.use("hash_aspect_id")),
+        entry("equal_aspect_id", builder.use("equal_aspect_id")),
+        entry("zero_aspect_id", builder.use("zero_aspect_id")),
+        entry("identity_aspect_id", builder.use("identity_aspect_id")),
+        entry("leaves_aspect_id", builder.use("leaves_aspect_id")),
+        entry("escape_aspect_id", builder.use("escape_aspect_id")),
+        entry("argument_aspect_id", builder.use("argument_aspect_id")),
+        entry("carry_aspect_id", builder.use("carry_aspect_id")),
+        entry("plain_aspect_id", builder.use("plain_aspect_id")),
+        entry("view_aspect_id", builder.use("view_aspect_id")),
+        entry("method_kind_aspect_id", builder.use("method_kind_aspect_id")),
+        entry("dereference_aspect_id", builder.use("dereference_aspect_id")),
+        entry("under_aspect_id", builder.use("under_aspect_id")),
+        entry("parts_aspect_id", builder.use("parts_aspect_id")),
+        entry("loans_aspect_id", builder.use("loans_aspect_id")),
         entry("size", builder.field(builder.use("size_b"), "func")),
-        entry("align", builder.field(builder.use("align_b"), "func")),
+        entry("alignment", builder.field(builder.use("alignment_b"), "func")),
         entry("hash", builder.field(builder.use("hash_b"), "func")),
-        entry("eq", builder.field(builder.use("eq_b"), "func")),
+        entry("equal", builder.field(builder.use("equal_b"), "func")),
         entry("zero", builder.field(builder.use("zero_b"), "func")),
-        entry("elem_use", builder.field(builder.use("elem_use_b"), "func")),
-        entry("elem_put", builder.field(builder.use("elem_put_b"), "func")),
-        entry("elem_take", builder.field(builder.use("elem_take_b"), "func")),
-        entry("elem_use_fn", builder.use("elem_use_fn")),
-        entry("elem_put_fn", builder.use("elem_put_fn")),
-        entry("elem_take_fn", builder.use("elem_take_fn")),
+        entry("element_use", builder.field(builder.use("element_use_b"), "func")),
+        entry("element_put", builder.field(builder.use("element_put_b"), "func")),
+        entry("element_take", builder.field(builder.use("element_take_b"), "func")),
+        entry("element_use_fn", builder.use("element_use_fn")),
+        entry("element_put_fn", builder.use("element_put_fn")),
+        entry("element_take_fn", builder.use("element_take_fn")),
         entry("retag_value", builder.use("retag_value")),
-        entry("is_runtime_value", builder.use("is_runtime_value")),
+        entry("is_dynamic_value", builder.use("is_dynamic_value")),
         entry("loans_end", builder.use("loans_end")),
-        entry("arg_hold", builder.use("arg_hold")),
-        entry("arg_release", builder.use("arg_release")),
+        entry("argument_hold", builder.use("argument_hold")),
+        entry("argument_release", builder.use("argument_release")),
         entry("carry", builder.use("carry")),
     ]
     top.append(builder.return_(builder.record(*exported)))

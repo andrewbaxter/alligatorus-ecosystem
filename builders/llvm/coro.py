@@ -1004,9 +1004,9 @@ def type_definitions(builder, statements):
         exception_type=throws_of(inner_field(builder, "resume")),
     )
     # `type_coroutine_in{fn}`: a coroutine's `new` or `init` (`fn`), refusing what a reference parameter would keep in
-    # the frame of the caller's: a reference the borrow checker tracks (values.atz's `escape_i` refuses) or the address
-    # of a place (an argument that is no reference: a local, a part of one). A frame by value can be spawned or stored,
-    # outliving what it borrows; `call` lends a borrow for the await instead. A reference without a root (a raw
+    # the frame of the caller's: a reference the borrow checker tracks (values.atz's `escape_aspect` refuses) or the
+    # address of a place (an argument that is no reference: a local, a part of one). A frame by value can be spawned or
+    # stored, outliving what it borrows; `call` lends a borrow for the await instead. A reference without a root (a raw
     # handle as a borrow) is kept as it is.
     callable_type(
         builder,
@@ -1084,7 +1084,7 @@ def type_definitions(builder, statements):
                                         "get",
                                         builder.field(builder.use("element_index"), "v"),
                                     ),
-                                    values_aspect("under_i"),
+                                    values_aspect("under_aspect"),
                                 ),
                             ),
                         ),
@@ -1093,18 +1093,18 @@ def type_definitions(builder, statements):
                                 builder,
                                 xx(builder),
                                 code_value_value_type(builder, builder.use("element")),
-                                values_aspect("escape_i"),
+                                values_aspect("escape_aspect"),
                             ),
                             builder.match_eresult(
                                 interface_call(
                                     builder,
-                                    values_aspect("escape_i"),
+                                    values_aspect("escape_aspect"),
                                     "escape",
                                     target_mb.aspect_of_type(
                                         builder,
                                         xx(builder),
                                         code_value_value_type(builder, builder.use("element")),
-                                        values_aspect("escape_i"),
+                                        values_aspect("escape_aspect"),
                                     ),
                                     builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                                 ),
@@ -1123,7 +1123,7 @@ def type_definitions(builder, statements):
                                         builder,
                                         xx(builder),
                                         code_value_value_type(builder, builder.use("element")),
-                                        values_aspect("under_i"),
+                                        values_aspect("under_aspect"),
                                     )
                                 ),
                                 builder.sequence(

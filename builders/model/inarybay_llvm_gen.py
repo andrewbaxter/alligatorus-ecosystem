@@ -1706,7 +1706,7 @@ def lend_of(builder, ref_expr, type_expr, bytes_information, information_call):
                 builder.field(
                     builder.call(
                         builder.module_builder.eval_aspect_lookup(),
-                        builder.tuple(type_expr, builder.lower(builder.use("drop_i")), xx(builder)),
+                        builder.tuple(type_expr, builder.lower(builder.use("drop_aspect")), xx(builder)),
                     ),
                     "is_some",
                 ),
@@ -2108,7 +2108,7 @@ def values(builder, top):
             builder.field(
                 builder.call(
                     builder.module_builder.eval_aspect_lookup(),
-                    builder.tuple(builder.use("value_type"), builder.lower(builder.use("drop_i")), xx(builder)),
+                    builder.tuple(builder.use("value_type"), builder.lower(builder.use("drop_aspect")), xx(builder)),
                 ),
                 "is_some",
             ),
@@ -2308,7 +2308,9 @@ def values(builder, top):
                                 builder.call(
                                     builder.module_builder.eval_aspect_lookup(),
                                     builder.tuple(
-                                        builder.use("value_type"), builder.lower(builder.use("drop_i")), xx(builder)
+                                        builder.use("value_type"),
+                                        builder.lower(builder.use("drop_aspect")),
+                                        xx(builder),
                                     ),
                                 ),
                                 "is_some",

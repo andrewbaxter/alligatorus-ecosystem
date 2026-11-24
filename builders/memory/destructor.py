@@ -21,13 +21,13 @@ in some branches but not others is a compile error.
 Through lifetimes.atz, an owned binding is a root: loading it yields a reference (`owned_reference`) whose fields,
 element accessors, methods and `match` carry the root (lifetimes' `h_wrap`), that casts to the borrow types over the
 under (`ref`/`mut`, the ones `destructor.type` returns beside the owned type) but not to the under itself (a plain value
-could outlive the binding; a host import's argument gets it through values.atz's `plain_i`, and the sys surface's
+could outlive the binding; a host import's argument gets it through values.atz's `plain_aspect`, and the sys surface's
 `raw` field does (destructor-sys.atz's `raw_key`: a plain `.raw()` call is refused, public-test-err-raw), for a
 field, capture or global typed as the raw pointer whose holder keeps the binding alive),
 and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
 there: the old value is destroyed first. A plain assignment to a raw place of the owned type (a pointer's element, a
-field of one) is refused: values.atz's `elem_take`/`elem_put` are the operations there. The owned type is an owner
+field of one) is refused: values.atz's `element_take`/`element_put` are the operations there. The owned type is an owner
 type (lifetimes' `owner_m`: its `under`).
 An owned binding given a lifetime level (its reference converted to a level reference `L<i>`, lifetimes.atz; a
 leveled type's binding has its declared level from its bind) keeps that level until it is dropped, moved or
@@ -394,7 +394,7 @@ def _host_functions(builder, out):
 def _floor_of(builder, type_, result_inner_type):
     """Expression: the level floor of the type `type_` (`floor_type`): a leveled type's or a level reference's set and
     level, an aggregate's own floor (`levels_interface`), an owned type's under's, a target composite's parts' joined
-    (values.atz's `parts_i`), else none: a pointer or function type holds no level value (what a pointer's pointee
+    (values.atz's `parts_aspect`), else none: a pointer or function type holds no level value (what a pointer's pointee
     holds is its owner's), a borrow type none of its own (its referent has it)."""
     return builder.module_builder.labeled(
         "__floor",
@@ -484,12 +484,12 @@ def _floor_of(builder, type_, result_inner_type):
 
 
 def _parts_interface(builder):
-    """values.atz's `parts_i` (the module binds `values`), lowered into host code."""
-    return builder.lower(builder.field(builder.use("values"), "parts_i"))
+    """values.atz's `parts_aspect` (the module binds `values`), lowered into host code."""
+    return builder.lower(builder.field(builder.use("values"), "parts_aspect"))
 
 
 def _part_types(builder, type_):
-    """The part types by key of the composite type `type_` (one answering `parts_i`)."""
+    """The part types by key of the composite type `type_` (one answering `parts_aspect`)."""
     return interface_call_no_argument(
         builder,
         _parts_interface(builder),
@@ -704,7 +704,7 @@ def _assign_checks(builder, owned, under):
 
 def _assign_store(builder, under, target):
     """The statement storing `new_under` (the new under value) into the place `target` (a code value) through values'
-    `elem_put_fn` (the caller destroyed the old value there: the place holds no value, and storage holding no value
+    `element_put_fn` (the caller destroyed the old value there: the place holds no value, and storage holding no value
     is filled by put, never by an assignment, which would drop what it holds), binding `stored` (the store's code
     value)."""
     return builder.let(
@@ -712,7 +712,7 @@ def _assign_store(builder, under, target):
         unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "elem_put_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_put_fn")),
                 record_xx_loc(
                     builder,
                     entry("place", retag_in_method(builder, target, under, code_value_type(builder))),
@@ -758,26 +758,28 @@ def _level_type_destination(builder, destination):
 
 def _view_under(builder):
     """Statements in an `owned_reference` method binding `under_view` to the reference's value as a plain value of its
-    under type: the under's view (values.atz's `view_i`: a composite's owned parts read as owner-typed values, nothing
-    moved) when it has one, the retagged value otherwise."""
-    view_interface = builder.lower(builder.field(builder.use("values"), "view_i"))
+    under type: the under's view (values.atz's `view_aspect`: a composite's owned parts read as owner-typed values,
+    nothing moved) when it has one, the retagged value otherwise."""
+    view_interface = builder.lower(builder.field(builder.use("values"), "view_aspect"))
     return [
         builder.let(
             "under_value",
             retag_in_method(builder, argument(builder, "cv"), _reference_under(builder), code_value_type(builder)),
         ),
-        builder.let("view_aspect", aspect_lookup(builder, xx(builder), _reference_under(builder), view_interface)),
+        builder.let(
+            "view_implementation", aspect_lookup(builder, xx(builder), _reference_under(builder), view_interface)
+        ),
         builder.let(
             "under_view",
             builder.if_else(
-                builder.field(builder.use("view_aspect"), "is_some"),
+                builder.field(builder.use("view_implementation"), "is_some"),
                 unwrap_code_value_method(
                     builder,
                     interface_call(
                         builder,
                         view_interface,
                         "view",
-                        builder.field(builder.use("view_aspect"), "value"),
+                        builder.field(builder.use("view_implementation"), "value"),
                         builder.record(
                             entry("xx", xx(builder)),
                             entry("loc", loc(builder)),
@@ -1826,7 +1828,7 @@ def _owned(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned"),
-            builder.use("elem_i"),
+            builder.use("element_aspect"),
             entry(
                 "use",
                 body(
@@ -1884,7 +1886,7 @@ def _owned(builder, out):
                     # places, which hold none
                     builder.return_(
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "elem_put_fn")),
+                            builder.lower(builder.field(builder.use("values"), "element_put_fn")),
                             record_xx_loc(
                                 builder,
                                 entry("place", builder.use("under_place")),
@@ -1929,7 +1931,7 @@ def _owned(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -2109,20 +2111,20 @@ def _owned_leveled(builder, out):
 
 def _owned_reference(builder, out):
     bind_result_type = builder.module_builder.types_bind_result()
-    # Kept past a call (values.atz's `escape_i`: a coroutine frame by value), it would keep the binding borrowed for
-    # as long as the frame lives.
+    # Kept past a call (values.atz's `escape_aspect`: a coroutine frame by value), it would keep the binding borrowed
+    # for as long as the frame lives.
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            builder.field(builder.use("values"), "escape_i"),
+            builder.field(builder.use("values"), "escape_aspect"),
             entry("escape", escape_refused(builder, outer(builder))),
         )
     )
-    # A reference is the borrow itself (values.atz's `leaves_i`): a target refuses to return one from a function.
+    # A reference is the borrow itself (values.atz's `leaves_aspect`): a target refuses to return one from a function.
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            builder.field(builder.use("values"), "leaves_i"),
+            builder.field(builder.use("values"), "leaves_aspect"),
             entry(
                 "leaves",
                 builder.eresult_error(
@@ -2167,7 +2169,7 @@ def _owned_reference(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            builder.field(builder.use("values"), "plain_i"),
+            builder.field(builder.use("values"), "plain_aspect"),
             entry(
                 "plain",
                 body(
@@ -2195,7 +2197,7 @@ def _owned_reference(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            builder.field(builder.use("values"), "view_i"),
+            builder.field(builder.use("values"), "view_aspect"),
             entry(
                 "view",
                 body(
@@ -2259,7 +2261,7 @@ def _owned_reference(builder, out):
                         ),
                         builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                     )
-                    for aspect_id_name in ["leaves_id", "escape_id", "plain_id", "view_id"]
+                    for aspect_id_name in ["leaves_aspect_id", "escape_aspect_id", "plain_aspect_id", "view_aspect_id"]
                 ],
                 borrow_union_dispatch(
                     builder,
@@ -2925,7 +2927,7 @@ def _owned_reference(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned_reference"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )

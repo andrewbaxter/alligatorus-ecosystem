@@ -7,7 +7,7 @@ of` makes one (`of` is the constructing type; the cast's result is the slice typ
 coerces into a slice. On a slice value:
 `len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
-values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
+values.atz's `element_aspect`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
 (`llvm.trap`) when the index or range is out of bounds, through the `slice_index` and
 `slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `index` is the
 `slice_index` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
@@ -276,7 +276,7 @@ def _objects(builder, statements, target):
             return unwrap_code_value_method(
                 builder,
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "elem_use_fn")),
+                    builder.lower(builder.field(builder.use("values"), "element_use_fn")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),

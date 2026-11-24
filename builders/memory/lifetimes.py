@@ -57,7 +57,7 @@ sys layers (registry.py `SYS_IMPORTERS`), through lifetimes-sys.atz's `unchecked
 root nothing checks against. The other direction is refused: a borrow of an owned binding never
 becomes a plain `under` value (as one it could be stored and outlive the borrow), so a parameter, field or element
 that wants the value takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the
-plain value: a host import's argument (values.atz's `plain_i`, asked by the targets' import and extern calls:
+plain value: a host import's argument (values.atz's `plain_aspect`, asked by the targets' import and extern calls:
 tracking ends at the foreign boundary) and the sys surface's `raw` field of the reference (borrows.py's `braw`, named
 by destructor-sys.atz's `raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture
 or global typed as the raw pointer whose holder keeps the owner alive while it is used; the word `raw` finds every
@@ -1059,9 +1059,9 @@ def _set_borrow_methods(builder, out):
     # activate({loc, root, path, id}): the receiver of a call that mutates it, held shared under reservation `id`
     # while the call's arguments are evaluated and converted, awaits its promotion to a mutable borrow at the call
     # (two-phase, as in Rust): an argument holding a borrow of its place for the call is refused (`activation_check`,
-    # run by the arguments' `arg_hold`) until `deactivate` ends the wait; borrows ended by the conversion (an element
-    # copied into a value argument) are not seen. `root` is the root's id: an activation is call-duration state, not
-    # a branch's.
+    # run by the arguments' `argument_hold`) until `deactivate` ends the wait; borrows ended by the conversion (an
+    # element copied into a value argument) are not seen. `root` is the root's id: an activation is call-duration state,
+    # not a branch's.
     method(
         builder,
         out,
@@ -1613,7 +1613,7 @@ def _owner_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lifetime_owner"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -2236,7 +2236,7 @@ def _owner_reference_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lifetime_owner_reference"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )
@@ -2422,7 +2422,7 @@ def _level_type_object(builder, out):
                 aspect_id(builder, "initial_bind"),
                 drop_aspect_id(builder),
                 lower_use(builder, "level_type_interface_id"),
-                builder.lower(builder.field(builder.use("values"), "under_id")),
+                builder.lower(builder.field(builder.use("values"), "under_aspect_id")),
             ],
             # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked
             # of the level reference when its view answers it (one with provenance). An operator is the
@@ -2440,11 +2440,11 @@ def _level_type_object(builder, out):
                             has_aspect_type(builder, xx(builder), view(), values_interface(interface_name)),
                         )
                         for id_name, interface_name in [
-                            ("leaves_id", "leaves_i"),
-                            ("escape_id", "escape_i"),
-                            ("arg_id", "arg_i"),
-                            ("carry_id", "carry_i"),
-                            ("plain_id", "plain_i"),
+                            ("leaves_aspect_id", "leaves_aspect"),
+                            ("escape_aspect_id", "escape_aspect"),
+                            ("argument_aspect_id", "argument_aspect"),
+                            ("carry_aspect_id", "carry_aspect"),
+                            ("plain_aspect_id", "plain_aspect"),
                         ]
                     ],
                 ),
@@ -2580,10 +2580,10 @@ def _level_type_object(builder, out):
         lambda: inner_field(builder, "view"),
         "lifetime reference: the value has no fields",
     )
-    # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
+    # what the reference reads as where nothing fixes a type for it (values.atz's `under_aspect`)
     out.append(
         builder.implement_interface(
-            builder.use("level_type"), builder.field(builder.use("values"), "under_i"), entry("under", under())
+            builder.use("level_type"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())
         )
     )
     # bound or a parameter: the view's binding (a borrow binding: the pointer, registered with the root the view
@@ -2695,7 +2695,7 @@ def _level_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("level_type"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -2742,9 +2742,9 @@ def _level_type_object(builder, out):
     # The borrow layer's checks (values.atz's interfaces, dispatched when the view answers them): the view's
     # implementations over the reference as its view; a carried result is a level reference over the carried view.
     for interface_name, name, fields, result in [
-        ("leaves_i", "leaves", [], None),
-        ("escape_i", "escape", [], None),
-        ("plain_i", "plain", [entry("cv", as_view(argument(builder, "cv")))], None),
+        ("leaves_aspect", "leaves", [], None),
+        ("escape_aspect", "escape", [], None),
+        ("plain_aspect", "plain", [entry("cv", as_view(argument(builder, "cv")))], None),
     ]:
         out.append(
             builder.implement_interface(
@@ -2756,18 +2756,21 @@ def _level_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("level_type"),
-            values_interface_module("arg_i"),
-            entry("arg_hold", body(builder, builder.return_(view_call(values_interface("arg_i"), "arg_hold")))),
+            values_interface_module("argument_aspect"),
             entry(
-                "arg_release",
+                "argument_hold",
+                body(builder, builder.return_(view_call(values_interface("argument_aspect"), "argument_hold"))),
+            ),
+            entry(
+                "argument_release",
                 body(
                     builder,
                     builder.return_(
                         interface_call(
                             builder,
-                            values_interface("arg_i"),
-                            "arg_release",
-                            aspect_of_type(builder, xx(builder), view(), values_interface("arg_i")),
+                            values_interface("argument_aspect"),
+                            "argument_release",
+                            aspect_of_type(builder, xx(builder), view(), values_interface("argument_aspect")),
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
@@ -2782,7 +2785,7 @@ def _level_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("level_type"),
-            values_interface_module("carry_i"),
+            values_interface_module("carry_aspect"),
             entry(
                 "carry",
                 body(
@@ -2792,7 +2795,7 @@ def _level_type_object(builder, out):
                         unwrap_code_value_method(
                             builder,
                             view_call(
-                                values_interface("carry_i"), "carry", entry("cv", as_view(argument(builder, "cv")))
+                                values_interface("carry_aspect"), "carry", entry("cv", as_view(argument(builder, "cv")))
                             ),
                         ),
                     ),

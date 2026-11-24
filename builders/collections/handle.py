@@ -86,7 +86,13 @@ def _delegated(builder, key):
     ids = [builder.lower(builder.field(builder.use("lib"), "type_id"))]
     ids += [
         builder.lower(builder.field(builder.use("values"), aspect_name))
-        for aspect_name in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
+        for aspect_name in [
+            "size_aspect_id",
+            "alignment_aspect_id",
+            "zero_aspect_id",
+            "hash_aspect_id",
+            "equal_aspect_id",
+        ]
     ]
     ids += [aspect_id(builder, aspect_name) for aspect_name in ["initial_bind", "bind", "reference"]]
     test = builder.equal(key, ids[0])

@@ -215,7 +215,7 @@ def setup_module(builder, qualifier, cases, node_functions):
             drops = builder.field(
                 builder.call(
                     builder.module_builder.eval_aspect_lookup(),
-                    builder.tuple(union_type, builder.lower(builder.use("drop_i")), xx(builder)),
+                    builder.tuple(union_type, builder.lower(builder.use("drop_aspect")), xx(builder)),
                 ),
                 "is_some",
             )

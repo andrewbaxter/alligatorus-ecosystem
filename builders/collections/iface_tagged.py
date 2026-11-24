@@ -3,7 +3,7 @@
 
 `iface.declare({methods: {m: ret, ...}, impls: {A: {self, methods: {m: f, ...}}, ...}})` declares the interface's
 methods (each without arguments, `ret` its result type) and every implementation at once: `self` the
-implementation's type (a struct, an owned handle, or any type with a zero, values.atz's `zero_i`; two
+implementation's type (a struct, an owned handle, or any type with a zero, values.atz's `zero_aspect`; two
 implementations' types must differ) and one function per method (a function dependency of type `fn([self], ret)`,
 or `fn([ref(self)], ret)` when `self` drops: the method borrows the value the interface holds). It yields `{type,
 methods}`: `type` the interface type, and `methods` a map from each name to its method reference,
@@ -673,7 +673,7 @@ def _declare_parts(builder):
                             builder,
                             xx(builder),
                             builder.use("self_type"),
-                            builder.lower(builder.field(builder.use("values"), "zero_i")),
+                            builder.lower(builder.field(builder.use("values"), "zero_aspect")),
                         )
                     ),
                     check_fail(
@@ -682,7 +682,7 @@ def _declare_parts(builder):
                             target_mb.key_string(builder, builder.use("implementation_name")),
                             builder.string(", "),
                             type_description(builder, builder.use("self_type")),
-                            builder.string(", has no zero (values.zero_i)"),
+                            builder.string(", has no zero (values.zero_aspect)"),
                         )
                     ),
                 ),

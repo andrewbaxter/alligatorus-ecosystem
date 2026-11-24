@@ -11,7 +11,7 @@ standing), with the length and elements checked after; then `pv.push(pv.at(0))`:
 element reference is copied into the value argument and borrowed mutably only at the call (two-phase, as in Rust).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
-are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
+are handles over the same pointer representation, and a type's identity is its own (values.atz `identity_aspect`), so
 neither the pointer type nor the other vec type takes the value for its own.
 
 vec-test-err-set.atz (mode `err_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain

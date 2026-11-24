@@ -1,5 +1,5 @@
-"""elem-view.atz: the element view, what values.atz's element aspect (`elem_i`) of a composite whose components drop
-gives for an element used where its container's storage holds it (`v.at(i)`, a map's value place).
+"""elem-view.atz: the element view, what values.atz's element aspect (`element_aspect`) of a composite whose components
+drop gives for an element used where its container's storage holds it (`v.at(i)`, a map's value place).
 
 `of(under)` is the view type over the composite type `under` (a host function); `view_m` is the views' interface
 (`under`), `view_m_id` its aspect id. A view is the element's place viewed as its own type (the runtime
@@ -35,7 +35,8 @@ def module(builder):
             builder,
             builder.return_(
                 builder.module_builder.as_(
-                    construct(builder, "eview", entry("under", builder.use("arg"))), builder.module_builder.eval_type()
+                    construct(builder, "element_view", entry("under", builder.use("arg"))),
+                    builder.module_builder.eval_type(),
                 )
             ),
         ),
@@ -45,8 +46,8 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("of", builder.use("of")),
-                entry("view_m", builder.field(builder.use("eview_m"), "type")),
-                entry("view_m_id", builder.use("eview_m_id")),
+                entry("view_m", builder.field(builder.use("element_view_interface"), "type")),
+                entry("view_m_id", builder.use("element_view_interface_id")),
             )
         )
     )

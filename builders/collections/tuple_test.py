@@ -1,7 +1,7 @@
 """tuple-test.atz: an llvm app exercising the target's tuple values (first-class aggregates): a tuple built from a
 host tuple, bound, read by component, passed to and returned from a function,
 yielded by an `if`, assigned through its binding and returned through a labeled block; and the tuples' storage layout
-(values.atz `size`/`align`: a pair of i32 is 8 bytes aligned to 4, an (i32, f64, i32) is 24 bytes aligned to 8, as C
+(values.atz `size`/`alignment`: a pair of i32 is 8 bytes aligned to 4, an (i32, f64, i32) is 24 bytes aligned to 8, as C
 lays out a struct). The app exits with the number of failed checks."""
 
 from ..core import values
@@ -42,9 +42,9 @@ def _checks(builder, lower_use, check, pair, swap):
             builder.equal(builder.module_builder.operator_sub(at("labeled", 0), at("labeled", 1)), builder.number(1))
         ),
         check(builder.equal(lower_use("pair_size"), builder.number(8))),
-        check(builder.equal(lower_use("pair_align"), builder.number(4))),
+        check(builder.equal(lower_use("pair_alignment"), builder.number(4))),
         check(builder.equal(lower_use("trio_size"), builder.number(24))),
-        check(builder.equal(lower_use("trio_align"), builder.number(8))),
+        check(builder.equal(lower_use("trio_alignment"), builder.number(8))),
     ]
 
 
@@ -53,7 +53,7 @@ def _layouts(builder, top):
     types: a const function's argument must come from an inner block)."""
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     for tuple_name in ["pair", "trio"]:
-        for what in ["size", "align"]:
+        for what in ["size", "alignment"]:
             top.append(
                 builder.let(
                     tuple_name + "_" + what,

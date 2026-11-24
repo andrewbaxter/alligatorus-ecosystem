@@ -1,8 +1,8 @@
 """option-llvm.atz: a value that is either `some(v)` or `none`.
 
 `option.type(elem)` yields `{type, ref, mut, some, none, of}` for a constant element type `elem` with a zero
-(values.atz's `zero_i`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library making
-options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
+(values.atz's `zero_aspect`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library
+making options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
 some_t, none_t, of_t}` (`types_record_type`). An option is laid out as union.atz lays out a union of `some` and `none`:
 the target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the element's parts; a unit element has none)
 viewed as its own type (`type`): it binds, is assigned, passed and returned exactly like that tuple, but exposes no
@@ -446,14 +446,14 @@ def _objects(builder, statements):
                             builder,
                             interface_call(
                                 builder,
-                                builder.lower(builder.field(builder.use("values"), "zero_i")),
+                                builder.lower(builder.field(builder.use("values"), "zero_aspect")),
                                 "zero",
                                 builder.field(
                                     aspect_lookup(
                                         builder,
                                         xx(builder),
                                         builder.use("slot_type"),
-                                        builder.lower(builder.field(builder.use("values"), "zero_i")),
+                                        builder.lower(builder.field(builder.use("values"), "zero_aspect")),
                                     ),
                                     "value",
                                 ),
@@ -773,14 +773,14 @@ def _type_parts(builder, fail, inner_return_type):
                     builder,
                     xx(builder),
                     builder.use("element"),
-                    builder.lower(builder.field(builder.use("values"), "zero_i")),
+                    builder.lower(builder.field(builder.use("values"), "zero_aspect")),
                 )
             ),
             each(
                 builder.concatenate(
                     builder.string("option.type: element type "),
                     type_description(builder, builder.use("element")),
-                    builder.string(" has no zero (values.zero_i)"),
+                    builder.string(" has no zero (values.zero_aspect)"),
                 )
             ),
         ),

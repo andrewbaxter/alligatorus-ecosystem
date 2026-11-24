@@ -7,11 +7,11 @@ values.atz's `size` aspect): `type` is the owned record (destructor.atz) over th
 type `ptr(layout)` by representation), `ref`/`mut` its borrow types. `new({name: value, ...})` (a constant callable: its
 lowering wrapper, the function value where lowered) allocates the record (libc), stores every field and yields the owned
 record: the only way one is made. On a record value `item`, `item.name` is the field's place: it reads and assigns. A
-field whose type drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new`
-puts the value (moving it: the record owns it from then on), `item.name` is its in-place use (an owned type's is a
-mutable borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
-and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the record.
-A level reference field (`L<i>`) is plain data.
+field whose type drops is stored as itself and handled through its type's element aspect (values.atz's
+`element_aspect`): `new` puts the value (moving it: the record owns it from then on), `item.name` is its in-place use
+(an owned type's is a mutable borrow: assigning an owned value through it destroys the old one; a record with owned
+fields' an element view), and the record's destroy takes it out and drops it. Dropping an owned record drops those
+fields, then frees the record. A level reference field (`L<i>`) is plain data.
 
 `record.type`'s result also has `take`, the consuming field take (Rust's `let Record {field, ..} = item`): `take((item,
 key))`, `item` the owned record and `key` a constant field key, consumes `item` (a binding's reference moves it: a use
@@ -137,7 +137,7 @@ def _field_access(builder, field_object, name):
 
 
 def _element_function(builder, name, *fields):
-    """values.atz's element operation host function `name` (`elem_use_fn`, `elem_put_fn`, `elem_take_fn`) on
+    """values.atz's element operation host function `name` (`element_use_fn`, `element_put_fn`, `element_take_fn`) on
     `fields`: an eresult(cve)."""
     return builder.call(
         builder.lower(builder.field(builder.use("values"), name)),
@@ -259,7 +259,7 @@ def record_handle(builder, statements, description):
                     ),
                     return_method(builder, ok_code_value(builder, builder.use("__pl"))),
                 ),
-                return_method(builder, _element_function(builder, "elem_use_fn", entry("cv", builder.use("__pl")))),
+                return_method(builder, _element_function(builder, "element_use_fn", entry("cv", builder.use("__pl")))),
             ),
         ),
         builder.return_(
@@ -393,7 +393,7 @@ def store_parts(builder, label):
                             builder,
                             _element_function(
                                 builder,
-                                "elem_put_fn",
+                                "element_put_fn",
                                 entry("place", builder.use("place")),
                                 entry("cv", builder.use("value_code_value")),
                             ),
@@ -522,7 +522,7 @@ def _drop_fields_loop(builder, part, handle_code_value, skip):
                         "taken_code_value",
                         unwrap_or(
                             builder,
-                            _element_function(builder, "elem_take_fn", entry("cv", builder.use("place"))),
+                            _element_function(builder, "element_take_fn", entry("cv", builder.use("place"))),
                             part.fail,
                         ),
                     ),
@@ -656,7 +656,7 @@ def take_field_parts(builder):
         ),
         builder.if_only(
             _field_access(builder, builder.use("field_object"), "drops"),
-            builder.return_(_element_function(builder, "elem_take_fn", entry("cv", builder.use("place")))),
+            builder.return_(_element_function(builder, "element_take_fn", entry("cv", builder.use("place")))),
         ),
         return_method(builder, ok_code_value(builder, builder.use("place"))),
     ]

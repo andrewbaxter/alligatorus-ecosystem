@@ -8,10 +8,10 @@ platform's libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `
   buffer; a path holding a NUL is no C string (Rust's `run_path_with_cstr` fails), so neither is read. The flags and
   the errno are the platform's libc's (`Libc`).
 - the cache cell (jiff's `CACHE`, one per process) is a static block holding an option of the entry (zeroed: none):
-  values.atz's element operations take the option out of its place (`elem_take`) and put one into it (`elem_put`), as
-  box-llvm.atz does with its block's element; the first entry put in registers
-  `jiff_cache_clear` with libc's `atexit`, which takes the entry out (dropping it) at the program's normal
-  exit. The programs are single-threaded (jiff's lock guards threads).
+  values.atz's element operations take the option out of its place (`element_take`) and put one into it (`element_put`),
+  as box-llvm.atz does with its block's element; the first entry put in registers `jiff_cache_clear` with libc's
+  `atexit`, which takes the entry out (dropping it) at the program's normal exit. The programs are single-threaded
+  (jiff's lock guards threads).
 - the clocks, the platform's zone and links are the platform's (`Platform.bodies`)."""
 
 from collections import namedtuple
@@ -278,8 +278,8 @@ def _cache_bodies(code):
     def swap(value):
         """Statements leaving with the cell's option, `value` (an option) put in its place."""
         return [
-            builder.let("old", builder.call(code.lower_field("values", "elem_take"), _cache_cell(code))),
-            builder.call(code.lower_field("values", "elem_put"), builder.tuple(_cache_cell(code), value)),
+            builder.let("old", builder.call(code.lower_field("values", "element_take"), _cache_cell(code))),
+            builder.call(code.lower_field("values", "element_put"), builder.tuple(_cache_cell(code), value)),
             code.leave(builder.call_method(builder.use("old"), "move", builder.tuple())),
         ]
 
@@ -303,9 +303,9 @@ def _cache_clear(builder, statements, code):
     """`jiff_cache_clear()`, the cell's exit handler: the cell's option taken out (dropped with its binding), none put
     in its place."""
     body = builder.sequence(
-        builder.let("old", builder.call(code.lower_field("values", "elem_take"), _cache_cell(code))),
+        builder.let("old", builder.call(code.lower_field("values", "element_take"), _cache_cell(code))),
         builder.call(
-            code.lower_field("values", "elem_put"), builder.tuple(_cache_cell(code), code.none("system_cache"))
+            code.lower_field("values", "element_put"), builder.tuple(_cache_cell(code), code.none("system_cache"))
         ),
     )
     statements.append(typed_func_dep(builder, builder.use("library"), "jiff_cache_clear", [], [], "type_void", body))

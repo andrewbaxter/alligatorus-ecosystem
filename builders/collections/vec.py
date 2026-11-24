@@ -17,20 +17,19 @@
   yields it; `extend(s)` pushes the elements of the slice `s` in order (elements without a destructor only: a slice's
   elements are not taken).
 - the elements are stored as themselves and handled through their type's element aspect (values.atz's
-  `elem_i`: a type without it is a plain place): `at(i)` and the slice's elements are the element's in-place use (an
-  owned type's is a mutable borrow: usable as the under type, assignable with an owned value, which destroys the old
+  `element_aspect`: a type without it is a plain place): `at(i)` and the slice's elements are the element's in-place use
+  (an owned type's is a mutable borrow: usable as the under type, assignable with an owned value, which destroys the old
   one, never bindable), `push`/`insert` put the value (moving it: an owned temporary or binding), `pop`/`remove` take
-  the element out (`pop` as an option owning it), shifting moves elements by take and put, and `clear()` and the
-  owned vec's drop drop every element that drops (each taken out, then dropped).
-`zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).
-`copy_within((to, from, count))` copies the `count` elements from `from` over those from `to` (the ranges may overlap)
-and `copy_from((at, s))` the slice `s`'s elements over those from `at`: both length-checked (a range past the length
-traps, as `at` does) and for elements without a destructor only (they duplicate elements).
-The methods and the helpers (`vec_<element>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
-dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
-dependency. Memory comes from libc; an allocation that fails traps, as does growing
-past the capacity whose byte size fits `usize`. A byte vec plus the target's string conversion
-stands in for a growable string.
+  the element out (`pop` as an option owning it), shifting moves elements by take and put, and `clear()` and the owned
+  vec's drop drop every element that drops (each taken out, then dropped). `zeroed(n)` grows the vec to `n` elements,
+  the new ones all bits zero (elements without a destructor). `copy_within((to, from, count))` copies the `count`
+  elements from `from` over those from `to` (the ranges may overlap) and `copy_from((at, s))` the slice `s`'s elements
+  over those from `at`: both length-checked (a range past the length traps, as `at` does) and for elements without a
+  destructor only (they duplicate elements). The methods and the helpers (`vec_<element>_at`, `_push`, `_pop`, `_clear`,
+  `_slice`, `_grow`, `_free`, `_new`) are dependencies (`func_dep`): a module gets each when its code first uses it,
+  once. A method call is a call of its dependency. Memory comes from libc; an allocation that fails traps, as does
+  growing past the capacity whose byte size fits `usize`. A byte vec plus the target's string conversion stands in for a
+  growable string.
 """
 
 from .. import target_mb
@@ -107,7 +106,8 @@ METHODS = [
     "copy_within",
     "copy_from",
 ]
-# How each method borrows the vec (values.atz's `mkind_i`): accessors inherit the reference's kind and yield borrows.
+# How each method borrows the vec (values.atz's `method_kind_aspect`): accessors inherit the reference's kind and yield
+# borrows.
 KINDS = {
     "at": ("inherit", "borrow"),
     "push": ("mut", "value"),
@@ -137,7 +137,7 @@ BODY_HOST = 1
 def size_of(builder, label, type_expression, bind, fail=None):
     """Binds `bind` to the byte size of `type_expr` from values.atz's size aspect, else leaves by `fail(message)`
     (the error result by default)."""
-    return layout_of(builder, label, type_expression, bind, "size_i", "size", "size", fail)
+    return layout_of(builder, label, type_expression, bind, "size_aspect", "size", "size", fail)
 
 
 class _Target(TargetLlvm):
@@ -349,17 +349,17 @@ def _at_body(builder, target, module_depth, host_depth):
 
 
 def _element_operation(builder, operation, operand, module_depth):
-    """In a dependency body staged `d` below the module: values.atz's element operation `op` (`elem_put`,
-    `elem_take`) on `arg`."""
+    """In a dependency body staged `d` below the module: values.atz's element operation `op` (`element_put`,
+    `element_take`) on `arg`."""
     return builder.call(lower_times(builder, builder.field(builder.use("values"), operation), module_depth), operand)
 
 
 def _put(builder, place, value, module_depth=BODY_MODULE):
-    return _element_operation(builder, "elem_put", builder.tuple(place, value), module_depth)
+    return _element_operation(builder, "element_put", builder.tuple(place, value), module_depth)
 
 
 def _take(builder, place, module_depth=BODY_MODULE):
-    return _element_operation(builder, "elem_take", place, module_depth)
+    return _element_operation(builder, "element_take", place, module_depth)
 
 
 def _push_body(builder, target):
@@ -837,7 +837,7 @@ def _host_types(builder, out):
     for name in ["ptr_cast", "ptr_to_int"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
     # Elements are stored as themselves; their type's element aspect does what a plain place would not
-    # (values.atz's elem_i).
+    # (values.atz's element_aspect).
     out.append(
         builder.let(
             "element_drops", has_aspect_type(builder, xx(builder), builder.use("element"), drop_aspect(builder))
@@ -1049,7 +1049,7 @@ def _vec_handle_type(builder, statements):
             return unwrap_code_value_method(
                 builder,
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "elem_use_fn")),
+                    builder.lower(builder.field(builder.use("values"), "element_use_fn")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),

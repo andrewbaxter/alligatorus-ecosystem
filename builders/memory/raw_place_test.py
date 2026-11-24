@@ -3,8 +3,8 @@ destructor.atz type over `ptr(void)` counting its destroys into a zeroed global:
 one (`option`) and a struct with one beside an i32 (`record`). Each has a zeroed static block of its type, its raw
 place the element of the block's pointer (`pointer.at(0)`). The app exits with 0, else the number of the first check
 that failed:
-- for each kind, a value put into the empty place (values.atz's `elem_put`), taken out (`elem_take`: the binding owns
-  it and drops it at its block's end, one destroy), a second one put and taken out (another): nothing destroys a
+- for each kind, a value put into the empty place (values.atz's `element_put`), taken out (`element_take`: the binding
+  owns it and drops it at its block's end, one destroy), a second one put and taken out (another): nothing destroys a
   value while it is in the place, and every value put is destroyed once;
 - an option binding assigned through a mutable borrow of it: the old value is dropped at the assignment, the new one
   with the binding.
@@ -169,10 +169,10 @@ def module(builder, error=None):
         for kind in KINDS:
             for _ in range(2):
                 statements += [
-                    values_operation("elem_put", builder.tuple(place(kind), value(kind))),
+                    values_operation("element_put", builder.tuple(place(kind), value(kind))),
                     destroyed(destroys),
                     builder.sequence(
-                        builder.let("old", values_operation("elem_take", place(kind))), destroyed(destroys)
+                        builder.let("old", values_operation("element_take", place(kind))), destroyed(destroys)
                     ),
                 ]
                 destroys += 1
@@ -195,12 +195,12 @@ def module(builder, error=None):
         ]
     elif error == "field":
         statements += [
-            values_operation("elem_put", builder.tuple(place("record"), value("record"))),
+            values_operation("element_put", builder.tuple(place("record"), value("record"))),
             builder.module_builder.set(builder.field(place("record"), "block"), block()),
         ]
     else:
         statements += [
-            values_operation("elem_put", builder.tuple(place(error), value(error))),
+            values_operation("element_put", builder.tuple(place(error), value(error))),
             builder.module_builder.set(place(error), value(error)),
         ]
     top.append(

@@ -1102,7 +1102,7 @@ def bound_type(builder, shape, statements):
     statements.append(
         builder.implement_interface(
             builder.use(shape.object_name),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -1165,7 +1165,7 @@ def element_implementation(builder, shape, statements):
     statements.append(
         builder.implement_interface(
             builder.use(shape.object_name),
-            builder.use("elem_i"),
+            builder.use("element_aspect"),
             entry(
                 "use",
                 body(
@@ -1198,7 +1198,7 @@ def element_implementation(builder, shape, statements):
                     ),
                     builder.return_(
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "elem_put_fn")),
+                            builder.lower(builder.field(builder.use("values"), "element_put_fn")),
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
@@ -1492,7 +1492,7 @@ def _bound_ref(builder, shape, statements):
     statements.append(
         builder.implement_interface(
             builder.use("union_reference"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )

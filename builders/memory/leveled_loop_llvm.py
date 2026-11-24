@@ -5,10 +5,10 @@ the level; their forks at the branch must still be told apart (each binding merg
 is 0. ERR_STRUCT_FLOOR and ERR_ARRAY_FLOOR own a named llvm struct value `{block: level_0, value}`
 and an llvm array value of `level_0` (loaded from heap memory: such values are not made from dynamic parts) as plain
 owned bindings, which must fail to compile (the type holds a level 0 reference: its binding must be leveled above it;
-the struct's and the array's parts answer for it, values.atz's `parts_i`). The app also reads a field of an owned record
-`{value}` through a level 0 reference to it; ERR_SET (leveled-test-err-set.atz) assigns that field through the
-reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned
-through it)."""
+the struct's and the array's parts answer for it, values.atz's `parts_aspect`). The app also reads a field of an owned
+record `{value}` through a level 0 reference to it; ERR_SET (leveled-test-err-set.atz) assigns that field through the
+reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned through
+it)."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import entry

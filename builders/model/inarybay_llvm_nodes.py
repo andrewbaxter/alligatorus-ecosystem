@@ -3267,7 +3267,7 @@ def function_arguments(builder, top):
                     builder.field(
                         builder.call(
                             builder.module_builder.eval_aspect_lookup(),
-                            builder.tuple(value_type, builder.lower(builder.use("drop_i")), xx(builder)),
+                            builder.tuple(value_type, builder.lower(builder.use("drop_aspect")), xx(builder)),
                         ),
                         "is_some",
                     ),

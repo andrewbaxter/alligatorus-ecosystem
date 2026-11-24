@@ -9,7 +9,7 @@ see nothing.
 - `shared`: a shared i32 (shared-llvm.atz, the count beside the value), forgotten;
 - `record`: a heap record `{number: i32}` (record-llvm.atz), forgotten;
 - `option`: a zeroed static place of an option of a box (option-llvm.atz) given a value twice through values.atz's
-  `elem_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
+  `element_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
 - `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
   forgotten;
 - `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buf_new`) and forgetting it, the executor
@@ -82,12 +82,12 @@ def module(builder, route):
         def put(number):
             return kit.lib(
                 "values",
-                "elem_put",
+                "element_put",
                 kit.at(kit.gptr("cell")),
                 kit.some("option_box", kit.lib("box_i32", "new", i32(number))),
             )
 
-        body = [put(1), put(2), builder.let("lost", kit.lib("values", "elem_take", kit.at(kit.gptr("cell"))))]
+        body = [put(1), put(2), builder.let("lost", kit.lib("values", "element_take", kit.at(kit.gptr("cell"))))]
     elif route == "json":
         import_("json", "json", "json-llvm.atz")
         type_of("bytes", "vec", use("t_u8"))

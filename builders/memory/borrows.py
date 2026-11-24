@@ -1,20 +1,19 @@
 """Builders of lifetimes.atz's borrow checking (built into that module by `lifetimes.py`): the borrow types and
 the tracked values reached through them.
 
-A borrow type (`lborrow`: `lifetimes.ref(T)` / `lifetimes.mut(T)`, kind `ref` or `mut`, values.atz's `bkind_t`) is a
-reference to a value of type `under`; when `T` is an owner type (`owner_m`: a type over an `under` it owns,
+A borrow type (`lborrow`: `lifetimes.ref(T)` / `lifetimes.mut(T)`, kind `ref` or `mut`, values.atz's `borrow_kind_type`)
+is a reference to a value of type `under`; when `T` is an owner type (`owner_m`: a type over an `under` it owns,
 destructor.atz's owned types) the reference reads as the under and `owned` names the owner type (assigning through the
 reference is the owner type's assignment). Every binding of a borrow is a root in the tracker (the module's `tracker`
 set); a reference loaded from a root, and everything reached from it through fields (`delegate_field`), element
-accessors and methods (`borrow_method`, kinds from values.atz's `mkind_i`) and `match` (`lunion`), carries the root (an
-`root_reference_type`: its id and the handle leading to the binding, through which the tracker resolves the root's own
-state in the context of each check) and the path down from it, and holds a reservation of its place while it is a value
-(`h_wrap`, `h_use`).
-Passed to a call, it is held as a borrow at its parameter's kind until the call has all its arguments (values.atz's
-`arg_i`): a call's argument borrows coexist, so two overlapping ones of which one is mutable are refused. A
-reference to an owned thing refuses to convert to its plain under (the plain value could outlive the borrow); only a
-host import's argument gets it, through values.atz's `plain_i`, and the sys surface's `raw` field (`braw`, named by
-destructor-sys.atz's `raw_key` alone: a plain `.raw()` call is refused). The hooks
+accessors and methods (`borrow_method`, kinds from values.atz's `method_kind_aspect`) and `match` (`lunion`), carries
+the root (an `root_reference_type`: its id and the handle leading to the binding, through which the tracker resolves the
+root's own state in the context of each check) and the path down from it, and holds a reservation of its place while it
+is a value (`h_wrap`, `h_use`). Passed to a call, it is held as a borrow at its parameter's kind until the call has all
+its arguments (values.atz's `argument_aspect`): a call's argument borrows coexist, so two overlapping ones of which one
+is mutable are refused. A reference to an owned thing refuses to convert to its plain under (the plain value could
+outlive the borrow); only a host import's argument gets it, through values.atz's `plain_aspect`, and the sys surface's
+`raw` field (`braw`, named by destructor-sys.atz's `raw_key` alone: a plain `.raw()` call is refused). The hooks
 `h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to them are shared with destructor.atz, which binds the
 same names from this module's exports for its owned root references."""
 
@@ -393,7 +392,7 @@ def tr(builder):
 
 
 def _method_kind_interface(builder):
-    return builder.lower(builder.field(builder.use("values"), "mkind_i"))
+    return builder.lower(builder.field(builder.use("values"), "method_kind_aspect"))
 
 
 def path_type(builder):
@@ -413,13 +412,14 @@ def _path_add(builder, path, key):
 
 def borrow_kind_type(builder):
     """The borrow kind type (values.atz), at module level."""
-    return builder.field(builder.use("values"), "bkind_t")
+    return builder.field(builder.use("values"), "borrow_kind_type")
 
 
 def bk(builder, mutable):
-    """A borrow kind value (in a host body): `bk_mut` or `bk_ref`."""
+    """A borrow kind value (in a host body): `borrow_kind_mut` or `borrow_kind_ref`."""
     return builder.call(
-        builder.lower(builder.field(builder.use("values"), "bk_mut" if mutable else "bk_ref")), builder.record()
+        builder.lower(builder.field(builder.use("values"), "borrow_kind_mut" if mutable else "borrow_kind_ref")),
+        builder.record(),
     )
 
 
@@ -955,9 +955,9 @@ def is_lb_over(builder, under_, destination):
 
 def _is_dynamic(builder, code_value):
     """Whether the value of `code_value` is a dynamic value (one a reference can be retagged over), not a constant
-    (values.atz's `is_runtime_value`)."""
+    (values.atz's `is_dynamic_value`)."""
     return builder.call(
-        builder.lower(builder.field(builder.use("values"), "is_runtime_value")),
+        builder.lower(builder.field(builder.use("values"), "is_dynamic_value")),
         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", code_value)),
     )
 
@@ -1007,8 +1007,8 @@ def has_reference(builder, under):
 
 
 def reference_kind(builder, kind):
-    """The compiler's reference kind of the borrow kind `kind` (values.atz's `bk_ref`/`bk_mut`; a constant kind is
-    widened to the kind type first: a match sees both variants)."""
+    """The compiler's reference kind of the borrow kind `kind` (values.atz's `borrow_kind_ref`/`borrow_kind_mut`; a
+    constant kind is widened to the kind type first: a match sees both variants)."""
     return builder.match_of(
         builder.module_builder.as_(kind, builder.lower(borrow_kind_type(builder))),
         "__k",
@@ -2405,15 +2405,15 @@ def is_borrow_type(builder, type_):
     """Whether `type_` is a borrow type (`lborrow`) itself, by its identity: a type delegating its aspects to a borrow
     type (a target's slot type over a returned reference) answers `lb_m` but is not one, and casts to it must store.
     """
-    identity_interface = builder.lower(builder.field(builder.use("values"), "ident_i"))
+    identity_interface = builder.lower(builder.field(builder.use("values"), "identity_aspect"))
     return and_bool(
         builder,
         has_aspect_type(builder, xx(builder), type_, identity_interface),
         builder.equal(
             interface_call_no_argument(
-                builder, identity_interface, "ident", aspect_of_type(builder, xx(builder), type_, identity_interface)
+                builder, identity_interface, "identity", aspect_of_type(builder, xx(builder), type_, identity_interface)
             ),
-            lower_use(builder, "lborrow_ident_id"),
+            lower_use(builder, "lborrow_identity_id"),
         ),
     )
 
@@ -2585,7 +2585,7 @@ def _borrow_type_implementation(builder, out):
     def destination_holds():
         """Whether `dest_type` is a block's landing holding the reservation it names: a join over a rooted arrival
         with no carried level (`merge`: a fresh reservation every arrival's cast joins), or a carried value's type
-        (`carry_i`: a reference with a root and no carried level, holding the borrow registered as it left). A
+        (`carry_aspect`: a reference with a root and no carried level, holding the borrow registered as it left). A
         reference carrying a level is not carried (what it borrows lives in the caller, so it may outlive a root the
         block drops, a borrow binding it was reached through): its reservation ends at the landing."""
         return and_bool(
@@ -3232,13 +3232,13 @@ def _borrow_type_implementation(builder, out):
                 ),
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "loans_id"))
+                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "loans_aspect_id"))
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "under_id"))
+                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "under_aspect_id"))
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
@@ -3246,7 +3246,7 @@ def _borrow_type_implementation(builder, out):
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
                     builder.equal(
-                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "view_id"))
+                        argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "view_aspect_id"))
                     ),
                     builder.option_none(builder.module_builder.types_aspect()),
                 ),
@@ -3272,13 +3272,14 @@ def _borrow_type_implementation(builder, out):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 # a reference with a root is a borrow of a binding of the function it is in (an owner, a local, a
-                # borrow parameter): it refuses to leave it (values.atz's `leaves_i`, below), whatever its type
+                # borrow parameter): it refuses to leave it (values.atz's `leaves_aspect`, below), whatever its type
                 # names; one carrying a level leaves through the output's cast, which checks it
                 (
                     and_bool(
                         builder,
                         builder.equal(
-                            argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "leaves_id"))
+                            argument(builder, "key"),
+                            builder.lower(builder.field(builder.use("values"), "leaves_aspect_id")),
                         ),
                         and_bool(
                             builder,
@@ -3300,7 +3301,8 @@ def _borrow_type_implementation(builder, out):
                     and_bool(
                         builder,
                         builder.equal(
-                            argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "plain_id"))
+                            argument(builder, "key"),
+                            builder.lower(builder.field(builder.use("values"), "plain_aspect_id")),
                         ),
                         and_bool(
                             builder,
@@ -3310,8 +3312,8 @@ def _borrow_type_implementation(builder, out):
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below) and is held
-                # for a call it is an argument of (`arg_i`)
+                # a reference with a root refuses to be kept past a call (values.atz's `escape_aspect`, below) and is
+                # held for a call it is an argument of (`argument_aspect`)
                 *[
                     (
                         and_bool(
@@ -3323,16 +3325,17 @@ def _borrow_type_implementation(builder, out):
                         ),
                         builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                     )
-                    for id_name in ["escape_id", "arg_id"]
+                    for id_name in ["escape_aspect_id", "argument_aspect_id"]
                 ],
-                # and is held while it leaves a block for its landing (`carry_i`); one carrying a level (reached from a
-                # lifetime function's borrowed parameter: what it borrows lives in the caller) leaves as `leaves_i`
-                # lets it, through the output's cast
+                # and is held while it leaves a block for its landing (`carry_aspect`); one carrying a level (reached
+                # from a lifetime function's borrowed parameter: what it borrows lives in the caller) leaves as
+                # `leaves_aspect` lets it, through the output's cast
                 (
                     and_bool(
                         builder,
                         builder.equal(
-                            argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "carry_id"))
+                            argument(builder, "key"),
+                            builder.lower(builder.field(builder.use("values"), "carry_aspect_id")),
                         ),
                         and_bool(
                             builder,
@@ -3349,7 +3352,7 @@ def _borrow_type_implementation(builder, out):
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
+                # hashing and equality are the under's over the place (`hash_aspect`, `equal_aspect` below)
                 *[
                     (
                         and_bool(
@@ -3366,7 +3369,10 @@ def _borrow_type_implementation(builder, out):
                         ),
                         builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                     )
-                    for id_name, interface_name in [("hash_id", "hash_i"), ("eq_id", "eq_i")]
+                    for id_name, interface_name in [
+                        ("hash_aspect_id", "hash_aspect"),
+                        ("equal_aspect_id", "equal_aspect"),
+                    ]
                 ],
                 borrow_union_dispatch(
                     builder,
@@ -3400,7 +3406,7 @@ def _borrow_type_implementation(builder, out):
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
         # value of its under type that is a dropping composite (a record with owned parts: the payload of a union read
-        # in place) as its view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved, so no
+        # in place) as its view (values.atz's `view_aspect`: the parts read as owner-typed values, nothing moved, so no
         # later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where it is
         # derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
         # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values
@@ -3432,7 +3438,7 @@ def _borrow_type_implementation(builder, out):
                                         builder,
                                         xx(builder),
                                         argument(builder, "source_type"),
-                                        builder.lower(builder.field(builder.use("values"), "view_i")),
+                                        builder.lower(builder.field(builder.use("values"), "view_aspect")),
                                     ),
                                     "is_some",
                                 ),
@@ -3704,7 +3710,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "leaves_i"),
+            builder.field(builder.use("values"), "leaves_aspect"),
             entry(
                 "leaves",
                 builder.eresult_error(
@@ -3729,11 +3735,11 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "escape_i"),
+            builder.field(builder.use("values"), "escape_aspect"),
             entry("escape", escape_refused(builder, outer(builder))),
         )
     )
-    # A block's result leaving the block (values.atz's `carry_i`): its reservation becomes a borrow of its place at
+    # A block's result leaving the block (values.atz's `carry_aspect`): its reservation becomes a borrow of its place at
     # its kind (`promote_in_method`, checked), registered before the block's bindings drop and held by the carried value
     # under the id its type already names (an `if`/`match` arm is converted to the landing's join first, so it holds
     # the join's reservation here: promoting in place keeps the type and the tracker in step; a labeled block's
@@ -3743,7 +3749,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "carry_i"),
+            builder.field(builder.use("values"), "carry_aspect"),
             entry(
                 "carry",
                 body(
@@ -3798,9 +3804,9 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "arg_i"),
+            builder.field(builder.use("values"), "argument_aspect"),
             entry(
-                "arg_hold",
+                "argument_hold",
                 body(
                     builder,
                     builder.let(
@@ -3839,7 +3845,7 @@ def _borrow_type_implementation(builder, out):
                 ),
             ),
             entry(
-                "arg_release",
+                "argument_release",
                 body(
                     builder,
                     _unreserve(
@@ -3855,7 +3861,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "plain_i"),
+            builder.field(builder.use("values"), "plain_aspect"),
             entry(
                 "plain",
                 body(
@@ -3870,15 +3876,18 @@ def _borrow_type_implementation(builder, out):
         )
     )
 
-    # what the borrow reads as where nothing fixes a type for it (values.atz's `under_i`): its cast to it reads the
+    # what the borrow reads as where nothing fixes a type for it (values.atz's `under_aspect`): its cast to it reads the
     # place
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"), builder.field(builder.use("values"), "under_i"), entry("under", under())
+            builder.use("lborrow"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())
         )
     )
 
-    for interface_name, method, arguments in [("hash_i", "hash", ["cv"]), ("eq_i", "eq", ["a", "b"])]:
+    for interface_name, method, arguments in [
+        ("hash_aspect", "hash", ["cv"]),
+        ("equal_aspect", "equal", ["left", "right"]),
+    ]:
         interface = builder.lower(builder.field(builder.use("values"), interface_name))
         out.append(
             builder.implement_interface(
@@ -4212,8 +4221,8 @@ def _borrow_type_implementation(builder, out):
     # for what is derived from it): the pointer is bound (the pointer type's binding: the borrow moves). A derived
     # plain reference binds a copy of the place's value, unless its under drops or the reference is itself stored (a
     # composite's part bound at its place in the composite's slot, as the composite's type holds it). One question
-    # decides it, the one Rust's Copy answers: a type that drops (values.atz's `drop_i`: an owner, or a composite with
-    # owned parts) is a place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding
+    # decides it, the one Rust's Copy answers: a type that drops (values.atz's `drop_aspect`: an owner, or a composite
+    # with owned parts) is a place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding
     # derive from the borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy,
     # read once where it is bound.
     def no_reference(result_type, what):
@@ -4405,7 +4414,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.field(builder.use("values"), "loans_i"),
+            builder.field(builder.use("values"), "loans_aspect"),
             entry(
                 "loans_end",
                 body(
@@ -4421,7 +4430,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lborrow"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -4937,7 +4946,7 @@ def payload_borrow_bind(builder, out, object_name, under, element):
     representation, wrapped by an `lpb`: binding it borrows the payload's origin at its kind and path (refused while
     that conflicts; the root cannot drop, move or be reassigned while the binding lives), so the value cannot outlive
     what it borrows and `match`ing the binding yields the tracked borrow. A parameter of the type registers nothing: the
-    caller holds its argument for the call (values.atz's `arg_i`)."""
+    caller holds its argument for the call (values.atz's `argument_aspect`)."""
     bind_result_type = builder.module_builder.types_bind_result()
 
     def wrapped(inner, ids):
@@ -5034,9 +5043,9 @@ def payload_borrow_bind(builder, out, object_name, under, element):
 
 def _borrow_method(builder, out):
     """`borrow_method`: a bound method reached through a reference: its call borrows the receiver as the method's type
-    declares (values.atz's `mkind_i`) and gives a `borrow` result the receiver's provenance and reservation (`held`)
-    and its capability, shared when the method only shares its receiver (`ms_shared`: a shared value's element, say);
-    a value result ends the reservation (the receiver is consumed by the call)."""
+    declares (values.atz's `method_kind_aspect`) and gives a `borrow` result the receiver's provenance and reservation
+    (`held`) and its capability, shared when the method only shares its receiver (`method_self_shared`: a shared value's
+    element, say); a value result ends the reservation (the receiver is consumed by the call)."""
     false_value = builder.module_builder.as_(builder.boolean(False), bool_type(builder))
     self_type(
         builder,
@@ -5102,7 +5111,7 @@ def _borrow_method(builder, out):
                     # once it has them (checked against the borrows still live: a bound element reference, say; one
                     # consumed by the conversion, `v.push(v.at(0))`, is gone); meanwhile the awaited promotion is
                     # registered with the tracker (`activate`), which refuses an argument holding a borrow of the
-                    # receiver for the call (`arg_hold`). The result derives from `receiver_held` or ends it below.
+                    # receiver for the call (`argument_hold`). The result derives from `receiver_held` or ends it below.
                     builder.let(
                         "tracked",
                         and_bool(
@@ -5575,7 +5584,7 @@ VALUE_EXPORTS = [
     "h_cat",
     "h_use",
     "h_wrap",
-    "lborrow_ident_id",
+    "lborrow_identity_id",
     "owner_m_id",
     "owner_ref_m_id",
     "loans_m_id",
@@ -5588,7 +5597,7 @@ NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun", "lpb"
 # What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
 # owner types; the tracker, the hooks, the object constructors, the tracker interfaces and the `raw` key are the sys
 # surface's alone.
-PUBLIC_EXPORTS = ["lborrow_ident_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
+PUBLIC_EXPORTS = ["lborrow_identity_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
 
 
 def exports(builder):

@@ -2,7 +2,7 @@
 (`shared`) or borrow-checked dynamically (`cell`), from this builder.
 
 `box.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have
-values.atz's `size` and `align` aspects and may not be a borrow type):
+values.atz's `size` and `alignment` aspects and may not be a borrow type):
 - `new(value)` allocates a block for one `elem` (an allocation that fails traps), puts `value` in it (moving it: an
 owned
   temporary or binding) and yields the owner (destructor.atz's owning constructor: nothing adopts at the call site,
@@ -101,9 +101,9 @@ BODY_HOST = 1
 COUNT_BYTES = 4
 WRITTEN = -1
 
-# How `get` borrows the receiver (values.atz's `mkind_i`): a box's element and a cell writer's follow the reference
-# they are reached through; owners of a shared value and cell readers only ever share it. A cell itself has no `get`:
-# its element is reached through a guard.
+# How `get` borrows the receiver (values.atz's `method_kind_aspect`): a box's element and a cell writer's follow the
+# reference they are reached through; owners of a shared value and cell readers only ever share it. A cell itself has no
+# `get`: its element is reached through a guard.
 INHERIT = {"get": ("inherit", "borrow")}
 SHARE = {"get": ("shared", "borrow")}
 KINDS = {BOX: INHERIT, SHARED: SHARE, CELL: {}}
@@ -175,7 +175,7 @@ def _new_body(builder, target, variant):
         ),
         *count_one,
         builder.call(
-            lower_times(builder, builder.field(builder.use("values"), "elem_put"), BODY_MODULE),
+            lower_times(builder, builder.field(builder.use("values"), "element_put"), BODY_MODULE),
             builder.tuple(_element_place(builder, builder.use("block")), builder.use("value")),
         ),
         builder.return_(builder.use("block")),
@@ -189,7 +189,7 @@ def _free_body(builder, target, variant):
         builder.let(
             "__taken",
             builder.call(
-                lower_times(builder, builder.field(builder.use("values"), "elem_take"), BODY_MODULE),
+                lower_times(builder, builder.field(builder.use("values"), "element_take"), BODY_MODULE),
                 _element_place(builder, builder.use("block")),
             ),
         )
@@ -352,7 +352,7 @@ def _handle(builder, out, object_name, description, kinds):
         return unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "elem_use_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_use_fn")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
@@ -581,7 +581,14 @@ def _define(builder, target, variant, label):
             "element_alignment",
             target_mb.int_type(builder),
             lambda part_fail: target_mb.layout_of(
-                builder, label, builder.use("element"), "element_alignment", "align_i", "align", "alignment", part_fail
+                builder,
+                label,
+                builder.use("element"),
+                "element_alignment",
+                "alignment_aspect",
+                "alignment",
+                "alignment",
+                part_fail,
             ),
         ),
         builder.if_only(

@@ -13,7 +13,7 @@ object through the vtable's last entry. A method's `arg` is one target type (`vo
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
 (`fn([under], ret)` for a `void` arg), `under` what `self` reads as (an owner type's under, lifetimes' `owner_m`; else
 `self` itself) yields `{upcast}`: `upcast(object)` (a function dependency) is the owned interface value over the `self`
-value `object`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) is taken by move
+value `object`. A `self` that drops (values.atz's `drop_aspect`; an owned handle, destructor.atz) is taken by move
 (`upcast(binding)` moves an owned binding `binding`; a temporary is taken as it is): its object passes to the interface
 value, which drops it when dropped (the vtable's destroy takes the object as a `self` value, which its parameter drops).
 A `self` that does not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface
@@ -202,7 +202,7 @@ def _interface_type(builder, statements):
         "interface method",
         fields=[
             entry("handle_type", eval_type(builder)),
-            entry("self", builder.field(builder.use("values"), "mself_t")),
+            entry("self", builder.field(builder.use("values"), "method_self_type")),
             entry("index", int_type(builder)),
             entry("method", object_type(builder, "interface_method")),
         ],
@@ -228,15 +228,15 @@ def _interface_type(builder, statements):
         identity_equal=lambda builder_, xx_, mine, theirs: builder_.equal(mine, theirs),
         field=field_body,
         extra_dispatch=[
-            (builder.lower(builder.use("size_id")), outer(builder)),
-            (builder.lower(builder.use("align_id")), outer(builder)),
+            (builder.lower(builder.use("size_aspect_id")), outer(builder)),
+            (builder.lower(builder.use("alignment_aspect_id")), outer(builder)),
         ],
     )
     # An interface value's size (values.atz): the pair's two pointers, so records and vecs can hold one.
     statements.append(
         builder.implement_interface(
             builder.use("interface_value"),
-            builder.field(builder.use("values"), "size_i"),
+            builder.field(builder.use("values"), "size_aspect"),
             entry(
                 "size",
                 builder.module_builder.operator_mul(builder.lower(builder.use("pointer_bytes")), builder.int_of(2)),
@@ -246,22 +246,24 @@ def _interface_type(builder, statements):
     statements.append(
         builder.implement_interface(
             builder.use("interface_value"),
-            builder.field(builder.use("values"), "align_i"),
-            entry("align", builder.lower(builder.use("pointer_bytes"))),
+            builder.field(builder.use("values"), "alignment_aspect"),
+            entry("alignment", builder.lower(builder.use("pointer_bytes"))),
         )
     )
     # How a bound method borrows its receiver: as the method was declared; its result is a value.
     statements.append(
         builder.implement_interface(
             builder.use("interface_bound_method"),
-            builder.field(builder.use("values"), "mkind_i"),
+            builder.field(builder.use("values"), "method_kind_aspect"),
             entry(
                 "method_kinds",
                 builder.record(
                     entry("self", inner_field(builder, "self")),
                     entry(
                         "result",
-                        builder.call(builder.lower(builder.field(builder.use("values"), "mr_value")), builder.record()),
+                        builder.call(
+                            builder.lower(builder.field(builder.use("values"), "method_result_value")), builder.record()
+                        ),
                     ),
                 ),
             ),
@@ -490,10 +492,11 @@ def _declare(builder, statements):
                         builder.if_else(
                             builder.equal(builder.use("method_self"), builder.string("mut")),
                             builder.call(
-                                builder.lower(builder.field(builder.use("values"), "ms_mut")), builder.record()
+                                builder.lower(builder.field(builder.use("values"), "method_self_mut")), builder.record()
                             ),
                             builder.call(
-                                builder.lower(builder.field(builder.use("values"), "ms_shared")), builder.record()
+                                builder.lower(builder.field(builder.use("values"), "method_self_shared")),
+                                builder.record(),
                             ),
                         ),
                     ),
@@ -986,7 +989,7 @@ def _implement(builder, statements):
 
 
 def _method_self_type(builder):
-    return builder.field(builder.use("values"), "mself_t")
+    return builder.field(builder.use("values"), "method_self_type")
 
 
 def module(builder):
@@ -996,8 +999,8 @@ def module(builder):
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
-    statements.append(builder.let("size_id", builder.field(builder.use("values"), "size_id")))
-    statements.append(builder.let("align_id", builder.field(builder.use("values"), "align_id")))
+    statements.append(builder.let("size_aspect_id", builder.field(builder.use("values"), "size_aspect_id")))
+    statements.append(builder.let("alignment_aspect_id", builder.field(builder.use("values"), "alignment_aspect_id")))
     statements.append(builder.let("d", builder.define()))
     statements.append(builder.option_type_let())
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))

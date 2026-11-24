@@ -2,7 +2,7 @@
 
 `map.type((key, value))` and `set.type(key)` yield `{type, ref, mut, new}` for constant key (and value) types
 (`new()` is an owned empty table, destructor.atz: the only way a table is made). The key type
-must have values.atz's `size`, `hash` and `eq` aspects; the value type its `size`.
+must have values.atz's `size`, `hash` and `equal` aspects; the value type its `size`.
 
 A table is a pointer to a header: keys pointer, values pointer (maps), states pointer (one byte per slot: 0 empty,
 1 full, 2 removed), then `len`, `cap` and `tombstones` as `usize` (the triple's; every header cell is pointer-sized).
@@ -11,12 +11,12 @@ reach three quarters.
 
 On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i1, `remove(k)` → i1 (whether it was
 present), `clear()`; values are stored as themselves and handled through their type's element aspect (values.atz's
-`elem_i`: a type without it is a plain place): `put` puts the value (moving it: an owned temporary or binding),
+`element_aspect`: a type without it is a plain place): `put` puts the value (moving it: an owned temporary or binding),
 `get`'s pointer gives the value's in-place use (an owned type's is a mutable borrow), and `remove`, an overwriting
 `put`, `clear` and the owned table's drop take a value that drops out and drop it. A key that drops is stored as itself
 the same way: `add` and `put` move it in (`put` over a present key drops the key passed), the lookups (`has`, `get`,
 `remove`) take a shared borrow of the key type (`ref(key)`, destructor.atz; a plain key is taken as itself), the
-hash and equality read the stored keys through borrows (values.atz's `plain_i`), and `remove`, `clear`, a rehash's
+hash and equality read the stored keys through borrows (values.atz's `plain_aspect`), and `remove`, `clear`, a rehash's
 moves and the owned table's drop take the key out and drop it;
 maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
 `at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function
@@ -95,7 +95,8 @@ BODY_MODULE = 2
 BODY_HOST = 1
 
 
-# How each method borrows the table (values.atz's `mkind_i`): `get` inherits the reference's kind and yields a borrow.
+# How each method borrows the table (values.atz's `method_kind_aspect`): `get` inherits the reference's kind and yields
+# a borrow.
 KINDS = {
     "get": ("inherit", "borrow"),
     "put": ("mut", "value"),
@@ -211,7 +212,7 @@ def _slot_of(builder, key, depth):
 def _equal(builder, first_key, second_key, depth):
     """Whether two keys are equal (the target's native comparison), through values.atz."""
     return builder.call(
-        lower_times(builder, builder.field(builder.use("values"), "eq"), depth), builder.tuple(first_key, second_key)
+        lower_times(builder, builder.field(builder.use("values"), "equal"), depth), builder.tuple(first_key, second_key)
     )
 
 
@@ -393,15 +394,16 @@ def _free_arrays(builder, target, layout, with_values, header):
 
 
 def _put(builder, place, value):
-    """In a dependency body: values.atz's `elem_put((place, value))`, the value moved into the empty `place`."""
+    """In a dependency body: values.atz's `element_put((place, value))`, the value moved into the empty `place`."""
     return builder.call(
-        lower_times(builder, builder.field(builder.use("values"), "elem_put"), BODY_MODULE), builder.tuple(place, value)
+        lower_times(builder, builder.field(builder.use("values"), "element_put"), BODY_MODULE),
+        builder.tuple(place, value),
     )
 
 
 def _take(builder, place):
-    """In a dependency body: values.atz's `elem_take(place)`, the value moved out of `place`."""
-    return builder.call(lower_times(builder, builder.field(builder.use("values"), "elem_take"), BODY_MODULE), place)
+    """In a dependency body: values.atz's `element_take(place)`, the value moved out of `place`."""
+    return builder.call(lower_times(builder, builder.field(builder.use("values"), "element_take"), BODY_MODULE), place)
 
 
 def _rehash_body(builder, target, layout, with_values):
@@ -1236,7 +1238,7 @@ def _table_handle_type(builder, statements, target, layout, with_values):
 def _value_pointer_handle_type(builder, statements):
     """The value pointer handle type `value_pointer` (`get`'s): the pointer to a stored value (`pointer_value`; by
     representation the void pointer `pv`) whose one member `at(i)` is the value's in-place use (values.atz's
-    `elem_use_fn` of the place)."""
+    `element_use_fn` of the place)."""
     fields = [
         entry("value", eval_type(builder)),
         entry("pointer_value", eval_type(builder)),
@@ -1274,7 +1276,7 @@ def _value_pointer_handle_type(builder, statements):
         return unwrap_code_value_method(
             builder,
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "elem_use_fn")),
+                builder.lower(builder.field(builder.use("values"), "element_use_fn")),
                 builder.record(
                     entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", staged_in(builder, place))
                 ),
@@ -1465,7 +1467,7 @@ def module(builder, with_values):
             ),
         )
     )
-    for aspect_name, what in [("hash_i", "hash"), ("eq_i", "eq")]:
+    for aspect_name, what in [("hash_aspect", "hash"), ("equal_aspect", "equal")]:
         parts.append(
             builder.if_only(
                 builder.not_(

@@ -318,10 +318,10 @@ def round_up(builder, value, alignment):
 
 
 def aggregate_layout_implementations(builder, out, object_name, elements_expression):
-    """Implements values.atz's `size_i` and `align_i` for the aggregate type object `object_name` over the component
-    types `elements_expression`: each component at a multiple of its alignment, the whole padded to the largest (its
-    alignment), as C lays out a struct. The method's argument is the context; a component without a size or alignment
-    panics.
+    """Implements values.atz's `size_aspect` and `alignment_aspect` for the aggregate type object `object_name` over the
+    component types `elements_expression`: each component at a multiple of its alignment, the whole padded to the
+    largest (its alignment), as C lays out a struct. The method's argument is the context; a component without a size or
+    alignment panics.
     """
 
     def walk(result):
@@ -338,7 +338,7 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
                             builder,
                             builder.use("arg"),
                             builder.use("__element_type"),
-                            builder.lower(builder.field(builder.use("values"), "size_i")),
+                            builder.lower(builder.field(builder.use("values"), "size_aspect")),
                         ),
                     ),
                     builder.let(
@@ -347,7 +347,7 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
                             builder,
                             builder.use("arg"),
                             builder.use("__element_type"),
-                            builder.lower(builder.field(builder.use("values"), "align_i")),
+                            builder.lower(builder.field(builder.use("values"), "alignment_aspect")),
                         ),
                     ),
                     builder.if_only(
@@ -370,8 +370,8 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
                         "__element_alignment",
                         interface_call(
                             builder,
-                            builder.lower(builder.field(builder.use("values"), "align_i")),
-                            "align",
+                            builder.lower(builder.field(builder.use("values"), "alignment_aspect")),
+                            "alignment",
                             builder.field(builder.use("__alignment_aspect"), "value"),
                             builder.use("arg"),
                         ),
@@ -380,7 +380,7 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
                         "__element_size",
                         interface_call(
                             builder,
-                            builder.lower(builder.field(builder.use("values"), "size_i")),
+                            builder.lower(builder.field(builder.use("values"), "size_aspect")),
                             "size",
                             builder.field(builder.use("__size_aspect"), "value"),
                             builder.use("arg"),
@@ -413,7 +413,7 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "size_i"),
+            builder.field(builder.use("values"), "size_aspect"),
             entry(
                 "size",
                 walk(
@@ -429,8 +429,8 @@ def aggregate_layout_implementations(builder, out, object_name, elements_express
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "align_i"),
-            entry("align", walk(builder.field(builder.use("__alignment"), "value"))),
+            builder.field(builder.use("values"), "alignment_aspect"),
+            entry("alignment", walk(builder.field(builder.use("__alignment"), "value"))),
         )
     )
 
@@ -489,30 +489,30 @@ def object_type(builder, object_name):
 
 
 def drop_aspect(builder):
-    """values.atz's drop aspect (`drop_i`) in a body staged one level below a module that binds it
-    (`bind_value_aspects`); the module itself reads `builder.use("drop_i")`."""
-    return lower_use(builder, "drop_i")
+    """values.atz's drop aspect (`drop_aspect`) in a body staged one level below a module that binds it
+    (`bind_value_aspects`); the module itself reads `builder.use("drop_aspect")`."""
+    return lower_use(builder, "drop_aspect")
 
 
 def drop_aspect_id(builder):
-    """The id of values.atz's drop aspect, for a type's aspect dispatch (as `drop_i`)."""
-    return lower_use(builder, "drop_id")
+    """The id of values.atz's drop aspect, for a type's aspect dispatch (as `drop_aspect`)."""
+    return lower_use(builder, "drop_aspect_id")
 
 
 def element_aspect(builder):
-    """values.atz's element aspect (`elem_i`), as `drop_i`."""
-    return lower_use(builder, "elem_i")
+    """values.atz's element aspect (`element_aspect`), as `drop_aspect`."""
+    return lower_use(builder, "element_aspect")
 
 
 def element_aspect_id(builder):
-    """The id of values.atz's element aspect, as `drop_id`."""
-    return lower_use(builder, "elem_id")
+    """The id of values.atz's element aspect, as `drop_aspect_id`."""
+    return lower_use(builder, "element_aspect_id")
 
 
 def bind_value_aspects(builder, out, values="values"):
-    """Module statements binding values.atz's drop and element aspects and their ids (`drop_i`, `drop_id`,
-    `elem_i`, `elem_id`) from the imported values module bound as `values`."""
-    for name in ["drop_i", "drop_id", "elem_i", "elem_id"]:
+    """Module statements binding values.atz's drop and element aspects and their ids (`drop_aspect`, `drop_aspect_id`,
+    `element_aspect`, `element_aspect_id`) from the imported values module bound as `values`."""
+    for name in ["drop_aspect", "drop_aspect_id", "element_aspect", "element_aspect_id"]:
         out.append(builder.let(name, builder.field(builder.use(values), name)))
 
 
@@ -2057,20 +2057,20 @@ def target_drop_body(builder):
             builder.not_(code_value_has_value(builder, argument(builder, "cv"))), return_method(builder, none)
         ),
         builder.let(
-            "drop_aspect",
+            "drop_implementation",
             aspect_lookup(
                 builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), drop_aspect(builder)
             ),
         ),
         builder.if_only(
-            builder.field(builder.use("drop_aspect"), "is_some"),
+            builder.field(builder.use("drop_implementation"), "is_some"),
             return_method(
                 builder,
                 interface_call(
                     builder,
                     drop_aspect(builder),
                     "drop",
-                    builder.field(builder.use("drop_aspect"), "value"),
+                    builder.field(builder.use("drop_implementation"), "value"),
                     builder.record(
                         entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
                     ),
@@ -2620,15 +2620,15 @@ def self_type(
     `if`/`match`, a try's value and its catch's, a labeled block's return sites and fall-through: the compiler asks
     the first valued arrival's type with the other arrivals' types in order, and casts every arrival to the answer).
 
-    The type has its own identity (values.atz's `ident_i`, the aspect id minted here as `<object_name>_ident_id`),
-    answered ahead of `dispatch` so a type that delegates its other aspects to a representation never passes the
-    representation's identity on: `is_equal` holds only for another type of this identity that `is_equal_` accepts.
-    The module binds `values` (values.atz) before its types.
+    The type has its own identity (values.atz's `identity_aspect`, the aspect id minted here as
+    `<object_name>_identity_id`), answered ahead of `dispatch` so a type that delegates its other aspects to a
+    representation never passes the representation's identity on: `is_equal` holds only for another type of this
+    identity that `is_equal_` accepts. The module binds `values` (values.atz) before its types.
 
     Constants never lift: a type lifts only a dynamic form of its own (a hand-written lift routed by its
     `dispatch`)."""
-    define_interface(builder, out, object_name + "_ident")
-    identity_interface = builder.lower(builder.field(builder.use("values"), "ident_i"))
+    define_interface(builder, out, object_name + "_identity")
+    identity_interface = builder.lower(builder.field(builder.use("values"), "identity_aspect"))
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -2639,8 +2639,8 @@ def self_type(
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "ident_i"),
-            entry("ident", body(builder, builder.return_(lower_use(builder, object_name + "_ident_id")))),
+            builder.field(builder.use("values"), "identity_aspect"),
+            entry("identity", body(builder, builder.return_(lower_use(builder, object_name + "_identity_id")))),
         )
     )
     same_identity = and_bool(
@@ -2650,10 +2650,10 @@ def self_type(
             interface_call_no_argument(
                 builder,
                 identity_interface,
-                "ident",
+                "identity",
                 aspect_of_type(builder, xx(builder), argument(builder, "other"), identity_interface),
             ),
-            lower_use(builder, object_name + "_ident_id"),
+            lower_use(builder, object_name + "_identity_id"),
         ),
     )
     out.append(
@@ -2672,7 +2672,7 @@ def self_type(
                         (
                             builder.equal(
                                 argument(builder, "key"),
-                                builder.lower(builder.field(builder.use("values"), "ident_id")),
+                                builder.lower(builder.field(builder.use("values"), "identity_aspect_id")),
                             ),
                             builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                         )
@@ -3209,20 +3209,21 @@ def pointer_at_method(builder, out, object_name, interface, label):
     out.append(
         builder.implement_interface(
             builder.use(method_object_name),
-            builder.field(builder.use("values"), "mkind_i"),
+            builder.field(builder.use("values"), "method_kind_aspect"),
             entry(
                 "method_kinds",
                 builder.record(
                     entry(
                         "self",
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "ms_inherit")), builder.record()
+                            builder.lower(builder.field(builder.use("values"), "method_self_inherit")), builder.record()
                         ),
                     ),
                     entry(
                         "result",
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "mr_borrow")), builder.record()
+                            builder.lower(builder.field(builder.use("values"), "method_result_borrow")),
+                            builder.record(),
                         ),
                     ),
                 ),
@@ -3239,9 +3240,9 @@ def pointer_at(builder, pointer, index):
 
 def read_reference(builder, code_value):
     """eresult(code_value): the value `code_value` where nothing fixes its type (a named conversion's source, a pointer
-    offset, an element index): a reference (values.atz's `under_i`: a borrow, the address of its place) cast to its
+    offset, an element index): a reference (values.atz's `under_aspect`: a borrow, the address of its place) cast to its
     under, which reads the place; any other value as it is."""
-    under_interface = builder.lower(builder.field(builder.use("values"), "under_i"))
+    under_interface = builder.lower(builder.field(builder.use("values"), "under_aspect"))
     return builder.if_else(
         has_aspect_type(builder, xx(builder), code_value_value_type(builder, code_value), under_interface),
         cast_value(
@@ -3974,7 +3975,9 @@ def method_type(builder, out, object_name, description, fields=(), description_e
     """A bound method's type `object_name`, one per method: a value of it is the method bound to its receiver `recv` (a
     code value) beside the further `fields`; callable (its `function` aspect is the caller's to implement).
     `description_expression` is the type's description when it is not the constant `description`. With `tracked`, the
-    type also answers how the call borrows its receiver (values.atz's `mkind_i`, the caller's to implement too)."""
+    type also answers how the call borrows its receiver (values.atz's `method_kind_aspect`, the caller's to implement
+    too).
+    """
     define_object(
         builder, out, object_name, description, builder.record(*fields, entry("recv", code_value_type(builder)))
     )
@@ -4105,16 +4108,16 @@ def codes(builder, *codes):
 
 
 def zero_of(builder, store_type):
-    """The code value of the zero of `store_type` (values.atz's `zero_i`; the module binds `values`)."""
+    """The code value of the zero of `store_type` (values.atz's `zero_aspect`; the module binds `values`)."""
     return unwrap_code_value_method(
         builder,
         interface_call(
             builder,
-            builder.lower(builder.field(builder.use("values"), "zero_i")),
+            builder.lower(builder.field(builder.use("values"), "zero_aspect")),
             "zero",
             builder.field(
                 aspect_lookup(
-                    builder, xx(builder), store_type, builder.lower(builder.field(builder.use("values"), "zero_i"))
+                    builder, xx(builder), store_type, builder.lower(builder.field(builder.use("values"), "zero_aspect"))
                 ),
                 "value",
             ),
@@ -4171,14 +4174,14 @@ def argument_holds_let(builder):
 
 def argument_hold_statements(builder, handle_value_name, fail_errors):
     """Statements: the converted argument (the variable `handle_value_name`, read anew at each use) is held for the call
-    (values.atz's `arg_hold`): every argument borrow of the call coexists, so overlapping ones conflict; the hold is
-    pushed to `holds` (`argument_holds_let`); a conflicting live borrow leaves by `fail_errors(errors)`."""
+    (values.atz's `argument_hold`): every argument borrow of the call coexists, so overlapping ones conflict; the hold
+    is pushed to `holds` (`argument_holds_let`); a conflicting live borrow leaves by `fail_errors(errors)`."""
     return [
         builder.let(
             "__argument_hold",
             builder.match_eresult(
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "arg_hold")),
+                    builder.lower(builder.field(builder.use("values"), "argument_hold")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -4202,7 +4205,7 @@ def argument_hold_statements(builder, handle_value_name, fail_errors):
 
 
 def argument_holds_release(builder):
-    """Statement: the call has all its arguments: their holds (`holds`) end (values.atz's `arg_release`; nothing is
+    """Statement: the call has all its arguments: their holds (`holds`) end (values.atz's `argument_release`; nothing is
     checked before the call returns)."""
     return builder.foreach(
         builder.use("holds"),
@@ -4211,7 +4214,7 @@ def argument_holds_release(builder):
             builder.let(
                 "__hold_release",
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "arg_release")),
+                    builder.lower(builder.field(builder.use("values"), "argument_release")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -4227,15 +4230,15 @@ def argument_holds_release(builder):
 def taken_whole(builder, handle_value, fail):
     """Statements: a value made of the converted value `handle_value` (a handle of its representation, a composite of
     its part: `handle_value` is that value's alone, no other derives from it) takes it as a call takes an argument
-    (values.atz's `arg_hold`, released at once: the made value holds no borrow of its own, a borrow is tracked only as a
-    value of its own type), so what the conversion made it hold (a borrow's reservation, lifetimes.atz's `cast_held`)
-    ends; a conflicting live borrow leaves by `fail(errors)`."""
+    (values.atz's `argument_hold`, released at once: the made value holds no borrow of its own, a borrow is tracked only
+    as a value of its own type), so what the conversion made it hold (a borrow's reservation, lifetimes.atz's
+    `cast_held`) ends; a conflicting live borrow leaves by `fail(errors)`."""
     return [
         builder.let(
             "__hold_id",
             builder.match_eresult(
                 builder.call(
-                    builder.lower(builder.field(builder.use("values"), "arg_hold")),
+                    builder.lower(builder.field(builder.use("values"), "argument_hold")),
                     builder.record(
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
@@ -4250,7 +4253,7 @@ def taken_whole(builder, handle_value, fail):
         builder.let(
             "__hold_release",
             builder.call(
-                builder.lower(builder.field(builder.use("values"), "arg_release")),
+                builder.lower(builder.field(builder.use("values"), "argument_release")),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
@@ -4628,8 +4631,9 @@ def handle_type(
     Each method gets its own bound method type (`method_object(object_name, name)`, over the handle type `ht` and the
     receiver; `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver, `(self,
     result)` with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*`
-    kinds, answered through `mkind_i`), else the methods are plain (their receiver is not tracked). `place_keys` maps a
-    place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
+    kinds, answered through `method_kind_aspect`), else the methods are plain (their receiver is not tracked).
+    `place_keys` maps a place's name to the expression of the constkey it is reached by instead of its name (a sys-only
+    unique, say).
     """
     place_keys = place_keys or {}
     define_interface(builder, out, interface, *fields)
@@ -4786,21 +4790,21 @@ def handle_type(
             out.append(
                 builder.implement_interface(
                     builder.use(method_object(object_name, method_name)),
-                    builder.field(builder.use("values"), "mkind_i"),
+                    builder.field(builder.use("values"), "method_kind_aspect"),
                     entry(
                         "method_kinds",
                         builder.record(
                             entry(
                                 "self",
                                 builder.call(
-                                    builder.lower(builder.field(builder.use("values"), "ms_" + self_kind)),
+                                    builder.lower(builder.field(builder.use("values"), "method_self_" + self_kind)),
                                     builder.record(),
                                 ),
                             ),
                             entry(
                                 "result",
                                 builder.call(
-                                    builder.lower(builder.field(builder.use("values"), "mr_" + result_kind)),
+                                    builder.lower(builder.field(builder.use("values"), "method_result_" + result_kind)),
                                     builder.record(),
                                 ),
                             ),
@@ -4902,7 +4906,7 @@ def handle_type(
 
 def method_dispatch(builder):
     """A tracked bound method type's aspects: its call (`function`) and how it borrows its receiver (values.atz's
-    `mkind_i`)."""
+    `method_kind_aspect`)."""
     return builder.module_builder.if_of(
         [
             (
@@ -4911,7 +4915,8 @@ def method_dispatch(builder):
             ),
             (
                 builder.equal(
-                    argument(builder, "key"), builder.lower(builder.field(builder.use("values"), "mkind_id"))
+                    argument(builder, "key"),
+                    builder.lower(builder.field(builder.use("values"), "method_kind_aspect_id")),
                 ),
                 builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
             ),
@@ -5065,9 +5070,9 @@ def fail_module(builder):
 
 def function_result_check(builder, xx_, loc_, result, fail):
     """A host statement in a target's function compile: `result`, the body's result, leaves the function; a type that
-    answers values.atz's `leaves_i` (a borrow of one of the function's own owned bindings refuses) is asked, and
+    answers values.atz's `leaves_aspect` (a borrow of one of the function's own owned bindings refuses) is asked, and
     its errors leave by `fail(errors)` (the compile's error result)."""
-    leaves_aspect = builder.lower(builder.field(builder.use("values"), "leaves_i"))
+    leaves_aspect = builder.lower(builder.field(builder.use("values"), "leaves_aspect"))
     return builder.if_only(
         code_value_has_value(builder, result),
         builder.if_only(
@@ -5188,8 +5193,8 @@ def function_call_implementation(
     (the exception the callee throws; none by default). The call's errors are gathered in the expr_err list `__aec`
     (open before `callee` runs, so a callee that converts a value adds its errors there, by `fail_collect`, and binds
     `fnv` in `callee_bind`, statements run once every error was gathered). A converted argument that is a tracked borrow
-    is held for the call (values.atz's `arg_i`): all of a call's argument borrows coexist, so two overlapping ones (a
-    mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
+    is held for the call (values.atz's `argument_aspect`): all of a call's argument borrows coexist, so two overlapping
+    ones (a mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
     """
     valued_statements, valued_value = call_valued()
     argument_fail = fail_collect(builder, "__aec", builder.module_builder.return_label("__argument_part"))
@@ -5379,12 +5384,12 @@ def function_call_implementation(
 
 
 def boundary_argument(builder, argument_value, fail=None):
-    """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
+    """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_aspect`; the one
     place a borrow becomes plain: the foreign call boundary, where tracking ends), any other reference as the value
     of its place (`read_reference`: a variadic argument has no parameter type to convert it), any other value as it is;
     a failing conversion leaves by `fail` (the error result by default).
     """
-    plain_aspect = builder.lower(builder.field(builder.use("values"), "plain_i"))
+    plain_aspect = builder.lower(builder.field(builder.use("values"), "plain_aspect"))
     return builder.if_else(
         has_aspect_type(builder, xx(builder), code_value_value_type(builder, argument_value), plain_aspect),
         unwrap_or(
@@ -6764,28 +6769,28 @@ def match_hook(builder, arms_body):
 
 
 def value_aspects(builder, out, object_name, size_expression, hash_stage, zero_text, constant):
-    """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, a text expression when given:
-    `constant(builder, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type
-    object: eq stages the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
+    """Implements values.atz's `size_aspect`, `equal_aspect`, `zero_aspect` (the constant `zero_text`, a text expression
+    when given: `constant(builder, type, text)` is the target's constant value) and (when `hash_stage` is given)
+    `hash_aspect` for a type object: eq stages the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "size_i"),
+            builder.field(builder.use("values"), "size_aspect"),
             builder.entry("size", size_expression),
         )
     )
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "align_i"),
-            builder.entry("align", size_expression),
+            builder.field(builder.use("values"), "alignment_aspect"),
+            builder.entry("alignment", size_expression),
         )
     )
     if zero_text is not None:
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
-                builder.field(builder.use("values"), "zero_i"),
+                builder.field(builder.use("values"), "zero_aspect"),
                 builder.entry(
                     "zero",
                     ok_code_value(
@@ -6802,15 +6807,17 @@ def value_aspects(builder, out, object_name, size_expression, hash_stage, zero_t
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "eq_i"),
+            builder.field(builder.use("values"), "equal_aspect"),
             builder.entry(
-                "eq",
+                "equal",
                 const_eval_in(
                     builder,
                     argument(builder, "xx"),
                     argument(builder, "loc"),
                     builder.stage(
-                        builder.equal(graft(builder, argument(builder, "a")), graft(builder, argument(builder, "b")))
+                        builder.equal(
+                            graft(builder, argument(builder, "left")), graft(builder, argument(builder, "right"))
+                        )
                     ),
                 ),
             ),
@@ -6820,7 +6827,7 @@ def value_aspects(builder, out, object_name, size_expression, hash_stage, zero_t
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
-                builder.field(builder.use("values"), "hash_i"),
+                builder.field(builder.use("values"), "hash_aspect"),
                 builder.entry("hash", hash_stage),
             )
         )
@@ -7538,7 +7545,7 @@ def argument_fields(builder, label, bind):
 
 
 def layout_of(builder, label, type_expression, bind, interface, method, noun, fail=None):
-    """Binds `bind` to what values.atz's `interface` (`size_i`/`align_i`, with its `method`) answers for
+    """Binds `bind` to what values.atz's `interface` (`size_aspect`/`alignment_aspect`, with its `method`) answers for
     `type_expression`, else leaves by `fail(message)` (the error result by default; `noun` names it in the error)."""
     fail = fail or fail_return(builder)
     return [
@@ -7757,11 +7764,11 @@ def composite_shape_definitions(builder, out, target, held_type):
 
 def composite_parts_implementation(builder, out, object_name):
     """The composite object type `object_name` (a target's `lt_tuple`/`wt_tuple`: `elems`, `keys`, `held`, `named`,
-    `impl`) implements values.atz's `parts_i`: its part types by key (`h_part_types`)."""
+    `impl`) implements values.atz's `parts_aspect`: its part types by key (`h_part_types`)."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "parts_i"),
+            builder.field(builder.use("values"), "parts_aspect"),
             entry(
                 "part_types",
                 host_call_record(
@@ -8083,10 +8090,10 @@ def composite_shape_implementations(builder, out, tuple_name, target):
 
 
 def element_view(builder, out):
-    """The element view type `eview{under}` (elem-view.atz, whose docs give its behaviour) over a composite type `under`
-    whose components drop. The module binds `values` and the value aspects first."""
-    define_interface(builder, out, "eview_m", entry("under", eval_type(builder)))
-    define_object(builder, out, "eview", "element view", builder.record(entry("under", eval_type(builder))))
+    """The element view type `element_view{under}` (elem-view.atz, whose docs give its behaviour) over a composite type
+    `under` whose components drop. The module binds `values` and the value aspects first."""
+    define_interface(builder, out, "element_view_interface", entry("under", eval_type(builder)))
+    define_object(builder, out, "element_view", "element view", builder.record(entry("under", eval_type(builder))))
     # `match` on a view: the under type's union aspect (`inner`) over the place as the under type; the extracted
     # payload (a component place of the element) is the payload type's in-place use.
     define_object(
@@ -8098,7 +8105,9 @@ def element_view(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("eview"), object_type(builder, "eview_m"), entry("under", inner_field(builder, "under"))
+            builder.use("element_view"),
+            object_type(builder, "element_view_interface"),
+            entry("under", inner_field(builder, "under")),
         )
     )
 
@@ -8134,7 +8143,7 @@ def element_view(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("eview"),
+            builder.use("element_view"),
             reference_aspect,
             entry("ref_type", under_reference("ref_type", entry("kind", argument(builder, "kind")))),
             entry("is_place", under_reference("is_place", entry("cv", place(argument(builder, "cv"))))),
@@ -8184,7 +8193,7 @@ def element_view(builder, out):
     self_type(
         builder,
         out,
-        "eview",
+        "element_view",
         builder.concatenate(builder.string("element "), type_description(builder, inner_field(builder, "under"))),
         builder.module_builder.if_of(
             [
@@ -8197,7 +8206,7 @@ def element_view(builder, out):
                         aspect_id(builder, "field"),
                         aspect_id(builder, "set"),
                         aspect_id(builder, "bind"),
-                        lower_use(builder, "eview_m_id"),
+                        lower_use(builder, "element_view_interface_id"),
                     ]
                 ],
                 (
@@ -8246,12 +8255,14 @@ def element_view(builder, out):
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "eview_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "element_view_interface"),
                     is_equal(
                         builder,
                         xx(builder),
                         inner_field(builder, "under"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "eview_m", "under"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "element_view_interface", "under"
+                        ),
                     ),
                 )
             ),
@@ -8259,7 +8270,7 @@ def element_view(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("eview"),
+            builder.use("element_view"),
             aspect_interface(builder, "field"),
             entry(
                 "field",
@@ -8292,14 +8303,16 @@ def element_view(builder, out):
                             ),
                         ),
                     ),
-                    builder.return_(_values_operation(builder, "elem_use_fn", entry("cv", builder.use("field_place")))),
+                    builder.return_(
+                        _values_operation(builder, "element_use_fn", entry("cv", builder.use("field_place")))
+                    ),
                 ),
             ),
         )
     )
     out.append(
         builder.implement_interface(
-            builder.use("eview"),
+            builder.use("element_view"),
             builder.module_builder.eval_aspect_set(),
             entry(
                 "set",
@@ -8356,14 +8369,16 @@ def element_view(builder, out):
                             ),
                         ),
                     ),
-                    builder.return_(_values_operation(builder, "elem_use_fn", entry("cv", builder.use("extracted")))),
+                    builder.return_(
+                        _values_operation(builder, "element_use_fn", entry("cv", builder.use("extracted")))
+                    ),
                 ),
             ),
         )
     )
     out.append(
         builder.implement_interface(
-            builder.use("eview"),
+            builder.use("element_view"),
             builder.module_builder.eval_aspect_bind(),
             entry(
                 "bind",
@@ -8396,7 +8411,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
     """The statements of a `set` aspect (yielding an eresult of code value; the module binds `values`) assigning `value`
     to `target`, the place of a value of a type that drops which holds one (an element in its container's storage, the
     place a mutable borrow points at): as Rust's `*p = v`, the target's code, the new value's, the old value taken out
-    of the place (values.atz's `elem_take_fn`) and dropped, the new one put in (`elem_put_fn`, which moves it).
+    of the place (values.atz's `element_take_fn`) and dropped, the new one put in (`element_put_fn`, which moves it).
     `leave(value)` leaves the method with the result (a return by default; `return_method` inside a statement); the
     method returns an eresult of `return_inner` (code value by default), which its errors leave it as."""
     leave = leave or builder.return_
@@ -8413,7 +8428,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
             "__replace_old",
             unwrap_method(
                 builder,
-                _values_operation(builder, "elem_take_fn", entry("cv", builder.use("__replace_bare_place"))),
+                _values_operation(builder, "element_take_fn", entry("cv", builder.use("__replace_bare_place"))),
                 return_inner,
             ),
         ),
@@ -8436,7 +8451,7 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
                 builder,
                 _values_operation(
                     builder,
-                    "elem_put_fn",
+                    "element_put_fn",
                     entry("place", builder.use("__replace_bare_place")),
                     entry(
                         "cv", code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, value))
@@ -8471,9 +8486,9 @@ def replace_in_place(builder, target, value, leave=None, return_inner=None):
 def raw_place_refused(builder, type_):
     """eresult(code value): the refusal of a plain assignment to a raw place (memory reached through a pointer: a
     pointer's element, a field of one, a global) of the type `type_`, whose values drop: nothing tracks whether the
-    place holds a value, so the assignment can neither drop the old one nor know there is none; values.atz's `elem_take`
-    (the old value out, the caller's to drop) and `elem_put` (the new one into a place holding none) are the
-    operations."""
+    place holds a value, so the assignment can neither drop the old one nor know there is none; values.atz's
+    `element_take` (the old value out, the caller's to drop) and `element_put` (the new one into a place holding none)
+    are the operations."""
     return error_code_value(
         builder,
         loc(builder),
@@ -8481,8 +8496,8 @@ def raw_place_refused(builder, type_):
             builder.string("a value of "),
             type_description(builder, type_),
             builder.string(
-                " (which drops) cannot be assigned to a raw place: take the old value out with values.elem_take"
-                " and put the new one in with values.elem_put"
+                " (which drops) cannot be assigned to a raw place: take the old value out with values.element_take"
+                " and put the new one in with values.element_put"
             ),
         ),
     )
@@ -8508,7 +8523,7 @@ def composite_element(builder, out, object_name):
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.use("elem_i"),
+            builder.use("element_aspect"),
             entry(
                 "use",
                 body(
@@ -8618,7 +8633,7 @@ def composite_element(builder, out, object_name):
                             ),
                             builder.if_only(
                                 builder.call(
-                                    builder.lower(builder.field(builder.use("values"), "is_runtime_value")),
+                                    builder.lower(builder.field(builder.use("values"), "is_dynamic_value")),
                                     builder.record(
                                         entry("xx", xx(builder)),
                                         entry("loc", loc(builder)),
@@ -8631,7 +8646,7 @@ def composite_element(builder, out, object_name):
                                         unwrap_code_value_method(
                                             builder,
                                             builder.call(
-                                                builder.lower(builder.field(builder.use("values"), "elem_put_fn")),
+                                                builder.lower(builder.field(builder.use("values"), "element_put_fn")),
                                                 builder.record(
                                                     entry("xx", xx(builder)),
                                                     entry("loc", loc(builder)),
@@ -9063,11 +9078,11 @@ def components_drop(builder, value, parts_of):
 
 
 def view_body(builder, is_target, value_of, type_of_value, components_of, parts_of):
-    """The body of a register target's `h_view{xx, loc, cv}` (values.atz's `view_i` for its composites): a composite
-    of component code values comes back with each component viewed through its own type's `view_i` when it has one
-    (an owned part's reference reads as its owner-typed value, nothing moves) and as it is otherwise; a materialized
-    value, or any other, is itself. Helpers as `settle_body`'s."""
-    view_aspect = builder.lower(builder.field(builder.use("values"), "view_i"))
+    """The body of a register target's `h_view{xx, loc, cv}` (values.atz's `view_aspect` for its composites): a
+    composite of component code values comes back with each component viewed through its own type's `view_aspect` when
+    it has one (an owned part's reference reads as its owner-typed value, nothing moves) and as it is otherwise; a
+    materialized value, or any other, is itself. Helpers as `settle_body`'s."""
+    view_aspect = builder.lower(builder.field(builder.use("values"), "view_aspect"))
     return body(
         builder,
         builder.if_only(

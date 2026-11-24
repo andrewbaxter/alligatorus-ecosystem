@@ -6,12 +6,12 @@ borrow of its own type. `recv.cell(())` (a const function, as every library's ty
 `first.add(second as ref)` over two cells
 is fine; `first.add(first as ref)` must be refused by the tracker (lifetimes.atz `activation_check`: an argument holding
 a borrow of the receiver's root while the receiver is promoted to mutable for the call), not by a type error. `make()`
-(`shared` self, a `borrow` result: values.atz's `mr_borrow`) yields a NEW owned cell by value: a borrow-result
-method's body must yield a place of the receiver, so `first.make()` is a compile error (lifetimes `h_wrap`: a borrow
-needs a place), not a compiler panic (recv-test-err-borrow).
-The method dependencies are fields of the handle (host locals of the method bodies): `method_get` directly;
-`method_add`, whose type names the owned type's borrow (made from the handle value, which holds the fields), through
-`late_methods`, a map by method name filled once the owned type exists."""
+(`shared` self, a `borrow` result: values.atz's `method_result_borrow`) yields a NEW owned cell by value: a
+borrow-result method's body must yield a place of the receiver, so `first.make()` is a compile error (lifetimes
+`h_wrap`: a borrow needs a place), not a compiler panic (recv-test-err-borrow). The method dependencies are fields of
+the handle (host locals of the method bodies): `method_get` directly; `method_add`, whose type names the owned type's
+borrow (made from the handle value, which holds the fields), through `late_methods`, a map by method name filled once
+the owned type exists."""
 
 from ..core import values
 from ..eco_mb import entry

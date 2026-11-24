@@ -193,7 +193,7 @@ def _under_drop(builder, out, object_name):
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry(
                 "drop",
                 body(
@@ -866,7 +866,7 @@ def _sealed(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("sealed_reference"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )

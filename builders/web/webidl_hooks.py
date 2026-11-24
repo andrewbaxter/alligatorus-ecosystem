@@ -710,7 +710,7 @@ def _adopt_type(builder, out):
             builder.if_only(
                 builder.not_(
                     builder.call(
-                        builder.lower(builder.field(builder.use("values"), "is_runtime_value")),
+                        builder.lower(builder.field(builder.use("values"), "is_dynamic_value")),
                         builder.record(
                             entry("xx", xx(builder)),
                             entry("loc", loc(builder)),
@@ -829,7 +829,7 @@ def _cast_ref_types(builder, out):
                         ),
                         type_aspect(builder, xx(builder), inner_field(builder, "elem"), argument(builder, "key")),
                     )
-                    for aspect_id_name in ["leaves_id", "escape_id", "arg_id"]
+                    for aspect_id_name in ["leaves_aspect_id", "escape_aspect_id", "argument_aspect_id"]
                 ],
             ],
             type_aspect(builder, xx(builder), inner_field(builder, "option"), argument(builder, "key")),

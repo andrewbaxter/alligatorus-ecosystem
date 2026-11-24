@@ -2304,8 +2304,8 @@ def _union_implementations(builder, out):
     read back whole), the storage's zero for none (a variant without a payload); `union_view{xx, loc, ty, cv}` is the
     payload of type `ty` in the storage `cv`: a place at the storage's address when the storage is one, else the
     storage stored in a slot and the payload read out of it (a register)."""
-    size_aspect = builder.lower(builder.field(builder.use("values"), "size_i"))
-    align_aspect = builder.lower(builder.field(builder.use("values"), "align_i"))
+    size_aspect = builder.lower(builder.field(builder.use("values"), "size_aspect"))
+    align_aspect = builder.lower(builder.field(builder.use("values"), "alignment_aspect"))
 
     def measured(interface, name, type_):
         return interface_call(
@@ -2331,7 +2331,7 @@ def _union_implementations(builder, out):
                 "__union_element",
                 builder.sequence(
                     builder.let("__union_size", measured(size_aspect, "size", builder.use("__union_element"))),
-                    builder.let("__union_align", measured(align_aspect, "align", builder.use("__union_element"))),
+                    builder.let("__union_align", measured(align_aspect, "alignment", builder.use("__union_element"))),
                     builder.if_only(
                         builder.module_builder.operator_gt(
                             builder.use("__union_size"), builder.field(builder.use("__union_layout"), "size")
@@ -3529,11 +3529,11 @@ def _composite_type_object(builder, out):
                 lower_use(builder, "aspect_llvm_type_id"),
                 lower_use(builder, "aspect_composite_id"),
                 aspect_id(builder, "reference"),
-                lower_use(builder, "zero_id"),
-                lower_use(builder, "size_id"),
-                lower_use(builder, "align_id"),
-                lower_use(builder, "view_id"),
-                lower_use(builder, "parts_id"),
+                lower_use(builder, "zero_aspect_id"),
+                lower_use(builder, "size_aspect_id"),
+                lower_use(builder, "alignment_aspect_id"),
+                lower_use(builder, "view_aspect_id"),
+                lower_use(builder, "parts_aspect_id"),
                 aspect_id(builder, "initial_bind"),
                 aspect_id(builder, "bind"),
                 aspect_id(builder, "set"),
@@ -3784,7 +3784,7 @@ def _composite_type_object(builder, out):
                                 builder,
                                 xx(builder),
                                 builder.call_method(builder.use("parameter"), "ty", builder.tuple()),
-                                builder.lower(builder.field(builder.use("values"), "view_i")),
+                                builder.lower(builder.field(builder.use("values"), "view_aspect")),
                             )
                         ),
                         return_method(
@@ -3863,13 +3863,14 @@ def _composite_type_object(builder, out):
     )
     # A composite whose components drop binds part by part in one slot (host_bind_parts, target_mb.composite_binding),
     # so an owned component tracks its own moves and the whole is a place; any other binds whole into one slot. A
-    # composite value (one with a view, values.atz's `view_i`: the composite itself, or a slot of it) binds by parts; a
-    # borrow of an owned composite (handed down as the borrow it is, no view) binds whole, the owner keeps its parts.
+    # composite value (one with a view, values.atz's `view_aspect`: the composite itself, or a slot of it) binds by
+    # parts; a borrow of an owned composite (handed down as the borrow it is, no view) binds whole, the owner keeps its
+    # parts.
     bind_result_type = builder.module_builder.types_bind_result()
     out.append(
         builder.implement_interface(
             builder.use("type_composite"),
-            builder.field(builder.use("values"), "view_i"),
+            builder.field(builder.use("values"), "view_aspect"),
             builder.entry(
                 "view",
                 as_eresult(
@@ -3902,7 +3903,7 @@ def _composite_type_object(builder, out):
                                 builder,
                                 xx(builder),
                                 code_value_value_type(builder, argument(builder, "cv")),
-                                builder.lower(builder.field(builder.use("values"), "view_i")),
+                                builder.lower(builder.field(builder.use("values"), "view_aspect")),
                             ),
                         ),
                         return_method(
@@ -4171,7 +4172,7 @@ def _composite_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("type_composite"),
-            builder.use("drop_i"),
+            builder.use("drop_aspect"),
             builder.entry(
                 "drop",
                 body(
@@ -4293,12 +4294,12 @@ def _composite_type_object(builder, out):
 
 
 def _parts_aspect_implementation(builder, out, object_name, part_types):
-    """Statement: the type `object_name` implements values.atz's `parts_i` with the host statements `part_types`
+    """Statement: the type `object_name` implements values.atz's `parts_aspect` with the host statements `part_types`
     (binding the map `__part_types`, the part types by key)."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "parts_i"),
+            builder.field(builder.use("values"), "parts_aspect"),
             builder.entry(
                 "part_types",
                 body(
@@ -4315,10 +4316,10 @@ def _parts_aspect_implementation(builder, out, object_name, part_types):
 
 
 def _array_layout(builder, out):
-    """An array's size and alignment (values.atz's `size_i`, `align_i`): its elements back to back (an element's size
-    is a multiple of its alignment), aligned as one."""
-    size_aspect = builder.lower(builder.field(builder.use("values"), "size_i"))
-    align_aspect = builder.lower(builder.field(builder.use("values"), "align_i"))
+    """An array's size and alignment (values.atz's `size_aspect`, `alignment_aspect`): its elements back to back (an
+    element's size is a multiple of its alignment), aligned as one."""
+    size_aspect = builder.lower(builder.field(builder.use("values"), "size_aspect"))
+    align_aspect = builder.lower(builder.field(builder.use("values"), "alignment_aspect"))
 
     def of_element(interface, name):
         return interface_call(
@@ -4332,7 +4333,7 @@ def _array_layout(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("type_array"),
-            builder.field(builder.use("values"), "size_i"),
+            builder.field(builder.use("values"), "size_aspect"),
             builder.entry(
                 "size",
                 builder.module_builder.operator_mul(of_element(size_aspect, "size"), inner_field(builder, "count")),
@@ -4342,14 +4343,14 @@ def _array_layout(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("type_array"),
-            builder.field(builder.use("values"), "align_i"),
-            builder.entry("align", of_element(align_aspect, "align")),
+            builder.field(builder.use("values"), "alignment_aspect"),
+            builder.entry("alignment", of_element(align_aspect, "alignment")),
         )
     )
 
 
 def _array_parts(builder, out):
-    """An array's parts (values.atz's `parts_i`): its elements, by index, each of the element type."""
+    """An array's parts (values.atz's `parts_aspect`): its elements, by index, each of the element type."""
     _parts_aspect_implementation(
         builder,
         out,
@@ -4383,11 +4384,12 @@ def _array_parts(builder, out):
 
 
 def _zero_implementation(builder, out, object_name):
-    """The aggregate type `object_name`'s zero (values.atz's `zero_i`): llvm's aggregate constant, all bits zero."""
+    """The aggregate type `object_name`'s zero (values.atz's `zero_aspect`): llvm's aggregate constant, all bits
+    zero."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            builder.field(builder.use("values"), "zero_i"),
+            builder.field(builder.use("values"), "zero_aspect"),
             builder.entry(
                 "zero",
                 ok_code_value(
@@ -4547,7 +4549,7 @@ def _reference_implementation(builder, out, object_name):
 
 
 def _struct_parts(builder, out):
-    """A named struct's parts (values.atz's `parts_i`): its fields and its tail's views by key."""
+    """A named struct's parts (values.atz's `parts_aspect`): its fields and its tail's views by key."""
 
     def put_all(fields):
         return builder.foreach(
@@ -7248,14 +7250,14 @@ def module(builder):
     # The architecture this build of the target is for (llvm_arch.py).
     inner_statements.append(builder.let("arch", builder.import_local("arch", llvm_arch.FILE)))
     for value_id_name in [
-        "size_id",
-        "align_id",
-        "hash_id",
-        "eq_id",
-        "zero_id",
-        "deref_id",
-        "view_id",
-        "parts_id",
+        "size_aspect_id",
+        "alignment_aspect_id",
+        "hash_aspect_id",
+        "equal_aspect_id",
+        "zero_aspect_id",
+        "dereference_aspect_id",
+        "view_aspect_id",
+        "parts_aspect_id",
     ]:
         inner_statements.append(builder.let(value_id_name, builder.field(builder.use("values"), value_id_name)))
     # The SipHash key block and function are one dependency each for every program: identities minted here, once.
@@ -9065,7 +9067,7 @@ def module(builder):
             ),
         ),
     )
-    # `host_view`: a composite's view (values.atz's `view_i`): its owned parts read as owner-typed values, nothing
+    # `host_view`: a composite's view (values.atz's `view_aspect`): its owned parts read as owner-typed values, nothing
     # moved.
     function_implementation(
         builder,
@@ -13114,11 +13116,11 @@ def module(builder):
             aspect_id(builder, "initial_bind"),
             lower_use(builder, "aspect_integer_id"),
             aspect_id(builder, "reference"),
-            lower_use(builder, "size_id"),
-            lower_use(builder, "align_id"),
-            lower_use(builder, "zero_id"),
-            lower_use(builder, "hash_id"),
-            lower_use(builder, "eq_id"),
+            lower_use(builder, "size_aspect_id"),
+            lower_use(builder, "alignment_aspect_id"),
+            lower_use(builder, "zero_aspect_id"),
+            lower_use(builder, "hash_aspect_id"),
+            lower_use(builder, "equal_aspect_id"),
             operator_id(builder, "add"),
             operator_id(builder, "sub"),
             operator_id(builder, "mul"),
@@ -13512,10 +13514,10 @@ def module(builder):
             aspect_id(builder, "initial_bind"),
             lower_use(builder, "aspect_float_id"),
             aspect_id(builder, "reference"),
-            lower_use(builder, "size_id"),
-            lower_use(builder, "align_id"),
-            lower_use(builder, "zero_id"),
-            lower_use(builder, "eq_id"),
+            lower_use(builder, "size_aspect_id"),
+            lower_use(builder, "alignment_aspect_id"),
+            lower_use(builder, "zero_aspect_id"),
+            lower_use(builder, "equal_aspect_id"),
             operator_id(builder, "add"),
             operator_id(builder, "sub"),
             operator_id(builder, "mul"),
@@ -13822,11 +13824,11 @@ def module(builder):
         ),
     )
     set_implementation(builder, inner_statements, "type_float", _current_module(builder))
-    # A pointer's element place type (values.atz `deref_i`): destructor.atz follows a reference through it.
+    # A pointer's element place type (values.atz `dereference_aspect`): destructor.atz follows a reference through it.
     inner_statements.append(
         builder.implement_interface(
             builder.use("type_pointer"),
-            builder.field(builder.use("values"), "deref_i"),
+            builder.field(builder.use("values"), "dereference_aspect"),
             builder.entry("pointee", inner_field(builder, "pointee")),
         )
     )
@@ -13844,12 +13846,12 @@ def module(builder):
             aspect_id(builder, "initial_bind"),
             lower_use(builder, "aspect_pointer_id"),
             aspect_id(builder, "reference"),
-            lower_use(builder, "size_id"),
-            lower_use(builder, "deref_id"),
-            lower_use(builder, "align_id"),
-            lower_use(builder, "zero_id"),
-            lower_use(builder, "hash_id"),
-            lower_use(builder, "eq_id"),
+            lower_use(builder, "size_aspect_id"),
+            lower_use(builder, "dereference_aspect_id"),
+            lower_use(builder, "alignment_aspect_id"),
+            lower_use(builder, "zero_aspect_id"),
+            lower_use(builder, "hash_aspect_id"),
+            lower_use(builder, "equal_aspect_id"),
             operator_id(builder, "eq"),
             operator_id(builder, "ne"),
             operator_id(builder, "lt"),
@@ -14247,13 +14249,13 @@ def module(builder):
         builder.module_builder.if_of(
             [
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "zero_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "zero_aspect_id")),
                     builder.if_else(
                         has_aspect_type(
                             builder,
                             xx(builder),
                             inner_field(builder, "elem"),
-                            builder.lower(builder.field(builder.use("values"), "zero_i")),
+                            builder.lower(builder.field(builder.use("values"), "zero_aspect")),
                         ),
                         builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                         builder.option_none(builder.module_builder.types_aspect()),
@@ -14264,13 +14266,13 @@ def module(builder):
                 lower_use(builder, "aspect_llvm_type_id"),
                 lower_use(builder, "aspect_array_id"),
                 aspect_id(builder, "reference"),
-                lower_use(builder, "size_id"),
-                lower_use(builder, "align_id"),
+                lower_use(builder, "size_aspect_id"),
+                lower_use(builder, "alignment_aspect_id"),
                 aspect_id(builder, "field"),
                 aspect_id(builder, "bind"),
                 aspect_id(builder, "initial_bind"),
                 aspect_id(builder, "set"),
-                lower_use(builder, "parts_id"),
+                lower_use(builder, "parts_aspect_id"),
             ),
         ),
         body(
@@ -14561,20 +14563,21 @@ def module(builder):
     inner_statements.append(
         builder.implement_interface(
             builder.use("type_array_at"),
-            builder.field(builder.use("values"), "mkind_i"),
+            builder.field(builder.use("values"), "method_kind_aspect"),
             builder.entry(
                 "method_kinds",
                 builder.record(
                     builder.entry(
                         "self",
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "ms_inherit")), builder.record()
+                            builder.lower(builder.field(builder.use("values"), "method_self_inherit")), builder.record()
                         ),
                     ),
                     builder.entry(
                         "result",
                         builder.call(
-                            builder.lower(builder.field(builder.use("values"), "mr_borrow")), builder.record()
+                            builder.lower(builder.field(builder.use("values"), "method_result_borrow")),
+                            builder.record(),
                         ),
                     ),
                 ),
@@ -14597,12 +14600,12 @@ def module(builder):
             lower_use(builder, "aspect_llvm_type_id"),
             lower_use(builder, "aspect_struct_id"),
             aspect_id(builder, "reference"),
-            lower_use(builder, "zero_id"),
+            lower_use(builder, "zero_aspect_id"),
             aspect_id(builder, "field"),
             aspect_id(builder, "bind"),
             aspect_id(builder, "initial_bind"),
             aspect_id(builder, "set"),
-            lower_use(builder, "parts_id"),
+            lower_use(builder, "parts_aspect_id"),
         ),
         body(
             builder,
