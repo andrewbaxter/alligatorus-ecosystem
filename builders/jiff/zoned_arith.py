@@ -83,8 +83,8 @@ error("zoned_failed_length_of_day")
 error("zoned_failed_span_nanoseconds")
 
 
-def _parameter_field(context, param):
-    return lambda *fields: context.get(context.parameter(param), *fields)
+def _parameter_field(context, parameter_name):
+    return lambda *fields: context.get(context.parameter(parameter_name), *fields)
 
 
 def _negative(context):
@@ -115,12 +115,12 @@ def timestamp_checked_add_span(context):
         _signed(context, span_field, "seconds"),
     )
     whole = context.sequence(
-        context.let("sec", context.add(timestamp_field("second"), hours_minutes_seconds)),
+        context.let("seconds", context.add(timestamp_field("second"), hours_minutes_seconds)),
         context.if_(
-            context.not_(context.in_bounds(lambda: context.use("sec"), "unix_epoch_seconds")),
+            context.not_(context.in_bounds(lambda: context.use("seconds"), "unix_epoch_seconds")),
             context.fail("timestamp_overflow_add_span"),
         ),
-        context.return_(ts_value(context, context.use("sec"), context.constant(0, "i32"))),
+        context.return_(ts_value(context, context.use("seconds"), context.constant(0, "i32"))),
     )
     return context.sequence(
         _calendar_units_check(context, span_field),
@@ -135,11 +135,11 @@ def timestamp_checked_add_span(context):
             ),
             whole,
         ),
-        context.let("inv", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("invariant", context.call("span_to_invariant_duration", context.parameter("span"))),
         duration.signed_duration_add(
             context,
             lambda: as_duration(context, lambda: context.parameter("timestamp")),
-            lambda: context.use("inv"),
+            lambda: context.use("invariant"),
             lambda: context.fail("timestamp_overflow_add_span"),
             lambda: context.return_(context.call("timestamp_from_duration", duration.signed_duration_sum(context))),
         ),
@@ -199,7 +199,7 @@ def _timestamp_difference_result(since):
             False,
             helper,
             lambda context: context.call(
-                "span_round", context.use("s"), context.get(context.parameter("other"), "round")
+                "span_round", context.use("span"), context.get(context.parameter("other"), "round")
             ),
         )
 
@@ -224,13 +224,13 @@ def offset_checked_add_span(context):
     secs = context.get(context.call("span_to_invariant_duration", context.parameter("span")), "secs")
     return context.sequence(
         _calendar_units_check(context, _parameter_field(context, "span")),
-        context.let("secs", secs),
-        context.check("secs", "offset_total_seconds"),
+        context.let("seconds", secs),
+        context.check("seconds", "offset_total_seconds"),
         context.return_(
             context.call(
                 "offset_from_seconds",
                 context.add(
-                    context.wrap(context.use("secs"), "i32"), context.get(context.parameter("offset"), "seconds")
+                    context.wrap(context.use("seconds"), "i32"), context.get(context.parameter("offset"), "seconds")
                 ),
             )
         ),
@@ -238,8 +238,8 @@ def offset_checked_add_span(context):
 
 
 def _span_forms(name, type_, calendar_first):
-    """`<t>_checked_sub_span`, `_saturating_add_span` and `_saturating_sub_span` over `<t>_checked_add_span` (the
-    parameter `t` of the type `ty`): `MIN` or `MAX` (by the span's sign) when the addition fails; with
+    """`<name>_checked_sub_span`, `_saturating_add_span` and `_saturating_sub_span` over `<name>_checked_add_span` (the
+    parameter `<name>` of the type `type_`): `MIN` or `MAX` (by the span's sign) when the addition fails; with
     `calendar_first` (a timestamp's), calendar units are an error instead (the saturating forms are fallible)."""
     add_name, saturating_add_name = name + "_checked_add_span", name + "_saturating_add_span"
 
@@ -298,7 +298,7 @@ def offset_until(context):
     """jiff's `Offset::until`: a span of the seconds from the offset to the other (`Span::new().seconds(..)`)."""
 
     def diff():
-        return context.use("diff")
+        return context.use("difference")
 
     fields = {field: context.constant(0, primitive) for field, primitive, _ in span.FIELDS}
     fields["seconds"] = context.if_(context.less(diff(), context.constant_i64(0)), context.negate(diff()), diff())
@@ -307,7 +307,7 @@ def offset_until(context):
         return context.wrap(context.get(context.parameter(name), "seconds"), "i64")
 
     return context.sequence(
-        context.let("diff", context.subtract(seconds("other"), seconds("offset"))),
+        context.let("difference", context.subtract(seconds("other"), seconds("offset"))),
         context.return_(context.new(SPAN, sign=_sign_of(context, diff, "i64"), **fields)),
     )
 
@@ -373,16 +373,16 @@ def offset_round(context):
 
     signed_duration = context.call("offset_to_signed_duration", context.parameter("offset"))
     rounded = rounding.call_result(
-        context, "round_increment_round", context.use("inc"), option_field("mode"), signed_duration
+        context, "round_increment_round", context.use("increment"), option_field("mode"), signed_duration
     )
     out = rounding.call_result(context, "offset_try_from_signed_duration", context.use("rounded"))
     return context.sequence(
         context.let(
-            "inc", context.call("round_increment_for_offset", option_field("smallest"), option_field("increment"))
+            "increment", context.call("round_increment_for_offset", option_field("smallest"), option_field("increment"))
         ),
         _context_let(context, "rounded", rounded, "offset_round_overflow"),
-        _context_let(context, "out", out, "offset_round_overflow"),
-        context.return_(context.use("out")),
+        _context_let(context, "rounded_offset", out, "offset_round_overflow"),
+        context.return_(context.use("rounded_offset")),
     )
 
 
@@ -431,15 +431,15 @@ def zoned_checked_add(context):
         context.return_(_in_zone(context, context.use("ts"))),
     )
     datetime = rounding.call_result(
-        context, "datetime_checked_add", _zoned_field(context, "datetime"), context.use("cal")
+        context, "datetime_checked_add", _zoned_field(context, "datetime"), context.use("calendar")
     )
     converted = rounding.call_result(
-        context, "time_zone_to_timestamp", _zoned_field(context, "time_zone"), context.use("dt")
+        context, "time_zone_to_timestamp", _zoned_field(context, "time_zone"), context.use("datetime")
     )
     return context.sequence(
-        context.let("cal", context.call("span_without_lower", context.parameter("span"), day())),
-        context.if_(context.equal(context.get(context.use("cal"), "sign"), context.constant(0, "i8")), time_only),
-        _context_let(context, "dt", datetime, "zoned_add_datetime"),
+        context.let("calendar", context.call("span_without_lower", context.parameter("span"), day())),
+        context.if_(context.equal(context.get(context.use("calendar"), "sign"), context.constant(0, "i8")), time_only),
+        _context_let(context, "datetime", datetime, "zoned_add_datetime"),
         _context_let(context, "start", converted, "zoned_convert_datetime_to_timestamp"),
         _context_let(
             context,
@@ -503,7 +503,8 @@ def _round_days(context, option_field):
 
     return context.sequence(
         context.let(
-            "inc", context.call("round_increment_for_datetime", context.enum(UNIT, "day"), option_field("increment"))
+            "increment",
+            context.call("round_increment_for_datetime", context.enum(UNIT, "day"), option_field("increment")),
         ),
         _context_let(
             context,
@@ -570,7 +571,7 @@ def zoned_round(context):
     resolved = context.call(
         "offset_conflict_resolve",
         prefer,
-        context.use("end"),
+        context.use("rounded_datetime"),
         _zoned_field(context, "offset"),
         _zoned_field(context, "time_zone"),
     )
@@ -578,9 +579,9 @@ def zoned_round(context):
         context.if_(
             _rank_compare(context, context.equal, option_field("smallest"), "day"), _round_days(context, option_field)
         ),
-        context.let("end", context.call("datetime_round", _zoned_field(context, "datetime"), options)),
-        context.let("amb", resolved),
-        context.let("ts", context.call("ambiguous_timestamp_compatible", context.use("amb"))),
+        context.let("rounded_datetime", context.call("datetime_round", _zoned_field(context, "datetime"), options)),
+        context.let("ambiguous", resolved),
+        context.let("ts", context.call("ambiguous_timestamp_compatible", context.use("ambiguous"))),
         context.return_(_in_zone(context, context.use("ts"))),
     )
 
@@ -604,7 +605,7 @@ def zoned_with(context):
     )
 
 
-def _zoned_with_datetime(name, params):
+def _zoned_with_datetime(name, parameters):
     """`zoned_with_<name>`: the builder with its datetime builder's `datetime_with_<name>` of the parameters."""
     callee = "datetime_with_" + name
 
@@ -612,10 +613,10 @@ def _zoned_with_datetime(name, params):
         return context.call(
             callee,
             context.get(context.parameter("builder"), "datetime_with"),
-            *[context.parameter(name) for name, _ in params],
+            *[context.parameter(name) for name, _ in parameters],
         )
 
-    builder_setter("zoned_with_" + name, ZONED_WITH, params, {"datetime_with": made}, calls=[callee])
+    builder_setter("zoned_with_" + name, ZONED_WITH, parameters, {"datetime_with": made}, calls=[callee])
 
 
 _zoned_with_datetime("date", [("date", DATE)])
@@ -656,27 +657,30 @@ def zoned_with_build(context):
     offset conflict strategy in the original's time zone, then disambiguated."""
     builder_field = _parameter_field(context, "builder")
     offset = context.match(
-        builder_field("offset"), [("some", context.use("o")), ("none", builder_field("original", "offset"))], bind="o"
+        builder_field("offset"),
+        [("some", context.use("builder_offset")), ("none", builder_field("original", "offset"))],
+        bind="builder_offset",
     )
 
     def tz():
         return builder_field("original", "time_zone")
 
     return context.sequence(
-        context.let("dt", context.call("datetime_with_build", builder_field("datetime_with"))),
+        context.let("datetime", context.call("datetime_with_build", builder_field("datetime_with"))),
         context.let("offset", offset),
         context.let(
-            "amb",
+            "ambiguous",
             context.call(
                 "offset_conflict_resolve",
                 builder_field("offset_conflict"),
-                context.use("dt"),
+                context.use("datetime"),
                 context.use("offset"),
                 tz(),
             ),
         ),
         context.let(
-            "ts", context.call("ambiguous_timestamp_disambiguate", context.use("amb"), builder_field("disambiguation"))
+            "ts",
+            context.call("ambiguous_timestamp_disambiguate", context.use("ambiguous"), builder_field("disambiguation")),
         ),
         context.return_(context.call("zoned_new", context.use("ts"), tz())),
     )

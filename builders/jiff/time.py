@@ -78,8 +78,8 @@ def time_new(context):
         statement
         for name in names
         for statement in [
-            context.let("x_" + name, i64_of(context, context.parameter(name))),
-            context.check("x_" + name, name),
+            context.let(name + "_i64", i64_of(context, context.parameter(name))),
+            context.check(name + "_i64", name),
         ]
     ]
     return context.sequence(*checks, context.return_(_time(context, *[context.parameter(name) for name in names])))
@@ -136,8 +136,8 @@ def time_replace_subsec_parts(context):
         statement
         for name, _, _ in SUBSEC_PARTS
         for statement in [
-            context.let("x_" + name, i64_of(context, context.parameter(name))),
-            context.check("x_" + name, name),
+            context.let(name + "_i64", i64_of(context, context.parameter(name))),
+            context.check(name + "_i64", name),
         ]
     ]
     total = None
@@ -151,13 +151,13 @@ def time_replace_subsec_parts(context):
 def time_replace_subsec_nanosecond(context):
     """jiff-core's `Time::with_subsec_nanosecond`."""
     return context.sequence(
-        context.let("x", i64_of(context, context.parameter("subsec_nanosecond"))),
-        context.check("x", "subsec_nanosecond"),
+        context.let("subsec_nanosecond_i64", i64_of(context, context.parameter("subsec_nanosecond"))),
+        context.check("subsec_nanosecond_i64", "subsec_nanosecond"),
         context.return_(_time_keep(context, subsec_nanosecond=context.parameter("subsec_nanosecond"))),
     )
 
 
-# (unit name, its prim, (field, its multiple in the unit) from the hour down)
+# (unit name, its primitive, (field, its multiple in the unit) from the hour down)
 CIVIL_DAY_UNITS = [
     ("second", "i32", [("hour", 3600), ("minute", 60), ("second", 1)]),
     ("nanosecond", "i64", [("hour", 3_600_000_000_000), ("minute", 60_000_000_000), ("second", 1_000_000_000)]),
@@ -188,7 +188,7 @@ def _civil_day_unit(unit, primitive, parts):
         constant = constant_of(context, primitive)
 
         def value():
-            return context.use("x")
+            return context.use("value")
 
         def field(i):
             """The field `i` (from the hour): the value modulo the next larger field's multiple, divided by its own."""
@@ -203,15 +203,15 @@ def _civil_day_unit(unit, primitive, parts):
             else context.wrap(context.remainder(value(), constant(parts[2][1])), "i32")
         )
         return context.sequence(
-            context.let("x", context.parameter(unit)),
+            context.let("value", context.parameter(unit)),
             context.return_(_time(context, field(0), field(1), field(2), subsec)),
         )
 
     @function("time_from_" + unit, [(unit, primitive)], TIME, fallible=True, calls=["time_" + unit + "_to_time"])
     def from_unit(context):
         return context.sequence(
-            context.let("x", i64_of(context, context.parameter(unit))),
-            context.check("x", "civil_day_" + unit),
+            context.let(unit + "_i64", i64_of(context, context.parameter(unit))),
+            context.check(unit + "_i64", "civil_day_" + unit),
             context.return_(context.call("time_" + unit + "_to_time", context.parameter(unit))),
         )
 
@@ -245,16 +245,17 @@ def _civil_day_unit(unit, primitive, parts):
                 "sum",
                 context.add(i64_of(context, context.parameter(unit)), i64_of(context, context.parameter(unit + "s"))),
             ),
-            context.let("rem", context.use("sum")),
-            rem_euclid(context, "rem", per_day, "i64"),
+            context.let("remainder", context.use("sum")),
+            rem_euclid(context, "remainder", per_day, "i64"),
             context.let(
-                "days", context.divide(context.subtract(context.use("sum"), context.use("rem")), constant(per_day))
+                "days",
+                context.divide(context.subtract(context.use("sum"), context.use("remainder")), constant(per_day)),
             ),
             context.return_(
                 context.new(
                     "time_" + unit + "_overflow",
                     **{
-                        unit: context.wrap(context.use("rem"), primitive),
+                        unit: context.wrap(context.use("remainder"), primitive),
                         "days": context.wrap(context.use("days"), primitive),
                     },
                 )
@@ -381,13 +382,13 @@ for _constant in DATETIME_CONSTANTS:
 
 
 def _datetime_part(context, part):
-    return context.get(context.parameter("dt"), part)
+    return context.get(context.parameter("datetime"), part)
 
 
 def _datetime_query(name, part, return_type):
     """`datetime_<name>`: the `<part>_<name>` of the datetime's date or time."""
 
-    @function("datetime_" + name, [("dt", DATETIME)], return_type, calls=[part + "_" + name])
+    @function("datetime_" + name, [("datetime", DATETIME)], return_type, calls=[part + "_" + name])
     def query(context):
         return context.return_(context.call(part + "_" + name, _datetime_part(context, part)))
 
@@ -410,7 +411,9 @@ for _name, _, _ in SUBSEC_PARTS:
 def _datetime_date_map(name, parameters, fallible):
     """`datetime_<name>`: the datetime with its date the `date_<name>` of it, its time kept."""
 
-    @function("datetime_" + name, [("dt", DATETIME)] + parameters, DATETIME, fallible=fallible, calls=["date_" + name])
+    @function(
+        "datetime_" + name, [("datetime", DATETIME)] + parameters, DATETIME, fallible=fallible, calls=["date_" + name]
+    )
     def date_map(context):
         return context.return_(
             context.new(
@@ -430,7 +433,7 @@ _datetime_date_map("nth_weekday", [("nth", "i32"), ("weekday", WEEKDAY)], True)
 
 
 def _datetime_day_bound(name, time_constant):
-    @function("datetime_" + name, [("dt", DATETIME)], DATETIME, calls=[time_constant])
+    @function("datetime_" + name, [("datetime", DATETIME)], DATETIME, calls=[time_constant])
     def day_bound(context):
         return context.return_(
             context.new(DATETIME, date=_datetime_part(context, "date"), time=context.call(time_constant))
@@ -443,7 +446,7 @@ _datetime_day_bound("end_of_day", "time_max")
 
 @function(
     "datetime_checked_add_seconds",
-    [("dt", DATETIME), ("seconds", "i32")],
+    [("datetime", DATETIME), ("seconds", "i32")],
     DATETIME,
     fallible=True,
     calls=["time_to_second", "time_second_overflowing_add", "date_checked_add_days", "time_second_to_time"],
@@ -457,7 +460,7 @@ def datetime_checked_add_seconds(context):
     )
 
     def time_field(field):
-        return context.get(context.use("t"), field)
+        return context.get(context.use("sum_time"), field)
 
     return context.sequence(
         context.let("sum", sum_),
@@ -467,7 +470,7 @@ def datetime_checked_add_seconds(context):
                 "date_checked_add_days", _datetime_part(context, "date"), context.get(context.use("sum"), "days")
             ),
         ),
-        context.let("t", context.call("time_second_to_time", context.get(context.use("sum"), "second"))),
+        context.let("sum_time", context.call("time_second_to_time", context.get(context.use("sum"), "second"))),
         context.let(
             "time",
             _time(
@@ -520,7 +523,7 @@ def time_with_build(context):
         return context.let(
             name,
             context.match(
-                builder_field(name), [("some", context.use(name + "_v")), ("none", original)], bind=name + "_v"
+                builder_field(name), [("some", context.use(name + "_value")), ("none", original)], bind=name + "_value"
             ),
         )
 
@@ -534,12 +537,16 @@ def time_with_build(context):
     whole = context.call("time_new", *[context.use(name) for name in clock_fields], context.constant(0, "i32"))
     subsec = context.sequence(
         *illegal,
-        context.return_(context.call("time_new", *[context.use(name) for name in clock_fields], context.use("subsec"))),
+        context.return_(
+            context.call("time_new", *[context.use(name) for name in clock_fields], context.use("subsec_nanosecond"))
+        ),
     )
     return context.sequence(
         *values,
         context.match(
-            builder_field("subsec_nanosecond"), [("some", subsec), ("none", context.sequence())], bind="subsec"
+            builder_field("subsec_nanosecond"),
+            [("some", subsec), ("none", context.sequence())],
+            bind="subsec_nanosecond",
         ),
         context.return_(
             context.call("time_replace_subsec_parts", whole, *[context.use(name) for name, _, _ in SUBSEC_PARTS])
@@ -547,7 +554,7 @@ def time_with_build(context):
     )
 
 
-@function("datetime_with", [("dt", DATETIME)], DATETIME_WITH, calls=["date_with", "time_with"])
+@function("datetime_with", [("datetime", DATETIME)], DATETIME_WITH, calls=["date_with", "time_with"])
 def datetime_with(context):
     return context.return_(
         context.new(

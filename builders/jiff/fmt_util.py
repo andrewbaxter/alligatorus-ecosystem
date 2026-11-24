@@ -2,7 +2,7 @@
 format area (fmt_temporal, fmt_temporal_parse, fmt_rfc2822, fmt_strtime, fmt_strtime_parse, fmt_friendly,
 fmt_friendly_parse) builds on these rather than on its own copies.
 
-- `fraction_print(precision, nanos, w)` is jiff's `write_fraction`: the nine digits of `nanos` (0 to 999,999,999),
+- `fraction_print(precision, nanos, sink)` is jiff's `write_fraction`: the nine digits of `nanos` (0 to 999,999,999),
   the first `min(precision, 9)` of them when a precision is given, else all but the trailing zeros (none for zero).
   A precision is jiff's `Option<u8>`: an `option(i16)` from 0 to 255 (the printers' setters check the range).
 - `offset_round_to_nearest_minute(offset)` is jiff's `Offset::round_to_nearest_minute`: the magnitudes of the
@@ -12,7 +12,7 @@ fmt_friendly_parse) builds on these rather than on its own copies.
 The parsers' shared steps (jiff src/fmt/util.rs, src/fmt/offset.rs, src/util/parse.rs), each over the input text from
 a position, giving the value parsed with the position after it (`fmt_parsed_*`):
 
-- `fmt_digits(input, start, n)`: the decimal value of the `n` bytes from `start` (jiff's `parse::i64` of a split
+- `fmt_digits(input, start, count)`: the decimal value of the `count` bytes from `start` (jiff's `parse::i64` of a split
   field), or the first byte that isn't a digit. A field's error is `fmt_int_error`: that byte, or the field's range.
 - `fmt_fraction_parse` is jiff's `parse_temporal_fraction`: nothing unless a `.` or `,` follows, else one to nine
   digits as nanoseconds (`fmt_missing_fractional_digits` when none), their value `fmt_fraction` (jiff's
@@ -61,8 +61,8 @@ OPTION_UNIT = option(UNIT)
 # a split field's value (`fmt_digits`), and a field's error (jiff's `ParseIntError::InvalidDigit`, or its bounds)
 enum("fmt_digits_result", ("value", "i64"), ("invalid_digit", "i32"))
 INT_ERROR = enum("fmt_int_error", ("invalid_digit", "i32"), "range")
-struct("fmt_parsed_int", ("value", "i64"), ("pos", "i64"))
-struct("fmt_parsed_fraction", ("nanos", OPTION_I32), ("pos", "i64"))
+struct("fmt_parsed_int", ("value", "i64"), ("position", "i64"))
+struct("fmt_parsed_fraction", ("nanos", OPTION_I32), ("position", "i64"))
 
 OFFSET_COLON = enum("fmt_offset_colon", "optional", "required", "absent")
 OFFSET_PARSER = struct(
@@ -84,10 +84,10 @@ OFFSET_NUMERIC = struct(
 )
 PARSED_OFFSET_KIND = enum("fmt_parsed_offset_kind", "zulu", ("numeric", OFFSET_NUMERIC))
 OPTION_PARSED_OFFSET_KIND = option(PARSED_OFFSET_KIND)
-struct("fmt_parsed_offset_numeric", ("numeric", OFFSET_NUMERIC), ("pos", "i64"))
-struct("fmt_parsed_offset", ("kind", PARSED_OFFSET_KIND), ("pos", "i64"))
-struct("fmt_parsed_offset_optional", ("kind", OPTION_PARSED_OFFSET_KIND), ("pos", "i64"))
-struct("fmt_parsed_offset_value", ("offset", OFFSET), ("pos", "i64"))
+struct("fmt_parsed_offset_numeric", ("numeric", OFFSET_NUMERIC), ("position", "i64"))
+struct("fmt_parsed_offset", ("kind", PARSED_OFFSET_KIND), ("position", "i64"))
+struct("fmt_parsed_offset_optional", ("kind", OPTION_PARSED_OFFSET_KIND), ("position", "i64"))
+struct("fmt_parsed_offset_value", ("offset", OFFSET), ("position", "i64"))
 
 OFFSET_SIGN_ERROR = enum("fmt_offset_sign_error", "end_of_input", "not_plus_or_minus")
 OFFSET_FIELD_ERROR = enum("fmt_offset_field_error", "end_of_input", ("parse", INT_ERROR))
@@ -112,20 +112,20 @@ error("fmt_offset_precision_loss")
 
 
 def zicc_field(out, count, low, high, end_of_input, fail):
-    """zicc_lang statements over the locals `input`, `len` and `p` (the position): the i64 local `out` (bound here)
-    set to the `count`-digit field from `p`, checked within `low..=high`, then `p` past it (jiff's `parse::split` then
-    `parse::bi64`). The input too short leaves with the statement `end_of_input`; a bad digit or the range with
-    `fail(int_error)` (a statement of the `fmt_int_error` expression)."""
-    digits = "d_" + out
+    """zicc_lang statements over the locals `input`, `length` and `position`: the i64 local `out` (bound here) set to
+    the `count`-digit field from `position`, checked within `low..=high`, then `position` past it (jiff's
+    `parse::split` then `parse::bi64`). The input too short leaves with the statement `end_of_input`; a bad digit or
+    the range with `fail(int_error)` (a statement of the `fmt_int_error` expression)."""
+    digits = "digits_" + out
     return f"""
-    if (p + {count} > len) {{ {end_of_input} }}
+    if (position + {count} > length) {{ {end_of_input} }}
     let {out} = 0;
-    match fmt_digits(input, p, {count}) as {digits} {{
+    match fmt_digits(input, position, {count}) as {digits} {{
         value => {{ {out} = {digits}; }},
         invalid_digit => {{ {fail(f"fmt_int_error::invalid_digit({digits})")} }},
     }}
     if ({out} < {low} || {out} > {high}) {{ {fail("fmt_int_error::range")} }}
-    p = p + {count};
+    position = position + {count};
     """
 
 
@@ -134,16 +134,16 @@ def zicc_is_digit(byte):
 
 
 zicc_function(
-    "fmt_digits(input: text, start: i64, n: i64) -> fmt_digits_result",
+    "fmt_digits(input: text, start: i64, count: i64) -> fmt_digits_result",
     f"""
-    // jiff's `parse::i64` of the `n` bytes from `start` (all within the input): the first non-digit is the error
-    let v = 0;
-    for digits (let i = 0; i < n; i = i + 1) {{
-        let b = text_byte(input, start + i);
-        if (!{zicc_is_digit("b")}) {{ return fmt_digits_result::invalid_digit(b); }}
-        v = v * 10 + wrap(b - '0', i64);
+    // jiff's `parse::i64` of the `count` bytes from `start` (all within the input): the first non-digit is the error
+    let value = 0;
+    for digits (let i = 0; i < count; i = i + 1) {{
+        let byte = text_byte(input, start + i);
+        if (!{zicc_is_digit("byte")}) {{ return fmt_digits_result::invalid_digit(byte); }}
+        value = value * 10 + wrap(byte - '0', i64);
     }}
-    return fmt_digits_result::value(v);
+    return fmt_digits_result::value(value);
     """,
 )
 
@@ -152,26 +152,28 @@ zicc_function(
     f"""
     // jiff's `parse::fraction` of the digits `start..end` (one to nine, all digits: none of its errors can occur), as
     // nanoseconds
-    let v = 0;
-    for value (let i = start; i < end; i = i + 1) {{ v = v * 10 + wrap(text_byte(input, i) - '0', i64); }}
-    for pad (let k = end - start; k < {MAX_PRECISION}; k = k + 1) {{ v = v * 10; }}
-    return wrap(v, i32);
+    let value = 0;
+    for digits (let i = start; i < end; i = i + 1) {{ value = value * 10 + wrap(text_byte(input, i) - '0', i64); }}
+    for pad (let digit_count = end - start; digit_count < {MAX_PRECISION}; digit_count = digit_count + 1) {{
+        value = value * 10;
+    }}
+    return wrap(value, i32);
     """,
 )
 
 zicc_function(
-    "fmt_fraction_parse(input: text, pos: i64) -> fmt_parsed_fraction !",
+    "fmt_fraction_parse(input: text, position: i64) -> fmt_parsed_fraction !",
     f"""
     // jiff's `parse_temporal_fraction`: a `.` or `,`, then up to nine digits (at least one) as nanoseconds
-    let len = text_len(input);
-    if (pos >= len) {{ return fmt_parsed_fraction{{nanos: none(option_i32), pos: pos}}; }}
-    let b = text_byte(input, pos);
-    if (b != '.' && b != ',') {{ return fmt_parsed_fraction{{nanos: none(option_i32), pos: pos}}; }}
-    let start = pos + 1;
-    let p = start;
-    while digits (p - start <= 8 && p < len && {zicc_is_digit("text_byte(input, p)")}) {{ p = p + 1; }}
-    if (p == start) {{ fail fmt_missing_fractional_digits; }}
-    return fmt_parsed_fraction{{nanos: some(option_i32, fmt_fraction(input, start, p)), pos: p}};
+    let length = text_length(input);
+    if (position >= length) {{ return fmt_parsed_fraction{{nanos: none(option_i32), position: position}}; }}
+    let byte = text_byte(input, position);
+    if (byte != '.' && byte != ',') {{ return fmt_parsed_fraction{{nanos: none(option_i32), position: position}}; }}
+    let start = position + 1;
+    let end = start;
+    while digits (end - start <= 8 && end < length && {zicc_is_digit("text_byte(input, end)")}) {{ end = end + 1; }}
+    if (end == start) {{ fail fmt_missing_fractional_digits; }}
+    return fmt_parsed_fraction{{nanos: some(option_i32, fmt_fraction(input, start, end)), position: end}};
     """,
 )
 
@@ -193,39 +195,40 @@ def zicc_separator(has):
     return f"""
     let {has} = false;
     if (extended) {{
-        if (p < len && text_byte(input, p) == ':') {{ {has} = true; p = p + 1; }}
+        if (position < length && text_byte(input, position) == ':') {{ {has} = true; position = position + 1; }}
     }} else {{
-        {has} = p + 2 <= len && {zicc_is_digit("text_byte(input, p)")} && {zicc_is_digit("text_byte(input, p + 1)")};
+        {has} = position + 2 <= length && {zicc_is_digit("text_byte(input, position)")}
+            && {zicc_is_digit("text_byte(input, position + 1)")};
     }}
     """
 
 
 _NUMERIC = (
     "return fmt_parsed_offset_numeric{numeric: fmt_offset_numeric{negative: negative, hours: wrap(hours, i8), "
-    "minutes: minutes, seconds: seconds, nanos: nanos}, pos: p};"
+    "minutes: minutes, seconds: seconds, nanos: nanos}, position: position};"
 )
 
 zicc_function(
-    "fmt_offset_parse_numeric(parser: fmt_offset_parser, input: text, pos: i64) -> fmt_parsed_offset_numeric !",
+    "fmt_offset_parse_numeric(parser: fmt_offset_parser, input: text, start: i64) -> fmt_parsed_offset_numeric !",
     f"""
     // jiff's `Parser::parse_numeric`
-    let len = text_len(input);
-    let p = pos;
-    if (p >= len) {{ fail fmt_offset_invalid_sign(fmt_offset_sign_error::end_of_input); }}
-    let sign = text_byte(input, p);
+    let length = text_length(input);
+    let position = start;
+    if (position >= length) {{ fail fmt_offset_invalid_sign(fmt_offset_sign_error::end_of_input); }}
+    let sign = text_byte(input, position);
     if (sign != '+' && sign != '-') {{ fail fmt_offset_invalid_sign(fmt_offset_sign_error::not_plus_or_minus); }}
     let negative = sign == '-';
-    p = p + 1;
+    position = position + 1;
     {_offset_field("hours", -25, 25, "fmt_offset_invalid_hours")}
     let extended = false;
     match parser.colon as colon {{
-        optional => {{ extended = p < len && text_byte(input, p) == ':'; }},
+        optional => {{ extended = position < length && text_byte(input, position) == ':'; }},
         required => {{
-            if (p < len && text_byte(input, p) != ':') {{ fail fmt_offset_no_colon_after_hours; }}
+            if (position < length && text_byte(input, position) != ':') {{ fail fmt_offset_no_colon_after_hours; }}
             extended = true;
         }},
         absent => {{
-            if (p < len && text_byte(input, p) == ':') {{ fail fmt_offset_colon_after_hours; }}
+            if (position < length && text_byte(input, position) == ':') {{ fail fmt_offset_colon_after_hours; }}
         }},
     }}
     let minutes = none(option_i8);
@@ -238,10 +241,11 @@ zicc_function(
         }}
         {_NUMERIC}
     }}
-    {_offset_field("mins", -59, 59, "fmt_offset_invalid_minutes")}
-    minutes = some(option_i8, wrap(mins, i8));
+    {_offset_field("parsed_minutes", -59, 59, "fmt_offset_invalid_minutes")}
+    minutes = some(option_i8, wrap(parsed_minutes, i8));
     if (!parser.subminute) {{
-        if (p < len && text_byte(input, p) == ':') {{ fail fmt_offset_subminute_precision_not_enabled; }}
+        if (position < length && text_byte(input, position) == ':')
+            {{ fail fmt_offset_subminute_precision_not_enabled; }}
         {_NUMERIC}
     }}
     {zicc_separator("has_seconds")}
@@ -249,47 +253,51 @@ zicc_function(
         if (parser.require_second) {{ fail fmt_offset_missing_second_after_minute; }}
         {_NUMERIC}
     }}
-    {_offset_field("secs", -59, 59, "fmt_offset_invalid_seconds")}
-    seconds = some(option_i8, wrap(secs, i8));
+    {_offset_field("parsed_seconds", -59, 59, "fmt_offset_invalid_seconds")}
+    seconds = some(option_i8, wrap(parsed_seconds, i8));
     if (!parser.subsecond) {{
-        if (p < len && (text_byte(input, p) == '.' || text_byte(input, p) == ',')) {{
+        if (position < length && (text_byte(input, position) == '.' || text_byte(input, position) == ',')) {{
             fail fmt_offset_subsecond_precision_not_enabled;
         }}
         {_NUMERIC}
     }}
-    let f = ctx(fmt_offset_invalid_seconds_fractional, fmt_fraction_parse(input, p));
-    nanos = f.nanos;
-    p = f.pos;
+    let fraction = context(fmt_offset_invalid_seconds_fractional, fmt_fraction_parse(input, position));
+    nanos = fraction.nanos;
+    position = fraction.position;
     {_NUMERIC}
     """,
 )
 
 zicc_function(
-    "fmt_offset_parse(parser: fmt_offset_parser, input: text, pos: i64) -> fmt_parsed_offset !",
+    "fmt_offset_parse(parser: fmt_offset_parser, input: text, position: i64) -> fmt_parsed_offset !",
     """
     // jiff's offset `Parser::parse`: `Z`/`z` (when the parser allows it) or a numeric offset
-    let len = text_len(input);
-    if (pos >= len) { fail fmt_offset_end_of_input; }
-    let b = text_byte(input, pos);
-    if (b == 'Z' || b == 'z') {
-        if (!parser.zulu) { fail fmt_offset_unexpected_letter_offset_no_zulu(b); }
-        return fmt_parsed_offset{kind: fmt_parsed_offset_kind::zulu, pos: pos + 1};
+    let length = text_length(input);
+    if (position >= length) { fail fmt_offset_end_of_input; }
+    let byte = text_byte(input, position);
+    if (byte == 'Z' || byte == 'z') {
+        if (!parser.zulu) { fail fmt_offset_unexpected_letter_offset_no_zulu(byte); }
+        return fmt_parsed_offset{kind: fmt_parsed_offset_kind::zulu, position: position + 1};
     }
-    let n = fmt_offset_parse_numeric(parser, input, pos);
-    return fmt_parsed_offset{kind: fmt_parsed_offset_kind::numeric(n.numeric), pos: n.pos};
+    let parsed_numeric = fmt_offset_parse_numeric(parser, input, position);
+    return fmt_parsed_offset{
+        kind: fmt_parsed_offset_kind::numeric(parsed_numeric.numeric), position: parsed_numeric.position
+    };
     """,
 )
 
 zicc_function(
-    "fmt_offset_parse_optional(parser: fmt_offset_parser, input: text, pos: i64) -> fmt_parsed_offset_optional !",
+    "fmt_offset_parse_optional(parser: fmt_offset_parser, input: text, position: i64) -> fmt_parsed_offset_optional !",
     """
     // jiff's `Parser::parse_optional`: an offset only when a `Z`, `z`, `+` or `-` follows
-    let absent = fmt_parsed_offset_optional{kind: none(option_fmt_parsed_offset_kind), pos: pos};
-    if (pos >= text_len(input)) { return absent; }
-    let b = text_byte(input, pos);
-    if (b != 'Z' && b != 'z' && b != '+' && b != '-') { return absent; }
-    let r = fmt_offset_parse(parser, input, pos);
-    return fmt_parsed_offset_optional{kind: some(option_fmt_parsed_offset_kind, r.kind), pos: r.pos};
+    let absent = fmt_parsed_offset_optional{kind: none(option_fmt_parsed_offset_kind), position: position};
+    if (position >= text_length(input)) { return absent; }
+    let byte = text_byte(input, position);
+    if (byte != 'Z' && byte != 'z' && byte != '+' && byte != '-') { return absent; }
+    let parsed = fmt_offset_parse(parser, input, position);
+    return fmt_parsed_offset_optional{
+        kind: some(option_fmt_parsed_offset_kind, parsed.kind), position: parsed.position
+    };
     """,
 )
 
@@ -297,13 +305,21 @@ zicc_function(
     "fmt_offset_numeric_to_offset(numeric: fmt_offset_numeric) -> offset !",
     f"""
     // jiff's `Numeric::to_offset`: a fraction of half a second or more rounds up
-    let s = wrap(numeric.hours, i64) * 3600;
-    match numeric.minutes as m {{ some => {{ s = s + wrap(m, i64) * 60; }}, none => {{ }} }}
-    match numeric.seconds as x {{ some => {{ s = s + wrap(x, i64); }}, none => {{ }} }}
-    match numeric.nanos as n {{ some => {{ if (n >= 500000000i32) {{ s = s + 1; }} }}, none => {{ }} }}
-    if (numeric.negative) {{ s = -s; }}
-    if (s < -{OFFSET_TOTAL_SECONDS_MAX} || s > {OFFSET_TOTAL_SECONDS_MAX}) {{ fail fmt_offset_precision_loss; }}
-    return offset{{seconds: wrap(s, i32)}};
+    let total_seconds = wrap(numeric.hours, i64) * 3600;
+    match numeric.minutes as minutes {{
+        some => {{ total_seconds = total_seconds + wrap(minutes, i64) * 60; }}, none => {{ }}
+    }}
+    match numeric.seconds as seconds {{
+        some => {{ total_seconds = total_seconds + wrap(seconds, i64); }}, none => {{ }}
+    }}
+    match numeric.nanos as nanos {{
+        some => {{ if (nanos >= 500000000i32) {{ total_seconds = total_seconds + 1; }} }}, none => {{ }}
+    }}
+    if (numeric.negative) {{ total_seconds = -total_seconds; }}
+    if (total_seconds < -{OFFSET_TOTAL_SECONDS_MAX} || total_seconds > {OFFSET_TOTAL_SECONDS_MAX}) {{
+        fail fmt_offset_precision_loss;
+    }}
+    return offset{{seconds: wrap(total_seconds, i32)}};
     """,
 )
 
@@ -311,16 +327,18 @@ zicc_function(
     "fmt_parsed_offset_kind_to_offset(kind: fmt_parsed_offset_kind) -> offset !",
     """
     // jiff's `ParsedOffset::to_offset`
-    return match kind as k { zulu => offset{seconds: 0i32}, numeric => fmt_offset_numeric_to_offset(k) };
+    return match kind as numeric_offset {
+        zulu => offset{seconds: 0i32}, numeric => fmt_offset_numeric_to_offset(numeric_offset)
+    };
     """,
 )
 
 zicc_function(
-    "fmt_offset_parse_offset(parser: fmt_offset_parser, input: text, pos: i64) -> fmt_parsed_offset_value !",
+    "fmt_offset_parse_offset(parser: fmt_offset_parser, input: text, position: i64) -> fmt_parsed_offset_value !",
     """
     // an offset parsed and converted (strtime's offset directives)
-    let r = fmt_offset_parse(parser, input, pos);
-    return fmt_parsed_offset_value{offset: fmt_parsed_offset_kind_to_offset(r.kind), pos: r.pos};
+    let parsed = fmt_offset_parse(parser, input, position);
+    return fmt_parsed_offset_value{offset: fmt_parsed_offset_kind_to_offset(parsed.kind), position: parsed.position};
     """,
 )
 
@@ -328,13 +346,13 @@ zicc_function(
 # --- the unit values of a duration's text (jiff's `parse::u64_prefix`, `DurationUnits`) ---
 
 # a parsed u64 (`parse::u64_prefix`): the u64 as the i64 of its bits (none: no digit)
-struct("fmt_parsed_u64", ("value", OPTION_I64), ("pos", "i64"))
+struct("fmt_parsed_u64", ("value", OPTION_I64), ("position", "i64"))
 # the parsed values of a duration's units (jiff's `DurationUnits`): each unit's u64 (as the i64 of its bits), the
 # fraction of the smallest unit (nanoseconds), the sign (-1, 0 or 1), the smallest and largest units set, and whether
 # any value (or the fraction) is nonzero
 DURATION_UNITS = struct(
     "fmt_duration_units",
-    *[("v_" + unit, "i64") for unit in UNITS],
+    *[("value_" + unit, "i64") for unit in UNITS],
     ("fraction", OPTION_I32),
     ("sign", "i8"),
     ("min", OPTION_UNIT),
@@ -360,28 +378,28 @@ _U64_HIGH, _U64_LOW = divmod(2**64 - 1, 10**10)
 _I64_HIGH, _I64_LOW = divmod(2**63 - 1, 10**10)
 
 zicc_function(
-    "fmt_u64_prefix(input: text, pos: i64) -> fmt_parsed_u64 !",
+    "fmt_u64_prefix(input: text, position: i64) -> fmt_parsed_u64 !",
     f"""
     // jiff's `parse::u64_prefix`: up to 21 digits as a u64 (too big past u64::MAX), none when no digit follows; the
     // value accumulates in base-1e10 limbs, then becomes the i64 of the u64's bits
-    let len = text_len(input);
-    let p = pos;
-    let hi = 0;
-    let lo = 0;
+    let length = text_length(input);
+    let cursor = position;
+    let high = 0;
+    let low = 0;
     let count = 0;
-    while digits (count <= 20 && p < len && {zicc_is_digit("text_byte(input, p)")}) {{
-        lo = lo * 10 + wrap(text_byte(input, p) - '0', i64);
-        hi = hi * 10 + lo / {10**10};
-        lo = lo % {10**10};
-        if (hi > {_U64_HIGH} || (hi == {_U64_HIGH} && lo > {_U64_LOW})) {{ fail parse_int_too_big; }}
+    while digits (count <= 20 && cursor < length && {zicc_is_digit("text_byte(input, cursor)")}) {{
+        low = low * 10 + wrap(text_byte(input, cursor) - '0', i64);
+        high = high * 10 + low / {10**10};
+        low = low % {10**10};
+        if (high > {_U64_HIGH} || (high == {_U64_HIGH} && low > {_U64_LOW})) {{ fail parse_int_too_big; }}
         count = count + 1;
-        p = p + 1;
+        cursor = cursor + 1;
     }}
-    if (count == 0) {{ return fmt_parsed_u64{{value: none(option_i64), pos: pos}}; }}
-    let fits = hi < {_I64_HIGH} || (hi == {_I64_HIGH} && lo <= {_I64_LOW});
-    // past i64::MAX: the value less 2^64, as (hi - {_U64_HIGH - 1}) * 1e10 + (lo - {10**10 + _U64_LOW + 1})
-    let v = fits ? hi * {10**10} + lo : (hi - {_U64_HIGH - 1}) * {10**10} + (lo - {10**10 + _U64_LOW + 1});
-    return fmt_parsed_u64{{value: some(option_i64, v), pos: p}};
+    if (count == 0) {{ return fmt_parsed_u64{{value: none(option_i64), position: position}}; }}
+    let fits = high < {_I64_HIGH} || (high == {_I64_HIGH} && low <= {_I64_LOW});
+    // past i64::MAX: the value less 2^64, as (high - {_U64_HIGH - 1}) * 1e10 + (low - {10**10 + _U64_LOW + 1})
+    let value = fits ? high * {10**10} + low : (high - {_U64_HIGH - 1}) * {10**10} + (low - {10**10 + _U64_LOW + 1});
+    return fmt_parsed_u64{{value: some(option_i64, value), position: cursor}};
     """,
 )
 
@@ -402,19 +420,21 @@ def _rank(unit):
 
 def _unit_match(value, arm):
     """A zicc_lang `match` of the unit `value` with an arm per unit (`arm(unit)`: the arm's text)."""
-    return "match " + value + " as u_ { " + ", ".join(unit + " => " + arm(unit) for unit in UNITS) + " }"
+    return "match " + value + " as matched_unit { " + ", ".join(unit + " => " + arm(unit) for unit in UNITS) + " }"
 
 
 zicc_function(
     "fmt_duration_units_new() -> fmt_duration_units",
     "// `DurationUnits::default()`\nreturn fmt_duration_units{"
-    + ", ".join("v_" + unit + ": 0" for unit in UNITS)
+    + ", ".join("value_" + unit + ": 0" for unit in UNITS)
     + ", fraction: none(option_i32), sign: 0i8, min: none(option_unit), max: none(option_unit), any_non_zero: false};",
 )
 
 zicc_function(
-    "fmt_duration_units_value(units: fmt_duration_units, u: unit) -> i64",
-    "// the unit's value (the i64 of the u64's bits)\nreturn " + _unit_match("u", lambda unit: "units.v_" + unit) + ";",
+    "fmt_duration_units_value(units: fmt_duration_units, unit: unit) -> i64",
+    "// the unit's value (the i64 of the u64's bits)\nreturn "
+    + _unit_match("unit", lambda unit: "units.value_" + unit)
+    + ";",
 )
 
 zicc_function(
@@ -422,23 +442,25 @@ zicc_function(
     "// `DurationUnits::get_min`\nreturn units.min;",
 )
 
-_SET_VALUE = {"min": "some(option_unit, u)", "max": "mx", "any_non_zero": "nz"}
+_SET_VALUE = {"min": "some(option_unit, unit)", "max": "maximum", "any_non_zero": "non_zero"}
 
 zicc_function(
-    "fmt_duration_units_set_unit_value(units: fmt_duration_units, u: unit, value: i64) -> fmt_duration_units !",
+    "fmt_duration_units_set_unit_value(units: fmt_duration_units, unit: unit, value: i64) -> fmt_duration_units !",
     f"""
     // `DurationUnits::set_unit_value`: units from the largest to the smallest, each once
-    match units.min as m {{
+    match units.min as minimum {{
         some => {{
-            if (unit_rank(m) <= unit_rank(u)) {{
-                fail fmt_out_of_order_units(fmt_out_of_order_units_error{{found: u, previous: m}});
+            if (unit_rank(minimum) <= unit_rank(unit)) {{
+                fail fmt_out_of_order_units(fmt_out_of_order_units_error{{found: unit, previous: minimum}});
             }}
         }},
         none => {{ }},
     }}
-    let mx = match units.max as x {{ some => some(option_unit, x), none => some(option_unit, u) }};
-    let nz = units.any_non_zero || value != 0;
-    {_unit_match("u", lambda unit: "{ return " + zicc_units("units", **_SET_VALUE, **{"v_" + unit: "value"}) + "; }")}
+    let maximum = match units.max as current {{ some => some(option_unit, current), none => some(option_unit, unit) }};
+    let non_zero = units.any_non_zero || value != 0;
+    {_unit_match(
+        "unit", lambda unit: "{ return " + zicc_units("units", **_SET_VALUE, **{"value_" + unit: "value"}) + "; }"
+    )}
     """,
 )
 
@@ -446,16 +468,16 @@ zicc_function(
     "fmt_duration_units_set_fraction(units: fmt_duration_units, fraction: i32) -> fmt_duration_units !",
     f"""
     // `DurationUnits::set_fraction`: the fraction of the smallest unit, an hour or smaller (no nanoseconds)
-    match units.min as m {{
+    match units.min as minimum {{
         some => {{
-            if (unit_rank(m) > {_rank("hour")} || unit_rank(m) == {_rank("nanosecond")}) {{
-                fail fmt_not_allowed_fractional_unit(m);
+            if (unit_rank(minimum) > {_rank("hour")} || unit_rank(minimum) == {_rank("nanosecond")}) {{
+                fail fmt_not_allowed_fractional_unit(minimum);
             }}
         }},
         none => {{ }},
     }}
-    let nz = units.any_non_zero || fraction != 0i32;
-    return {zicc_units("units", fraction="some(option_i32, fraction)", any_non_zero="nz")};
+    let non_zero = units.any_non_zero || fraction != 0i32;
+    return {zicc_units("units", fraction="some(option_i32, fraction)", any_non_zero="non_zero")};
     """,
 )
 
@@ -470,18 +492,18 @@ zicc_function(
 )
 
 zicc_function(
-    "fmt_duration_units_get_unit_value(units: fmt_duration_units, u: unit) -> i64 !",
+    "fmt_duration_units_get_unit_value(units: fmt_duration_units, unit: unit) -> i64 !",
     """
     // `DurationUnits::get_unit_value`: the unit's value signed (a u64 past i64::MAX overflows, but for |i64::MIN|
     // when negative)
-    let v = fmt_duration_units_value(units, u);
+    let value = fmt_duration_units_value(units, unit);
     let negative = fmt_duration_units_get_sign(units) < 0i8;
-    if (v < 0) {
+    if (value < 0) {
         let i64_min = -(1 << 62) * 2;
-        if (negative && v == i64_min) { return v; }
-        fail fmt_signed_overflow_for_unit(u);
+        if (negative && value == i64_min) { return value; }
+        fail fmt_signed_overflow_for_unit(unit);
     }
-    return negative ? -v : v;
+    return negative ? -value : value;
     """,
 )
 
@@ -490,7 +512,9 @@ zicc_function(
     """
     // `DurationUnits::get_fraction`: signed
     let negative = fmt_duration_units_get_sign(units) < 0i8;
-    return match units.fraction as f { some => some(option_i32, negative ? -f : f), none => none(option_i32) };
+    return match units.fraction as fraction {
+        some => some(option_i32, negative ? -fraction : fraction), none => none(option_i32)
+    };
     """,
 )
 
@@ -498,10 +522,10 @@ zicc_function(
     "fmt_duration_units_min_max(units: fmt_duration_units) -> unit_range_error !",
     """
     // `DurationUnits::get_min_max_units` (as a unit pair: `smallest`, `largest`)
-    match units.min as mn {
+    match units.min as smallest {
         some => {
-            match units.max as mx {
-                some => { return unit_range_error{smallest: mn, largest: mx}; },
+            match units.max as largest {
+                some => { return unit_range_error{smallest: smallest, largest: largest}; },
                 none => { fail fmt_empty_duration; },
             }
         },
@@ -515,61 +539,61 @@ _HOURS_MAX = (2**63 - 1) // 3600
 _MINUTES_MAX_HIGH, _MINUTES_MAX_LOW = _HOURS_MAX, (2**63 - 1) // 60 - _HOURS_MAX * 60
 
 zicc_function(
-    "fmt_duration_unit_value(u: unit, value: i64) -> signed_duration !",
+    "fmt_duration_unit_value(unit: unit, value: i64) -> signed_duration !",
     f"""
     // jiff's `duration_unit_value`: the value of an hour, minute, second or subsecond unit as a duration
-    let mins_max = {_MINUTES_MAX_HIGH} * 60 + {_MINUTES_MAX_LOW};
-    match u as x {{
+    let minutes_max = {_MINUTES_MAX_HIGH} * 60 + {_MINUTES_MAX_LOW};
+    match unit as matched_unit {{
         hour => {{
             if (value > {_HOURS_MAX} || value < -{_HOURS_MAX}) {{ fail fmt_conversion_to_seconds_failed(unit::hour); }}
             return signed_duration_from_secs(value * 3600);
         }},
         minute => {{
-            if (value > mins_max || value < -mins_max) {{ fail fmt_conversion_to_seconds_failed(unit::minute); }}
+            if (value > minutes_max || value < -minutes_max) {{ fail fmt_conversion_to_seconds_failed(unit::minute); }}
             return signed_duration_from_secs(value * 60);
         }},
         second => {{ return signed_duration_from_secs(value); }},
         millisecond => {{ return signed_duration_from_millis(value); }},
         microsecond => {{ return signed_duration_from_micros(value); }},
         nanosecond => {{ return signed_duration_from_nanos(value); }},
-        day => {{ fail fmt_not_allowed_calendar_unit(u); }},
-        week => {{ fail fmt_not_allowed_calendar_unit(u); }},
-        month => {{ fail fmt_not_allowed_calendar_unit(u); }},
-        year => {{ fail fmt_not_allowed_calendar_unit(u); }},
+        day => {{ fail fmt_not_allowed_calendar_unit(unit); }},
+        week => {{ fail fmt_not_allowed_calendar_unit(unit); }},
+        month => {{ fail fmt_not_allowed_calendar_unit(unit); }},
+        year => {{ fail fmt_not_allowed_calendar_unit(unit); }},
     }}
     """,
 )
 
 zicc_function(
-    "fmt_fractional_duration(u: unit, fraction: i32) -> signed_duration !",
+    "fmt_fractional_duration(unit: unit, fraction: i32) -> signed_duration !",
     """
     // jiff's `fractional_duration`: the fraction (nanoseconds of the unit's one) of an hour, minute, second,
     // millisecond or microsecond
-    let f = wrap(fraction, i64);
-    match u as x {
-        hour => { return signed_duration_from_nanos(f * 3600); },
-        minute => { return signed_duration_from_nanos(f * 60); },
-        second => { return signed_duration_from_nanos(f); },
-        millisecond => { return signed_duration_from_nanos(f / 1000); },
-        microsecond => { return signed_duration_from_nanos(f / 1000000); },
-        nanosecond => { fail fmt_not_allowed_fractional_unit(u); },
-        day => { fail fmt_not_allowed_fractional_unit(u); },
-        week => { fail fmt_not_allowed_fractional_unit(u); },
-        month => { fail fmt_not_allowed_fractional_unit(u); },
-        year => { fail fmt_not_allowed_fractional_unit(u); },
+    let fraction_i64 = wrap(fraction, i64);
+    match unit as matched_unit {
+        hour => { return signed_duration_from_nanos(fraction_i64 * 3600); },
+        minute => { return signed_duration_from_nanos(fraction_i64 * 60); },
+        second => { return signed_duration_from_nanos(fraction_i64); },
+        millisecond => { return signed_duration_from_nanos(fraction_i64 / 1000); },
+        microsecond => { return signed_duration_from_nanos(fraction_i64 / 1000000); },
+        nanosecond => { fail fmt_not_allowed_fractional_unit(unit); },
+        day => { fail fmt_not_allowed_fractional_unit(unit); },
+        week => { fail fmt_not_allowed_fractional_unit(unit); },
+        month => { fail fmt_not_allowed_fractional_unit(unit); },
+        year => { fail fmt_not_allowed_fractional_unit(unit); },
     }
     """,
 )
 
 zicc_function(
-    "fmt_fractional_time_to_duration(u: unit, value: i64, fraction: i32) -> signed_duration !",
+    "fmt_fractional_time_to_duration(unit: unit, value: i64, fraction: i32) -> signed_duration !",
     """
     // jiff's `fractional_time_to_duration`
-    let d = fmt_duration_unit_value(u, value);
-    let f = fmt_fractional_duration(u, fraction);
-    match signed_duration_checked_add(d, f) as sum {
+    let whole = fmt_duration_unit_value(unit, value);
+    let fractional = fmt_fractional_duration(unit, fraction);
+    match signed_duration_checked_add(whole, fractional) as sum {
         some => { return sum; },
-        none => { fail fmt_overflow_for_unit_fractional(u); },
+        none => { fail fmt_overflow_for_unit_fractional(unit); },
     }
     """,
 )
@@ -583,43 +607,46 @@ def _span_copy(param):
 
 def _clamp_step(rank, field, per, bound):
     """A step of `fractional_time_to_span` for a unit of `per` seconds (hours, minutes): the whole units of the
-    duration `secs`/`nanos` set on the span `sp`, within the field's bound (the rest stays in the duration)."""
+    duration `seconds`/`nanoseconds` set on the span `result_span`, within the field's bound (the rest stays in the
+    duration).
+    """
     maximum = BOUND[bound].max
     return f"""
-    if (r >= {rank} && (secs != 0 || nanos != 0)) {{
-        let q_{field} = secs / {per};
-        secs = secs % {per};
-        if (q_{field} > {maximum}) {{
-            secs = secs + (q_{field} - {maximum}) * {per};
-            q_{field} = {maximum};
-        }} else if (q_{field} < -{maximum}) {{
-            secs = secs + (q_{field} + {maximum}) * {per};
-            q_{field} = -{maximum};
+    if (rank >= {rank} && (seconds != 0 || nanoseconds != 0)) {{
+        let whole_{field} = seconds / {per};
+        seconds = seconds % {per};
+        if (whole_{field} > {maximum}) {{
+            seconds = seconds + (whole_{field} - {maximum}) * {per};
+            whole_{field} = {maximum};
+        }} else if (whole_{field} < -{maximum}) {{
+            seconds = seconds + (whole_{field} + {maximum}) * {per};
+            whole_{field} = -{maximum};
         }}
-        sp = span_try_{field}(sp, q_{field});
+        result_span = span_try_{field}(result_span, whole_{field});
     }}
     """
 
 
 def _sub_step(rank, field, per):
     """A subsecond step of `fractional_time_to_span` (milliseconds, microseconds: `per` per second): the whole units
-    within the field's bound (`limit` seconds of them) set on `sp`, the rest left in `secs`/`nanos`."""
+    within the field's bound (`limit` seconds of them) set on `result_span`, the rest left in `seconds`/`nanoseconds`.
+    """
     nanoseconds_per_unit = 10**9 // per
     return f"""
-    if (r >= {rank} && (secs != 0 || nanos != 0)) {{
-        let q_{field} = 0;
-        if (secs > limit || (secs == limit && nanos / {nanoseconds_per_unit} > 0)) {{
-            q_{field} = limit * {per};
-            secs = secs - limit;
-        }} else if (secs < -limit || (secs == -limit && nanos / {nanoseconds_per_unit} < 0)) {{
-            q_{field} = -limit * {per};
-            secs = secs + limit;
+    if (rank >= {rank} && (seconds != 0 || nanoseconds != 0)) {{
+        let whole_{field} = 0;
+        if (seconds > limit || (seconds == limit && nanoseconds / {nanoseconds_per_unit} > 0)) {{
+            whole_{field} = limit * {per};
+            seconds = seconds - limit;
+        }} else if (seconds < -limit || (seconds == -limit && nanoseconds / {nanoseconds_per_unit} < 0)) {{
+            whole_{field} = -limit * {per};
+            seconds = seconds + limit;
         }} else {{
-            q_{field} = secs * {per} + nanos / {nanoseconds_per_unit};
-            secs = 0;
-            nanos = nanos % {nanoseconds_per_unit};
+            whole_{field} = seconds * {per} + nanoseconds / {nanoseconds_per_unit};
+            seconds = 0;
+            nanoseconds = nanoseconds % {nanoseconds_per_unit};
         }}
-        sp = span_try_{field}(sp, q_{field});
+        result_span = span_try_{field}(result_span, whole_{field});
     }}
     """
 
@@ -630,39 +657,42 @@ _SECONDS = BOUND["delta_seconds"].max
 _I64_SECONDS, _I64_NANOS = divmod(2**63 - 1, 10**9)
 
 zicc_function(
-    "fmt_fractional_time_to_span(u: unit, value: i64, fraction: i32, s: span) -> span !",
+    "fmt_fractional_time_to_span(unit: unit, value: i64, fraction: i32, span: span) -> span !",
     f"""
     // jiff's `fractional_time_to_span`: the unit's value and fraction as a duration, spread over the span's units
     // from the unit down (each within its bound, the rest carried on), the last nanoseconds as they are
-    let d = fmt_fractional_time_to_duration(u, value, fraction);
-    let secs = d.secs;
-    let nanos = wrap(d.nanos, i64);
-    let r = unit_rank(u);
+    let duration = fmt_fractional_time_to_duration(unit, value, fraction);
+    let seconds = duration.secs;
+    let nanoseconds = wrap(duration.nanos, i64);
+    let rank = unit_rank(unit);
     let limit = {_SECONDS};
-    let sp = {_span_copy("s")};
+    let result_span = {_span_copy("span")};
     {_clamp_step(_rank("hour"), "hours", 3600, "span_hours")}
     {_clamp_step(_rank("minute"), "minutes", 60, "span_minutes")}
-    if (r >= {_rank("second")} && (secs != 0 || nanos != 0)) {{
-        let q_seconds = secs;
-        secs = 0;
-        if (q_seconds > limit) {{
-            secs = q_seconds - limit;
-            q_seconds = limit;
-        }} else if (q_seconds < -limit) {{
-            secs = q_seconds + limit;
-            q_seconds = -limit;
+    if (rank >= {_rank("second")} && (seconds != 0 || nanoseconds != 0)) {{
+        let whole_seconds = seconds;
+        seconds = 0;
+        if (whole_seconds > limit) {{
+            seconds = whole_seconds - limit;
+            whole_seconds = limit;
+        }} else if (whole_seconds < -limit) {{
+            seconds = whole_seconds + limit;
+            whole_seconds = -limit;
         }}
-        sp = span_try_seconds(sp, q_seconds);
+        result_span = span_try_seconds(result_span, whole_seconds);
     }}
     {_sub_step(_rank("millisecond"), "milliseconds", 1000)}
     {_sub_step(_rank("microsecond"), "microseconds", 10**6)}
-    if (secs != 0 || nanos != 0) {{
-        let wide = secs > {_I64_SECONDS} || secs < -{_I64_SECONDS} || (secs == {_I64_SECONDS} && nanos > {_I64_NANOS})
-            || (secs == -{_I64_SECONDS} && nanos < -{_I64_NANOS + 1});
+    if (seconds != 0 || nanoseconds != 0) {{
+        let wide = seconds > {_I64_SECONDS} || seconds < -{_I64_SECONDS}
+            || (seconds == {_I64_SECONDS} && nanoseconds > {_I64_NANOS})
+            || (seconds == -{_I64_SECONDS} && nanoseconds < -{_I64_NANOS + 1});
         if (wide) {{ fail fmt_invalid_fraction_nanos; }}
-        sp = ctx(fmt_invalid_fraction_nanos, span_try_nanoseconds(sp, secs * 1000000000 + nanos));
+        result_span = context(
+            fmt_invalid_fraction_nanos, span_try_nanoseconds(result_span, seconds * 1000000000 + nanoseconds)
+        );
     }}
-    return sp;
+    return result_span;
     """,
 )
 
@@ -673,24 +703,26 @@ _SPAN_PRIMITIVE = dict(spec.struct_named("span").fields)
 
 
 def _general_unit(unit):
-    """`to_span_general`'s step for the unit `unit`: its value set on the span `sp` (a time unit's failure falls back
-    to `fractional_time_to_span`, but for nanoseconds)."""
+    """`to_span_general`'s step for the unit `unit`: its value set on the span `result_span` (a time unit's failure
+    falls back to `fractional_time_to_span`, but for nanoseconds)."""
     field = _SPAN_FIELD[unit]
     if RANK[unit] > RANK["hour"] or unit == "nanosecond":
-        set_ = f"sp = ctx(fmt_failed_value_set(unit::{unit}), span_try_{field}(sp, x_{unit}));"
+        set_ = (
+            f"result_span = context(fmt_failed_value_set(unit::{unit}), span_try_{field}(result_span, signed_{unit}));"
+        )
     else:
-        fallback = f"fmt_fractional_time_to_span(unit::{unit}, x_{unit}, 0i32, sp)"
+        fallback = f"fmt_fractional_time_to_span(unit::{unit}, signed_{unit}, 0i32, result_span)"
         set_ = f"""
-        match catch(span_try_{field}(sp, x_{unit})) as r_{unit} {{
-            ok => {{ sp = r_{unit}; }},
+        match catch(span_try_{field}(result_span, signed_{unit})) as attempt_{unit} {{
+            ok => {{ result_span = attempt_{unit}; }},
             err => {{
-                sp = ctx(fmt_failed_value_set(unit::{unit}), {fallback});
+                result_span = context(fmt_failed_value_set(unit::{unit}), {fallback});
             }},
         }}
         """
     return f"""
-    if (units.v_{unit} != 0) {{
-        let x_{unit} = fmt_duration_units_get_unit_value(units, unit::{unit});
+    if (units.value_{unit} != 0) {{
+        let signed_{unit} = fmt_duration_units_get_unit_value(units, unit::{unit});
         {set_}
     }}
     """
@@ -700,17 +732,17 @@ zicc_function(
     "fmt_duration_units_to_span_general(units: fmt_duration_units) -> span !",
     "// `DurationUnits::to_span_general`: each unit's value checked (an hour or smaller one past its bound spread\n"
     "// over the smaller units, which the next units' values then replace, as in jiff), then the fraction's\n"
-    "let range = fmt_duration_units_min_max(units);\nlet sp = span_new();\n"
+    "let range = fmt_duration_units_min_max(units);\nlet result_span = span_new();\n"
     + "".join(_general_unit(unit) for unit in reversed(UNITS))
     + """
-    match fmt_duration_units_get_fraction(units) as f {
+    match fmt_duration_units_get_fraction(units) as fraction {
         some => {
-            let x = fmt_duration_units_get_unit_value(units, range.smallest);
-            sp = fmt_fractional_time_to_span(range.smallest, x, f, sp);
+            let smallest_value = fmt_duration_units_get_unit_value(units, range.smallest);
+            result_span = fmt_fractional_time_to_span(range.smallest, smallest_value, fraction, result_span);
         },
         none => { },
     }
-    return sp;
+    return result_span;
     """,
 )
 
@@ -723,15 +755,16 @@ def _big(field, limit):
 zicc_function(
     "fmt_duration_units_to_span(units: fmt_duration_units) -> span !",
     "// `DurationUnits::to_span`: every value within the smallest bound (no fraction) as it is, else the general\n"
-    "let has_fraction = match units.fraction as f { some => true, none => false };\n"
-    "let no_max = match units.max as m { some => false, none => true };\n"
+    "let has_fraction = match units.fraction as fraction { some => true, none => false };\n"
+    "let no_max = match units.max as largest { some => false, none => true };\n"
     "let general = has_fraction || no_max\n"
-    + "".join("    || " + _big("v_" + unit, BOUND["span_years"].max) + "\n" for unit in UNITS)
+    + "".join("    || " + _big("value_" + unit, BOUND["span_years"].max) + "\n" for unit in UNITS)
     + ";\n"
     + "if (general) { return fmt_duration_units_to_span_general(units); }\n"
     + "return span{sign: fmt_duration_units_get_sign(units), "
     + ", ".join(
-        f"{_SPAN_FIELD[unit]}: wrap(units.v_{unit}, {_SPAN_PRIMITIVE[_SPAN_FIELD[unit]]})" for unit in reversed(UNITS)
+        f"{_SPAN_FIELD[unit]}: wrap(units.value_{unit}, {_SPAN_PRIMITIVE[_SPAN_FIELD[unit]]})"
+        for unit in reversed(UNITS)
     )
     + "};",
 )
@@ -739,27 +772,27 @@ zicc_function(
 
 def _signed_duration_unit(unit, make):
     """`to_signed_duration_general`'s step for the unit `unit`: its duration (`make(value)`, an option when the text
-    starts with `?`) added to `d`."""
+    starts with `?`) added to `total`."""
     optional = make.startswith("?")
-    made = make.lstrip("?").replace("@", f"x_{unit}")
+    made = make.lstrip("?").replace("@", f"signed_{unit}")
     add = f"""
-        match signed_duration_checked_add(d, y_{unit}) as z_{unit} {{
-            some => {{ d = z_{unit}; }},
+        match signed_duration_checked_add(total, duration_{unit}) as sum_{unit} {{
+            some => {{ total = sum_{unit}; }},
             none => {{ fail fmt_overflow_for_unit(unit::{unit}); }},
         }}
     """
     if optional:
         body = f"""
-        match {made} as y_{unit} {{
+        match {made} as duration_{unit} {{
             some => {{ {add} }},
             none => {{ fail fmt_overflow_for_unit(unit::{unit}); }},
         }}
         """
     else:
-        body = f"let y_{unit} = {made};\n{add}"
+        body = f"let duration_{unit} = {made};\n{add}"
     return f"""
-    if (units.v_{unit} != 0) {{
-        let x_{unit} = fmt_duration_units_get_unit_value(units, unit::{unit});
+    if (units.value_{unit} != 0) {{
+        let signed_{unit} = fmt_duration_units_get_unit_value(units, unit::{unit});
         {body}
     }}
     """
@@ -771,24 +804,24 @@ zicc_function(
     // `DurationUnits::to_signed_duration_general`: no unit above hours; each unit's value, then the fraction's, added
     let range = fmt_duration_units_min_max(units);
     if (unit_rank(range.largest) > {_rank("hour")}) {{ fail fmt_not_allowed_calendar_unit(range.largest); }}
-    let d = signed_duration_zero();
+    let total = signed_duration_zero();
     {_signed_duration_unit("hour", "?signed_duration_try_from_hours(@)")}
     {_signed_duration_unit("minute", "?signed_duration_try_from_mins(@)")}
     {_signed_duration_unit("second", "signed_duration_from_secs(@)")}
     {_signed_duration_unit("millisecond", "signed_duration_from_millis(@)")}
     {_signed_duration_unit("microsecond", "signed_duration_from_micros(@)")}
     {_signed_duration_unit("nanosecond", "signed_duration_from_nanos(@)")}
-    match fmt_duration_units_get_fraction(units) as f {{
+    match fmt_duration_units_get_fraction(units) as fraction {{
         some => {{
-            let fd = fmt_fractional_duration(range.smallest, f);
-            match signed_duration_checked_add(d, fd) as sum {{
-                some => {{ d = sum; }},
+            let fraction_duration = fmt_fractional_duration(range.smallest, fraction);
+            match signed_duration_checked_add(total, fraction_duration) as sum {{
+                some => {{ total = sum; }},
                 none => {{ fail fmt_overflow_for_unit_fractional(range.smallest); }},
             }}
         }},
         none => {{ }},
     }}
-    return d;
+    return total;
     """,
 )
 
@@ -798,26 +831,28 @@ zicc_function(
     "fmt_duration_units_to_signed_duration(units: fmt_duration_units) -> signed_duration !",
     "// `DurationUnits::to_signed_duration`: units of an hour or smaller, each at most 999 (no fraction), summed;\n"
     "// else the general\n"
-    "let has_fraction = match units.fraction as f { some => true, none => false };\n"
-    + f"let big_max = match units.max as m {{ some => unit_rank(m) > {_rank('hour')}, none => true }};\n"
+    "let has_fraction = match units.fraction as fraction { some => true, none => false };\n"
+    + f"let big_max = match units.max as largest {{ some => unit_rank(largest) > {_rank('hour')}, none => true }};\n"
     + "let general = has_fraction || big_max\n"
-    + "".join("    || " + _big("v_" + unit, 999) + "\n" for unit in _TIME_UNITS)
+    + "".join("    || " + _big("value_" + unit, 999) + "\n" for unit in _TIME_UNITS)
     + ";\n"
     + """
     if (general) { return fmt_duration_units_to_signed_duration_general(units); }
-    let secs = units.v_hour * 3600 + units.v_minute * 60 + units.v_second;
-    let nanos = units.v_millisecond * 1000000 + units.v_microsecond * 1000 + units.v_nanosecond;
+    let seconds = units.value_hour * 3600 + units.value_minute * 60 + units.value_second;
+    let nanoseconds = units.value_millisecond * 1000000 + units.value_microsecond * 1000 + units.value_nanosecond;
     let negative = fmt_duration_units_get_sign(units) < 0i8;
-    return signed_duration{secs: negative ? -secs : secs, nanos: wrap(negative ? -nanos : nanos, i32)};
+    return signed_duration{
+        secs: negative ? -seconds : seconds, nanos: wrap(negative ? -nanoseconds : nanoseconds, i32)
+    };
     """,
 )
 
 
 @function(
     "fraction_print",
-    [("precision", OPTION_PRECISION), ("nanos", "i32"), ("w", SINK)],
+    [("precision", OPTION_PRECISION), ("nanos", "i32"), ("sink", SINK)],
     "i64",
-    calls=["sink_push", "sink_len"],
+    calls=["sink_push", "sink_length"],
 )
 def fraction_print(context):
     use = context.use
@@ -826,42 +861,42 @@ def fraction_print(context):
         context.if_(
             context.or_(
                 context.equal(use("end"), context.constant_i64(0)),
-                context.not_equal(context.remainder(use("m"), context.constant_i64(10)), context.constant_i64(0)),
+                context.not_equal(context.remainder(use("trimmed"), context.constant_i64(10)), context.constant_i64(0)),
             ),
             context.break_("trim"),
         ),
-        context.set(use("m"), context.divide(use("m"), context.constant_i64(10))),
+        context.set(use("trimmed"), context.divide(use("trimmed"), context.constant_i64(10))),
         context.set(use("end"), context.subtract(use("end"), context.constant_i64(1))),
     )
     given = context.if_(
-        context.less(context.wrap(use("p"), "i64"), context.constant_i64(MAX_PRECISION)),
-        context.set(use("end"), context.wrap(use("p"), "i64")),
+        context.less(context.wrap(use("given_precision"), "i64"), context.constant_i64(MAX_PRECISION)),
+        context.set(use("end"), context.wrap(use("given_precision"), "i64")),
     )
     return context.sequence(
-        context.let("n", context.wrap(context.parameter("nanos"), "i64")),
-        context.let("m", context.wrap(context.parameter("nanos"), "i64")),
+        context.let("nanoseconds", context.wrap(context.parameter("nanos"), "i64")),
+        context.let("trimmed", context.wrap(context.parameter("nanos"), "i64")),
         context.let("end", context.constant_i64(MAX_PRECISION)),
-        context.match(context.parameter("precision"), [("some", given), ("none", trim)], bind="p"),
-        context.let("pow", context.constant_i64(10 ** (MAX_PRECISION - 1))),
+        context.match(context.parameter("precision"), [("some", given), ("none", trim)], bind="given_precision"),
+        context.let("power", context.constant_i64(10 ** (MAX_PRECISION - 1))),
         context.let("i", context.constant_i64(0)),
         context.loop(
             "digits",
             context.if_(context.greater_or_equal(use("i"), use("end")), context.break_("digits")),
             push(
                 context,
-                "w",
+                "sink",
                 context.wrap(
                     context.add(
                         context.constant_i64(ord("0")),
-                        context.remainder(context.divide(use("n"), use("pow")), context.constant_i64(10)),
+                        context.remainder(context.divide(use("nanoseconds"), use("power")), context.constant_i64(10)),
                     ),
                     "i32",
                 ),
             ),
-            context.set(use("pow"), context.divide(use("pow"), context.constant_i64(10))),
+            context.set(use("power"), context.divide(use("power"), context.constant_i64(10))),
             context.set(use("i"), context.add(use("i"), context.constant_i64(1))),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -871,7 +906,7 @@ def offset_round_to_nearest_minute(context):
 
     def hours_minutes():
         return context.new(
-            OFFSET_HOURS_MINUTES, hours=context.wrap(use("h"), "i8"), minutes=context.wrap(use("m"), "i8")
+            OFFSET_HOURS_MINUTES, hours=context.wrap(use("hours"), "i8"), minutes=context.wrap(use("minutes"), "i8")
         )
 
     return context.sequence(
@@ -879,27 +914,29 @@ def offset_round_to_nearest_minute(context):
         context.if_(
             context.less(use("total"), context.constant_i64(0)), context.set(use("total"), context.negate(use("total")))
         ),
-        context.let("h", context.divide(use("total"), context.constant_i64(3600))),
+        context.let("hours", context.divide(use("total"), context.constant_i64(3600))),
         context.let(
-            "m", context.remainder(context.divide(use("total"), context.constant_i64(60)), context.constant_i64(60))
+            "minutes",
+            context.remainder(context.divide(use("total"), context.constant_i64(60)), context.constant_i64(60)),
         ),
         context.if_(
             context.less(context.remainder(use("total"), context.constant_i64(60)), context.constant_i64(30)),
             context.return_(hours_minutes()),
         ),
         context.if_(
-            context.equal(use("m"), context.constant_i64(59)),
+            context.equal(use("minutes"), context.constant_i64(59)),
             context.sequence(
-                context.set(use("h"), context.add(use("h"), context.constant_i64(1))),
-                context.set(use("m"), context.constant_i64(0)),
+                context.set(use("hours"), context.add(use("hours"), context.constant_i64(1))),
+                context.set(use("minutes"), context.constant_i64(0)),
                 context.if_(
-                    context.greater(use("h"), context.constant_i64(25)),
+                    context.greater(use("hours"), context.constant_i64(25)),
                     context.sequence(
-                        context.set(use("h"), context.constant_i64(25)), context.set(use("m"), context.constant_i64(59))
+                        context.set(use("hours"), context.constant_i64(25)),
+                        context.set(use("minutes"), context.constant_i64(59)),
                     ),
                 ),
             ),
-            context.set(use("m"), context.add(use("m"), context.constant_i64(1))),
+            context.set(use("minutes"), context.add(use("minutes"), context.constant_i64(1))),
         ),
         context.return_(hours_minutes()),
     )
@@ -1061,7 +1098,7 @@ struct FmtOffsetValue(jiff::tz::Offset, usize);
 
 impl Out for FmtOffsetValue {
     fn out(&self) -> String {
-        format!("{{\\"offset\\":{},\\"pos\\":{}}}", self.0.out(), self.1)
+        format!("{{\\"offset\\":{},\\"position\\":{}}}", self.0.out(), self.1)
     }
 }
 

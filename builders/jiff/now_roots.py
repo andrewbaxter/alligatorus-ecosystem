@@ -31,39 +31,50 @@ def _native(builder, now_file):
         return builder.lower(builder.field(use("jiff"), name))
 
     def library_type(name):
-        return builder.lower(builder.field(use("lib"), name))
+        return builder.lower(builder.field(use("library"), name))
 
     setup = [
-        builder.let("lib", builder.import_local("lib", library)),
-        builder.let("m", builder.call(builder.field(use("lib"), "new"), builder.tuple())),
+        builder.let("library", builder.import_local("library", library)),
+        builder.let("target_module", builder.call(builder.field(use("library"), "new"), builder.tuple())),
     ]
     entry_type = builder.call(
-        builder.field(use("lib"), "fn"),
-        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(use("lib"), "i32"))),
+        builder.field(use("library"), "fn"),
+        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(use("library"), "i32"))),
     )
-    setup.append(builder.let("entry_t", entry_type))
-    setup.append(builder.let("t_pv", builder.call(builder.field(use("lib"), "ptr"), builder.field(use("lib"), "void"))))
-    setup.append(builder.return_(builder.record(*[entry(name, use(name)) for name in ["lib", "m", "entry_t", "t_pv"]])))
-    # the target is the setup level's (one instance: the module `m` is made by it)
-    statements = [builder.let("k", builder.lower(builder.module_builder.sequence(setup)))]
+    setup.append(builder.let("type_entry", entry_type))
+    setup.append(
+        builder.let(
+            "type_void_pointer",
+            builder.call(builder.field(use("library"), "ptr"), builder.field(use("library"), "void")),
+        )
+    )
+    setup.append(
+        builder.return_(
+            builder.record(
+                *[entry(name, use(name)) for name in ["library", "target_module", "type_entry", "type_void_pointer"]]
+            )
+        )
+    )
+    # the target is the setup level's (one instance: the module `target_module` is made by it)
+    statements = [builder.let("setup", builder.lower(builder.module_builder.sequence(setup)))]
     statements.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
     statements.append(builder.let("now", builder.import_local("now", now_file)))
-    for name in ["lib", "m", "entry_t", "t_pv"]:
-        statements.append(builder.let(name, builder.field(use("k"), name)))
+    for name in ["library", "target_module", "type_entry", "type_void_pointer"]:
+        statements.append(builder.let(name, builder.field(use("setup"), name)))
     report = [
-        builder.let("out", builder.call(lower_jiff("bytes_new"), builder.tuple())),
+        builder.let("out", builder.call(lower_jiff("byte_vector_new"), builder.tuple())),
         builder.call(
             builder.lower(builder.field(use("now"), "system_report")),
-            builder.module_builder.as_(use("out"), lower_jiff("bytes_mut")),
+            builder.module_builder.as_(use("out"), lower_jiff("type_byte_vector_mutable")),
         ),
     ]
     data = builder.field(builder.call_method(use("out"), "slice", builder.tuple()), "data")
-    statements.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     written = builder.call(
-        builder.lower(builder.field(use("c"), "write")),
+        builder.lower(builder.field(use("libc"), "write")),
         builder.tuple(
             builder.module_builder.as_(builder.number(1), library_type("i32")),
-            target_mb.convert(builder, library_type("ptr_cast"), data, lower_use("t_pv")),
+            target_mb.convert(builder, library_type("ptr_cast"), data, lower_use("type_void_pointer")),
             builder.field(use("out"), "len"),
         ),
     )
@@ -86,14 +97,14 @@ def _native(builder, now_file):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                entry("mod", use("m")),
+                entry("mod", use("target_module")),
                 entry("params", builder.tuple()),
-                entry("ty", use("entry_t")),
+                entry("ty", use("type_entry")),
                 entry("body", builder.stage(builder.sequence(*main_statements))),
             ),
         )
     )
-    statements.append(root_mode_finish(APP, builder, builder.use("platform"), use("m")))
+    statements.append(root_mode_finish(APP, builder, builder.use("platform"), use("target_module")))
     return statements
 
 
@@ -107,7 +118,7 @@ def _js(builder, now_file):
         builder.let("js", builder.import_local("js", "js-es2020.atz")),
         builder.let("jiff", builder.import_local("jiff", now_file)),
     ]
-    statements.append(builder.let("m", builder.call(js_field("new"), builder.tuple())))
+    statements.append(builder.let("target_module", builder.call(js_field("new"), builder.tuple())))
     write_type = builder.call(
         js_field("fn"),
         builder.record(entry("params", builder.tuple(js_field("string"))), entry("ret", js_field("void"))),
@@ -126,14 +137,18 @@ def _js(builder, now_file):
         builder.call(builder.lower(builder.field(use("jiff"), "system_report")), builder.tuple()),
     )
     statements.append(
-        target_mb.module_must(builder, builder.call_method(use("m"), "run", builder.stage(builder.sequence(body))))
+        target_mb.module_must(
+            builder, builder.call_method(use("target_module"), "run", builder.stage(builder.sequence(body)))
+        )
     )
     statements.append(
         builder.let(
             "out",
             target_mb.module_must(
                 builder,
-                builder.call_method(use("m"), "render", builder.record(entry("frames", builder.string("frames.json")))),
+                builder.call_method(
+                    use("target_module"), "render", builder.record(entry("frames", builder.string("frames.json")))
+                ),
             ),
         )
     )

@@ -4,7 +4,7 @@ union, the result unions of its fallible functions, and its functions (signature
 
 A type reference (`ty`) is a prim name (`PRIMITIVES`), a struct name, an enum name or an option of one
 (`option(ty)`), or, in a dynamic-only area, a list of one (`list_(ty)`). A fallible function returns its result
-union `r_<ret>`: `ok` with the value, `err` with an `error`.
+union `result_<ret>`: `ok` with the value, `err` with an `error`.
 
 Bodies live in the area modules (`AREAS`, imported in definition order), which register their structs, enums, errors
 and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases and oracle templates (cases.py,
@@ -32,19 +32,20 @@ from collections import namedtuple
 PRIMITIVES = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 
 # The kit types (docs/jiff.md, Text): opaque to the core, each kit's own. `text` is a run of UTF-8 bytes the core
-# reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`);
-# `bytes` is a run of binary data the core reads (`bytes_len`, `bytes_byte`, `bytes_text`: tzif.py), the target's own
-# byte array in the public API too (no conversion: llvm `str`, js `Uint8Array`, dynamic `list(byte)`).
+# reads (`text_length`, `text_byte`, `text_slice`); `sink` is a byte output the core appends to (`sink_push`,
+# `sink_length`); `bytes` is a run of binary data the core reads (`bytes_length`, `bytes_byte`, `bytes_text`: tzif.py),
+# the target's own byte array in the public API too (no conversion: llvm `str`, js `Uint8Array`, dynamic `list(byte)`).
 # A kit's public API takes and returns its target's string type where a function's own parameter or result is a
 # `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
 # printer) returns the text it printed.
-KIT_TYPES = ["text", "sink", "bytes", "tzdb", "text_buf", "bytes_buf"]
+KIT_TYPES = ["text", "sink", "bytes", "tzdb", "text_buffer", "bytes_buffer"]
 
-# The owned kit types (docs/jiff.md, Ownership): `text_buf` and `bytes_buf` own a copy of a text's or binary data's
-# bytes (jiff's `String`/`Vec<u8>`: llvm `vec(u8)`, dropped with its owner), made by `text_buf_of`/`bytes_buf_of` and
-# read through the views `text_buf_text`/`bytes_buf_bytes` of a borrow of one (valid while the buffer lives). Where
-# memory is managed (dynamic, js) a buffer is the text or bytes itself and both functions are the identity.
-BUFFER_TYPES = ["text_buf", "bytes_buf"]
+# The owned kit types (docs/jiff.md, Ownership): `text_buffer` and `bytes_buffer` own a copy of a text's or binary
+# data's bytes (jiff's `String`/`Vec<u8>`: llvm `vec(u8)`, dropped with its owner), made by
+# `text_buffer_of`/`bytes_buffer_of` and read through the views `text_buffer_text`/`bytes_buffer_bytes` of a borrow of
+# one (valid while the buffer lives). Where memory is managed (dynamic, js) a buffer is the text or bytes itself and
+# both functions are the identity.
+BUFFER_TYPES = ["text_buffer", "bytes_buffer"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
@@ -55,7 +56,7 @@ REPRESENTATIONS = ["native", "limbs"]
 Struct = namedtuple("Struct", ["name", "fields", "representation"])
 # `payload`: a type reference, or None (no payload).
 Variant = namedtuple("Variant", ["name", "payload"])
-# `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body, or
+# `params`: (name, ty); `ret`: ty; `fallible`: returns `result_<ret>`; `calls`: callee names; `gen(c)`: the body, or
 # {repr: gen} for a function with a body per i128 representation (`representation_function`), or None for a kit function
 # (`kit_function`: every kit writes its own body).
 Function = namedtuple("Function", ["name", "parameters", "return_type", "fallible", "calls", "generator"])
@@ -103,9 +104,9 @@ def fixture(name, data):
 
 
 def fixture_of(data):
-    """The fixture holding the bytes `data` (at least one byte), named by its content (`h<sha1>`) and registered on
+    """The fixture holding the bytes `data` (at least one byte), named by its content (`sha1_<sha1>`) and registered on
     first use: an expected `bytes` value (checks.py) is compared with one."""
-    name = "h" + hashlib.sha1(bytes(data)).hexdigest()
+    name = "sha1_" + hashlib.sha1(bytes(data)).hexdigest()
     if name not in FIXTURES:
         fixture(name, data)
     assert FIXTURES[name] == bytes(data), name
@@ -285,9 +286,9 @@ def shared_inner(type_):
 def view_of(type_):
     """The view type of a counted struct's field type `ty`: a buffer's text or bytes, an option of one an option of
     that, any other type itself (owning nothing)."""
-    if type_ == "text_buf":
+    if type_ == "text_buffer":
         return "text"
-    if type_ == "bytes_buf":
+    if type_ == "bytes_buffer":
         return "bytes"
     if is_option(type_) and option_inner(type_) in BUFFER_TYPES:
         return option(view_of(option_inner(type_)))
@@ -311,8 +312,8 @@ def handle(name, owned, view, field=None, owned_json=lambda view_json: view_json
     HANDLES[name] = Handle(name, owned, view, field, owned_json)
     type_ = shared_(owned)
     kit_function(name + "_new", [("value", owned)], type_)
-    kit_function(name + "_clone", [("h", ref_(type_))], type_)
-    kit_function(name + "_view", [("h", ref_(type_))], view)
+    kit_function(name + "_clone", [("handle", ref_(type_))], type_)
+    kit_function(name + "_view", [("handle", ref_(type_))], view)
     return type_
 
 
@@ -426,7 +427,7 @@ def is_printer(function):
 
 # The result union of a fallible printer's public form (no core function's: a fallible function returns no text):
 # `ok` with the printed text as the target's string, `err` with an error (kit.unions; each kit's string type).
-PRINTER_RESULT = "r_text"
+PRINTER_RESULT = "result_text"
 
 
 def fallible_printers(kit):
@@ -590,7 +591,7 @@ BOUND_ENUM = enum("bound", *[bound.name for bound in BOUNDS])
 
 # --- the error union ---
 
-struct("date_ym", ("year", "i16"), ("month", "i8"))
+struct("date_year_month", ("year", "i16"), ("month", "i8"))
 
 ERROR = []
 
@@ -611,7 +612,7 @@ def errors_for(kit):
 # a quantity outside its bound; the payload is the bound (`BOUND_ENUM`)
 error("bounds", BOUND_ENUM)
 # a day past the end of the month
-error("date_invalid_day", "date_ym")
+error("date_invalid_day", "date_year_month")
 # a day of year past the end of the year (the year)
 error("date_invalid_day_of_year", "i16")
 # Unix timestamp nanoseconds out of range
@@ -645,7 +646,7 @@ def results_for(kit):
 
 
 def result_name(type_):
-    return "r_" + type_
+    return "result_" + type_
 
 
 def area_of(function):
@@ -817,7 +818,7 @@ _names = (
     [struct.name for struct in STRUCTS]
     + [enum.name for enum in ENUMS]
     + [function.name for function in FUNCTIONS]
-    + ["e"]
+    + ["error"]
     + [result_name(type_) for type_ in results()]
     + ([PRINTER_RESULT] if any(is_printer(function) and function.fallible for function in FUNCTIONS) else [])
 )

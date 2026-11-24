@@ -3,13 +3,13 @@
 the tz area.
 
 A zoned datetime is the struct `zoned`: jiff's `ZonedInner`, its timestamp, the civil datetime and offset of it in
-its time zone, and the time zone. `zoned_eq`/`zoned_cmp` compare the timestamps alone (jiff's `PartialEq`/`Ord`);
-`zoned_cmp` is the `Ordering` as -1, 0, 1. An ambiguous zoned datetime is the struct `ambiguous_zoned`: the ambiguous
-timestamp (tz.py's `ambiguous_timestamp`) and the time zone; the time zone context jiff adds to its errors names
-the zone only (text), so they are the ambiguous timestamp's.
+its time zone, and the time zone. `zoned_equal`/`zoned_compare` compare the timestamps alone (jiff's
+`PartialEq`/`Ord`); `zoned_compare` is the `Ordering` as -1, 0, 1. An ambiguous zoned datetime is the struct
+`ambiguous_zoned`: the ambiguous timestamp (tz.py's `ambiguous_timestamp`) and the time zone; the time zone context
+jiff adds to its errors names the zone only (text), so they are the ambiguous timestamp's.
 
 Time zones are equal when of the same kind: UTC, unknown, fixed zones of the same offset, POSIX zones alike field by
-field (`posix_tz_eq`), TZif zones of the same name and checksum (`tzif_checksum`: jiff-core's masked CRC32C of the
+field (`posix_tz_equal`), TZif zones of the same name and checksum (`tzif_checksum`: jiff-core's masked CRC32C of the
 TZif bytes its parse consumed, `tzif`'s `end`).
 
 The forms looking a zone up in the time zone database (`TimeZone::get`, the types' `in_tz`) are tzdb.py's; the
@@ -136,7 +136,7 @@ def tzif_checksum(context):
 
 def _same_variant(context, value, variants, variant, then):
     """`match value()`: `then(payload)` for `variant`, false for the other `variants`."""
-    name = context.fresh("b")
+    name = context.fresh("payload")
     arms = [
         (candidate, then(lambda: context.use(name)) if candidate == variant else _no(context)) for candidate in variants
     ]
@@ -146,7 +146,7 @@ def _same_variant(context, value, variants, variant, then):
 def _posix_day_equal(context, left, right):
     """The POSIX days `left()`, `right()` alike (their kind and its fields; weekdays by their Monday-zero number)."""
     kinds = ["julian_one", "julian_zero", "weekday_of_month"]
-    name = context.fresh("a")
+    name = context.fresh("left_day")
 
     def left_day():
         return context.use(name)
@@ -178,24 +178,26 @@ def _day_time_equal(context, left, right):
     )
 
 
-@function("posix_tz_eq", [("a", POSIX_TZ), ("b", POSIX_TZ)], "bool", calls=["text_eq", "weekday_to_monday_zero"])
-def posix_tz_eq(context):
+@function(
+    "posix_tz_equal", [("left", POSIX_TZ), ("right", POSIX_TZ)], "bool", calls=["text_equal", "weekday_to_monday_zero"]
+)
+def posix_tz_equal(context):
     """jiff-core's derived `PartialEq` of POSIX time zones: the abbreviations, offsets and DST rules alike."""
 
     def left(*fields):
-        return context.get(context.parameter("a"), *fields)
+        return context.get(context.parameter("left"), *fields)
 
     def right(*fields):
-        return context.get(context.parameter("b"), *fields)
+        return context.get(context.parameter("right"), *fields)
 
-    left_dst, right_dst = (lambda *fields: context.get(context.use("da"), *fields)), (
-        lambda *fields: context.get(context.use("db"), *fields)
+    left_dst, right_dst = (lambda *fields: context.get(context.use("left_dst"), *fields)), (
+        lambda *fields: context.get(context.use("right_dst"), *fields)
     )
 
     def dst_equal():
         return _all(
             context,
-            context.call("text_eq", left_dst("abbrev"), right_dst("abbrev")),
+            context.call("text_equal", left_dst("abbrev"), right_dst("abbrev")),
             _seconds_equal(context, left_dst("offset"), right_dst("offset")),
             _day_time_equal(context, lambda: left_dst("rule", "start"), lambda: right_dst("rule", "start")),
             _day_time_equal(context, lambda: left_dst("rule", "end"), lambda: right_dst("rule", "end")),
@@ -204,15 +206,15 @@ def posix_tz_eq(context):
     dst = context.match(
         left("dst"),
         [
-            ("some", context.match(right("dst"), [("some", dst_equal()), ("none", _no(context))], bind="db")),
+            ("some", context.match(right("dst"), [("some", dst_equal()), ("none", _no(context))], bind="right_dst")),
             ("none", context.match(right("dst"), [("some", _no(context)), ("none", _yes(context))])),
         ],
-        bind="da",
+        bind="left_dst",
     )
     return context.return_(
         _all(
             context,
-            context.call("text_eq", left("std_abbrev"), right("std_abbrev")),
+            context.call("text_equal", left("std_abbrev"), right("std_abbrev")),
             _seconds_equal(context, left("std_offset"), right("std_offset")),
             dst,
         )
@@ -220,17 +222,17 @@ def posix_tz_eq(context):
 
 
 @function(
-    "time_zone_eq",
-    [("a", TZ_REF), ("b", TZ_REF)],
+    "time_zone_equal",
+    [("left", TZ_REF), ("right", TZ_REF)],
     "bool",
-    calls=["posix_tz_eq", "text_eq", "tzif_checksum", "posix_zone_view", "tzif_zone_view"],
+    calls=["posix_tz_equal", "text_equal", "tzif_checksum", "posix_zone_view", "tzif_zone_view"],
 )
-def time_zone_eq(context):
+def time_zone_equal(context):
     """jiff's `PartialEq` of time zones: the same kind, and the same offset (fixed), the same POSIX time zone, or
     the same name (an option: unnamed zones' are equal) and checksum (TZif)."""
 
     def left_tzif(*fields):
-        return context.get(context.call("tzif_zone_view", context.use("za")), *fields)
+        return context.get(context.call("tzif_zone_view", context.use("left_zone")), *fields)
 
     def view(right):
         return context.call("tzif_zone_view", right())
@@ -242,28 +244,34 @@ def time_zone_eq(context):
         # the same name: both none (unnamed), or both some of the same text
         some = context.match(
             context.get(view(right), "name"),
-            [("some", context.call("text_eq", context.use("na"), context.use("nb"))), ("none", _no(context))],
-            bind="nb",
+            [
+                ("some", context.call("text_equal", context.use("left_name"), context.use("right_name"))),
+                ("none", _no(context)),
+            ],
+            bind="right_name",
         )
         none = context.match(
-            context.get(view(right), "name"), [("some", _no(context)), ("none", _yes(context))], bind="nc"
+            context.get(view(right), "name"), [("some", _no(context)), ("none", _yes(context))], bind="right_name"
         )
-        name = context.match(left_tzif("name"), [("some", some), ("none", none)], bind="na")
+        name = context.match(left_tzif("name"), [("some", some), ("none", none)], bind="left_name")
         return context.if_(name, context.equal(checksum(left_tzif()), checksum(view(right))), _no(context))
 
     then = {
         "utc": lambda right: _yes(context),
         "unknown": lambda right: _yes(context),
-        "fixed": lambda right: _seconds_equal(context, context.use("za"), right()),
+        "fixed": lambda right: _seconds_equal(context, context.use("left_zone"), right()),
         "posix": lambda right: context.call(
-            "posix_tz_eq", context.call("posix_zone_view", context.use("za")), context.call("posix_zone_view", right())
+            "posix_tz_equal",
+            context.call("posix_zone_view", context.use("left_zone")),
+            context.call("posix_zone_view", right()),
         ),
         "tzif": tzif_equal,
     }
     arms = [
-        (kind, _same_variant(context, lambda: context.parameter("b"), TZ_KINDS, kind, then[kind])) for kind in TZ_KINDS
+        (kind, _same_variant(context, lambda: context.parameter("right"), TZ_KINDS, kind, then[kind]))
+        for kind in TZ_KINDS
     ]
-    return context.return_(context.match(context.parameter("a"), arms, bind="za"))
+    return context.return_(context.match(context.parameter("left"), arms, bind="left_zone"))
 
 
 # --- construction ---
@@ -336,15 +344,19 @@ def datetime_to_zoned(context):
         )
 
     unambiguous = context.sequence(
-        context.let("ts", context.call("offset_to_timestamp", context.use("o"), datetime())),
-        context.return_(_zoned(context, context.use("ts"), datetime(), context.use("o"), context.parameter("tz"))),
+        context.let("ts", context.call("offset_to_timestamp", context.use("offset"), datetime())),
+        context.return_(_zoned(context, context.use("ts"), datetime(), context.use("offset"), context.parameter("tz"))),
     )
     return context.sequence(
-        context.let("amb", context.call("time_zone_to_ambiguous_timestamp", context.parameter("tz"), datetime())),
+        context.let("ambiguous", context.call("time_zone_to_ambiguous_timestamp", context.parameter("tz"), datetime())),
         context.match(
-            context.get(context.use("amb"), "offset"),
-            [("unambiguous", unambiguous), ("gap", ambiguous(context.use("o"))), ("fold", ambiguous(context.use("o")))],
-            bind="o",
+            context.get(context.use("ambiguous"), "offset"),
+            [
+                ("unambiguous", unambiguous),
+                ("gap", ambiguous(context.use("offset"))),
+                ("fold", ambiguous(context.use("offset"))),
+            ],
+            bind="offset",
         ),
     )
 
@@ -551,8 +563,8 @@ def _timestamp_compare(context, left, right):
     return context.if_(less("second"), constant(-1), context.if_(greater("second"), constant(1), by_nanosecond))
 
 
-@function("zoned_eq", [("zoned", ZONED_REF), ("other", ZONED_REF)], "bool")
-def zoned_eq(context):
+@function("zoned_equal", [("zoned", ZONED_REF), ("other", ZONED_REF)], "bool")
+def zoned_equal(context):
     """jiff's `PartialEq` of zoned datetimes: the same timestamp (the time zones aside)."""
 
     def timestamp_of(name):
@@ -568,8 +580,8 @@ def zoned_eq(context):
     )
 
 
-@function("zoned_cmp", [("zoned", ZONED_REF), ("other", ZONED_REF)], "i8")
-def zoned_cmp(context):
+@function("zoned_compare", [("zoned", ZONED_REF), ("other", ZONED_REF)], "i8")
+def zoned_compare(context):
     """jiff's `Ord` of zoned datetimes: their timestamps'."""
     return context.return_(
         _timestamp_compare(
@@ -598,7 +610,8 @@ def _move_function(name, parameters=()):
         )
         tz = context.call("time_zone_clone", _zoned_field(context, "time_zone"))
         return context.sequence(
-            context.let("dt", moved), context.return_(context.call("datetime_to_zoned", context.use("dt"), tz))
+            context.let("datetime", moved),
+            context.return_(context.call("datetime_to_zoned", context.use("datetime"), tz)),
         )
 
 
@@ -626,17 +639,17 @@ def zoned_end_of_day(context):
     """`Zoned::end_of_day`: the civil day's last datetime at its offset, or (in a gap or fold) the offset after."""
 
     def after():
-        return context.get(context.use("o"), "after")
+        return context.get(context.use("offset"), "after")
 
     ambiguous = context.call("time_zone_to_ambiguous_timestamp", _zoned_field(context, "time_zone"), context.use("end"))
     offset = context.match(
-        context.get(context.use("amb"), "offset"),
-        [("unambiguous", context.use("o")), ("gap", after()), ("fold", after())],
-        bind="o",
+        context.get(context.use("ambiguous"), "offset"),
+        [("unambiguous", context.use("offset")), ("gap", after()), ("fold", after())],
+        bind="offset",
     )
     return context.sequence(
         context.let("end", context.call("datetime_end_of_day", _zoned_field(context, "datetime"))),
-        context.let("amb", ambiguous),
+        context.let("ambiguous", ambiguous),
         context.let("ts", context.call("offset_to_timestamp", offset, context.use("end"))),
         context.return_(
             context.call(
@@ -793,12 +806,12 @@ _POSIX = [
     "JST-9",
 ]
 for _text in _POSIX:
-    case("posix_tz_eq", tz_of(_POSIX[0]), tz_of(_text))
-    case("posix_tz_eq", tz_of(_text), tz_of(_text))
-case("posix_tz_eq", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,59,M11.1.0"))
-case("posix_tz_eq", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,J61,M11.1.0"))
-case("posix_tz_eq", tz_of("EST5EDT,59,M11.1.0"), tz_of("EST5EDT,60,M11.1.0"))
-case("posix_tz_eq", tz_of("EST5"), tz_of("EST5EDT,M3.2.0,M11.1.0"))
+    case("posix_tz_equal", tz_of(_POSIX[0]), tz_of(_text))
+    case("posix_tz_equal", tz_of(_text), tz_of(_text))
+case("posix_tz_equal", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,59,M11.1.0"))
+case("posix_tz_equal", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,J61,M11.1.0"))
+case("posix_tz_equal", tz_of("EST5EDT,59,M11.1.0"), tz_of("EST5EDT,60,M11.1.0"))
+case("posix_tz_equal", tz_of("EST5"), tz_of("EST5EDT,M3.2.0,M11.1.0"))
 # the unnamed zone (tz.py) differs from every named one of the same data
 _EQUALITY_ZONES = [
     UTC,
@@ -812,7 +825,7 @@ _EQUALITY_ZONES = [
 ]
 for _first in _EQUALITY_ZONES:
     for _second in _EQUALITY_ZONES:
-        case("time_zone_eq", _first, _second)
+        case("time_zone_equal", _first, _second)
 for _first, _second in [
     (fixed(3600), fixed(-3600)),
     (EST, posix("EST5EDT4,M3.2.0/2,M11.1.0/02:00:00")),
@@ -820,7 +833,7 @@ for _first, _second in [
     (NEW_YORK_SLIM, tzif("v1_new_york", "America/New_York")),
     (tzif("utc", "UTC"), UTC),
 ]:
-    case("time_zone_eq", _first, _second)
+    case("time_zone_equal", _first, _second)
 
 # construction
 _COMMON_TIMESTAMPS = [case_timestamp(case_utc(2024, 7, 1, 12), 123_456_789), case_timestamp(0), case_timestamp(-1, -1)]
@@ -928,8 +941,8 @@ for _first, _second in [
     (_ZONEDS[3], zoned(case_timestamp(-1), UTC)),
     (_ZONEDS[3], zoned(case_timestamp(-1, -2), IST)),
 ]:
-    case("zoned_eq", _first, _second)
-    case("zoned_cmp", _first, _second)
+    case("zoned_equal", _first, _second)
+    case("zoned_compare", _first, _second)
 
 # moves: across a gap or fold, into a skipped day or a gap at midnight, past the extremes
 _MOVED = [
@@ -989,8 +1002,8 @@ def _rust_ambiguous_zoned(ambiguous):
 
 ORACLE = {
     "tzif_checksum": "jiff_core::tz::tzif::TimeZone::parse({B0}).unwrap().checksum as i64",
-    "posix_tz_eq": "{P0}.0 == {P1}.0",
-    "time_zone_eq": "{TZ0} == {TZ1}",
+    "posix_tz_equal": "{P0}.0 == {P1}.0",
+    "time_zone_equal": "{TZ0} == {TZ1}",
     "zoned_new": "jiff::Zoned::new({T0}, {TZ1})",
     "timestamp_to_zoned": "{T0}.to_zoned({TZ1})",
     "zoned_with_time_zone": "{ZD0}.with_time_zone({TZ1})",
@@ -1005,8 +1018,8 @@ ORACLE = {
     "ambiguous_zoned_is_ambiguous": "{AZ0}.is_ambiguous()",
     "ambiguous_zoned_disambiguate": "{AZ0}.disambiguate(jiff::tz::Disambiguation::{DA1})",
     "zoned_time_zone": "TzOut(tz_json({ZD0}.time_zone()))",
-    "zoned_eq": "{ZD0} == {ZD1}",
-    "zoned_cmp": "{ZD0}.cmp(&{ZD1})",
+    "zoned_equal": "{ZD0} == {ZD1}",
+    "zoned_compare": "{ZD0}.cmp(&{ZD1})",
     "zoned_nth_weekday_of_month": "{ZD0}.nth_weekday_of_month({a1}, jiff::civil::Weekday::{W2})",
     "zoned_nth_weekday": "{ZD0}.nth_weekday({a1}, jiff::civil::Weekday::{W2})",
 }

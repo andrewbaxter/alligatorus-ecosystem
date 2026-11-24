@@ -52,8 +52,8 @@ from .tzif import _transitions as tzif_transitions
 OPTION_TEXT = option(TEXT)
 # `name`: none for an unnamed zone (jiff's `tzif_system`: TZif data read from the system without a name)
 TZIF_ZONE = struct("time_zone_tzif_data", ("name", OPTION_TEXT), ("data", BYTES), ("tzif", TZIF))
-TZIF_OWNED = struct("time_zone_tzif_owned", ("name", option("text_buf")), ("data", "bytes_buf"), ("tzif", TZIF))
-POSIX_OWNED = struct("time_zone_posix_owned", ("text", "text_buf"), ("tz", TZ))
+TZIF_OWNED = struct("time_zone_tzif_owned", ("name", option("text_buffer")), ("data", "bytes_buffer"), ("tzif", TZIF))
+POSIX_OWNED = struct("time_zone_posix_owned", ("text", "text_buffer"), ("tz", TZ))
 TZIF_SHARED = handle("tzif_zone", TZIF_OWNED, TZIF_ZONE)
 POSIX_SHARED = handle(
     "posix_zone", POSIX_OWNED, TZ, field="tz", owned_json=lambda value: {"text": tz_text(value), "tz": value}
@@ -87,11 +87,11 @@ def _zero(context):
 
 def _kinds(context, utc, fixed, posix, tzif, unknown=None):
     """`match tz` (the borrowed parameter): `utc()` for UTC and (unless `unknown` is given) the unknown zone,
-    `fixed(z)`, `posix(z)` (the parse), `tzif(data, parsed)` with the TZif zone's parts (thunks making fresh
+    `fixed(zone)`, `posix(z)` (the parse), `tzif(data, parsed)` with the TZif zone's parts (thunks making fresh
     expressions: the views `KINDS_CALLS`)."""
 
     def zone():
-        return context.use("z")
+        return context.use("zone")
 
     def view():
         return context.call("tzif_zone_view", zone())
@@ -105,7 +105,7 @@ def _kinds(context, utc, fixed, posix, tzif, unknown=None):
             ("posix", posix(lambda: context.call("posix_zone_view", zone()))),
             ("tzif", tzif(lambda: context.get(view(), "data"), lambda: context.get(view(), "tzif"))),
         ],
-        bind="z",
+        bind="zone",
     )
 
 
@@ -114,7 +114,7 @@ def time_zone_clone(context):
     """jiff's `Clone`: the same zone, a counted one counted once more."""
 
     def zone():
-        return context.use("z")
+        return context.use("zone")
 
     return context.return_(
         context.match(
@@ -126,7 +126,7 @@ def time_zone_clone(context):
                 ("posix", context.enum(TIME_ZONE, "posix", context.call("posix_zone_clone", zone()))),
                 ("tzif", context.enum(TIME_ZONE, "tzif", context.call("tzif_zone_clone", zone()))),
             ],
-            bind="z",
+            bind="zone",
         )
     )
 
@@ -166,12 +166,12 @@ def offset_to_time_zone(context):
     [("text", TEXT)],
     TIME_ZONE,
     fallible=True,
-    calls=["text_buf_of", "text_buf_text", "posix_tz_parse", "posix_zone_new"],
+    calls=["text_buffer_of", "text_buffer_text", "posix_tz_parse", "posix_zone_new"],
 )
 def time_zone_posix(context):
     """The zone owns a copy of the text, which its parse views."""
     owned = context.new(POSIX_OWNED, text=context.use("owned"), tz=context.use("parsed"))
-    return _parsed_zone(context, "posix", ("text", "text_buf_of", "text_buf_text", "posix_tz_parse"), owned)
+    return _parsed_zone(context, "posix", ("text", "text_buffer_of", "text_buffer_text", "posix_tz_parse"), owned)
 
 
 def _parsed_zone(context, kind, read, owned):
@@ -186,15 +186,15 @@ def _parsed_zone(context, kind, read, owned):
     )
 
 
-TZIF_CALLS = ["bytes_buf_of", "bytes_buf_bytes", "tzif_parse", "tzif_zone_new"]
+TZIF_CALLS = ["bytes_buffer_of", "bytes_buffer_bytes", "tzif_parse", "tzif_zone_new"]
 
 
 @function(
-    "time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS + ["text_buf_of"]
+    "time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS + ["text_buffer_of"]
 )
 def time_zone_tzif(context):
     return _tzif_zone(
-        context, lambda: context.some(option("text_buf"), context.call("text_buf_of", context.parameter("name")))
+        context, lambda: context.some(option("text_buffer"), context.call("text_buffer_of", context.parameter("name")))
     )
 
 
@@ -202,14 +202,14 @@ def _tzif_zone(context, name):
     """The body parsing the parameter `data` into a TZif zone named `name()` (an option of an owned name): the zone
     owns a copy of the data, which its parse views."""
     owned = context.new(TZIF_OWNED, name=name(), data=context.use("owned"), tzif=context.use("parsed"))
-    return _parsed_zone(context, "tzif", ("data", "bytes_buf_of", "bytes_buf_bytes", "tzif_parse"), owned)
+    return _parsed_zone(context, "tzif", ("data", "bytes_buffer_of", "bytes_buffer_bytes", "tzif_parse"), owned)
 
 
 @function("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS)
 def time_zone_tzif_system(context):
     """jiff's `TimeZone::tzif_system` (crate-private: the system time zone read from a TZif file without a name,
     now.py): the zone without a name."""
-    return _tzif_zone(context, lambda: context.none(option("text_buf")))
+    return _tzif_zone(context, lambda: context.none(option("text_buffer")))
 
 
 @function("time_zone_iana_name", [("tz", TZ_REF)], OPTION_TEXT, calls=["tzif_zone_view"])
@@ -226,7 +226,7 @@ def time_zone_iana_name(context):
             lambda: context.some(OPTION_TEXT, context.text_constant("UTC")),
             none,
             none,
-            lambda data, parsed: context.get(context.call("tzif_zone_view", context.use("z")), "name"),
+            lambda data, parsed: context.get(context.call("tzif_zone_view", context.use("zone")), "name"),
             unknown=none,
         )
     )
@@ -292,10 +292,10 @@ def time_zone_to_offset_info(context):
 
     def of(found):
         def info_field(field):
-            return context.get(context.use("i"), field)
+            return context.get(context.use("info"), field)
 
         return context.sequence(
-            context.let("i", found),
+            context.let("info", found),
             info(
                 info_field("offset"), context.enum(ABBREVIATION, "text", info_field("abbreviation")), info_field("dst")
             ),
@@ -425,12 +425,12 @@ def _resolve_function(name, gap, fold):
     @function(name, [("ambiguous", AMBIGUOUS_TIMESTAMP)], TIMESTAMP, fallible=True, calls=["offset_to_timestamp"])
     def gen(context):
         def offset_pair(field):
-            return context.get(context.use("o"), field)
+            return context.get(context.use("offset"), field)
 
         offset = context.match(
             _ambiguous_field(context, "offset"),
-            [("unambiguous", context.use("o")), ("gap", offset_pair(gap)), ("fold", offset_pair(fold))],
-            bind="o",
+            [("unambiguous", context.use("offset")), ("gap", offset_pair(gap)), ("fold", offset_pair(fold))],
+            bind="offset",
         )
         return context.return_(context.call("offset_to_timestamp", offset, _ambiguous_field(context, "datetime")))
 
@@ -454,13 +454,13 @@ def ambiguous_timestamp_unambiguous(context):
             (
                 "unambiguous",
                 context.return_(
-                    context.call("offset_to_timestamp", context.use("o"), _ambiguous_field(context, "datetime"))
+                    context.call("offset_to_timestamp", context.use("offset"), _ambiguous_field(context, "datetime"))
                 ),
             ),
-            ("gap", context.fail("ambiguous_because_gap", context.use("o"))),
-            ("fold", context.fail("ambiguous_because_fold", context.use("o"))),
+            ("gap", context.fail("ambiguous_because_gap", context.use("offset"))),
+            ("fold", context.fail("ambiguous_because_fold", context.use("offset"))),
         ],
-        bind="o",
+        bind="offset",
     )
 
 
@@ -501,7 +501,7 @@ def offset_conflict_resolve(context):
         return context.equal(context.get(given(), "seconds"), context.get(offset, "seconds"))
 
     def pair(field):
-        return context.get(context.use("o"), field)
+        return context.get(context.use("zone_offset"), field)
 
     def found():
         return context.call("time_zone_to_ambiguous_timestamp", context.parameter("tz"), context.parameter("datetime"))
@@ -517,37 +517,37 @@ def offset_conflict_resolve(context):
         return context.or_(same(pair("before")), same(pair("after")))
 
     prefer = context.sequence(
-        context.let("amb", found()),
+        context.let("ambiguous", found()),
         context.match(
-            context.get(context.use("amb"), "offset"),
+            context.get(context.use("ambiguous"), "offset"),
             [
                 ("unambiguous", context.sequence()),
                 ("gap", context.sequence()),
                 ("fold", context.if_(either(), as_given())),
             ],
-            bind="o",
+            bind="zone_offset",
         ),
-        context.return_(context.use("amb")),
+        context.return_(context.use("ambiguous")),
     )
-    unambiguous = context.new(REJECT_UNAMBIGUOUS, given=given(), offset=context.use("o"))
+    unambiguous = context.new(REJECT_UNAMBIGUOUS, given=given(), offset=context.use("zone_offset"))
     rejecting = context.sequence(
-        context.let("amb", found()),
+        context.let("ambiguous", found()),
         context.match(
-            context.get(context.use("amb"), "offset"),
+            context.get(context.use("ambiguous"), "offset"),
             [
                 (
                     "unambiguous",
                     context.if_(
-                        context.not_(same(context.use("o"))),
+                        context.not_(same(context.use("zone_offset"))),
                         context.fail("offset_resolve_reject_unambiguous", unambiguous),
                     ),
                 ),
                 ("gap", reject("offset_resolve_reject_gap")),
                 ("fold", context.if_(either(), as_given(), reject("offset_resolve_reject_fold"))),
             ],
-            bind="o",
+            bind="zone_offset",
         ),
-        context.return_(context.use("amb")),
+        context.return_(context.use("ambiguous")),
     )
     return context.match(
         context.parameter("conflict"),
@@ -578,7 +578,9 @@ _dst_function("dst_is_dst", True)
 _dst_function("dst_is_std", False)
 
 
-@function("offset_print", [("offset", OFFSET), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"])
+@function(
+    "offset_print", [("offset", OFFSET), ("sink", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_length"]
+)
 def offset_print(context):
     """`Offset`'s `Display`: `+00` for zero, else the sign and the hours, then the minutes when they or the seconds
     aren't zero, then the seconds when they aren't zero or the minutes are (each part's magnitude, two digits)."""
@@ -592,14 +594,14 @@ def offset_print(context):
 
     def part(name):
         return context.sequence(
-            context.call("text_print_int", use(name), context.constant(2, "i8"), context.parameter("w")),
+            context.call("text_print_int", use(name), context.constant(2, "i8"), context.parameter("sink")),
             context.sequence(),
         )
 
     parts = []
     for name, value in [
-        ("h", context.divide(seconds(), context.constant_i64(3600))),
-        ("m", context.remainder(context.divide(seconds(), context.constant_i64(60)), context.constant_i64(60))),
+        ("hours", context.divide(seconds(), context.constant_i64(3600))),
+        ("minutes", context.remainder(context.divide(seconds(), context.constant_i64(60)), context.constant_i64(60))),
     ]:
         parts += [
             context.let(name, value),
@@ -608,34 +610,43 @@ def offset_print(context):
             ),
         ]
     parts += [
-        context.let("sec", context.remainder(seconds(), context.constant_i64(60))),
+        context.let("seconds", context.remainder(seconds(), context.constant_i64(60))),
         context.if_(
-            context.less(use("sec"), context.constant_i64(0)), context.set(use("sec"), context.negate(use("sec")))
+            context.less(use("seconds"), context.constant_i64(0)),
+            context.set(use("seconds"), context.negate(use("seconds"))),
         ),
     ]
     return context.sequence(
         *parts,
         context.if_(
-            context.and_(zero("h"), context.and_(zero("m"), zero("sec"))),
+            context.and_(zero("hours"), context.and_(zero("minutes"), zero("seconds"))),
             context.sequence(
-                push(context, "w", "+"), push(context, "w", "0"), push(context, "w", "0"), done(context, "w")
+                push(context, "sink", "+"),
+                push(context, "sink", "0"),
+                push(context, "sink", "0"),
+                done(context, "sink"),
             ),
         ),
-        context.if_(context.less(seconds(), context.constant_i64(0)), push(context, "w", "-"), push(context, "w", "+")),
-        part("h"),
-        context.if_(context.and_(context.not_(zero("h")), context.and_(zero("m"), zero("sec"))), done(context, "w")),
-        push(context, "w", ":"),
-        part("m"),
-        context.if_(context.and_(context.not_(zero("m")), zero("sec")), done(context, "w")),
-        push(context, "w", ":"),
-        part("sec"),
-        done(context, "w"),
+        context.if_(
+            context.less(seconds(), context.constant_i64(0)), push(context, "sink", "-"), push(context, "sink", "+")
+        ),
+        part("hours"),
+        context.if_(
+            context.and_(context.not_(zero("hours")), context.and_(zero("minutes"), zero("seconds"))),
+            done(context, "sink"),
+        ),
+        push(context, "sink", ":"),
+        part("minutes"),
+        context.if_(context.and_(context.not_(zero("minutes")), zero("seconds")), done(context, "sink")),
+        push(context, "sink", ":"),
+        part("seconds"),
+        done(context, "sink"),
     )
 
 
 @function(
     "time_zone_abbreviation_print",
-    [("abbreviation", ABBREVIATION), ("w", SINK)],
+    [("abbreviation", ABBREVIATION), ("sink", SINK)],
     "i64",
     calls=["text_print", "offset_print"],
 )
@@ -644,24 +655,24 @@ def time_zone_abbreviation_print(context):
     return context.match(
         context.parameter("abbreviation"),
         [
-            ("text", context.return_(context.call("text_print", context.use("a"), context.parameter("w")))),
-            ("offset", context.return_(context.call("offset_print", context.use("a"), context.parameter("w")))),
+            ("text", context.return_(context.call("text_print", context.use("value"), context.parameter("sink")))),
+            ("offset", context.return_(context.call("offset_print", context.use("value"), context.parameter("sink")))),
         ],
-        bind="a",
+        bind="value",
     )
 
 
-@function("bytes_eq", [("a", BYTES), ("b", BYTES)], "bool", calls=["bytes_len", "bytes_byte"])
-def bytes_eq(context):
+@function("bytes_equal", [("left", BYTES), ("right", BYTES)], "bool", calls=["bytes_length", "bytes_byte"])
+def bytes_equal(context):
     """Rust's `==` of two byte slices (the tests compare a time zone's data with it), from the last byte down."""
 
     def index():
         return context.use("i")
 
     return context.sequence(
-        context.let("i", context.call("bytes_len", context.parameter("a"))),
+        context.let("i", context.call("bytes_length", context.parameter("left"))),
         context.if_(
-            context.not_equal(index(), context.call("bytes_len", context.parameter("b"))),
+            context.not_equal(index(), context.call("bytes_length", context.parameter("right"))),
             context.return_(context.constant(False, "bool")),
         ),
         context.loop(
@@ -672,8 +683,8 @@ def bytes_eq(context):
             context.set(index(), context.subtract(index(), context.constant_i64(1))),
             context.if_(
                 context.not_equal(
-                    context.call("bytes_byte", context.parameter("a"), index()),
-                    context.call("bytes_byte", context.parameter("b"), index()),
+                    context.call("bytes_byte", context.parameter("left"), index()),
+                    context.call("bytes_byte", context.parameter("right"), index()),
                 ),
                 context.return_(context.constant(False, "bool")),
             ),
@@ -939,7 +950,7 @@ for _left, _right in [
     ("short", "magic"),
     ("minimal_v1", "utc"),
 ]:
-    case("bytes_eq", _left, _right)
+    case("bytes_equal", _left, _right)
 
 
 # --- the oracle (oracle.py) ---
@@ -1047,7 +1058,7 @@ ORACLE = {
     "dst_is_std": "jiff::tz::Dst::{DS0}.is_std()",
     "offset_print": "{O0}.to_string()",
     "time_zone_abbreviation_print": "{AB0}",
-    "bytes_eq": "{B0} == {B1}",
+    "bytes_equal": "{B0} == {B1}",
 }
 for _name in ["compatible", "earlier", "later", "unambiguous"]:
     ORACLE["ambiguous_timestamp_" + _name] = "{AT0}." + _name + "()"

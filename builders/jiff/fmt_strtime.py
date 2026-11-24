@@ -12,7 +12,7 @@ set by `from_zoned` alone, read by `%Z`) has no accessor, as in jiff. `meridiem`
 (`DefaultCustom`, `PosixCustom`; a user's own `Custom` is code, which a value can't carry), its `lenient` option a
 bool. `strtime_config_new`, `strtime_config_custom`, `strtime_config_lenient`.
 
-The printers are fallible printers (their public form returns the printed string in `r_text`):
+The printers are fallible printers (their public form returns the printed string in `result_text`):
 `broken_down_time_format` (also `to_string`), `broken_down_time_format_with_config` (also `to_string_with_config`),
 `strtime_format` (the module's `format` of a broken down time: a caller converts with `from_*`), and the types'
 `strftime` (`date_strftime`, `time_strftime`, `datetime_strftime`, `timestamp_strftime`, `zoned_strftime`), which
@@ -109,7 +109,7 @@ EXTENSION = struct(
     ("width", OPTION_I16),
     ("colons", "i8"),
     ("directive", "i32"),
-    ("pos", "i64"),
+    ("position", "i64"),
 )
 # an integer directive's value and its default padding (jiff's `ItemInteger`), a string directive's text and its
 # default case (`ItemString`; `CASE_*`)
@@ -306,10 +306,10 @@ def broken_down_time_from_datetime(context):
     )
 
 
-@function("broken_down_time_from_iso_week_date", [("iso", ISO_WEEK_DATE)], BROKEN_DOWN_TIME)
+@function("broken_down_time_from_iso_week_date", [("iso_week_date", ISO_WEEK_DATE)], BROKEN_DOWN_TIME)
 def broken_down_time_from_iso_week_date(context):
     def iso_field(field):
-        return context.get(context.parameter("iso"), field)
+        return context.get(context.parameter("iso_week_date"), field)
 
     return context.return_(
         _new_broken_down_time(
@@ -326,10 +326,10 @@ def broken_down_time_from_iso_week_date(context):
 )
 def broken_down_time_from_timestamp(context):
     """`From<Timestamp>`: the civil datetime in UTC, the UTC offset and the timestamp."""
-    fields = _datetime_fields(context, lambda: context.use("dt"))
+    fields = _datetime_fields(context, lambda: context.use("datetime"))
     return context.sequence(
         context.let(
-            "dt", context.call("offset_to_datetime", context.call("offset_utc"), context.parameter("timestamp"))
+            "datetime", context.call("offset_to_datetime", context.call("offset_utc"), context.parameter("timestamp"))
         ),
         context.return_(
             _new_broken_down_time(
@@ -385,9 +385,11 @@ def _setter(field, type_, name, bound):
     def gen(context):
         statements = []
         if bound is not None:
-            check = context.sequence(context.let("n", context.wrap(context.use("x"), "i64")), context.check("n", bound))
+            check = context.sequence(
+                context.let("given_i64", context.wrap(context.use("given"), "i64")), context.check("given_i64", bound)
+            )
             statements.append(
-                context.match(context.parameter("value"), [("some", check), ("none", context.sequence())], bind="x")
+                context.match(context.parameter("value"), [("some", check), ("none", context.sequence())], bind="given")
             )
         value = context.parameter("value")
         if field == "hour":
@@ -396,30 +398,33 @@ def _setter(field, type_, name, bound):
                 return context.match(
                     context.parameter("value"),
                     [
-                        ("some", context.some(OPTION_I8, _adjust(context, meridiem, lambda: context.use("h")))),
+                        ("some", context.some(OPTION_I8, _adjust(context, meridiem, lambda: context.use("hour")))),
                         ("none", context.none(OPTION_I8)),
                     ],
-                    bind="h",
+                    bind="hour",
                 )
 
             value = context.match(
                 _broken_down_time_field(context, "meridiem"),
-                [("some", on(context.use("m"))), ("none", context.parameter("value"))],
-                bind="m",
+                [("some", on(context.use("meridiem"))), ("none", context.parameter("value"))],
+                bind="meridiem",
             )
         if field == "meridiem":
             hour = context.match(
                 _broken_down_time_field(context, "hour"),
                 [
-                    ("some", context.some(OPTION_I8, _adjust(context, context.use("m"), lambda: context.use("h")))),
+                    (
+                        "some",
+                        context.some(OPTION_I8, _adjust(context, context.use("meridiem"), lambda: context.use("hour"))),
+                    ),
                     ("none", context.none(OPTION_I8)),
                 ],
-                bind="h",
+                bind="hour",
             )
             adjusted = context.match(
                 context.parameter("value"),
                 [("some", hour), ("none", _broken_down_time_field(context, "hour"))],
-                bind="m",
+                bind="meridiem",
             )
             return context.sequence(
                 *statements, context.return_(_keep(context, meridiem=context.parameter("value"), hour=adjusted))
@@ -441,7 +446,7 @@ def _or(context, options, last):
     value; `last` (an expression) when every one is none."""
     if not options:
         return last
-    name = context.fresh("d")
+    name = context.fresh("found")
     return context.match(
         options[0](), [("some", context.use(name)), ("none", _or(context, options[1:], last))], bind=name
     )
@@ -461,21 +466,21 @@ def _weekday_number(context, weekday):
 def broken_down_time_to_date_from_iso(context):
     """`to_date_from_iso`: the date of the ISO week year, week and weekday, if all are set (an invalid one's error
     returned: jiff's `InvalidISOWeekDate` context)."""
-    iso = context.call("iso_week_date_new", context.use("y"), context.use("w"), context.use("d"))
+    iso = context.call("iso_week_date_new", context.use("year"), context.use("week"), context.use("weekday"))
     found = context.some(OPTION_DATE, context.call("iso_week_date_date", iso))
     by_day = context.match(
         _broken_down_time_field(context, "weekday"),
         [("some", context.return_(found)), ("none", context.sequence())],
-        bind="d",
+        bind="weekday",
     )
     by_week = context.match(
-        _broken_down_time_field(context, "iso_week"), [("some", by_day), ("none", context.sequence())], bind="w"
+        _broken_down_time_field(context, "iso_week"), [("some", by_day), ("none", context.sequence())], bind="week"
     )
     return context.sequence(
         context.match(
             _broken_down_time_field(context, "iso_week_year"),
             [("some", by_week), ("none", context.sequence())],
-            bind="y",
+            bind="year",
         ),
         context.return_(context.none(OPTION_DATE)),
     )
@@ -492,13 +497,14 @@ def broken_down_time_to_date_from_day_of_year(context):
     """`to_date_from_day_of_year`: the year's day, if set."""
     first = context.call("date_new", context.parameter("year"), context.constant_i8(1), context.constant_i8(1))
     built = context.call(
-        "date_with_build", context.call("date_with_day_of_year", context.call("date_with", first), context.use("doy"))
+        "date_with_build",
+        context.call("date_with_day_of_year", context.call("date_with", first), context.use("day_of_year")),
     )
     return context.return_(
         context.match(
             _broken_down_time_field(context, "day_of_year"),
             [("some", context.some(OPTION_DATE, built)), ("none", context.none(OPTION_DATE))],
-            "doy",
+            "day_of_year",
         )
     )
 
@@ -526,25 +532,26 @@ def _to_date_from_week(name, field, start, offset_function, invalid):
         def week_zero():
             return context.equal(use("week"), context.constant_i16(0))
 
-        before = context.subtract(use("first_day"), context.subtract(context.constant_i16(7), use("wday")))
+        before = context.subtract(use("first_day"), context.subtract(context.constant_i16(7), use("weekday_offset")))
         after = context.add(
             use("first_day"),
             context.add(
                 context.multiply(context.subtract(use("week"), context.constant_i16(1)), context.constant_i16(7)),
-                use("wday"),
+                use("weekday_offset"),
             ),
         )
         built = context.call(
-            "date_with_build", context.call("date_with_day_of_year", context.call("date_with", first()), use("doy"))
+            "date_with_build",
+            context.call("date_with_day_of_year", context.call("date_with", first()), use("day_of_year")),
         )
         body = context.sequence(
-            context.let("week", context.wrap(use("week_n"), "i16")),
-            context.let("wday", context.wrap(context.call(offset_function, use("weekday")), "i16")),
+            context.let("week", context.wrap(use("week_number"), "i16")),
+            context.let("weekday_offset", context.wrap(context.call(offset_function, use("weekday")), "i16")),
             context.let("first_day", context.call("date_day_of_year", nth)),
-            context.let("doy", context.if_(week_zero(), before, after)),
+            context.let("day_of_year", context.if_(week_zero(), before, after)),
             # the day before week 1's first can be zero: no day of the year (a negative one is out of range)
             context.if_(
-                context.and_(week_zero(), context.equal(use("doy"), context.constant_i16(0))),
+                context.and_(week_zero(), context.equal(use("day_of_year"), context.constant_i16(0))),
                 context.fail(invalid, use("weekday")),
             ),
             context.return_(context.some(OPTION_DATE, built)),
@@ -556,7 +563,7 @@ def _to_date_from_week(name, field, start, offset_function, invalid):
             context.match(
                 _broken_down_time_field(context, field),
                 [("some", with_weekday), ("none", context.sequence())],
-                bind="week_n",
+                bind="week_number",
             ),
             context.return_(context.none(OPTION_DATE)),
         )
@@ -610,16 +617,18 @@ def broken_down_time_to_date(context):
                         [
                             (
                                 "some",
-                                context.some(OPTION_DATE, context.call("date_new", use("y"), use("mo"), use("dd"))),
+                                context.some(
+                                    OPTION_DATE, context.call("date_new", use("year"), use("month"), use("day"))
+                                ),
                             ),
                             ("none", context.none(OPTION_DATE)),
                         ],
-                        bind="dd",
+                        bind="day",
                     ),
                 ),
                 ("none", context.none(OPTION_DATE)),
             ],
-            bind="mo",
+            bind="month",
         )
 
     found = _or(
@@ -627,9 +636,9 @@ def broken_down_time_to_date(context):
         [
             gregorian,
             lambda: context.call("broken_down_time_to_date_from_iso", context.parameter("tm")),
-            lambda: context.call("broken_down_time_to_date_from_day_of_year", context.parameter("tm"), use("y")),
-            lambda: context.call("broken_down_time_to_date_from_week_sun", context.parameter("tm"), use("y")),
-            lambda: context.call("broken_down_time_to_date_from_week_mon", context.parameter("tm"), use("y")),
+            lambda: context.call("broken_down_time_to_date_from_day_of_year", context.parameter("tm"), use("year")),
+            lambda: context.call("broken_down_time_to_date_from_week_sun", context.parameter("tm"), use("year")),
+            lambda: context.call("broken_down_time_to_date_from_week_mon", context.parameter("tm"), use("year")),
         ],
         context.fail("strtime_required_some_day_for_date"),
     )
@@ -637,15 +646,15 @@ def broken_down_time_to_date(context):
     def got():
         return context.call("date_weekday", use("date"))
 
-    mismatch = context.new(WEEKDAY_MISMATCH, parsed=use("wd"), got=got())
+    mismatch = context.new(WEEKDAY_MISMATCH, parsed=use("weekday"), got=got())
     check = context.if_(
-        context.not_equal(_weekday_number(context, use("wd")), _weekday_number(context, got())),
+        context.not_equal(_weekday_number(context, use("weekday")), _weekday_number(context, got())),
         context.fail("strtime_mismatch_weekday", mismatch),
     )
     with_year = context.sequence(
         context.let("date", found),
         context.match(
-            _broken_down_time_field(context, "weekday"), [("some", check), ("none", context.sequence())], bind="wd"
+            _broken_down_time_field(context, "weekday"), [("some", check), ("none", context.sequence())], bind="weekday"
         ),
         context.return_(use("date")),
     )
@@ -657,7 +666,7 @@ def broken_down_time_to_date(context):
         )
     )
     return context.match(
-        _broken_down_time_field(context, "year"), [("some", with_year), ("none", without_year)], bind="y"
+        _broken_down_time_field(context, "year"), [("some", with_year), ("none", without_year)], bind="year"
     )
 
 
@@ -673,7 +682,7 @@ def broken_down_time_to_time(context):
             context.match(
                 _broken_down_time_field(context, field),
                 [("some", context.fail(variant)), ("none", context.sequence())],
-                bind=context.fresh("x"),
+                bind=context.fresh("set"),
             )
             for field, variant in checks
         ]
@@ -687,27 +696,27 @@ def broken_down_time_to_time(context):
     with_second = context.match(
         _broken_down_time_field(context, "subsec"),
         [
-            ("some", time(use("h"), use("m"), use("s"), use("ns"))),
-            ("none", time(use("h"), use("m"), use("s"), context.constant_i32(0))),
+            ("some", time(use("hour"), use("minute"), use("second"), use("nanosecond"))),
+            ("none", time(use("hour"), use("minute"), use("second"), context.constant_i32(0))),
         ],
-        bind="ns",
+        bind="nanosecond",
     )
     without_second = context.sequence(
         *none_of(("subsec", "strtime_missing_time_second_for_fractional")),
-        time(use("h"), use("m"), zero_i8(), context.constant_i32(0)),
+        time(use("hour"), use("minute"), zero_i8(), context.constant_i32(0)),
     )
     with_minute = context.match(
-        _broken_down_time_field(context, "second"), [("some", with_second), ("none", without_second)], bind="s"
+        _broken_down_time_field(context, "second"), [("some", with_second), ("none", without_second)], bind="second"
     )
     without_minute = context.sequence(
         *none_of(
             ("second", "strtime_missing_time_minute_for_second"),
             ("subsec", "strtime_missing_time_minute_for_fractional"),
         ),
-        time(use("h"), zero_i8(), zero_i8(), context.constant_i32(0)),
+        time(use("hour"), zero_i8(), zero_i8(), context.constant_i32(0)),
     )
     with_hour = context.match(
-        _broken_down_time_field(context, "minute"), [("some", with_minute), ("none", without_minute)], bind="m"
+        _broken_down_time_field(context, "minute"), [("some", with_minute), ("none", without_minute)], bind="minute"
     )
     without_hour = context.sequence(
         *none_of(
@@ -718,7 +727,7 @@ def broken_down_time_to_time(context):
         time(zero_i8(), zero_i8(), zero_i8(), context.constant_i32(0)),
     )
     return context.match(
-        _broken_down_time_field(context, "hour"), [("some", with_hour), ("none", without_hour)], bind="h"
+        _broken_down_time_field(context, "hour"), [("some", with_hour), ("none", without_hour)], bind="hour"
     )
 
 
@@ -748,20 +757,25 @@ def broken_down_time_to_datetime(context):
 def broken_down_time_to_timestamp(context):
     """`BrokenDownTime::to_timestamp`: the timestamp, else the datetime at the offset."""
     at_offset = context.sequence(
-        context.let("dt", context.call("broken_down_time_to_datetime", context.parameter("tm"))),
+        context.let("datetime", context.call("broken_down_time_to_datetime", context.parameter("tm"))),
         context.match(
             _broken_down_time_field(context, "offset"),
             [
-                ("some", context.return_(context.call("offset_to_timestamp", context.use("o"), context.use("dt")))),
+                (
+                    "some",
+                    context.return_(
+                        context.call("offset_to_timestamp", context.use("offset"), context.use("datetime"))
+                    ),
+                ),
                 ("none", context.fail("strtime_required_offset_for_timestamp")),
             ],
-            bind="o",
+            bind="offset",
         ),
     )
     return context.match(
         _broken_down_time_field(context, "timestamp"),
-        [("some", context.return_(context.use("t"))), ("none", at_offset)],
-        bind="t",
+        [("some", context.return_(context.use("timestamp"))), ("none", at_offset)],
+        bind="timestamp",
     )
 
 
@@ -773,7 +787,7 @@ def _ok_of(name, conversion, type_):
         result = call_result(context, conversion, context.parameter("tm"))
         return context.return_(
             context.match(
-                result, [("ok", context.some(type_, context.use("r"))), ("err", context.none(type_))], bind="r"
+                result, [("ok", context.some(type_, context.use("value"))), ("err", context.none(type_))], bind="value"
             )
         )
 
@@ -825,7 +839,7 @@ def _is_digit(context, value):
 
 
 def _one_of(context, value, chars):
-    """A bool: the byte `b()` is one of the ASCII `chars`."""
+    """A bool: the byte `value()` is one of the ASCII `chars`."""
     out = None
     for character in chars:
         equal = context.equal(value(), byte(context, character))
@@ -833,7 +847,7 @@ def _one_of(context, value, chars):
     return out
 
 
-def _bump(context, name="pos"):
+def _bump(context, name="position"):
     return context.set(context.use(name), context.add(context.use(name), context.constant_i64(1)))
 
 
@@ -844,20 +858,20 @@ def _width(context, label):
     use = context.use
 
     def digit():
-        return context.wrap(context.subtract(_at(context, use("pos")), byte(context, "0")), "i64")
+        return context.wrap(context.subtract(_at(context, use("position")), byte(context, "0")), "i64")
 
     big = context.greater(
         use("value"),
         context.divide(context.subtract(context.constant(I64_MAX, "i64"), digit()), context.constant_i64(10)),
     )
     return [
-        context.let(label + "_start", use("pos")),
+        context.let(label + "_start", use("position")),
         context.let("value", context.constant_i64(0)),
         context.let("big", _no(context)),
         context.loop(
             label,
-            context.if_(context.greater_or_equal(use("pos"), use("len")), context.break_(label)),
-            context.if_(context.not_(_is_digit(context, lambda: _at(context, use("pos")))), context.break_(label)),
+            context.if_(context.greater_or_equal(use("position"), use("length")), context.break_(label)),
+            context.if_(context.not_(_is_digit(context, lambda: _at(context, use("position")))), context.break_(label)),
             context.if_(
                 big,
                 context.set(use("big"), _yes(context)),
@@ -871,14 +885,14 @@ def _width(context, label):
             _bump(context),
         ),
         context.if_(
-            context.greater(use("pos"), use(label + "_start")),
+            context.greater(use("position"), use(label + "_start")),
             context.sequence(
                 context.if_(use("big"), context.fail("strftime_failed_width")),
                 context.if_(
                     context.greater(use("value"), context.constant_i64(255)), context.fail("strftime_range_width")
                 ),
                 context.if_(
-                    context.greater_or_equal(use("pos"), use("len")),
+                    context.greater_or_equal(use("position"), use("length")),
                     context.fail("strftime_expected_directive_after_width"),
                 ),
                 context.set(use("width"), context.some(OPTION_I16, context.wrap(use("value"), "i16"))),
@@ -890,25 +904,25 @@ def _width(context, label):
 def _extension(context, directive, position):
     use = context.use
     return context.new(
-        EXTENSION, flag=use("flag"), width=use("width"), colons=use("colons"), directive=directive, pos=position
+        EXTENSION, flag=use("flag"), width=use("width"), colons=use("colons"), directive=directive, position=position
     )
 
 
 @function(
     "strtime_extension_parse",
-    [("fmt", TEXT), ("pos", "i64")],
+    [("fmt", TEXT), ("start", "i64")],
     EXTENSION,
     fallible=True,
-    calls=["text_len", "text_byte"],
+    calls=["text_length", "text_byte"],
 )
 def strtime_extension_parse(context):
-    """The directive at `pos` (right after a `%`, within the format string) and its extension: jiff's
+    """The directive at `start` (right after a `%`, within the format string) and its extension: jiff's
     `parse_extension` (a flag, a width, up to three colons, unless the directive byte is alphabetic) and the checks
     `format_one` makes before formatting (a `%.f`'s width after the dot, the directive known, `%Q`'s colons)."""
     use = context.use
 
     def current():
-        return use("b")
+        return use("current")
 
     flags = [("_", "pad_space"), ("0", "pad_zero"), ("-", "no_pad"), ("^", "uppercase"), ("#", "swapcase")]
     flag = context.sequence(
@@ -924,19 +938,19 @@ def strtime_extension_parse(context):
             context.sequence(
                 _bump(context),
                 context.if_(
-                    context.greater_or_equal(use("pos"), use("len")),
+                    context.greater_or_equal(use("position"), use("length")),
                     context.fail("strftime_expected_directive_after_flag", current()),
                 ),
             ),
         ),
     )
-    colon_at = context.equal(_at(context, use("pos")), byte(context, ":"))
+    colon_at = context.equal(_at(context, use("position")), byte(context, ":"))
     colons = [
         context.loop(
             "colons",
             context.if_(context.greater_or_equal(use("colons"), context.constant_i8(3)), context.break_("colons")),
             context.if_(
-                context.not_(context.if_(context.less(use("pos"), use("len")), colon_at, _no(context))),
+                context.not_(context.if_(context.less(use("position"), use("length")), colon_at, _no(context))),
                 context.break_("colons"),
             ),
             context.set(use("colons"), context.add(use("colons"), context.constant_i8(1))),
@@ -944,7 +958,8 @@ def strtime_extension_parse(context):
         ),
         context.if_(
             context.and_(
-                context.greater(use("colons"), context.constant_i8(0)), context.greater_or_equal(use("pos"), use("len"))
+                context.greater(use("colons"), context.constant_i8(0)),
+                context.greater_or_equal(use("position"), use("length")),
             ),
             context.fail("strftime_expected_directive_after_colons"),
         ),
@@ -953,32 +968,32 @@ def strtime_extension_parse(context):
     extension = context.if_(context.not_(alphabetic), context.sequence(flag, *_width(context, "width"), *colons))
 
     def directive():
-        return use("d")
+        return use("directive")
 
     dot = context.sequence(
         _bump(context),
         context.if_(
-            context.greater_or_equal(use("pos"), use("len")), context.fail("strftime_unexpected_end_after_dot")
+            context.greater_or_equal(use("position"), use("length")), context.fail("strftime_unexpected_end_after_dot")
         ),
         # the width after the dot replaces the one before it (none without digits)
         context.set(use("width"), context.none(OPTION_I16)),
         *_width(context, "dot_width"),
-        context.let("f", _at(context, use("pos"))),
+        context.let("dot_directive", _at(context, use("position"))),
         context.if_(
-            context.not_equal(use("f"), byte(context, "f")),
-            context.fail("strftime_unknown_directive_after_dot", use("f")),
+            context.not_equal(use("dot_directive"), byte(context, "f")),
+            context.fail("strftime_unknown_directive_after_dot", use("dot_directive")),
         ),
-        context.return_(_extension(context, directive(), context.add(use("pos"), context.constant_i64(1)))),
+        context.return_(_extension(context, directive(), context.add(use("position"), context.constant_i64(1)))),
     )
     return context.sequence(
-        context.let("pos", context.parameter("pos")),
-        context.let("len", context.call("text_len", context.parameter("fmt"))),
-        context.let("b", _at(context, use("pos"))),
+        context.let("position", context.parameter("start")),
+        context.let("length", context.call("text_length", context.parameter("fmt"))),
+        context.let("current", _at(context, use("position"))),
         context.let("flag", context.none(OPTION_FLAG)),
         context.let("width", context.none(OPTION_I16)),
         context.let("colons", context.constant_i8(0)),
         extension,
-        context.let("d", _at(context, use("pos"))),
+        context.let("directive", _at(context, use("position"))),
         context.if_(context.equal(directive(), byte(context, ".")), dot),
         context.if_(
             context.not_(_one_of(context, directive, DIRECTIVES)),
@@ -991,28 +1006,28 @@ def strtime_extension_parse(context):
             ),
             context.fail("strftime_colon_count", directive()),
         ),
-        context.return_(_extension(context, directive(), context.add(use("pos"), context.constant_i64(1)))),
+        context.return_(_extension(context, directive(), context.add(use("position"), context.constant_i64(1)))),
     )
 
 
-@function("strtime_utf8_len", [("fmt", TEXT), ("pos", "i64")], "i64", calls=["text_len", "text_byte"])
-def strtime_utf8_len(context):
-    """The UTF-8 sequence at `pos` (a non-ASCII byte): its length when it is a scalar value's, else the negated
+@function("strtime_utf8_length", [("fmt", TEXT), ("start", "i64")], "i64", calls=["text_length", "text_byte"])
+def strtime_utf8_length(context):
+    """The UTF-8 sequence at `start` (a non-ASCII byte): its length when it is a scalar value's, else the negated
     length of its maximal valid prefix (at least one byte: jiff's `utf8::decode` error, Rust's `error_len`, or the
     rest of the format string when it ends inside the sequence)."""
     use = context.use
 
     def first():
-        return use("b0")
+        return use("lead")
 
     def sequence_of(second_low, second_high, length):
         """The sequence's length: its lead byte takes `length` bytes, the second within `second_low..=second_high`."""
-        statements = [context.let("n", context.constant_i64(length))]
+        statements = [context.let("sequence_length", context.constant_i64(length))]
         for i in range(1, length):
             low, high = (second_low, second_high) if i == 1 else (0x80, 0xBF)
 
             def at(i=i):
-                return _at(context, context.add(context.parameter("pos"), context.constant_i64(i)))
+                return _at(context, context.add(context.parameter("start"), context.constant_i64(i)))
 
             valid = context.and_(
                 context.greater_or_equal(at(), context.constant_i32(low)),
@@ -1021,13 +1036,13 @@ def strtime_utf8_len(context):
             statements.append(
                 context.if_(
                     context.greater_or_equal(
-                        context.add(context.parameter("pos"), context.constant_i64(i)), use("len")
+                        context.add(context.parameter("start"), context.constant_i64(i)), use("format_length")
                     ),
                     context.return_(context.constant_i64(-i)),
                 )
             )
             statements.append(context.if_(context.not_(valid), context.return_(context.constant_i64(-i))))
-        statements.append(context.return_(use("n")))
+        statements.append(context.return_(use("sequence_length")))
         return context.sequence(*statements)
 
     leads = [
@@ -1041,8 +1056,8 @@ def strtime_utf8_len(context):
         (0xF4, 0xF4, 0x80, 0x8F, 4),
     ]
     return context.sequence(
-        context.let("len", context.call("text_len", context.parameter("fmt"))),
-        context.let("b0", _at(context, context.parameter("pos"))),
+        context.let("format_length", context.call("text_length", context.parameter("fmt"))),
+        context.let("lead", _at(context, context.parameter("start"))),
         *[
             context.if_(
                 context.and_(
@@ -1061,22 +1076,22 @@ def strtime_utf8_len(context):
 # --- the printer's writers (jiff's `Extension::write_int`, `write_str`; buffer.rs `write_fraction` is fmt_util.py's
 # `fraction_print`) ---
 
-INT_CALLS = ["sink_push", "sink_len", "text_print_int", "strtime_digits"]
+INT_CALLS = ["sink_push", "sink_length", "text_print_int", "strtime_digits"]
 
 
-@function("strtime_digits", [("n", "i64")], "i64")
+@function("strtime_digits", [("number", "i64")], "i64")
 def strtime_digits(context):
-    """The count of decimal digits of `n` (not negative; one for zero)."""
+    """The count of decimal digits of `number` (not negative; one for zero)."""
     return context.sequence(
-        context.let("d", context.constant_i64(1)),
-        context.let("m", context.divide(context.parameter("n"), context.constant_i64(10))),
+        context.let("count", context.constant_i64(1)),
+        context.let("rest", context.divide(context.parameter("number"), context.constant_i64(10))),
         context.loop(
             "digits",
-            context.if_(context.equal(context.use("m"), context.constant_i64(0)), context.break_("digits")),
-            context.set(context.use("d"), context.add(context.use("d"), context.constant_i64(1))),
-            context.set(context.use("m"), context.divide(context.use("m"), context.constant_i64(10))),
+            context.if_(context.equal(context.use("rest"), context.constant_i64(0)), context.break_("digits")),
+            context.set(context.use("count"), context.add(context.use("count"), context.constant_i64(1))),
+            context.set(context.use("rest"), context.divide(context.use("rest"), context.constant_i64(10))),
         ),
-        context.return_(context.use("d")),
+        context.return_(context.use("count")),
     )
 
 
@@ -1088,7 +1103,7 @@ def _pads(context, label, count, pad):
         context.loop(
             label,
             context.if_(context.greater_or_equal(context.use(index_name), count()), context.break_(label)),
-            push(context, "w", pad()),
+            push(context, "sink", pad()),
             _bump(context, index_name),
         ),
     )
@@ -1096,12 +1111,12 @@ def _pads(context, label, count, pad):
 
 @function(
     "strtime_write_int_pad",
-    [("n", "i64"), ("pad_byte", "i32"), ("pad_width", "i64"), ("w", SINK)],
+    [("number", "i64"), ("pad_byte", "i32"), ("pad_width", "i64"), ("sink", SINK)],
     "i64",
     calls=INT_CALLS,
 )
 def strtime_write_int_pad(context):
-    """buffer.rs `write_int_pad`: the digits of `n` (not negative) after `pad_byte`s up to `pad_width` (clamped to
+    """buffer.rs `write_int_pad`: the digits of `number` (not negative) after `pad_byte`s up to `pad_width` (clamped to
     20) bytes in all."""
     use = context.use
     return context.sequence(
@@ -1113,21 +1128,25 @@ def strtime_write_int_pad(context):
                 context.parameter("pad_width"),
             ),
         ),
-        context.let("d", context.call("strtime_digits", context.parameter("n"))),
-        _pads(context, "pad", lambda: context.subtract(use("pad"), use("d")), lambda: context.parameter("pad_byte")),
+        context.let("digits", context.call("strtime_digits", context.parameter("number"))),
+        _pads(
+            context, "pad", lambda: context.subtract(use("pad"), use("digits")), lambda: context.parameter("pad_byte")
+        ),
         context.sequence(
-            context.call("text_print_int", context.parameter("n"), context.constant_i8(1), context.parameter("w")),
+            context.call(
+                "text_print_int", context.parameter("number"), context.constant_i8(1), context.parameter("sink")
+            ),
             context.sequence(),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "strtime_write_int",
-    [("flag", OPTION_FLAG), ("width", OPTION_I16), ("item", INT_ITEM), ("w", SINK)],
+    [("flag", OPTION_FLAG), ("width", OPTION_I16), ("item", INT_ITEM), ("sink", SINK)],
     "i64",
-    calls=["sink_push", "sink_len", "strtime_digits", "strtime_write_int_pad"],
+    calls=["sink_push", "sink_length", "strtime_digits", "strtime_write_int_pad"],
 )
 def strtime_write_int(context):
     """`Extension::write_int`: the item's number padded by its default, the flag's padding byte (`_`, `0`), no
@@ -1145,23 +1164,25 @@ def strtime_write_int(context):
                 (
                     "some",
                     context.match(
-                        context.use("fl"),
+                        context.use("given_flag"),
                         [(variant, _yes(context) if variant == flag else _no(context)) for variant in FLAG_VARIANTS],
                     ),
                 ),
                 ("none", _no(context)),
             ],
-            bind="fl",
+            bind="given_flag",
         )
 
     width = context.match(
         context.parameter("width"),
-        [("some", context.wrap(context.use("wd"), "i64")), ("none", context.wrap(item("pad_width"), "i64"))],
-        "wd",
+        [("some", context.wrap(context.use("given_width"), "i64")), ("none", context.wrap(item("pad_width"), "i64"))],
+        "given_width",
     )
 
     def pad(count):
-        return context.call("strtime_write_int_pad", count, use("pad_byte"), use("pad_width"), context.parameter("w"))
+        return context.call(
+            "strtime_write_int_pad", count, use("pad_byte"), use("pad_width"), context.parameter("sink")
+        )
 
     negative = context.sequence(
         context.set(use("pad_width"), context.subtract(use("pad_width"), context.constant_i64(1))),
@@ -1171,31 +1192,36 @@ def strtime_write_int(context):
                 _pads(
                     context,
                     "spaces",
-                    lambda: context.subtract(use("pad_width"), context.call("strtime_digits", use("m"))),
+                    lambda: context.subtract(use("pad_width"), context.call("strtime_digits", use("magnitude"))),
                     lambda: byte(context, " "),
                 ),
                 context.set(use("pad_width"), context.constant_i64(0)),
             ),
         ),
-        push(context, "w", "-"),
-        context.sequence(pad(use("m")), context.sequence()),
-        done(context, "w"),
+        push(context, "sink", "-"),
+        context.sequence(pad(use("magnitude")), context.sequence()),
+        done(context, "sink"),
     )
     return context.sequence(
-        context.let("n", item("number")),
+        context.let("number", item("number")),
         context.let(
-            "m", context.if_(context.less(use("n"), context.constant_i64(0)), context.negate(use("n")), use("n"))
+            "magnitude",
+            context.if_(
+                context.less(use("number"), context.constant_i64(0)), context.negate(use("number")), use("number")
+            ),
         ),
         context.let("pad_byte", item("pad_byte")),
         context.if_(flag_is("pad_zero"), context.set(use("pad_byte"), byte(context, "0"))),
         context.if_(flag_is("pad_space"), context.set(use("pad_byte"), byte(context, " "))),
         context.let("pad_width", context.if_(flag_is("no_pad"), context.constant_i64(0), width)),
         context.if_(
-            context.less(use("n"), context.constant_i64(0)),
-            context.if_(context.greater(use("pad_width"), context.constant_i64(0)), negative, push(context, "w", "-")),
+            context.less(use("number"), context.constant_i64(0)),
+            context.if_(
+                context.greater(use("pad_width"), context.constant_i64(0)), negative, push(context, "sink", "-")
+            ),
         ),
-        context.sequence(pad(use("m")), context.sequence()),
-        done(context, "w"),
+        context.sequence(pad(use("magnitude")), context.sequence()),
+        done(context, "sink"),
     )
 
 
@@ -1204,9 +1230,9 @@ FLAG_VARIANTS = ["pad_space", "pad_zero", "no_pad", "uppercase", "swapcase"]
 
 @function(
     "strtime_write_str",
-    [("flag", OPTION_FLAG), ("letter_case", "i8"), ("text", TEXT), ("w", SINK)],
+    [("flag", OPTION_FLAG), ("letter_case", "i8"), ("text", TEXT), ("sink", SINK)],
     "i64",
-    calls=["text_len", "text_byte", "sink_push", "sink_len"],
+    calls=["text_length", "text_byte", "sink_push", "sink_length"],
 )
 def strtime_write_str(context):
     """`Extension::write_str`: the text in its default case `letter_case` (`CASE_*`; `case` is reserved on js),
@@ -1214,7 +1240,7 @@ def strtime_write_str(context):
     use = context.use
 
     def current():
-        return use("b")
+        return use("current")
 
     swap = context.if_(
         context.equal(context.parameter("letter_case"), context.constant_i8(CASE_UPPER)),
@@ -1226,7 +1252,7 @@ def strtime_write_str(context):
         ),
     )
     by_flag = context.match(
-        context.use("fl"),
+        context.use("given_flag"),
         [
             (
                 flag,
@@ -1240,39 +1266,45 @@ def strtime_write_str(context):
         ],
     )
     mapped = context.if_(
-        context.and_(context.equal(use("cs"), context.constant_i8(CASE_UPPER)), _in(context, current, "a", "z")),
+        context.and_(
+            context.equal(use("effective_case"), context.constant_i8(CASE_UPPER)), _in(context, current, "a", "z")
+        ),
         context.subtract(current(), context.constant_i32(32)),
         context.if_(
-            context.and_(context.equal(use("cs"), context.constant_i8(CASE_LOWER)), _in(context, current, "A", "Z")),
+            context.and_(
+                context.equal(use("effective_case"), context.constant_i8(CASE_LOWER)), _in(context, current, "A", "Z")
+            ),
             context.add(current(), context.constant_i32(32)),
             current(),
         ),
     )
     return context.sequence(
         context.let(
-            "cs",
+            "effective_case",
             context.match(
-                context.parameter("flag"), [("some", by_flag), ("none", context.parameter("letter_case"))], bind="fl"
+                context.parameter("flag"),
+                [("some", by_flag), ("none", context.parameter("letter_case"))],
+                bind="given_flag",
             ),
         ),
-        context.let("n", context.call("text_len", context.parameter("text"))),
+        context.let("length", context.call("text_length", context.parameter("text"))),
         context.let("i", context.constant_i64(0)),
         context.loop(
             "bytes",
-            context.if_(context.greater_or_equal(use("i"), use("n")), context.break_("bytes")),
-            context.let("b", context.call("text_byte", context.parameter("text"), use("i"))),
-            push(context, "w", mapped),
+            context.if_(context.greater_or_equal(use("i"), use("length")), context.break_("bytes")),
+            context.let("current", context.call("text_byte", context.parameter("text"), use("i"))),
+            push(context, "sink", mapped),
             _bump(context, "i"),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "strtime_write_offset",
-    [("offset", OFFSET), ("colon", "bool"), ("minute", "bool"), ("second", "bool"), ("w", SINK)],
+    [("offset", OFFSET), ("colon", "bool"), ("minute", "bool"), ("second", "bool"), ("sink", SINK)],
     "i64",
-    calls=["sink_push", "sink_len", "text_print_int"],
+    calls=["sink_push", "sink_length", "text_print_int"],
 )
 def strtime_write_offset(context):
     """printer.rs `write_offset`: the sign and the hours, the minutes when `minute` or not zero, the seconds when
@@ -1281,13 +1313,13 @@ def strtime_write_offset(context):
 
     def pad_two(value):
         return context.sequence(
-            context.call("text_print_int", value, context.constant_i8(2), context.parameter("w")), context.sequence()
+            context.call("text_print_int", value, context.constant_i8(2), context.parameter("sink")), context.sequence()
         )
 
-    colon = context.if_(context.parameter("colon"), push(context, "w", ":"))
+    colon = context.if_(context.parameter("colon"), push(context, "sink", ":"))
     seconds = context.sequence(colon, pad_two(context.remainder(use("total"), context.constant_i64(60))))
     minutes = context.sequence(
-        context.if_(context.parameter("colon"), push(context, "w", ":")),
+        context.if_(context.parameter("colon"), push(context, "sink", ":")),
         pad_two(context.remainder(context.divide(use("total"), context.constant_i64(60)), context.constant_i64(60))),
         context.if_(
             context.or_(
@@ -1298,11 +1330,18 @@ def strtime_write_offset(context):
         ),
     )
     return context.sequence(
-        context.let("s", context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")),
+        context.let("seconds", context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")),
         context.let(
-            "total", context.if_(context.less(use("s"), context.constant_i64(0)), context.negate(use("s")), use("s"))
+            "total",
+            context.if_(
+                context.less(use("seconds"), context.constant_i64(0)), context.negate(use("seconds")), use("seconds")
+            ),
         ),
-        context.if_(context.less(use("s"), context.constant_i64(0)), push(context, "w", "-"), push(context, "w", "+")),
+        context.if_(
+            context.less(use("seconds"), context.constant_i64(0)),
+            push(context, "sink", "-"),
+            push(context, "sink", "+"),
+        ),
         pad_two(context.divide(use("total"), context.constant_i64(3600))),
         context.if_(
             context.or_(
@@ -1311,7 +1350,7 @@ def strtime_write_offset(context):
             ),
             minutes,
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -1351,7 +1390,7 @@ def _require(context, directive, requirement, colons=0):
 
 def _field_or_date(context, field, from_date, directive):
     """The field's value, else (none) `from_date(date)` of `to_date().ok()`, else the requirement of a date."""
-    field_name, date_name = context.fresh("x"), context.fresh("d")
+    field_name, date_name = context.fresh("field"), context.fresh("date")
     date = context.match(
         context.call("broken_down_time_date_ok", context.parameter("tm")),
         [("some", from_date(context.use(date_name))), ("none", _require(context, directive, "requires_date"))],
@@ -1398,7 +1437,7 @@ def _weekday(context, directive):
 
 def _time_unit(context, field, directive):
     """A time field's value (i64), else the requirement of a time."""
-    field_name = context.fresh("x")
+    field_name = context.fresh("unit")
     return context.wrap(
         context.match(
             _broken_down_time_field(context, field),
@@ -1423,7 +1462,7 @@ def _hour12(context, hour):
 
 def _week_number(context, directive, field, monday):
     """`%U` / `%W`: the week number set, else from the day of the year and the weekday."""
-    field_name = context.fresh("x")
+    field_name = context.fresh("week")
     weekday = context.wrap(context.call("weekday_to_sunday_zero", _weekday(context, directive)), "i64")
     if monday:
         weekday = context.remainder(context.add(weekday, context.constant_i64(6)), context.constant_i64(7))
@@ -1448,10 +1487,10 @@ def _integers(context):
         return context.match(
             context.call("broken_down_time_timestamp_ok", context.parameter("tm")),
             [
-                ("some", context.call("timestamp_as_second", context.use("ts"))),
+                ("some", context.call("timestamp_as_second", context.use("timestamp"))),
                 ("none", _require(context, "s", "requires_instant")),
             ],
-            bind="ts",
+            bind="timestamp",
         )
 
     return {
@@ -1488,11 +1527,11 @@ DATE_CALLS = ["broken_down_time_date_ok", "date_day_of_year", "date_iso_week_dat
 
 
 def _dispatch(context, directives, arm):
-    """Statements running `arm(directive)` (statements leaving the body) for the parameter `ext`'s directive among
+    """Statements running `arm(directive)` (statements leaving the body) for the parameter `extension`'s directive among
     `directives`, the last one unchecked (the caller passes one of them)."""
 
     def directive():
-        return context.get(context.parameter("ext"), "directive")
+        return context.get(context.parameter("extension"), "directive")
 
     out = [context.if_(context.equal(directive(), byte(context, ch)), arm(ch)) for ch in directives[:-1]]
     return out + [arm(directives[-1])]
@@ -1500,7 +1539,7 @@ def _dispatch(context, directives, arm):
 
 @function(
     "strtime_int_item",
-    [("tm", BROKEN_DOWN_TIME_REF), ("ext", EXTENSION), ("custom", "i32")],
+    [("tm", BROKEN_DOWN_TIME_REF), ("extension", EXTENSION), ("custom", "i32")],
     INT_ITEM,
     fallible=True,
     calls=DATE_CALLS
@@ -1534,17 +1573,19 @@ def _meridiem(context, directive):
             (
                 "some",
                 context.if_(
-                    context.less(context.use("h"), context.constant_i8(12)),
+                    context.less(context.use("hour"), context.constant_i8(12)),
                     context.enum(MERIDIEM, "am"),
                     context.enum(MERIDIEM, "pm"),
                 ),
             ),
             ("none", _require(context, directive, "requires_time")),
         ],
-        bind="h",
+        bind="hour",
     )
     return context.match(
-        _broken_down_time_field(context, "meridiem"), [("some", context.use("mr")), ("none", by_hour)], bind="mr"
+        _broken_down_time_field(context, "meridiem"),
+        [("some", context.use("meridiem")), ("none", by_hour)],
+        bind="meridiem",
     )
 
 
@@ -1570,25 +1611,25 @@ def _strings(context):
         out = context.text_constant(MONTH_FULL[11][:length] if length else MONTH_FULL[11])
         for i in reversed(range(11)):
             out = context.if_(
-                context.equal(context.use("mo"), context.constant_i64(i + 1)),
+                context.equal(context.use("month"), context.constant_i64(i + 1)),
                 context.text_constant(MONTH_FULL[i][:length] if length else MONTH_FULL[i]),
                 out,
             )
-        return [context.let("mo", _month(context, directive))], out
+        return [context.let("month", _month(context, directive))], out
 
     swap = context.match(
-        context.get(context.parameter("ext"), "flag"),
+        context.get(context.parameter("extension"), "flag"),
         [
             (
                 "some",
                 context.match(
-                    context.use("fl"),
+                    context.use("given_flag"),
                     [(flag, _yes(context) if flag == "swapcase" else _no(context)) for flag in FLAG_VARIANTS],
                 ),
             ),
             ("none", _no(context)),
         ],
-        bind="fl",
+        bind="given_flag",
     )
 
     def lower():
@@ -1598,7 +1639,7 @@ def _strings(context):
 
     def upper():
         return context.match(
-            context.use("mp"),
+            context.use("printed_meridiem"),
             [
                 ("am", context.if_(swap, context.text_constant("am"), context.text_constant("AM"))),
                 ("pm", context.if_(swap, context.text_constant("pm"), context.text_constant("PM"))),
@@ -1615,13 +1656,13 @@ def _strings(context):
         "b": lambda: month("b", 3),
         "h": lambda: month("b", 3),
         "P": lambda: ([], lower()),
-        "p": lambda: ([context.let("mp", _meridiem(context, "p"))], upper()),
+        "p": lambda: ([context.let("printed_meridiem", _meridiem(context, "p"))], upper()),
     }
 
 
 @function(
     "strtime_str_item",
-    [("tm", BROKEN_DOWN_TIME_REF), ("ext", EXTENSION), ("custom", "i32")],
+    [("tm", BROKEN_DOWN_TIME_REF), ("extension", EXTENSION), ("custom", "i32")],
     STR_ITEM,
     fallible=True,
     calls=["broken_down_time_date_ok", "date_weekday"],
@@ -1647,7 +1688,7 @@ def _statement_of(context, call):
 def _pad_number(context, number, width):
     """`write_int_pad2` / `write_int_pad4` of the i64 `number` (not negative, within the width)."""
     return _statement_of(
-        context, context.call("text_print_int", number, context.constant_i8(width), context.parameter("w"))
+        context, context.call("text_print_int", number, context.constant_i8(width), context.parameter("sink"))
     )
 
 
@@ -1659,7 +1700,7 @@ def _absolute(context, name):
 
 DIRECTIVE_CALLS = (
     ["broken_down_time_date_ok"]
-    + ["sink_push", "sink_len", "text_print_int", "text_print", "strtime_int_item", "strtime_str_item"]
+    + ["sink_push", "sink_length", "text_print_int", "text_print", "strtime_int_item", "strtime_str_item"]
     + ["strtime_write_int", "strtime_write_str", "fraction_print", "strtime_write_offset"]
     + ["broken_down_time_timestamp_ok", "time_zone_to_offset_info", "offset_print"]
 )
@@ -1667,7 +1708,7 @@ DIRECTIVE_CALLS = (
 
 @function(
     "strtime_directive",
-    [("tm", BROKEN_DOWN_TIME_REF), ("ext", EXTENSION), ("custom", "i32"), ("w", SINK)],
+    [("tm", BROKEN_DOWN_TIME_REF), ("extension", EXTENSION), ("custom", "i32"), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=DIRECTIVE_CALLS,
@@ -1679,7 +1720,7 @@ def strtime_directive(context):
     use = context.use
 
     def extension_field(field):
-        return context.get(context.parameter("ext"), field)
+        return context.get(context.parameter("extension"), field)
 
     def colons():
         return extension_field("colons")
@@ -1687,72 +1728,76 @@ def strtime_directive(context):
     def offset_item(directive, colon, minute, second, requirement):
         write = context.call(
             "strtime_write_offset",
-            use("o"),
+            use("offset"),
             context.constant(colon, "bool"),
             context.constant(minute, "bool"),
             context.constant(second, "bool"),
-            context.parameter("w"),
+            context.parameter("sink"),
         )
         return context.match(
             _broken_down_time_field(context, "offset"),
             [("some", context.return_(write)), ("none", _require(context, directive, requirement, colons))],
-            bind="o",
+            bind="offset",
         )
 
     def fraction(precision):
-        return context.return_(context.call("fraction_print", precision, subsecond(), context.parameter("w")))
+        return context.return_(context.call("fraction_print", precision, subsecond(), context.parameter("sink")))
 
     def subsecond():
-        return use("ss")
+        return use("subsecond")
 
     def width_is(name):
         return context.match(
             extension_field("width"),
-            [("some", context.equal(use("wd"), context.constant_i16(name))), ("none", _no(context))],
-            bind="wd",
+            [("some", context.equal(use("given_width"), context.constant_i16(name))), ("none", _no(context))],
+            bind="given_width",
         )
 
     def width_none():
-        return context.match(extension_field("width"), [("some", _no(context)), ("none", _yes(context))], bind="wn")
+        return context.match(
+            extension_field("width"), [("some", _no(context)), ("none", _yes(context))], bind="given_width"
+        )
 
     def subsec(body, missing):
-        return context.match(_broken_down_time_field(context, "subsec"), [("some", body), ("none", missing)], bind="ss")
+        return context.match(
+            _broken_down_time_field(context, "subsec"), [("some", body), ("none", missing)], bind="subsecond"
+        )
 
     def other(ch):
         if ch == "D":
             return context.sequence(
-                context.let("mo", _month(context, "D")),
-                _pad_number(context, use("mo"), 2),
-                push(context, "w", "/"),
-                context.let("dd", _day(context, "D")),
-                _pad_number(context, use("dd"), 2),
-                push(context, "w", "/"),
-                context.let("y", context.remainder(_year(context, "D"), context.constant_i64(100))),
-                context.if_(context.less(use("y"), context.constant_i64(0)), push(context, "w", "-")),
-                _pad_number(context, _absolute(context, "y"), 2),
-                done(context, "w"),
+                context.let("month", _month(context, "D")),
+                _pad_number(context, use("month"), 2),
+                push(context, "sink", "/"),
+                context.let("day", _day(context, "D")),
+                _pad_number(context, use("day"), 2),
+                push(context, "sink", "/"),
+                context.let("year", context.remainder(_year(context, "D"), context.constant_i64(100))),
+                context.if_(context.less(use("year"), context.constant_i64(0)), push(context, "sink", "-")),
+                _pad_number(context, _absolute(context, "year"), 2),
+                done(context, "sink"),
             )
         if ch == "F":
             return context.sequence(
-                context.let("y", _year(context, "F")),
-                context.if_(context.less(use("y"), context.constant_i64(0)), push(context, "w", "-")),
-                _pad_number(context, _absolute(context, "y"), 4),
-                push(context, "w", "-"),
-                context.let("mo", _month(context, "F")),
-                _pad_number(context, use("mo"), 2),
-                push(context, "w", "-"),
-                context.let("dd", _day(context, "F")),
-                _pad_number(context, use("dd"), 2),
-                done(context, "w"),
+                context.let("year", _year(context, "F")),
+                context.if_(context.less(use("year"), context.constant_i64(0)), push(context, "sink", "-")),
+                _pad_number(context, _absolute(context, "year"), 4),
+                push(context, "sink", "-"),
+                context.let("month", _month(context, "F")),
+                _pad_number(context, use("month"), 2),
+                push(context, "sink", "-"),
+                context.let("day", _day(context, "F")),
+                _pad_number(context, use("day"), 2),
+                done(context, "sink"),
             )
         if ch in "RT":
-            units = [("hour", "hh"), ("minute", "mm")] + ([("second", "sc")] if ch == "T" else [])
+            units = [("hour", "hour"), ("minute", "minute")] + ([("second", "second")] if ch == "T" else [])
             statements = []
             for i, (field, name) in enumerate(units):
                 if i:
-                    statements.append(push(context, "w", ":"))
+                    statements.append(push(context, "sink", ":"))
                 statements += [context.let(name, _time_unit(context, field, ch)), _pad_number(context, use(name), 2)]
-            return context.sequence(*statements, done(context, "w"))
+            return context.sequence(*statements, done(context, "sink"))
         if ch == "Q":
             by_offset = context.match(
                 _broken_down_time_field(context, "offset"),
@@ -1762,22 +1807,22 @@ def strtime_directive(context):
                         context.return_(
                             context.call(
                                 "strtime_write_offset",
-                                use("o"),
+                                use("offset"),
                                 context.not_equal(colons(), context.constant_i8(0)),
                                 _yes(context),
                                 _no(context),
-                                context.parameter("w"),
+                                context.parameter("sink"),
                             )
                         ),
                     ),
                     ("none", _require(context, "Q", "requires_time_zone_or_offset", colons)),
                 ],
-                bind="o",
+                bind="offset",
             )
             return context.match(
                 _broken_down_time_field(context, "iana"),
                 [
-                    ("some", context.return_(context.call("text_print", use("iana"), context.parameter("w")))),
+                    ("some", context.return_(context.call("text_print", use("iana"), context.parameter("sink")))),
                     ("none", by_offset),
                 ],
                 bind="iana",
@@ -1793,7 +1838,9 @@ def strtime_directive(context):
             return context.sequence(*out, offset_item("z", True, False, False, "requires_offset"))
         if ch == "Z":
             abbreviation = context.match(
-                context.get(context.call("time_zone_to_offset_info", use("tz"), use("ts")), "abbreviation"),
+                context.get(
+                    context.call("time_zone_to_offset_info", use("time_zone"), use("timestamp")), "abbreviation"
+                ),
                 [
                     (
                         "text",
@@ -1802,24 +1849,27 @@ def strtime_directive(context):
                                 "strtime_write_str",
                                 extension_field("flag"),
                                 context.constant_i8(CASE_UPPER),
-                                use("ab"),
-                                context.parameter("w"),
+                                use("abbreviation"),
+                                context.parameter("sink"),
                             )
                         ),
                     ),
-                    ("offset", context.return_(context.call("offset_print", use("ab"), context.parameter("w")))),
+                    (
+                        "offset",
+                        context.return_(context.call("offset_print", use("abbreviation"), context.parameter("sink"))),
+                    ),
                 ],
-                bind="ab",
+                bind="abbreviation",
             )
             at = context.match(
                 context.call("broken_down_time_timestamp_ok", context.parameter("tm")),
                 [("some", abbreviation), ("none", _require(context, "Z", "requires_instant"))],
-                bind="ts",
+                bind="timestamp",
             )
             return context.match(
                 _broken_down_time_field(context, "tz"),
                 [("some", at), ("none", _require(context, "Z", "requires_time_zone"))],
-                bind="tz",
+                bind="time_zone",
             )
         if ch == "f":
             zero = context.return_(
@@ -1828,12 +1878,12 @@ def strtime_directive(context):
                     extension_field("flag"),
                     context.constant_i8(CASE_AS_IS),
                     context.text_constant("0"),
-                    context.parameter("w"),
+                    context.parameter("sink"),
                 )
             )
             body = context.sequence(
                 context.if_(width_is(0), _require(context, "f", "zero_precision_float")),
-                context.if_(context.and_(context.equal(use("ss"), context.constant_i32(0)), width_none()), zero),
+                context.if_(context.and_(context.equal(use("subsecond"), context.constant_i32(0)), width_none()), zero),
                 fraction(extension_field("width")),
             )
             return subsec(body, _require(context, "f", "requires_time"))
@@ -1847,17 +1897,19 @@ def strtime_directive(context):
 
     def dot():
         """`%.f`: nothing without a fraction (or with a zero one and no width, or a zero width), else `.` and it."""
-        empty = context.or_(context.and_(context.equal(use("ss"), context.constant_i32(0)), width_none()), width_is(0))
-        body = context.sequence(
-            context.if_(empty, done(context, "w")), push(context, "w", "."), fraction(extension_field("width"))
+        empty = context.or_(
+            context.and_(context.equal(use("subsecond"), context.constant_i32(0)), width_none()), width_is(0)
         )
-        return subsec(body, done(context, "w"))
+        body = context.sequence(
+            context.if_(empty, done(context, "sink")), push(context, "sink", "."), fraction(extension_field("width"))
+        )
+        return subsec(body, done(context, "sink"))
 
     int_item = context.sequence(
         context.let(
             "item",
             context.call(
-                "strtime_int_item", context.parameter("tm"), context.parameter("ext"), context.parameter("custom")
+                "strtime_int_item", context.parameter("tm"), context.parameter("extension"), context.parameter("custom")
             ),
         ),
         context.return_(
@@ -1866,7 +1918,7 @@ def strtime_directive(context):
                 extension_field("flag"),
                 extension_field("width"),
                 use("item"),
-                context.parameter("w"),
+                context.parameter("sink"),
             )
         ),
     )
@@ -1874,7 +1926,7 @@ def strtime_directive(context):
         context.let(
             "item",
             context.call(
-                "strtime_str_item", context.parameter("tm"), context.parameter("ext"), context.parameter("custom")
+                "strtime_str_item", context.parameter("tm"), context.parameter("extension"), context.parameter("custom")
             ),
         ),
         context.return_(
@@ -1883,7 +1935,7 @@ def strtime_directive(context):
                 extension_field("flag"),
                 context.get(use("item"), "case"),
                 context.get(use("item"), "text"),
-                context.parameter("w"),
+                context.parameter("sink"),
             )
         ),
     )
@@ -1901,16 +1953,16 @@ def strtime_directive(context):
 
 # --- the format loops (jiff's `Formatter::format`) ---
 
-LOOP_CALLS = ["text_len", "text_byte", "sink_push", "sink_len", "strtime_utf8_len", "strtime_extension_parse"]
+LOOP_CALLS = ["text_length", "text_byte", "sink_push", "sink_length", "strtime_utf8_length", "strtime_extension_parse"]
 LOOP_CALLS += ["strtime_directive"]
 
 
 def _custom_text(context):
-    """The format of the custom directive of `ext` (one of `CUSTOM_DIRECTIVES`) by the config's `Custom` and the
+    """The format of the custom directive of `extension` (one of `CUSTOM_DIRECTIVES`) by the config's `Custom` and the
     `^` flag (jiff's `Custom` methods)."""
 
     def extension_field(field):
-        return context.get(context.use("ext"), field)
+        return context.get(context.use("extension"), field)
 
     upper = context.match(
         extension_field("flag"),
@@ -1918,13 +1970,13 @@ def _custom_text(context):
             (
                 "some",
                 context.match(
-                    context.use("fl"),
+                    context.use("given_flag"),
                     [(flag, _yes(context) if flag == "uppercase" else _no(context)) for flag in FLAG_VARIANTS],
                 ),
             ),
             ("none", _no(context)),
         ],
-        bind="fl",
+        bind="given_flag",
     )
 
     def chain(kind):
@@ -1942,7 +1994,7 @@ def _custom_text(context):
     kinds = context.match(
         context.get(context.parameter("config"), "custom"), [(kind, chain(kind)) for kind in ["default", "posix"]]
     )
-    return [context.let("upper", upper), context.let("custom_fmt", kinds)]
+    return [context.let("upper", upper), context.let("custom_format", kinds)]
 
 
 def _format_loop(context, top):
@@ -1959,10 +2011,10 @@ def _format_loop(context, top):
         return context.constant_i32(0) if top else context.parameter("custom")
 
     def is_custom():
-        return _one_of(context, lambda: context.get(use("ext"), "directive"), CUSTOM_DIRECTIVES)
+        return _one_of(context, lambda: context.get(use("extension"), "directive"), CUSTOM_DIRECTIVES)
 
     def directive(result):
-        args = (context.parameter("tm"), use("ext"), custom(), context.parameter("w"))
+        args = (context.parameter("tm"), use("extension"), custom(), context.parameter("sink"))
         return (
             call_result(context, "strtime_directive", *args)
             if result
@@ -1973,9 +2025,9 @@ def _format_loop(context, top):
         args = (
             context.parameter("tm"),
             context.parameter("config"),
-            use("custom_fmt"),
-            context.get(use("ext"), "directive"),
-            context.parameter("w"),
+            use("custom_format"),
+            context.get(use("extension"), "directive"),
+            context.parameter("sink"),
         )
         call = (
             call_result(context, "strtime_format_custom", *args)
@@ -1992,81 +2044,82 @@ def _format_loop(context, top):
         return context.if_(is_custom(), nested(result), directive(result)) if top else directive(result)
 
     def catch():
-        return context.sequence(push(context, "w", "%"), context.set(use("pos"), use("orig")))
+        return context.sequence(push(context, "sink", "%"), context.set(use("position"), use("directive_start")))
 
     def after():
-        return context.set(use("pos"), context.get(use("ext"), "pos"))
+        return context.set(use("position"), context.get(use("extension"), "position"))
 
     strict = context.sequence(
-        context.let("ext", context.call("strtime_extension_parse", context.parameter("fmt"), use("pos"))),
+        context.let("extension", context.call("strtime_extension_parse", context.parameter("fmt"), use("position"))),
         dispatch(False),
         after(),
     )
     parsed = context.sequence(
-        context.let("ext", use("xr")), context.match(dispatch(True), [("ok", after()), ("err", catch())], bind="dr")
+        context.let("extension", use("parsed_extension")),
+        context.match(dispatch(True), [("ok", after()), ("err", catch())], bind="written"),
     )
     leniently = context.match(
-        call_result(context, "strtime_extension_parse", context.parameter("fmt"), use("pos")),
+        call_result(context, "strtime_extension_parse", context.parameter("fmt"), use("position")),
         [("ok", parsed), ("err", catch())],
-        bind="xr",
+        bind="parsed_extension",
     )
     percent = context.sequence(
         _bump(context),
         context.if_(
-            context.greater_or_equal(use("pos"), use("len")),
+            context.greater_or_equal(use("position"), use("length")),
             context.if_(
                 lenient(),
-                context.sequence(push(context, "w", "%"), context.break_("fmt")),
+                context.sequence(push(context, "sink", "%"), context.break_("format")),
                 context.fail("strftime_unexpected_end_after_percent"),
             ),
         ),
-        context.let("orig", use("pos")),
+        context.let("directive_start", use("position")),
         context.if_(lenient(), leniently, strict),
     )
     copy = context.sequence(
         context.let("i", context.constant_i64(0)),
         context.loop(
             "copy",
-            context.if_(context.greater_or_equal(use("i"), use("n")), context.break_("copy")),
-            push(context, "w", _at(context, context.add(use("pos"), use("i")))),
+            context.if_(context.greater_or_equal(use("i"), use("sequence_length")), context.break_("copy")),
+            push(context, "sink", _at(context, context.add(use("position"), use("i")))),
             _bump(context, "i"),
         ),
-        context.set(use("pos"), context.add(use("pos"), use("n"))),
+        context.set(use("position"), context.add(use("position"), use("sequence_length"))),
     )
     # lenient: the maximal invalid prefix is U+FFFD
     replace = context.sequence(
-        *[push(context, "w", context.constant_i32(value)) for value in "�".encode()],
-        context.set(use("pos"), context.subtract(use("pos"), use("n"))),
+        *[push(context, "sink", context.constant_i32(value)) for value in "�".encode()],
+        context.set(use("position"), context.subtract(use("position"), use("sequence_length"))),
     )
     unicode = context.sequence(
-        context.let("n", context.call("strtime_utf8_len", context.parameter("fmt"), use("pos"))),
+        context.let("sequence_length", context.call("strtime_utf8_length", context.parameter("fmt"), use("position"))),
         context.if_(
-            context.greater(use("n"), context.constant_i64(0)),
+            context.greater(use("sequence_length"), context.constant_i64(0)),
             copy,
             context.if_(lenient(), replace, context.fail("strftime_invalid_utf8")),
         ),
     )
     literal = context.if_(
-        context.less(use("b"), context.constant_i32(0x80)),
-        context.sequence(push(context, "w", use("b")), _bump(context)),
+        context.less(use("current"), context.constant_i32(0x80)),
+        context.sequence(push(context, "sink", use("current")), _bump(context)),
         unicode,
     )
     return context.sequence(
-        context.let("len", context.call("text_len", context.parameter("fmt"))),
-        context.let("pos", context.constant_i64(0)),
+        context.let("length", context.call("text_length", context.parameter("fmt"))),
+        context.let("position", context.constant_i64(0)),
         context.loop(
-            "fmt",
-            context.if_(context.greater_or_equal(use("pos"), use("len")), context.break_("fmt")),
-            context.let("b", _at(context, use("pos"))),
-            context.if_(context.not_equal(use("b"), byte(context, "%")), literal, percent),
+            "format",
+            context.if_(context.greater_or_equal(use("position"), use("length")), context.break_("format")),
+            context.let("current", _at(context, use("position"))),
+            context.if_(context.not_equal(use("current"), byte(context, "%")), literal, percent),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "strtime_format_custom",
-    [("tm", BROKEN_DOWN_TIME_REF), ("config", CONFIG), ("fmt", TEXT), ("custom", "i32"), ("w", SINK)],
+    [("tm", BROKEN_DOWN_TIME_REF), ("config", CONFIG), ("fmt", TEXT), ("custom", "i32"), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=LOOP_CALLS,
@@ -2079,7 +2132,7 @@ def strtime_format_custom(context):
 
 @function(
     "broken_down_time_format_with_config",
-    [("tm", BROKEN_DOWN_TIME_REF), ("config", CONFIG), ("fmt", TEXT), ("w", SINK)],
+    [("tm", BROKEN_DOWN_TIME_REF), ("config", CONFIG), ("fmt", TEXT), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=LOOP_CALLS + ["strtime_format_custom"],
@@ -2095,7 +2148,7 @@ def _formatter(name, parameters, made, lenient, calls=()):
 
     @function(
         name,
-        parameters + [("w", SINK)],
+        parameters + [("sink", SINK)],
         "i64",
         fallible=True,
         calls=["broken_down_time_format_with_config", "strtime_config_new"]
@@ -2109,7 +2162,7 @@ def _formatter(name, parameters, made, lenient, calls=()):
         tm = context.parameter("tm") if made is None else context.use("tm_made")
         formatted = context.return_(
             context.call(
-                "broken_down_time_format_with_config", tm, config, context.parameter("fmt"), context.parameter("w")
+                "broken_down_time_format_with_config", tm, config, context.parameter("fmt"), context.parameter("sink")
             )
         )
         return formatted if made is None else context.sequence(context.let("tm_made", made(context)), formatted)

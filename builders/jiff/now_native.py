@@ -1,7 +1,7 @@
 """jiff-now-<platform>.atz (now_linux.py, now_wasi.py): the now area's functions (now.py) on the llvm kit, over
 jiff-llvm.atz built for the platform's triple (kit_native.py: its `setup` types, the functions the area calls,
-`fns`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every platform's
-libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `usize` and `isize`).
+`functions`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every
+platform's libc is reached through libc-hosted.atz (`size_t` and `ssize_t` its `usize` and `isize`).
 
 - every platform: `TZ` is `getenv`'s value, copied into an owned buffer; a file is `open(O_RDONLY | O_CLOEXEC)` then
   `read` to the end in chunks (retrying `EINTR`, as Rust's `read_to_end`), each chunk's bytes appended to the owned
@@ -35,29 +35,37 @@ PLATFORM_FUNCTIONS = ["system_clock", "system_monotonic", "system_zone_default",
 READ_CHUNK = 8192
 
 # the setup block's bindings (types), the module level's too
-SETUP = ["t_i64_p", "t_u64_p", "t_pv", "t_i32_p", "t_i8_p", "t_cache", "t_cache_p"]
+SETUP = [
+    "type_i64_pointer",
+    "type_u64_pointer",
+    "type_void_pointer",
+    "type_i32_pointer",
+    "type_i8_pointer",
+    "type_cache",
+    "type_cache_pointer",
+]
 
 
 def setup_types(builder, out):
-    """The types of the bodies, made in the module's setup block (after `o_system_cache`)."""
-    library = builder.use("lib")
+    """The types of the bodies, made in the module's setup block (after `option_system_cache`)."""
+    library = builder.use("library")
 
     def pointer(to):
         return builder.call(builder.field(library, "ptr"), to)
 
-    out.append(builder.let("t_pv", pointer(builder.field(library, "void"))))
-    out.append(builder.let("t_i32_p", pointer(builder.field(library, "i32"))))
+    out.append(builder.let("type_void_pointer", pointer(builder.field(library, "void"))))
+    out.append(builder.let("type_i32_pointer", pointer(builder.field(library, "i32"))))
     # the cache cell: the option of the entry
-    out.append(builder.let("t_cache", builder.field(builder.use("o_system_cache"), "type")))
-    out.append(builder.let("t_cache_p", pointer(builder.use("t_cache"))))
-    out.append(builder.let("t_i64_p", pointer(builder.field(library, "i64"))))
-    out.append(builder.let("t_u64_p", pointer(builder.field(library, "u64"))))
-    out.append(builder.let("t_i8_p", pointer(builder.field(library, "i8"))))
+    out.append(builder.let("type_cache", builder.field(builder.use("option_system_cache"), "type")))
+    out.append(builder.let("type_cache_pointer", pointer(builder.use("type_cache"))))
+    out.append(builder.let("type_i64_pointer", pointer(builder.field(library, "i64"))))
+    out.append(builder.let("type_u64_pointer", pointer(builder.field(library, "u64"))))
+    out.append(builder.let("type_i8_pointer", pointer(builder.field(library, "i8"))))
 
 
 def top(builder, statements):
     """The module-level dependencies of the bodies: libc, the text constants and the static blocks."""
-    library = builder.use("lib")
+    library = builder.use("library")
 
     def dependency(name, factory, field):
         statements.append(
@@ -69,17 +77,17 @@ def top(builder, statements):
             )
         )
 
-    statements.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    statements.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
-    statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
-    dependency("jiff_c_tz", "cstr_dep", entry("text", builder.string("TZ")))
+    statements.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
+    statements.append(builder.let("vector_system", builder.import_local("vector_system", vec.FILE_SYS)))
+    statements.append(builder.let("vector_data_key", builder.field(builder.use("vector_system"), "data_key")))
+    dependency("jiff_c_string_tz", "cstr_dep", entry("text", builder.string("TZ")))
     dependency("jiff_cache_registered", "alloc_dep", entry("ty", builder.field(library, "i8")))
-    dependency("jiff_cache", "alloc_dep", entry("ty", builder.use("t_cache")))
-    statements.append(builder.let("t_void", builder.field(library, "void")))
+    dependency("jiff_cache", "alloc_dep", entry("ty", builder.use("type_cache")))
+    statements.append(builder.let("type_void", builder.field(library, "void")))
 
 
 class Code:
-    """Staged code in a kit function body (module bindings one stage up); every body is one block labeled `fn`."""
+    """Staged code in a kit function body (module bindings one stage up); every body is one block labeled `function`."""
 
     def __init__(self, builder, body, libc):
         self.builder = builder
@@ -93,8 +101,8 @@ class Code:
         return self.builder.lower(self.builder.field(self.builder.use(base), name))
 
     def type_(self, primitive):
-        """The target type `prim` (a lib field: `i32`, `u64`, ...)."""
-        return self.lower_field("lib", primitive)
+        """The target type `primitive` (a library field: `i32`, `u64`, ...)."""
+        return self.lower_field("library", primitive)
 
     def number(self, value, primitive):
         return self.builder.module_builder.as_(self.builder.number(value), self.type_(primitive))
@@ -103,7 +111,7 @@ class Code:
         return self.builder.call_method(value, "wrap", self.type_(primitive))
 
     def conversion(self, name, value, to):
-        return convert(self.builder, self.lower_field("lib", name), value, to)
+        return convert(self.builder, self.lower_field("library", name), value, to)
 
     def cast(self, value, type_binding):
         """The pointer `value` as the pointer type binding `type_binding`."""
@@ -114,7 +122,7 @@ class Code:
 
     def function_pointer(self, function):
         """The module-level function `function` as a `ptr(void)` (a C callback)."""
-        return self.conversion("fn_to_ptr", self.lower_use(function), self.lower_use("t_pv"))
+        return self.conversion("fn_to_ptr", self.lower_use(function), self.lower_use("type_void_pointer"))
 
     def call(self, callable, *arguments):
         """A call of the module-level callable `callable`."""
@@ -126,25 +134,27 @@ class Code:
     def libc(self, function, *arguments):
         builder = self.builder
         return builder.call(
-            self.lower_field("c", function),
+            self.lower_field("libc", function),
             builder.tuple() if not arguments else arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
         )
 
     def leave(self, value):
-        return self.builder.module_builder.return_to("fn", value)
+        return self.builder.module_builder.return_to("function", value)
 
     def loop(self, label, *statements):
         builder = self.builder
         return builder.module_builder.labeled(
             label,
-            builder.module_builder.loop(builder.module_builder.labeled(label + "_c", builder.sequence(*statements))),
+            builder.module_builder.loop(
+                builder.module_builder.labeled(label + "_continue", builder.sequence(*statements))
+            ),
         )
 
     def break_(self, label):
         return self.builder.module_builder.return_label(label)
 
     def continue_(self, label):
-        return self.builder.module_builder.return_label(label + "_c")
+        return self.builder.module_builder.return_label(label + "_continue")
 
     def if_(self, condition, *then):
         return self.builder.if_only(condition, self.builder.sequence(*then))
@@ -171,7 +181,7 @@ class Code:
         return self.builder.module_builder.as_(self.builder.boolean(value), self.type_("i1"))
 
     def byte(self, view, index):
-        """The byte `i` (a usize) of the `str` `view` (an expression thunk), as an i32."""
+        """The byte `index` (a usize) of the `str` `view` (an expression thunk), as an i32."""
         return self.builder.module_builder.as_(self.builder.call_method(view(), "at", index), self.type_("i32"))
 
     def length(self, view):
@@ -184,12 +194,12 @@ class Code:
 
     def string_of(self, pointer, length):
         """The `str` over `length` (a usize) bytes at the `ptr(u8)` `pointer`."""
-        return self.builder.module_builder.as_(self.builder.tuple(pointer, length), self.lower_use("str_of"))
+        return self.builder.module_builder.as_(self.builder.tuple(pointer, length), self.lower_use("string_of"))
 
     def text_dependency(self, name):
         """The `str` of the text dependency `name`."""
         return self.builder.module_builder.as_(
-            self.builder.call(self.lower_use(name), self.builder.tuple()), self.lower_use("str_of")
+            self.builder.call(self.lower_use(name), self.builder.tuple()), self.lower_use("string_of")
         )
 
     def c_string(self, name):
@@ -203,7 +213,7 @@ class Code:
         drops)."""
         builder = self.builder
         return [
-            builder.let(name, builder.call(self.lower_use("bytes_new"), builder.tuple())),
+            builder.let(name, builder.call(self.lower_use("byte_vector_new"), builder.tuple())),
             builder.call_method(builder.use(name), "zeroed", length),
         ]
 
@@ -217,16 +227,16 @@ class Code:
             builder.tuple(self.number(0, "usize"), length),
         )
         return [
-            builder.let("out", builder.call(self.lower_use("bytes_new"), builder.tuple())),
+            builder.let("out", builder.call(self.lower_use("byte_vector_new"), builder.tuple())),
             builder.call_method(builder.use("out"), "extend", sub_slice),
         ]
 
     def data(self, name):
         """The raw storage of the byte vec binding `name` (vec's sys `data_key`): the buffer a platform call fills."""
-        return self.builder.module_builder.field(self.builder.use(name), self.lower_use("vec_data_key"))
+        return self.builder.module_builder.field(self.builder.use(name), self.lower_use("vector_data_key"))
 
     def union(self, name, variant, payload=None):
-        """The kit union `name`'s (`n_<enum>`) value `variant`."""
+        """The kit union `name`'s (`enum_<enum>`) value `variant`."""
         builder = self.builder
         union = self.body.union(name)
         return builder.module_builder.as_(
@@ -241,22 +251,24 @@ class Code:
         return self.builder.call(self.builder.field(self.body.option(type_), "none"), self.builder.tuple())
 
     def block(self, *statements):
-        """The body: one block labeled `fn`, left by `leave`."""
+        """The body: one block labeled `function`, left by `leave`."""
         builder = self.builder
-        return [builder.return_(builder.module_builder.labeled("fn", builder.sequence(*statements)))]
+        return [builder.return_(builder.module_builder.labeled("function", builder.sequence(*statements)))]
 
 
 def _cache_cell(code):
     """The cache cell's place: the option of the entry."""
     builder = code.builder
-    return pointer_at(builder, code.cast(code.call("jiff_cache", builder.tuple()), "t_cache_p"), builder.number(0))
+    return pointer_at(
+        builder, code.cast(code.call("jiff_cache", builder.tuple()), "type_cache_pointer"), builder.number(0)
+    )
 
 
 def _registered(code):
     """The place of the flag set once `jiff_cache_clear` is registered."""
     builder = code.builder
     return pointer_at(
-        builder, code.cast(code.call("jiff_cache_registered", builder.tuple()), "t_i8_p"), builder.number(0)
+        builder, code.cast(code.call("jiff_cache_registered", builder.tuple()), "type_i8_pointer"), builder.number(0)
     )
 
 
@@ -296,7 +308,7 @@ def _cache_clear(builder, statements, code):
             code.lower_field("values", "elem_put"), builder.tuple(_cache_cell(code), code.none("system_cache"))
         ),
     )
-    statements.append(typed_func_dep(builder, builder.use("lib"), "jiff_cache_clear", [], [], "t_void", body))
+    statements.append(typed_func_dep(builder, builder.use("library"), "jiff_cache_clear", [], [], "type_void", body))
 
 
 def c_string_path(code, name):
@@ -308,17 +320,17 @@ def c_string_path(code, name):
         return builder.use("path")
 
     return [
-        builder.let(name, builder.call(code.lower_use("bytes_new"), builder.tuple())),
-        builder.let("ci", code.number(0, "usize")),
+        builder.let(name, builder.call(code.lower_use("byte_vector_new"), builder.tuple())),
+        builder.let("index", code.number(0, "usize")),
         code.loop(
-            "cpath",
-            code.if_(code.greater_or_equal(builder.use("ci"), code.length(path)), code.break_("cpath")),
+            "copy_path",
+            code.if_(code.greater_or_equal(builder.use("index"), code.length(path)), code.break_("copy_path")),
             code.if_(
-                code.equal(code.byte(path, builder.use("ci")), code.number(0, "i32")),
-                code.leave(code.none("bytes_buf")),
+                code.equal(code.byte(path, builder.use("index")), code.number(0, "i32")),
+                code.leave(code.none("bytes_buffer")),
             ),
-            builder.call_method(builder.use(name), "push", builder.call_method(path(), "at", builder.use("ci"))),
-            builder.module_builder.set(builder.use("ci"), code.add(builder.use("ci"), code.number(1, "usize"))),
+            builder.call_method(builder.use(name), "push", builder.call_method(path(), "at", builder.use("index"))),
+            builder.module_builder.set(builder.use("index"), code.add(builder.use("index"), code.number(1, "usize"))),
         ),
         builder.call_method(builder.use(name), "push", code.number(0, "u8")),
     ]
@@ -330,59 +342,63 @@ def _libc_bodies(code):
 
     def environment_time_zone():
         return code.block(
-            builder.let("p", code.libc("getenv", code.c_string("jiff_c_tz"))),
-            code.if_(code.is_null(builder.use("p")), code.leave(code.union("n_system_env_reading", "unset"))),
-            builder.let("n", code.libc("strlen", builder.use("p"))),
-            builder.let("tz", builder.call(code.lower_use("bytes_new"), builder.tuple())),
-            builder.call_method(builder.use("tz"), "extend", code.string_of(builder.use("p"), builder.use("n"))),
-            code.leave(code.union("n_system_env_reading", "value", builder.use("tz"))),
+            builder.let("value", code.libc("getenv", code.c_string("jiff_c_string_tz"))),
+            code.if_(code.is_null(builder.use("value")), code.leave(code.union("enum_system_env_reading", "unset"))),
+            builder.let("length", code.libc("strlen", builder.use("value"))),
+            builder.let("tz", builder.call(code.lower_use("byte_vector_new"), builder.tuple())),
+            builder.call_method(
+                builder.use("tz"), "extend", code.string_of(builder.use("value"), builder.use("length"))
+            ),
+            code.leave(code.union("enum_system_env_reading", "value", builder.use("tz"))),
         )
 
     def read_file():
-        errno = pointer_at(builder, code.cast(code.libc("__errno_location"), "t_i32_p"), builder.number(0))
+        errno = pointer_at(builder, code.cast(code.libc("__errno_location"), "type_i32_pointer"), builder.number(0))
         return code.block(
-            *c_string_path(code, "cp"),
+            *c_string_path(code, "c_path"),
             builder.let(
-                "fd",
+                "file_descriptor",
                 code.libc(
                     "open",
-                    code.data("cp"),
+                    code.data("c_path"),
                     code.number(code.libc_constants.o_rdonly | code.libc_constants.o_cloexec, "i32"),
                 ),
             ),
-            code.if_(code.less(builder.use("fd"), code.number(0, "i32")), code.leave(code.none("bytes_buf"))),
-            builder.let("buf", builder.call(code.lower_use("bytes_new"), builder.tuple())),
+            code.if_(
+                code.less(builder.use("file_descriptor"), code.number(0, "i32")), code.leave(code.none("bytes_buffer"))
+            ),
+            builder.let("buffer", builder.call(code.lower_use("byte_vector_new"), builder.tuple())),
             *code.fresh_bytes("chunk", code.number(READ_CHUNK, "usize")),
             code.loop(
                 "read",
                 builder.let(
-                    "got",
+                    "read_count",
                     code.libc(
                         "read",
-                        builder.use("fd"),
-                        code.cast(code.data("chunk"), "t_pv"),
+                        builder.use("file_descriptor"),
+                        code.cast(code.data("chunk"), "type_void_pointer"),
                         code.number(READ_CHUNK, "usize"),
                     ),
                 ),
                 code.if_(
-                    code.less(builder.use("got"), code.number(0, "isize")),
+                    code.less(builder.use("read_count"), code.number(0, "isize")),
                     code.if_(code.equal(errno, code.number(code.libc_constants.eintr, "i32")), code.continue_("read")),
-                    code.libc("close", builder.use("fd")),
-                    code.leave(code.none("bytes_buf")),
+                    code.libc("close", builder.use("file_descriptor")),
+                    code.leave(code.none("bytes_buffer")),
                 ),
-                code.if_(code.equal(builder.use("got"), code.number(0, "isize")), code.break_("read")),
+                code.if_(code.equal(builder.use("read_count"), code.number(0, "isize")), code.break_("read")),
                 builder.call_method(
-                    builder.use("buf"),
+                    builder.use("buffer"),
                     "extend",
                     builder.call_method(
                         builder.call_method(builder.use("chunk"), "slice", builder.tuple()),
                         "sub",
-                        builder.tuple(code.number(0, "usize"), code.count(builder.use("got"))),
+                        builder.tuple(code.number(0, "usize"), code.count(builder.use("read_count"))),
                     ),
                 ),
             ),
-            code.libc("close", builder.use("fd")),
-            code.leave(code.some("bytes_buf", builder.use("buf"))),
+            code.libc("close", builder.use("file_descriptor")),
+            code.leave(code.some("bytes_buffer", builder.use("buffer"))),
         )
 
     return {"system_env_tz": environment_time_zone, "system_read_file": read_file}
@@ -405,40 +421,44 @@ def _kit_bodies(builder, body, platform):
 def module(builder, platform):
     now = kit_native.now_functions()
     now_names = {function.name for function in now}
-    jiff_llvm = builder.use("jl")
+    jiff_llvm = builder.use("jiff_llvm")
     statements = [
         builder.let(
             "jiff_" + kit_native.NOW, builder.import_local("jiff_" + kit_native.NOW, core.file_of(kit_native.NOW))
         ),
-        builder.let("lib", builder.import_local("lib", kit_native.LIB)),
-        builder.let("jl", builder.import_local("jl", kit_native.FILE)),
+        builder.let("library", builder.import_local("library", kit_native.LIB)),
+        builder.let("jiff_llvm", builder.import_local("jiff_llvm", kit_native.FILE)),
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
     # jiff-llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
     function_types = {
-        "fn_t_" + function.name for function in spec.functions_for(kit_native.KIT) if function.name not in now_names
+        "function_type_" + function.name
+        for function in spec.functions_for(kit_native.KIT)
+        if function.name not in now_names
     }
     function_types |= {
-        "fn_tp_" + function.name for function in spec.functions_for(kit_native.KIT) if function.name not in now_names
+        "function_type_public_" + function.name
+        for function in spec.functions_for(kit_native.KIT)
+        if function.name not in now_names
     }
     for name in kit_native.setup_names():
         if name not in function_types:
             statements.append(builder.let(name, builder.field(jiff_llvm, "setup", name)))
     for name in kit_native.now_calls():
-        statements.append(builder.let("fn_" + name, builder.field(jiff_llvm, "fns", name)))
+        statements.append(builder.let("function_" + name, builder.field(jiff_llvm, "functions", name)))
     for name in kit_native.now_texts():
         statements.append(builder.let(name, builder.field(jiff_llvm, "texts", name)))
     # the bodies' own types, made in a setup block of their own
     setup = [
-        builder.let("lib", builder.import_local("lib", kit_native.LIB)),
-        builder.let("jl", builder.import_local("jl", kit_native.FILE)),
+        builder.let("library", builder.import_local("library", kit_native.LIB)),
+        builder.let("jiff_llvm", builder.import_local("jiff_llvm", kit_native.FILE)),
     ]
-    setup.append(builder.let("o_system_cache", builder.field(jiff_llvm, "setup", "o_system_cache")))
+    setup.append(builder.let("option_system_cache", builder.field(jiff_llvm, "setup", "option_system_cache")))
     setup_types(builder, setup)
     setup.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in SETUP])))
-    statements.append(builder.let("kn", builder.lower(builder.module_builder.sequence(setup))))
+    statements.append(builder.let("body_types", builder.lower(builder.module_builder.sequence(setup))))
     for name in SETUP:
-        statements.append(builder.let(name, builder.field(builder.use("kn"), name)))
+        statements.append(builder.let(name, builder.field(builder.use("body_types"), name)))
     top(builder, statements)
     platform.imports(builder, statements)
     for function in now:

@@ -67,8 +67,8 @@ error("datetime_printer_time_zone_unnamed")
 
 
 def _print(context, name, *args):
-    """The statement calling the printer `name` with `args` and the sink `w`."""
-    return context.sequence(context.call(name, *args, context.parameter("w")), context.sequence())
+    """The statement calling the printer `name` with `args` and the sink `sink`."""
+    return context.sequence(context.call(name, *args, context.parameter("sink")), context.sequence())
 
 
 def _int(context, value, width):
@@ -81,8 +81,8 @@ def _text(context, value):
 
 
 def _lower(context, lowercase, character):
-    """The statement printing the ASCII letter `ch`, lowercased when `lowercase()` (a thunk) holds."""
-    return push(context, "w", context.if_(lowercase(), byte(context, character.lower()), byte(context, character)))
+    """The statement printing the ASCII letter `character`, lowercased when `lowercase()` (a thunk) holds."""
+    return push(context, "sink", context.if_(lowercase(), byte(context, character.lower()), byte(context, character)))
 
 
 def _printer_lower(context):
@@ -137,41 +137,49 @@ def datetime_printer_lowercase(context):
 
 @function("datetime_printer_separator", [("printer", PRINTER), ("ascii_char", "i32")], PRINTER, fallible=True)
 def datetime_printer_separator(context):
-    def ch():
+    def ascii_char():
         return context.parameter("ascii_char")
 
     return context.sequence(
         context.if_(
-            context.or_(context.less(ch(), context.constant_i32(0)), context.greater(ch(), context.constant_i32(127))),
+            context.or_(
+                context.less(ascii_char(), context.constant_i32(0)),
+                context.greater(ascii_char(), context.constant_i32(127)),
+            ),
             context.fail("datetime_printer_separator_not_ascii"),
         ),
-        context.return_(_printer(context, separator=lambda: context.wrap(ch(), "i8"))),
+        context.return_(_printer(context, separator=lambda: context.wrap(ascii_char(), "i8"))),
     )
 
 
 @function("datetime_printer_precision", [("printer", PRINTER), ("precision", OPTION_PRECISION)], PRINTER, fallible=True)
 def datetime_printer_precision(context):
     given = context.sequence(
-        context.let("p64", context.wrap(context.use("p"), "i64")), context.check("p64", "fmt_precision")
+        context.let("digits_i64", context.wrap(context.use("digits"), "i64")),
+        context.check("digits_i64", "fmt_precision"),
     )
     return context.sequence(
-        context.match(context.parameter("precision"), [("some", given), ("none", context.sequence())], bind="p"),
+        context.match(context.parameter("precision"), [("some", given), ("none", context.sequence())], bind="digits"),
         context.return_(_printer(context, precision=lambda: context.parameter("precision"))),
     )
 
 
 @function(
     "date_to_string",
-    [("date", DATE), ("w", SINK)],
+    [("date", DATE), ("sink", SINK)],
     "i64",
-    calls=["text_print", "text_print_int", "sink_push", "sink_len"],
+    calls=["text_print", "text_print_int", "sink_push", "sink_length"],
 )
 def date_to_string(context):
     """`Date`'s `Display` (the printer's `print_date`, which no option changes)."""
     return _dated(
         context,
         "date",
-        lambda field: [_int(context, field("month")(), 2), push(context, "w", "-"), _int(context, field("day")(), 2)],
+        lambda field: [
+            _int(context, field("month")(), 2),
+            push(context, "sink", "-"),
+            _int(context, field("day")(), 2),
+        ],
     )
 
 
@@ -183,15 +191,15 @@ def _dated(context, param, rest):
         return lambda: context.get(context.parameter(param), field)
 
     return context.sequence(
-        *_year(context, field_of("year")), push(context, "w", "-"), *rest(field_of), done(context, "w")
+        *_year(context, field_of("year")), push(context, "sink", "-"), *rest(field_of), done(context, "sink")
     )
 
 
 @function(
     "iso_week_date_to_string",
-    [("iso_week_date", ISO_WEEK_DATE), ("w", SINK)],
+    [("iso_week_date", ISO_WEEK_DATE), ("sink", SINK)],
     "i64",
-    calls=["text_print", "text_print_int", "weekday_to_monday_one", "sink_push", "sink_len"],
+    calls=["text_print", "text_print_int", "weekday_to_monday_one", "sink_push", "sink_length"],
 )
 def iso_week_date_to_string(context):
     """`ISOWeekDate`'s `Display` (the default printer's `print_iso_week_date`)."""
@@ -203,9 +211,9 @@ def iso_week_date_to_string(context):
         context,
         "iso_week_date",
         lambda field: [
-            push(context, "w", "W"),
+            push(context, "sink", "W"),
             _int(context, field("week")(), 2),
-            push(context, "w", "-"),
+            push(context, "sink", "-"),
             _int(context, weekday(field), 1),
         ],
     )
@@ -213,19 +221,19 @@ def iso_week_date_to_string(context):
 
 @function(
     "datetime_printer_date_to_string",
-    [("printer", PRINTER), ("date", DATE), ("w", SINK)],
+    [("printer", PRINTER), ("date", DATE), ("sink", SINK)],
     "i64",
     calls=["date_to_string"],
 )
 def datetime_printer_date_to_string(context):
-    return context.return_(context.call("date_to_string", context.parameter("date"), context.parameter("w")))
+    return context.return_(context.call("date_to_string", context.parameter("date"), context.parameter("sink")))
 
 
 @function(
     "datetime_printer_time_to_string",
-    [("printer", PRINTER), ("time", TIME), ("w", SINK)],
+    [("printer", PRINTER), ("time", TIME), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
+    calls=["text_print_int", "fraction_print", "sink_push", "sink_length"],
 )
 def datetime_printer_time_to_string(context):
     def time_field(field):
@@ -237,36 +245,37 @@ def datetime_printer_time_to_string(context):
     fraction = context.match(
         precision(),
         [
-            ("some", context.greater(context.use("p"), context.constant(0, "i16"))),
+            ("some", context.greater(context.use("digits"), context.constant(0, "i16"))),
             ("none", context.not_equal(time_field("subsec_nanosecond"), context.constant_i32(0))),
         ],
-        bind="p",
+        bind="digits",
     )
     return context.sequence(
         _int(context, time_field("hour"), 2),
-        push(context, "w", ":"),
+        push(context, "sink", ":"),
         _int(context, time_field("minute"), 2),
-        push(context, "w", ":"),
+        push(context, "sink", ":"),
         _int(context, time_field("second"), 2),
         context.if_(
             fraction,
             context.sequence(
-                push(context, "w", "."), _print(context, "fraction_print", precision(), time_field("subsec_nanosecond"))
+                push(context, "sink", "."),
+                _print(context, "fraction_print", precision(), time_field("subsec_nanosecond")),
             ),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "datetime_printer_datetime_to_string",
-    [("printer", PRINTER), ("datetime", DATETIME), ("w", SINK)],
+    [("printer", PRINTER), ("datetime", DATETIME), ("sink", SINK)],
     "i64",
-    calls=["date_to_string", "datetime_printer_time_to_string", "sink_push", "sink_len"],
+    calls=["date_to_string", "datetime_printer_time_to_string", "sink_push", "sink_length"],
 )
 def datetime_printer_datetime_to_string(context):
     def separator():
-        return context.use("sep")
+        return context.use("separator")
 
     upper = context.and_(
         context.greater_or_equal(separator(), context.constant_i32(ord("A"))),
@@ -274,53 +283,53 @@ def datetime_printer_datetime_to_string(context):
     )
     return context.sequence(
         _print(context, "date_to_string", context.get(context.parameter("datetime"), "date")),
-        context.let("sep", context.wrap(context.get(context.parameter("printer"), "separator"), "i32")),
+        context.let("separator", context.wrap(context.get(context.parameter("printer"), "separator"), "i32")),
         context.if_(
             context.and_(_printer_lower(context), upper),
             context.set(separator(), context.add(separator(), context.constant_i32(32))),
         ),
-        push(context, "w", separator()),
+        push(context, "sink", separator()),
         _print(
             context,
             "datetime_printer_time_to_string",
             context.parameter("printer"),
             context.get(context.parameter("datetime"), "time"),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "offset_print_rounded",
-    [("offset", OFFSET), ("w", SINK)],
+    [("offset", OFFSET), ("sink", SINK)],
     "i64",
-    calls=["offset_round_to_nearest_minute", "text_print_int", "sink_push", "sink_len"],
+    calls=["offset_round_to_nearest_minute", "text_print_int", "sink_push", "sink_length"],
 )
 def offset_print_rounded(context):
     """jiff's `print_offset_rounded`: `+hh:mm` (`-` for a negative offset), rounded to the nearest minute."""
 
     def hours_minutes(field):
-        return context.get(context.use("hm"), field)
+        return context.get(context.use("hours_minutes"), field)
 
     return context.sequence(
         context.if_(
             context.less(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0)),
-            push(context, "w", "-"),
-            push(context, "w", "+"),
+            push(context, "sink", "-"),
+            push(context, "sink", "+"),
         ),
-        context.let("hm", context.call("offset_round_to_nearest_minute", context.parameter("offset"))),
+        context.let("hours_minutes", context.call("offset_round_to_nearest_minute", context.parameter("offset"))),
         _int(context, hours_minutes("hours"), 2),
-        push(context, "w", ":"),
+        push(context, "sink", ":"),
         _int(context, hours_minutes("minutes"), 2),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "offset_print_full_precision",
-    [("offset", OFFSET), ("w", SINK)],
+    [("offset", OFFSET), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "sink_push", "sink_len"],
+    calls=["text_print_int", "sink_push", "sink_length"],
 )
 def offset_print_full_precision(context):
     """jiff's `print_offset_full_precision`: `+hh:mm`, then `:ss` when the seconds aren't zero."""
@@ -328,64 +337,66 @@ def offset_print_full_precision(context):
     def seconds():
         return context.wrap(context.get(context.parameter("offset"), "seconds"), "i64")
 
-    def mag(value):
+    def magnitude(value):
         return context.if_(context.less(value(), context.constant_i64(0)), context.negate(value()), value())
 
     return context.sequence(
-        context.if_(context.less(seconds(), context.constant_i64(0)), push(context, "w", "-"), push(context, "w", "+")),
-        _int(context, mag(lambda: context.divide(seconds(), context.constant_i64(3600))), 2),
-        push(context, "w", ":"),
+        context.if_(
+            context.less(seconds(), context.constant_i64(0)), push(context, "sink", "-"), push(context, "sink", "+")
+        ),
+        _int(context, magnitude(lambda: context.divide(seconds(), context.constant_i64(3600))), 2),
+        push(context, "sink", ":"),
         _int(
             context,
-            mag(
+            magnitude(
                 lambda: context.remainder(context.divide(seconds(), context.constant_i64(60)), context.constant_i64(60))
             ),
             2,
         ),
-        context.let("sec", mag(lambda: context.remainder(seconds(), context.constant_i64(60)))),
+        context.let("seconds", magnitude(lambda: context.remainder(seconds(), context.constant_i64(60)))),
         context.if_(
-            context.greater(context.use("sec"), context.constant_i64(0)),
-            context.sequence(push(context, "w", ":"), _int(context, context.use("sec"), 2)),
+            context.greater(context.use("seconds"), context.constant_i64(0)),
+            context.sequence(push(context, "sink", ":"), _int(context, context.use("seconds"), 2)),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "datetime_printer_timestamp_to_string",
-    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("w", SINK)],
+    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("sink", SINK)],
     "i64",
-    calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "sink_push", "sink_len"],
+    calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "sink_push", "sink_length"],
 )
 def datetime_printer_timestamp_to_string(context):
     utc = context.new(OFFSET, seconds=context.constant_i32(0))
     return context.sequence(
-        context.let("dt", context.call("offset_to_datetime", utc, context.parameter("timestamp"))),
-        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("dt")),
+        context.let("datetime", context.call("offset_to_datetime", utc, context.parameter("timestamp"))),
+        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("datetime")),
         _lower(context, lambda: _printer_lower(context), "Z"),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "datetime_printer_timestamp_with_offset_to_string",
-    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("offset", OFFSET), ("w", SINK)],
+    [("printer", PRINTER), ("timestamp", TIMESTAMP), ("offset", OFFSET), ("sink", SINK)],
     "i64",
     calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "offset_print_rounded"],
 )
 def datetime_printer_timestamp_with_offset_to_string(context):
     return context.sequence(
         context.let(
-            "dt", context.call("offset_to_datetime", context.parameter("offset"), context.parameter("timestamp"))
+            "datetime", context.call("offset_to_datetime", context.parameter("offset"), context.parameter("timestamp"))
         ),
-        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("dt")),
-        context.return_(context.call("offset_print_rounded", context.parameter("offset"), context.parameter("w"))),
+        _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), context.use("datetime")),
+        context.return_(context.call("offset_print_rounded", context.parameter("offset"), context.parameter("sink"))),
     )
 
 
 @function(
     "datetime_printer_zoned_to_string",
-    [("printer", PRINTER), ("zoned", ZONED_REF), ("w", SINK)],
+    [("printer", PRINTER), ("zoned", ZONED_REF), ("sink", SINK)],
     "i64",
     calls=[
         "datetime_printer_datetime_to_string",
@@ -394,7 +405,7 @@ def datetime_printer_timestamp_with_offset_to_string(context):
         "text_print",
         "offset_print_rounded",
         "sink_push",
-        "sink_len",
+        "sink_length",
     ],
 )
 def datetime_printer_zoned_to_string(context):
@@ -403,7 +414,7 @@ def datetime_printer_zoned_to_string(context):
 
     annotated = context.sequence(
         _print(context, "offset_print_rounded", zoned_field("offset")),
-        push(context, "w", "["),
+        push(context, "sink", "["),
         context.match(
             context.call("time_zone_iana_name", zoned_field("time_zone")),
             [
@@ -412,23 +423,23 @@ def datetime_printer_zoned_to_string(context):
             ],
             bind="name",
         ),
-        push(context, "w", "]"),
+        push(context, "sink", "]"),
     )
     return context.sequence(
         _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), zoned_field("datetime")),
         context.if_(
             context.call("time_zone_is_unknown", zoned_field("time_zone")), _text(context, "Z[Etc/Unknown]"), annotated
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "datetime_printer_time_zone_to_string",
-    [("printer", PRINTER), ("tz", TZ_REF), ("w", SINK)],
+    [("printer", PRINTER), ("tz", TZ_REF), ("sink", SINK)],
     "i64",
     fallible=True,
-    calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_len", *KINDS_CALLS],
+    calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_length", *KINDS_CALLS],
 )
 def datetime_printer_time_zone_to_string(context):
     """jiff's `print_time_zone`: the IANA name (`UTC`, a TZif zone's), `Etc/Unknown`, a fixed offset in full
@@ -439,12 +450,12 @@ def datetime_printer_time_zone_to_string(context):
             [
                 ("utc", _text(context, "UTC")),
                 ("unknown", _text(context, "Etc/Unknown")),
-                ("fixed", _print(context, "offset_print_full_precision", context.use("k"))),
-                ("posix", _print(context, "posix_tz_to_string", context.call("posix_zone_view", context.use("k")))),
+                ("fixed", _print(context, "offset_print_full_precision", context.use("zone"))),
+                ("posix", _print(context, "posix_tz_to_string", context.call("posix_zone_view", context.use("zone")))),
                 (
                     "tzif",
                     context.match(
-                        context.get(context.call("tzif_zone_view", context.use("k")), "name"),
+                        context.get(context.call("tzif_zone_view", context.use("zone")), "name"),
                         [
                             ("some", _print(context, "text_print", context.use("name"))),
                             ("none", context.fail("datetime_printer_time_zone_unnamed")),
@@ -453,9 +464,9 @@ def datetime_printer_time_zone_to_string(context):
                     ),
                 ),
             ],
-            bind="k",
+            bind="zone",
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -463,7 +474,7 @@ def _pieces_offset(context, pieces_offset):
     """The statement printing the pieces offset `pieces_offset` (jiff's `print_pieces_offset`)."""
 
     def numeric_field(*fields):
-        return context.get(context.use("n"), *fields)
+        return context.get(context.use("numeric"), *fields)
 
     numeric = context.if_(
         context.and_(
@@ -473,13 +484,15 @@ def _pieces_offset(context, pieces_offset):
         _print(context, "offset_print_rounded", numeric_field("offset")),
     )
     return context.match(
-        pieces_offset, [("zulu", _lower(context, lambda: _printer_lower(context), "Z")), ("numeric", numeric)], bind="n"
+        pieces_offset,
+        [("zulu", _lower(context, lambda: _printer_lower(context), "Z")), ("numeric", numeric)],
+        bind="numeric",
     )
 
 
 @function(
     "datetime_printer_pieces_to_string",
-    [("printer", PRINTER), ("pieces", PIECES), ("w", SINK)],
+    [("printer", PRINTER), ("pieces", PIECES), ("sink", SINK)],
     "i64",
     calls=[
         "datetime_printer_datetime_to_string",
@@ -487,7 +500,7 @@ def _pieces_offset(context, pieces_offset):
         "offset_print_rounded",
         "text_print",
         "sink_push",
-        "sink_len",
+        "sink_length",
     ],
 )
 def datetime_printer_pieces_to_string(context):
@@ -508,41 +521,43 @@ def datetime_printer_pieces_to_string(context):
         return _print(context, "datetime_printer_datetime_to_string", context.parameter("printer"), datetime_value)
 
     with_time = context.sequence(
-        datetime(context.use("t")),
+        datetime(context.use("time")),
         context.match(
             pieces_field("offset"),
-            [("some", _pieces_offset(context, context.use("o"))), ("none", context.sequence())],
-            bind="o",
+            [("some", _pieces_offset(context, context.use("pieces_offset"))), ("none", context.sequence())],
+            bind="pieces_offset",
         ),
     )
     without_time = context.match(
         pieces_field("offset"),
         [
-            ("some", context.sequence(datetime(midnight()), _pieces_offset(context, context.use("o")))),
+            ("some", context.sequence(datetime(midnight()), _pieces_offset(context, context.use("pieces_offset")))),
             ("none", _print(context, "date_to_string", pieces_field("date"))),
         ],
-        bind="o",
+        bind="pieces_offset",
     )
     kind = context.match(
-        context.get(context.use("a"), "kind"),
+        context.get(context.use("annotation"), "kind"),
         [
-            ("named", _print(context, "text_print", context.use("k"))),
-            ("offset", _print(context, "offset_print_rounded", context.use("k"))),
+            ("named", _print(context, "text_print", context.use("annotation_value"))),
+            ("offset", _print(context, "offset_print_rounded", context.use("annotation_value"))),
         ],
-        bind="k",
+        bind="annotation_value",
     )
     annotation = context.sequence(
-        push(context, "w", "["),
-        context.if_(context.get(context.use("a"), "critical"), push(context, "w", "!")),
+        push(context, "sink", "["),
+        context.if_(context.get(context.use("annotation"), "critical"), push(context, "sink", "!")),
         kind,
-        push(context, "w", "]"),
+        push(context, "sink", "]"),
     )
     return context.sequence(
-        context.match(pieces_field("time"), [("some", with_time), ("none", without_time)], bind="t"),
+        context.match(pieces_field("time"), [("some", with_time), ("none", without_time)], bind="time"),
         context.match(
-            pieces_field("time_zone_annotation"), [("some", annotation), ("none", context.sequence())], bind="a"
+            pieces_field("time_zone_annotation"),
+            [("some", annotation), ("none", context.sequence())],
+            bind="annotation",
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -552,11 +567,11 @@ def datetime_printer_pieces_to_string(context):
 def _display(name, param, type_, printer_function, extra=()):
     parameters = [(param, type_)] + list(extra)
 
-    @function(name, parameters + [("w", SINK)], "i64", calls=["datetime_printer_new", printer_function])
+    @function(name, parameters + [("sink", SINK)], "i64", calls=["datetime_printer_new", printer_function])
     def gen(context):
         args = [context.parameter(name) for name, _ in parameters]
         return context.return_(
-            context.call(printer_function, context.call("datetime_printer_new"), *args, context.parameter("w"))
+            context.call(printer_function, context.call("datetime_printer_new"), *args, context.parameter("sink"))
         )
 
 
@@ -602,9 +617,9 @@ def _any(context, conditions):
 
 @function(
     "span_printer_span_to_string",
-    [("printer", SPAN_PRINTER), ("span", SPAN), ("w", SINK)],
+    [("printer", SPAN_PRINTER), ("span", SPAN), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
+    calls=["text_print_int", "fraction_print", "sink_push", "sink_length"],
 )
 def span_printer_span_to_string(context):
     """jiff's temporal `print_span`: each nonzero unit with its designator, `PT0S` for a zero span; with subsecond
@@ -644,16 +659,26 @@ def span_printer_span_to_string(context):
         context.remainder(field("nanoseconds"), context.constant_i64(10**9)),
     )
     subsecond = context.sequence(
-        context.let("secs", total),
-        context.let("sub", sub),
-        context.set(use("secs"), context.add(use("secs"), context.divide(use("sub"), context.constant_i64(10**9)))),
-        context.set(use("sub"), context.remainder(use("sub"), context.constant_i64(10**9))),
-        _int(context, use("secs"), 1),
+        context.let("seconds", total),
+        context.let("fraction_nanoseconds", sub),
+        context.set(
+            use("seconds"),
+            context.add(use("seconds"), context.divide(use("fraction_nanoseconds"), context.constant_i64(10**9))),
+        ),
+        context.set(
+            use("fraction_nanoseconds"), context.remainder(use("fraction_nanoseconds"), context.constant_i64(10**9))
+        ),
+        _int(context, use("seconds"), 1),
         context.if_(
-            context.not_equal(use("sub"), context.constant_i64(0)),
+            context.not_equal(use("fraction_nanoseconds"), context.constant_i64(0)),
             context.sequence(
-                push(context, "w", "."),
-                _print(context, "fraction_print", context.none(OPTION_PRECISION), context.wrap(use("sub"), "i32")),
+                push(context, "sink", "."),
+                _print(
+                    context,
+                    "fraction_print",
+                    context.none(OPTION_PRECISION),
+                    context.wrap(use("fraction_nanoseconds"), "i32"),
+                ),
             ),
         ),
         _lower(context, lower, "S"),
@@ -661,20 +686,20 @@ def span_printer_span_to_string(context):
     no_time = context.sequence(
         context.if_(
             context.not_(_any(context, [nonzero(unit_name) for unit_name, _ in CALENDAR])),
-            context.sequence(push(context, "w", "T"), push(context, "w", "0"), _lower(context, lower, "S")),
+            context.sequence(push(context, "sink", "T"), push(context, "sink", "0"), _lower(context, lower, "S")),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
     return context.sequence(
         context.if_(
             context.less(context.get(context.parameter("span"), "sign"), context.constant_i8(0)),
-            push(context, "w", "-"),
+            push(context, "sink", "-"),
         ),
-        push(context, "w", "P"),
-        *[unit(unit_name, ch) for unit_name, ch in CALENDAR],
+        push(context, "sink", "P"),
+        *[unit(unit_name, designator) for unit_name, designator in CALENDAR],
         context.if_(context.not_(_any(context, [nonzero(unit_name) for unit_name in TIME_UNITS])), no_time),
-        push(context, "w", "T"),
-        *[unit(unit_name, ch) for unit_name, ch in CLOCK],
+        push(context, "sink", "T"),
+        *[unit(unit_name, designator) for unit_name, designator in CLOCK],
         context.if_(
             _any(context, [nonzero(unit_name) for unit_name in SUBSECOND]),
             subsecond,
@@ -682,20 +707,20 @@ def span_printer_span_to_string(context):
                 nonzero("seconds"), context.sequence(_int(context, field("seconds"), 1), _lower(context, lower, "S"))
             ),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "span_printer_duration_to_string",
-    [("printer", SPAN_PRINTER), ("duration", SIGNED_DURATION), ("w", SINK)],
+    [("printer", SPAN_PRINTER), ("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
+    calls=["text_print_int", "fraction_print", "sink_push", "sink_length"],
 )
 def span_printer_duration_to_string(context):
     """jiff's temporal `print_signed_duration`: `-` when negative, then `PT`, the hours and minutes (when the
-    magnitude is a minute or more, each when nonzero) and the seconds. The magnitude is kept negated (`m`, never
-    positive), so `i64::MIN` seconds need no negation."""
+    magnitude is a minute or more, each when nonzero) and the seconds. The magnitude is kept negated
+    (`negated_seconds`, never positive), so `i64::MIN` seconds need no negation."""
     use = context.use
 
     def secs():
@@ -705,62 +730,67 @@ def span_printer_duration_to_string(context):
         return _printer_lower(context)
 
     big = context.sequence(
-        context.set(use("big"), context.constant(True, "bool")),
-        context.let("h", context.negate(context.divide(use("m"), context.constant_i64(3600)))),
-        context.let("r", context.remainder(use("m"), context.constant_i64(3600))),
-        context.let("mi", context.negate(context.divide(use("r"), context.constant_i64(60)))),
-        context.set(use("m"), context.remainder(use("r"), context.constant_i64(60))),
+        context.set(use("at_least_a_minute"), context.constant(True, "bool")),
+        context.let("hours", context.negate(context.divide(use("negated_seconds"), context.constant_i64(3600)))),
+        context.let("remainder_seconds", context.remainder(use("negated_seconds"), context.constant_i64(3600))),
+        context.let("minutes", context.negate(context.divide(use("remainder_seconds"), context.constant_i64(60)))),
+        context.set(use("negated_seconds"), context.remainder(use("remainder_seconds"), context.constant_i64(60))),
         context.if_(
-            context.not_equal(use("h"), context.constant_i64(0)),
-            context.sequence(_int(context, use("h"), 1), _lower(context, lower, "H")),
+            context.not_equal(use("hours"), context.constant_i64(0)),
+            context.sequence(_int(context, use("hours"), 1), _lower(context, lower, "H")),
         ),
         context.if_(
-            context.not_equal(use("mi"), context.constant_i64(0)),
-            context.sequence(_int(context, use("mi"), 1), _lower(context, lower, "M")),
+            context.not_equal(use("minutes"), context.constant_i64(0)),
+            context.sequence(_int(context, use("minutes"), 1), _lower(context, lower, "M")),
         ),
     )
     seconds = context.sequence(
-        _int(context, context.negate(use("m")), 1),
+        _int(context, context.negate(use("negated_seconds")), 1),
         context.if_(
-            context.not_equal(use("ns"), context.constant_i32(0)),
+            context.not_equal(use("nanoseconds"), context.constant_i32(0)),
             context.sequence(
-                push(context, "w", "."), _print(context, "fraction_print", context.none(OPTION_PRECISION), use("ns"))
+                push(context, "sink", "."),
+                _print(context, "fraction_print", context.none(OPTION_PRECISION), use("nanoseconds")),
             ),
         ),
         _lower(context, lower, "S"),
     )
     return context.sequence(
-        context.let("ns", context.get(context.parameter("duration"), "nanos")),
+        context.let("nanoseconds", context.get(context.parameter("duration"), "nanos")),
         context.if_(
             context.or_(
-                context.less(secs(), context.constant_i64(0)), context.less(use("ns"), context.constant_i32(0))
+                context.less(secs(), context.constant_i64(0)), context.less(use("nanoseconds"), context.constant_i32(0))
             ),
-            push(context, "w", "-"),
+            push(context, "sink", "-"),
         ),
         context.if_(
-            context.less(use("ns"), context.constant_i32(0)), context.set(use("ns"), context.negate(use("ns")))
+            context.less(use("nanoseconds"), context.constant_i32(0)),
+            context.set(use("nanoseconds"), context.negate(use("nanoseconds"))),
         ),
-        push(context, "w", "P"),
-        push(context, "w", "T"),
-        context.let("m", context.if_(context.greater(secs(), context.constant_i64(0)), context.negate(secs()), secs())),
-        context.let("big", context.constant(False, "bool")),
-        context.if_(context.less_or_equal(use("m"), context.constant_i64(-60)), big),
+        push(context, "sink", "P"),
+        push(context, "sink", "T"),
+        context.let(
+            "negated_seconds",
+            context.if_(context.greater(secs(), context.constant_i64(0)), context.negate(secs()), secs()),
+        ),
+        context.let("at_least_a_minute", context.constant(False, "bool")),
+        context.if_(context.less_or_equal(use("negated_seconds"), context.constant_i64(-60)), big),
         context.if_(
             context.or_(
-                context.not_(use("big")),
+                context.not_(use("at_least_a_minute")),
                 context.or_(
-                    context.not_equal(use("m"), context.constant_i64(0)),
-                    context.not_equal(use("ns"), context.constant_i32(0)),
+                    context.not_equal(use("negated_seconds"), context.constant_i64(0)),
+                    context.not_equal(use("nanoseconds"), context.constant_i32(0)),
                 ),
             ),
             seconds,
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
-    "span_to_string", [("span", SPAN), ("w", SINK)], "i64", calls=["span_printer_new", "span_printer_span_to_string"]
+    "span_to_string", [("span", SPAN), ("sink", SINK)], "i64", calls=["span_printer_new", "span_printer_span_to_string"]
 )
 def span_to_string(context):
     return context.return_(
@@ -768,14 +798,14 @@ def span_to_string(context):
             "span_printer_span_to_string",
             context.call("span_printer_new"),
             context.parameter("span"),
-            context.parameter("w"),
+            context.parameter("sink"),
         )
     )
 
 
 @function(
     "signed_duration_to_string",
-    [("duration", SIGNED_DURATION), ("w", SINK)],
+    [("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=["span_printer_new", "span_printer_duration_to_string"],
 )
@@ -785,7 +815,7 @@ def signed_duration_to_string(context):
             "span_printer_duration_to_string",
             context.call("span_printer_new"),
             context.parameter("duration"),
-            context.parameter("w"),
+            context.parameter("sink"),
         )
     )
 
@@ -813,8 +843,8 @@ def _with(context, **set_):
 
 def _numeric(context, offset):
     """The `pieces_offset` of the offset `offset()` (`PiecesOffset::from(Offset)`)."""
-    neg = context.less(context.get(offset(), "seconds"), context.constant_i32(0))
-    return context.enum(PIECES_OFFSET, "numeric", context.new(NUMERIC_OFFSET, offset=offset(), is_negative=neg))
+    negative = context.less(context.get(offset(), "seconds"), context.constant_i32(0))
+    return context.enum(PIECES_OFFSET, "numeric", context.new(NUMERIC_OFFSET, offset=offset(), is_negative=negative))
 
 
 def _annotation(context, kind):
@@ -847,11 +877,11 @@ def _pieces_at(context, offset, pieces_offset):
     """The pieces of the parameter `timestamp`'s datetime at `offset`, with the pieces offset `pieces_offset`."""
 
     def datetime_field(field):
-        return context.get(context.use("dt"), field)
+        return context.get(context.use("datetime"), field)
 
     option_offset = context.some(OPTION_PIECES_OFFSET, pieces_offset)
     return context.sequence(
-        context.let("dt", context.call("offset_to_datetime", offset, context.parameter("timestamp"))),
+        context.let("datetime", context.call("offset_to_datetime", offset, context.parameter("timestamp"))),
         context.return_(
             _pieces(
                 context,
@@ -921,9 +951,9 @@ def pieces_offset_to_numeric_offset(context):
             context.parameter("offset"),
             [
                 ("zulu", context.new(OFFSET, seconds=context.constant_i32(0))),
-                ("numeric", context.get(context.use("n"), "offset")),
+                ("numeric", context.get(context.use("numeric"), "offset")),
             ],
-            bind="n",
+            bind="numeric",
         )
     )
 
@@ -936,11 +966,13 @@ def pieces_to_numeric_offset(context):
             [
                 (
                     "some",
-                    context.some(OPTION_OFFSET, context.call("pieces_offset_to_numeric_offset", context.use("o"))),
+                    context.some(
+                        OPTION_OFFSET, context.call("pieces_offset_to_numeric_offset", context.use("pieces_offset"))
+                    ),
                 ),
                 ("none", context.none(OPTION_OFFSET)),
             ],
-            bind="o",
+            bind="pieces_offset",
         )
     )
 
@@ -1003,8 +1035,8 @@ def pieces_offset_from_numeric(context):
 
 @function("pieces_numeric_offset_from_offset", [("offset", OFFSET)], NUMERIC_OFFSET)
 def pieces_numeric_offset_from_offset(context):
-    neg = context.less(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0))
-    return context.return_(context.new(NUMERIC_OFFSET, offset=context.parameter("offset"), is_negative=neg))
+    negative = context.less(context.get(context.parameter("offset"), "seconds"), context.constant_i32(0))
+    return context.return_(context.new(NUMERIC_OFFSET, offset=context.parameter("offset"), is_negative=negative))
 
 
 @function("pieces_numeric_offset_with_negative_zero", [("offset", NUMERIC_OFFSET)], NUMERIC_OFFSET)
@@ -1053,11 +1085,13 @@ def time_zone_annotation_to_time_zone_with(context):
         [
             (
                 "named",
-                context.return_(context.call("time_zone_database_get", context.parameter("db"), context.use("k"))),
+                context.return_(
+                    context.call("time_zone_database_get", context.parameter("db"), context.use("annotation_value"))
+                ),
             ),
-            ("offset", context.return_(context.call("time_zone_fixed", context.use("k")))),
+            ("offset", context.return_(context.call("time_zone_fixed", context.use("annotation_value")))),
         ],
-        bind="k",
+        bind="annotation_value",
     )
 
 
@@ -1085,13 +1119,13 @@ def pieces_to_time_zone_with(context):
     found = context.return_(
         context.some(
             OPTION_TIME_ZONE,
-            context.call("time_zone_annotation_to_time_zone_with", context.use("a"), context.parameter("db")),
+            context.call("time_zone_annotation_to_time_zone_with", context.use("annotation"), context.parameter("db")),
         )
     )
     return context.match(
         context.get(context.parameter("pieces"), "time_zone_annotation"),
         [("some", found), ("none", context.return_(context.none(OPTION_TIME_ZONE)))],
-        bind="a",
+        bind="annotation",
     )
 
 

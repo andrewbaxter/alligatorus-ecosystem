@@ -6,27 +6,35 @@ kits write), named as the function (a function with a body per i128 representati
 it stages the function's body
 in the caller's context. The ops (`operations(f)`):
 
-    t_<prim>        the target's type for each abstract prim (i8 i16 i32 i64 bool) and kit type (text sink)
-    s_<struct>      each struct's type: a record literal cast to it constructs one
-    n_<enum>        each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
-    o_<ty>          each option (`spec.option`): the target's option of `ty`, with the constructors `some(v)` and
-                    `none(())`; read with `match` on `some` and `none`
-    l_<ty>          each list (`spec.list_`, dynamic-only areas): the list type of `ty` (`new`, `push`, `len`, `get`,
-                    `set`: Context's `list_*`)
-    e               the error union: `{type, <variant>...}`, a constructor per variant (one without a payload
-                    takes `()`)
-    r_<ty>          each result union: `{type, ok, err}`
-    f_<callee>      each function the body calls (a fallible one returns its result union)
-    k_<hex>         each text constant the body uses (`Context.text_constant`: its UTF-8 bytes in hex), the kit's
-                    `text` of it
-    <param>         the function's parameters
+    type_<prim>                 the target's type for each abstract prim (i8 i16 i32 i64 bool) and kit type (text
+                                sink)
+    struct_<struct>             each struct's type: a record literal cast to it constructs one
+    enum_<enum>                 each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
+    option_constructors_<ty>    each option (`spec.option`): the target's option of `ty`, with the constructors
+                                `some(v)` and `none(())`; read with `match` on `some` and `none`
+    option_type_<ty>            each option's type
+    list_type_<ty>              each list (`spec.list_`, dynamic-only areas): the list type of `ty` (`new`, `push`,
+                                `len`, `get`, `set`: Context's `list_*`)
+    error                       the error union: `{type, <variant>...}`, a constructor per variant (one without a
+                                payload takes `()`)
+    result_<ty>                 each result union: `{type, ok, err}`
+    function_<callee>           each function the body calls (a fallible one returns its result union)
+    reference_type_<ty>         the type of a borrow of `ty`, for each borrowed parameter's
+    text_<hex>                  each text constant the body uses (`Context.text_constant`: its UTF-8 bytes in hex),
+                                the kit's `text` of it
+    <param>                     the function's parameters
 
-The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a return
-of the function's value: a fallible function's is its result union (`ok` with the value; `err` with an error, which a
-call of a fallible function also returns as soon as the callee yields one). An owned parameter (one owning something,
-spec.owns, not borrowed) is moved into a local of the block first (`Context.parameter_lets`), so each path leaving the
-block moves or drops it there: the parameter itself lives past the block, where paths moving it in some branches and
-not others would join. Only the matrix's standard forms are used, so the staged code works on every target."""
+No prefix starts another (`error` is a whole name), no parameter starts with one (`OPERATION_PREFIXES`), and no
+struct, enum, option or list name makes two op names equal. The core module binds each op `<op>` as `op_<op>`
+(json.ops_module).
+
+The staged code is an expression whose value is the function's: a block (labeled `function`) ending every path with a
+return of the function's value: a fallible function's is its result union (`ok` with the value; `err` with an error,
+which a call of a fallible function also returns as soon as the callee yields one). An owned parameter (one owning
+something, spec.owns, not borrowed) is moved into a local of the block first (`Context.parameter_lets`), so each path
+leaving the block moves or drops it there: the parameter itself lives past the block, where paths moving it in some
+branches and not others would join. Only the matrix's standard forms are used, so the staged code works on every
+target."""
 
 from ..json.json import ops_module
 from ..target_mb import graft, int_const
@@ -41,29 +49,47 @@ def file_of(area):
 
 
 # The label of a body's block: a body's value is the function's, and a return leaves it.
-FUNCTION_LABEL = "fn"
+FUNCTION_LABEL = "function"
+
+
+# The prefixes of the ops' names but the parameters' (see the module docstring), and the error union's whole name.
+OPERATION_PREFIXES = [
+    "type_",
+    "struct_",
+    "enum_",
+    "option_constructors_",
+    "option_type_",
+    "list_type_",
+    "result_",
+    "function_",
+    "reference_type_",
+    "text_",
+]
+ERROR_OPERATION = "error"
 
 
 def _all_operations(function):
+    for name, _ in function.parameters:
+        assert name != ERROR_OPERATION and not name.startswith(tuple(OPERATION_PREFIXES)), (function.name, name)
     return (
-        ["t_" + primitive for primitive in spec.PRIMITIVES + spec.KIT_TYPES]
-        + ["s_" + struct.name for struct in spec.STRUCTS]
-        + ["n_" + enum.name for enum in spec.ENUMS]
-        + ["o_" + type_ for type_ in spec.OPTIONS]
-        + ["ot_" + type_ for type_ in spec.OPTIONS]
-        + ["l_" + type_ for type_ in spec.LISTS]
-        + ["e"]
+        ["type_" + primitive for primitive in spec.PRIMITIVES + spec.KIT_TYPES]
+        + ["struct_" + struct.name for struct in spec.STRUCTS]
+        + ["enum_" + enum.name for enum in spec.ENUMS]
+        + ["option_constructors_" + type_ for type_ in spec.OPTIONS]
+        + ["option_type_" + type_ for type_ in spec.OPTIONS]
+        + ["list_type_" + type_ for type_ in spec.LISTS]
+        + [ERROR_OPERATION]
         + [spec.result_name(type_) for type_ in spec.results()]
-        + ["f_" + callee for callee in function.calls]
-        + ["rt_" + spec.ref_inner(type_) for _, type_ in function.parameters if spec.is_ref(type_)]
+        + ["function_" + callee for callee in function.calls]
+        + ["reference_type_" + spec.ref_inner(type_) for _, type_ in function.parameters if spec.is_ref(type_)]
         + [name for name, _ in function.parameters]
     )
 
 
 _OPERATIONS = {}
 
-# The prefix of a text constant's op (`Context.text_constant`): `k_` and the text's UTF-8 bytes in hex.
-TEXT_OPERATION_PREFIX = "k_"
+# The prefix of a text constant's op (`Context.text_constant`): `text_` and the text's UTF-8 bytes in hex.
+TEXT_OPERATION_PREFIX = "text_"
 
 
 def text_operation(value):
@@ -86,7 +112,7 @@ _READS = {"scope_use", "graft", "field"}
 
 def _parameter_local(param):
     """The local a body reads the parameter `param` through (Context.parameter_lets)."""
-    return "__own_" + param
+    return "__owned_" + param
 
 
 def _text_local(op):
@@ -120,7 +146,7 @@ def operations(function, representation):
         _OPERATIONS[key] = [name for name in _all_operations(function) if name in context.used] + sorted(
             name for name in context.used if is_text_operation(name)
         )
-        unused = {"f_" + callee for callee in function.calls} - context.used
+        unused = {"function_" + callee for callee in function.calls} - context.used
         assert not unused, (function.name, "declares calls it doesn't make", sorted(unused))
     return _OPERATIONS[key]
 
@@ -162,7 +188,7 @@ class Context:
 
     def fresh(self, prefix):
         self._count += 1
-        return "__" + prefix + str(self._count)
+        return "__" + prefix + "_" + str(self._count)
 
     def operation(self, name):
         self.used.add(name)
@@ -173,30 +199,33 @@ class Context:
     def type_(self, type_):
         """The target type of the type reference `ty`."""
         if spec.is_option(type_):
-            return self.operation("ot_" + spec.option_inner(type_))
+            return self.operation("option_type_" + spec.option_inner(type_))
         if spec.is_enum(type_):
-            return self.builder.field(self.operation("n_" + type_), "type")
+            return self.builder.field(self.operation("enum_" + type_), "type")
         if spec.is_ref(type_):
-            return self.operation("rt_" + spec.ref_inner(type_))
-        return self.operation(("t_" if spec.is_primitive(type_) or spec.is_kit_type(type_) else "s_") + type_)
+            return self.operation("reference_type_" + spec.ref_inner(type_))
+        return self.operation(("type_" if spec.is_primitive(type_) or spec.is_kit_type(type_) else "struct_") + type_)
 
     def enum(self, name, variant, payload=None):
         """The enum `name`'s value `variant` (carrying `payload` when the variant has one)."""
         enum = spec.enum_named(name)
         assert variant in enum.variants, (name, variant)
         assert (payload is None) == (enum.payloads[variant] is None), (name, variant)
-        op = self.operation("n_" + name)
+        op = self.operation("enum_" + name)
         made = self.builder.call(self.builder.field(op, variant), self.builder.tuple() if payload is None else payload)
-        return self.module_builder.as_(made, self.builder.field(self.operation("n_" + name), "type"))
+        return self.module_builder.as_(made, self.builder.field(self.operation("enum_" + name), "type"))
 
     def some(self, type_, value):
         """The option `ty` (`spec.option`'s reference) holding `value`."""
-        return self.builder.call(self.builder.field(self.operation("o_" + spec.option_inner(type_)), "some"), value)
+        return self.builder.call(
+            self.builder.field(self.operation("option_constructors_" + spec.option_inner(type_)), "some"), value
+        )
 
     def none(self, type_):
         """The empty option `ty`."""
         return self.builder.call(
-            self.builder.field(self.operation("o_" + spec.option_inner(type_)), "none"), self.builder.tuple()
+            self.builder.field(self.operation("option_constructors_" + spec.option_inner(type_)), "none"),
+            self.builder.tuple(),
         )
 
     # --- lists (dynamic-only areas: spec.list_) ---
@@ -206,7 +235,7 @@ class Context:
             self.function.name,
             "a list outside dynamic",
         )
-        return self.operation("l_" + type_)
+        return self.operation("list_type_" + type_)
 
     def list_new(self, type_):
         """An empty list of `ty` (a fresh one each evaluation)."""
@@ -232,7 +261,7 @@ class Context:
         """`match value`: `arms` is (variant, expression) pairs, every variant's; `bind` names the payload."""
         return self.builder.match_of(
             value,
-            bind or self.fresh("m"),
+            bind or self.fresh("payload"),
             None,
             *[self.builder.entry(variant, expression) for variant, expression in arms]
         )
@@ -420,12 +449,12 @@ class Context:
         callee = spec.function_named(name)
         assert len(arguments) == len(callee.parameters), (name, len(arguments))
         call = self.builder.call(
-            self.operation("f_" + name), arguments[0] if len(arguments) == 1 else self.builder.tuple(*arguments)
+            self.operation("function_" + name), arguments[0] if len(arguments) == 1 else self.builder.tuple(*arguments)
         )
         if not callee.fallible:
             return call
         assert self.function.fallible, (self.function.name, "calls the fallible", name)
-        result = self.fresh("r")
+        result = self.fresh("result")
         return self.builder.match_of(
             call,
             result,
@@ -441,7 +470,7 @@ class Context:
         )
 
     def _leave(self, value):
-        """Leaves the body (the block labeled `fn`) with the function's value `value`."""
+        """Leaves the body (the block labeled `function`) with the function's value `value`."""
         return self.module_builder.return_to(FUNCTION_LABEL, value)
 
     def return_(self, value):
@@ -463,7 +492,7 @@ class Context:
         """An error value of the variant `variant`."""
         declaration = spec.error_named(variant)
         assert (payload is None) == (declaration.payload is None), variant
-        error_union = self.operation("e")
+        error_union = self.operation(ERROR_OPERATION)
         made = self.builder.call(
             self.builder.field(error_union, variant), self.builder.tuple() if payload is None else payload
         )

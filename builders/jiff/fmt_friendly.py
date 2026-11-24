@@ -80,8 +80,8 @@ NANOS = 10**9
 
 
 def _print(context, name, *args):
-    """The statement calling the printer `name` with `args` and the sink `w`."""
-    return context.sequence(context.call(name, *args, context.parameter("w")), context.sequence())
+    """The statement calling the printer `name` with `args` and the sink `sink`."""
+    return context.sequence(context.call(name, *args, context.parameter("sink")), context.sequence())
 
 
 def _text(context, value):
@@ -98,7 +98,7 @@ def _true(context):
 
 def _pad(context, default):
     """The printer's padding (`default` when unset), at most `PADDING_MAX` (an i8)."""
-    padding = context.fresh("pd")
+    padding = context.fresh("padding")
     some_ = context.if_(
         context.greater(context.use(padding), context.constant_i16(PADDING_MAX)),
         context.constant_i8(PADDING_MAX),
@@ -113,7 +113,7 @@ def _spacing(context, spaced):
     """The statement writing a space when the printer's spacing is one of `spaced`."""
     return context.match(
         _printer(context, "spacing"),
-        [(spacing, push(context, "w", " ") if spacing in spaced else context.sequence()) for spacing in SPACINGS],
+        [(spacing, push(context, "sink", " ") if spacing in spaced else context.sequence()) for spacing in SPACINGS],
     )
 
 
@@ -185,7 +185,7 @@ def friendly_span_printer_padding(context):
 
 def _u8_check(context, value, bound):
     """The statements failing with the bound `bound` (a `u8`'s range) unless the i16 `value` lies within it."""
-    name = context.fresh("u8")
+    name = context.fresh("u8_value")
     return context.sequence(context.let(name, context.wrap(value, "i64")), context.check(name, bound))
 
 
@@ -196,8 +196,8 @@ def friendly_span_printer_precision(context):
     """jiff's `precision(Option<u8>)`: a precision outside a `u8` fails with the bound `fmt_precision`."""
     checked = context.match(
         context.parameter("precision"),
-        [("some", _u8_check(context, context.use("p"), "fmt_precision")), ("none", context.sequence())],
-        bind="p",
+        [("some", _u8_check(context, context.use("precision_digits"), "fmt_precision")), ("none", context.sequence())],
+        bind="precision_digits",
     )
     return context.sequence(checked, context.return_(_with(context, precision=lambda: context.parameter("precision"))))
 
@@ -214,9 +214,9 @@ def friendly_fractional_unit_to_unit(context):
 
 @function(
     "friendly_designator_print",
-    [("designator", DESIGNATOR), ("unit", UNIT), ("plural", "bool"), ("w", SINK)],
+    [("designator", DESIGNATOR), ("unit", UNIT), ("plural", "bool"), ("sink", SINK)],
     "i64",
-    calls=["text_print", "sink_len"],
+    calls=["text_print", "sink_length"],
 )
 def friendly_designator_print(context):
     """jiff's `Designators::designator`: the unit's label in the designator's table, plural when `plural`."""
@@ -238,7 +238,7 @@ def friendly_designator_print(context):
                 for designator in DESIGNATORS
             ],
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -288,9 +288,9 @@ def friendly_direction_get_sign(context):
 def _sign(context, has_calendar, signum, suffix):
     """The statement writing the direction's sign before the units (`suffix` false: its prefix byte) or after them
     (` ago`)."""
-    sign_byte = context.fresh("sg")
+    sign_byte = context.fresh("sign_byte")
     sign = context.call("friendly_direction_get_sign", context.parameter("printer"), has_calendar, signum)
-    prefix = push(context, "w", context.use(sign_byte)) if not suffix else context.sequence()
+    prefix = push(context, "sink", context.use(sign_byte)) if not suffix else context.sequence()
     return context.match(
         sign,
         [
@@ -304,27 +304,27 @@ def _sign(context, has_calendar, signum, suffix):
 
 @function(
     "friendly_finish_preceding",
-    [("printer", PRINTER), ("wrote", "bool"), ("w", SINK)],
+    [("printer", PRINTER), ("wrote", "bool"), ("sink", SINK)],
     "i64",
-    calls=["sink_push", "sink_len"],
+    calls=["sink_push", "sink_length"],
 )
 def friendly_finish_preceding(context):
     """jiff's `finish_preceding`: after a written unit, the comma (if set) and the space between units."""
-    comma = context.if_(_printer(context, "comma_after_designator"), push(context, "w", ","))
+    comma = context.if_(_printer(context, "comma_after_designator"), push(context, "sink", ","))
     return context.sequence(
         context.if_(
             context.parameter("wrote"),
             context.sequence(comma, _spacing(context, ["between_units", "between_units_and_designators"])),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_write_unit",
-    [("printer", PRINTER), ("wrote", "bool"), ("unit", UNIT), ("value", "i64"), ("w", SINK)],
+    [("printer", PRINTER), ("wrote", "bool"), ("unit", UNIT), ("value", "i64"), ("sink", SINK)],
     "i64",
-    calls=["friendly_finish_preceding", "text_print_int", "friendly_designator_print", "sink_push", "sink_len"],
+    calls=["friendly_finish_preceding", "text_print_int", "friendly_designator_print", "sink_push", "sink_length"],
 )
 def friendly_write_unit(context):
     """jiff's `DesignatorWriter::write` of a nonzero value (the caller skips a zero and records the unit written)."""
@@ -339,15 +339,15 @@ def friendly_write_unit(context):
             context.parameter("unit"),
             context.not_equal(context.parameter("value"), context.constant_i64(1)),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_fraction_print",
-    [("padding", "i8"), ("precision", OPTION_PRECISION), ("integer", "i64"), ("fraction", "i32"), ("w", SINK)],
+    [("padding", "i8"), ("precision", OPTION_PRECISION), ("integer", "i64"), ("fraction", "i32"), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "fraction_print", "sink_push", "sink_len"],
+    calls=["text_print_int", "fraction_print", "sink_push", "sink_length"],
 )
 def friendly_fraction_print(context):
     """jiff's `FractionalPrinter::print`: the integer padded, then `.` and the fraction's digits when the precision
@@ -355,7 +355,7 @@ def friendly_fraction_print(context):
 
     def digits():
         return context.sequence(
-            push(context, "w", "."),
+            push(context, "sink", "."),
             _print(context, "fraction_print", context.parameter("precision"), context.parameter("fraction")),
         )
 
@@ -364,15 +364,18 @@ def friendly_fraction_print(context):
         context.match(
             context.parameter("precision"),
             [
-                ("some", context.if_(context.greater(context.use("p"), context.constant_i16(0)), digits())),
+                (
+                    "some",
+                    context.if_(context.greater(context.use("precision_digits"), context.constant_i16(0)), digits()),
+                ),
                 (
                     "none",
                     context.if_(context.not_equal(context.parameter("fraction"), context.constant_i32(0)), digits()),
                 ),
             ],
-            bind="p",
+            bind="precision_digits",
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -391,11 +394,13 @@ def friendly_fraction_must_write(context):
         [
             (
                 "some",
-                context.return_(context.or_(nonzero(), context.greater(context.use("p"), context.constant_i16(0)))),
+                context.return_(
+                    context.or_(nonzero(), context.greater(context.use("precision_digits"), context.constant_i16(0)))
+                ),
             ),
             ("none", context.return_(nonzero())),
         ],
-        bind="p",
+        bind="precision_digits",
     )
 
 
@@ -407,7 +412,7 @@ def friendly_fraction_must_write(context):
         ("unit", FRACTIONAL_UNIT),
         ("integer", "i64"),
         ("fraction", "i32"),
-        ("w", SINK),
+        ("sink", SINK),
     ],
     "i64",
     calls=[
@@ -416,7 +421,7 @@ def friendly_fraction_must_write(context):
         "friendly_designator_print",
         "friendly_fractional_unit_to_unit",
         "sink_push",
-        "sink_len",
+        "sink_length",
     ],
 )
 def friendly_write_fractional(context):
@@ -424,8 +429,11 @@ def friendly_write_fractional(context):
     integer is one and the fraction is zero or hidden (a precision of zero)."""
     zero_precision = context.match(
         _printer(context, "precision"),
-        [("some", context.equal(context.use("p"), context.constant_i16(0))), ("none", context.constant(False, "bool"))],
-        bind="p",
+        [
+            ("some", context.equal(context.use("precision_digits"), context.constant_i16(0))),
+            ("none", context.constant(False, "bool")),
+        ],
+        bind="precision_digits",
     )
     plural = context.or_(
         context.not_equal(context.parameter("integer"), context.constant_i64(1)),
@@ -446,15 +454,21 @@ def friendly_write_fractional(context):
         ),
         _between_designators(context),
         _print(context, "friendly_designator_print", _printer(context, "designator"), unit, plural),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_write_zero",
-    [("printer", PRINTER), ("w", SINK)],
+    [("printer", PRINTER), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "friendly_designator_print", "friendly_fractional_unit_to_unit", "sink_push", "sink_len"],
+    calls=[
+        "text_print_int",
+        "friendly_designator_print",
+        "friendly_fractional_unit_to_unit",
+        "sink_push",
+        "sink_length",
+    ],
 )
 def friendly_write_zero(context):
     """jiff's `maybe_write_zero` when no unit was written: `0` in the fractional unit (when set) or the zero unit."""
@@ -462,16 +476,16 @@ def friendly_write_zero(context):
     def label(unit):
         return _print(context, "friendly_designator_print", _printer(context, "designator"), unit, _true(context))
 
-    unit = context.call("friendly_fractional_unit_to_unit", context.use("u"))
+    unit = context.call("friendly_fractional_unit_to_unit", context.use("fractional_unit"))
     return context.sequence(
         _print(context, "text_print_int", context.constant_i64(0), _pad(context, 0)),
         _between_designators(context),
         context.match(
             _printer(context, "fractional"),
             [("some", label(unit)), ("none", label(_printer(context, "zero_unit")))],
-            bind="u",
+            bind="fractional_unit",
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -500,15 +514,18 @@ def _write_fraction(context, unit, integer, fraction):
         context.parameter("printer"),
         context.use("wrote"),
         context.enum(FRACTIONAL_UNIT, unit),
-        context.use("fi"),
-        context.use("ff"),
+        context.use("integer_part"),
+        context.use("fraction_part"),
     )
     must = context.call(
-        "friendly_fraction_must_write", context.parameter("printer"), context.use("fi"), context.use("ff")
+        "friendly_fraction_must_write",
+        context.parameter("printer"),
+        context.use("integer_part"),
+        context.use("fraction_part"),
     )
     return context.sequence(
-        context.let("fi", integer()),
-        context.let("ff", fraction()),
+        context.let("integer_part", integer()),
+        context.let("fraction_part", fraction()),
         context.if_(must, context.sequence(write, context.set(context.use("wrote"), _true(context)))),
     )
 
@@ -566,7 +583,7 @@ _SPAN_SUBSEC = {"milliseconds": 10**6, "microseconds": 1000, "nanoseconds": 1}
 
 
 def _span_duration(context, fields):
-    """Statements binding `secs` and `nanos` (i64s) to the duration of the span's units `fields` (magnitudes:
+    """Statements binding `seconds` and `nanoseconds` (i64s) to the duration of the span's units `fields` (magnitudes:
     jiff's `to_invariant_duration().unsigned_abs()` of a span of those units, all below a day)."""
 
     def field(number):
@@ -586,9 +603,9 @@ def _span_duration(context, fields):
                 nanos, context.multiply(context.remainder(field(name), constant(per)), constant(_SPAN_SUBSEC[name]))
             )
     return [
-        context.let("nanos", nanos),
-        context.let("secs", context.add(secs, context.divide(context.use("nanos"), constant(NANOS)))),
-        context.set(context.use("nanos"), context.remainder(context.use("nanos"), constant(NANOS))),
+        context.let("nanoseconds", nanos),
+        context.let("seconds", context.add(secs, context.divide(context.use("nanoseconds"), constant(NANOS)))),
+        context.set(context.use("nanoseconds"), context.remainder(context.use("nanoseconds"), constant(NANOS))),
     ]
 
 
@@ -609,13 +626,13 @@ SPAN_CALLS = [
     "friendly_fraction_must_write",
     "text_print",
     "sink_push",
-    "sink_len",
+    "sink_length",
 ]
 
 
 @function(
     "friendly_print_span_designators",
-    [("printer", PRINTER), ("span", SPAN), ("w", SINK)],
+    [("printer", PRINTER), ("span", SPAN), ("sink", SINK)],
     "i64",
     calls=SPAN_CALLS + ["unit_rank", "friendly_fractional_unit_to_unit"],
 )
@@ -625,11 +642,13 @@ def friendly_print_span_designators(context):
 
     def arm(unit):
         lower = [name for name, _, _ in FIELDS if RANK[UNIT_OF[name]] <= RANK[unit]]
-        integer, fraction = _from_duration(context, unit, lambda: context.use("secs"), lambda: context.use("nanos"))
+        integer, fraction = _from_duration(
+            context, unit, lambda: context.use("seconds"), lambda: context.use("nanoseconds")
+        )
         return context.sequence(*_span_duration(context, lower), _write_fraction(context, unit, integer, fraction))
 
     above = context.add(
-        context.call("unit_rank", context.call("friendly_fractional_unit_to_unit", context.use("u"))),
+        context.call("unit_rank", context.call("friendly_fractional_unit_to_unit", context.use("fractional_unit"))),
         context.constant_i8(1),
     )
     return context.sequence(
@@ -639,7 +658,9 @@ def friendly_print_span_designators(context):
         context.let(
             "split",
             context.match(
-                _printer(context, "fractional"), [("some", above), ("none", context.constant_i8(0))], bind="u"
+                _printer(context, "fractional"),
+                [("some", above), ("none", context.constant_i8(0))],
+                bind="fractional_unit",
             ),
         ),
         *[
@@ -652,19 +673,22 @@ def friendly_print_span_designators(context):
         context.match(
             _printer(context, "fractional"),
             [
-                ("some", context.match(context.use("fu"), [(unit, arm(unit)) for unit in FRACTIONAL_UNITS])),
+                (
+                    "some",
+                    context.match(context.use("fractional_unit"), [(unit, arm(unit)) for unit in FRACTIONAL_UNITS]),
+                ),
                 ("none", context.sequence()),
             ],
-            bind="fu",
+            bind="fractional_unit",
         ),
         *_zero_and_suffix(context, lambda: _span_sign(context)),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_print_span_hms",
-    [("printer", PRINTER), ("span", SPAN), ("w", SINK)],
+    [("printer", PRINTER), ("span", SPAN), ("sink", SINK)],
     "i64",
     calls=SPAN_CALLS[:2] + ["friendly_finish_preceding", "text_print_int", "friendly_fraction_print"] + SPAN_CALLS[5:],
 )
@@ -683,35 +707,38 @@ def friendly_print_span_hms(context):
         _print(context, "friendly_finish_preceding", context.parameter("printer"), context.use("wrote")),
         context.match(
             _printer(context, "spacing"),
-            [(spacing, push(context, "w", " ") if spacing == "none" else context.sequence()) for spacing in SPACINGS],
+            [
+                (spacing, push(context, "sink", " ") if spacing == "none" else context.sequence())
+                for spacing in SPACINGS
+            ],
         ),
     )
     return context.sequence(
         context.let("wrote", context.constant(False, "bool")),
         _sign(context, has_calendar(), _span_sign(context), False),
         context.if_(has_calendar(), calendar),
-        context.let("pad", _pad(context, 2)),
-        _print(context, "text_print_int", _span_field(context, "hours")(), context.use("pad")),
-        push(context, "w", ":"),
-        _print(context, "text_print_int", _span_field(context, "minutes")(), context.use("pad")),
-        push(context, "w", ":"),
+        context.let("padding", _pad(context, 2)),
+        _print(context, "text_print_int", _span_field(context, "hours")(), context.use("padding")),
+        push(context, "sink", ":"),
+        _print(context, "text_print_int", _span_field(context, "minutes")(), context.use("padding")),
+        push(context, "sink", ":"),
         *_span_duration(context, ["seconds", "milliseconds", "microseconds", "nanoseconds"]),
         _print(
             context,
             "friendly_fraction_print",
-            context.use("pad"),
+            context.use("padding"),
             _printer(context, "precision"),
-            context.use("secs"),
-            context.wrap(context.use("nanos"), "i32"),
+            context.use("seconds"),
+            context.wrap(context.use("nanoseconds"), "i32"),
         ),
         _sign(context, has_calendar(), _span_sign(context), True),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_span_printer_span_to_string",
-    [("printer", PRINTER), ("span", SPAN), ("w", SINK)],
+    [("printer", PRINTER), ("span", SPAN), ("sink", SINK)],
     "i64",
     calls=["friendly_print_span_hms", "friendly_print_span_designators"],
 )
@@ -723,7 +750,7 @@ def _hms_or_designators(context, kind):
     """The printer's `HH:MM:SS` form (`hms`) or its designators of the parameter `kind` (`span`, `duration`)."""
 
     def arguments():
-        return (context.parameter("printer"), context.parameter(kind), context.parameter("w"))
+        return (context.parameter("printer"), context.parameter(kind), context.parameter("sink"))
 
     return context.if_(
         _printer(context, "hms"),
@@ -736,24 +763,35 @@ def _hms_or_designators(context, kind):
 
 
 def _magnitude(context):
-    """Statements binding the duration's magnitude: `ns` (an i32, not negative), `h`, `mi`, `s` (i64s: its hours,
-    the minutes and seconds left), from `m` (the seconds negated, never positive)."""
+    """Statements binding the duration's magnitude: `nanoseconds` (an i32, not negative), `hours`, `minutes`,
+    `seconds` (i64s: its hours, the minutes and seconds left), from `negative_seconds` (the seconds negated, never
+    positive)."""
 
     def secs():
         return context.get(context.parameter("duration"), "secs")
 
     use = context.use
     return [
-        context.let("ns", context.get(context.parameter("duration"), "nanos")),
+        context.let("nanoseconds", context.get(context.parameter("duration"), "nanos")),
         context.if_(
-            context.less(use("ns"), context.constant_i32(0)), context.set(use("ns"), context.negate(use("ns")))
+            context.less(use("nanoseconds"), context.constant_i32(0)),
+            context.set(use("nanoseconds"), context.negate(use("nanoseconds"))),
         ),
-        context.let("m", context.if_(context.greater(secs(), context.constant_i64(0)), context.negate(secs()), secs())),
-        context.let("h", context.negate(context.divide(use("m"), context.constant_i64(3600)))),
-        context.let("r", context.remainder(use("m"), context.constant_i64(3600))),
-        context.let("mi", context.negate(context.divide(use("r"), context.constant_i64(60)))),
-        context.let("s", context.negate(context.remainder(use("r"), context.constant_i64(60)))),
-        context.let("ns64", context.wrap(use("ns"), "i64")),
+        context.let(
+            "negative_seconds",
+            context.if_(context.greater(secs(), context.constant_i64(0)), context.negate(secs()), secs()),
+        ),
+        context.let("hours", context.negate(context.divide(use("negative_seconds"), context.constant_i64(3600)))),
+        context.let(
+            "negative_seconds_within_hour", context.remainder(use("negative_seconds"), context.constant_i64(3600))
+        ),
+        context.let(
+            "minutes", context.negate(context.divide(use("negative_seconds_within_hour"), context.constant_i64(60)))
+        ),
+        context.let(
+            "seconds", context.negate(context.remainder(use("negative_seconds_within_hour"), context.constant_i64(60)))
+        ),
+        context.let("nanoseconds_i64", context.wrap(use("nanoseconds"), "i64")),
     ]
 
 
@@ -767,37 +805,48 @@ def _duration_arm(context, unit):
     def local(name):
         return lambda: use(name)
 
-    milliseconds, microseconds = (lambda: context.divide(use("ns64"), constant(10**6))), (
-        lambda: context.divide(context.remainder(use("ns64"), constant(10**6)), constant(1000))
+    milliseconds, microseconds = (lambda: context.divide(use("nanoseconds_i64"), constant(10**6))), (
+        lambda: context.divide(context.remainder(use("nanoseconds_i64"), constant(10**6)), constant(1000))
     )
-    whole = [("hour", local("h")), ("minute", local("mi")), ("second", local("s")), ("millisecond", milliseconds)]
+    whole = [
+        ("hour", local("hours")),
+        ("minute", local("minutes")),
+        ("second", local("seconds")),
+        ("millisecond", milliseconds),
+    ]
     if unit is None:
         units = whole + [
             ("microsecond", microseconds),
-            ("nanosecond", lambda: context.remainder(use("ns64"), constant(1000))),
+            ("nanosecond", lambda: context.remainder(use("nanoseconds_i64"), constant(1000))),
         ]
         return context.sequence(*[_write(context, unit, value) for unit, value in units])
     # the units above the fractional one, written as they are
     above = {"hour": 0, "minute": 1, "second": 2, "millisecond": 3, "microsecond": 4}[unit]
     fractions = {
         "hour": (
-            local("h"),
+            local("hours"),
             lambda: context.add(
-                context.multiply(context.add(context.multiply(use("mi"), constant(60)), use("s")), constant(NANOS)),
-                use("ns64"),
+                context.multiply(
+                    context.add(context.multiply(use("minutes"), constant(60)), use("seconds")), constant(NANOS)
+                ),
+                use("nanoseconds_i64"),
             ),
             3600,
         ),
-        "minute": (local("mi"), lambda: context.add(context.multiply(use("s"), constant(NANOS)), use("ns64")), 60),
-        "second": (local("s"), local("ns64"), 1),
+        "minute": (
+            local("minutes"),
+            lambda: context.add(context.multiply(use("seconds"), constant(NANOS)), use("nanoseconds_i64")),
+            60,
+        ),
+        "second": (local("seconds"), local("nanoseconds_i64"), 1),
         "millisecond": (
             milliseconds,
-            lambda: context.multiply(context.remainder(use("ns64"), constant(10**6)), constant(1000)),
+            lambda: context.multiply(context.remainder(use("nanoseconds_i64"), constant(10**6)), constant(1000)),
             1,
         ),
         "microsecond": (
             microseconds,
-            lambda: context.multiply(context.remainder(use("ns64"), constant(1000)), constant(10**6)),
+            lambda: context.multiply(context.remainder(use("nanoseconds_i64"), constant(1000)), constant(10**6)),
             1,
         ),
     }
@@ -814,7 +863,7 @@ def _duration_arm(context, unit):
 
 @function(
     "friendly_print_duration_designators",
-    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=SPAN_CALLS + ["signed_duration_signum"],
 )
@@ -835,23 +884,24 @@ def friendly_print_duration_designators(context):
                 (
                     "some",
                     context.match(
-                        context.use("fu"), [(unit, _duration_arm(context, unit)) for unit in FRACTIONAL_UNITS]
+                        context.use("fractional_unit"),
+                        [(unit, _duration_arm(context, unit)) for unit in FRACTIONAL_UNITS],
                     ),
                 ),
                 ("none", _duration_arm(context, None)),
             ],
-            bind="fu",
+            bind="fractional_unit",
         ),
         *_zero_and_suffix(context, signum),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_print_duration_hms",
-    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "friendly_fraction_print", "text_print", "sink_push", "sink_len"],
+    calls=["text_print_int", "friendly_fraction_print", "text_print", "sink_push", "sink_length"],
 )
 def friendly_print_duration_hms(context):
     """jiff's `print_signed_duration_hms`: `-` before a negative duration (unless the direction is `suffix`, which
@@ -868,25 +918,32 @@ def friendly_print_duration_hms(context):
             _printer(context, "direction"), [(name, arms.get(name, context.sequence())) for name in DIRECTIONS]
         )
 
-    minus = direction({name: push(context, "w", "-") for name in DIRECTIONS if name != "suffix"})
+    minus = direction({name: push(context, "sink", "-") for name in DIRECTIONS if name != "suffix"})
     return context.sequence(
-        context.let("neg", negative),
+        context.let("negative", negative),
         *_magnitude(context),
-        context.if_(use("neg"), minus, direction({"force_sign": push(context, "w", "+")})),
-        context.let("pad", _pad(context, 2)),
-        _print(context, "text_print_int", use("h"), use("pad")),
-        push(context, "w", ":"),
-        _print(context, "text_print_int", use("mi"), use("pad")),
-        push(context, "w", ":"),
-        _print(context, "friendly_fraction_print", use("pad"), _printer(context, "precision"), use("s"), use("ns")),
-        context.if_(use("neg"), direction({"suffix": _text(context, " ago")})),
-        done(context, "w"),
+        context.if_(use("negative"), minus, direction({"force_sign": push(context, "sink", "+")})),
+        context.let("padding", _pad(context, 2)),
+        _print(context, "text_print_int", use("hours"), use("padding")),
+        push(context, "sink", ":"),
+        _print(context, "text_print_int", use("minutes"), use("padding")),
+        push(context, "sink", ":"),
+        _print(
+            context,
+            "friendly_fraction_print",
+            use("padding"),
+            _printer(context, "precision"),
+            use("seconds"),
+            use("nanoseconds"),
+        ),
+        context.if_(use("negative"), direction({"suffix": _text(context, " ago")})),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_span_printer_duration_to_string",
-    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=["friendly_print_duration_hms", "friendly_print_duration_designators"],
 )
@@ -899,20 +956,22 @@ def friendly_span_printer_duration_to_string(context):
 
 @function(
     "span_display_alternate_to_string",
-    [("span", SPAN), ("w", SINK)],
+    [("span", SPAN), ("sink", SINK)],
     "i64",
     calls=["friendly_span_printer_new", "friendly_span_printer_span_to_string"],
 )
 def span_display_alternate_to_string(context):
     printer = context.call("friendly_span_printer_new")
     return context.return_(
-        context.call("friendly_span_printer_span_to_string", printer, context.parameter("span"), context.parameter("w"))
+        context.call(
+            "friendly_span_printer_span_to_string", printer, context.parameter("span"), context.parameter("sink")
+        )
     )
 
 
 @function(
     "signed_duration_display_alternate_to_string",
-    [("duration", SIGNED_DURATION), ("w", SINK)],
+    [("duration", SIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=["friendly_span_printer_new", "friendly_span_printer_duration_to_string"],
 )
@@ -920,7 +979,10 @@ def signed_duration_display_alternate_to_string(context):
     printer = context.call("friendly_span_printer_new")
     return context.return_(
         context.call(
-            "friendly_span_printer_duration_to_string", printer, context.parameter("duration"), context.parameter("w")
+            "friendly_span_printer_duration_to_string",
+            printer,
+            context.parameter("duration"),
+            context.parameter("sink"),
         )
     )
 

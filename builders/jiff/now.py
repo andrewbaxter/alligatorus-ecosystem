@@ -10,7 +10,7 @@ rules for that platform (which the reading's variant names):
   `clock_gettime(CLOCK_REALTIME)`), `nanos(i64)` (llvm on wasi: WASI's `clock_time_get(realtime)`, an unsigned
   64-bit count as the i64 of its bits) or
   `millis(f64)` (js: `Date.now()`, which jiff's `js` feature converts as `system_time_of_reading` does).
-- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buf)`, an owned copy (llvm: `getenv`'s;
+- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buffer)`, an owned copy (llvm: `getenv`'s;
   js: `process.env.TZ` as UTF-8).
 - `system_zone_default()`: where the platform keeps its own zone (jiff's `sys::get`): `path(text)` (llvm on linux,
   Unix: the file `/etc/localtime`, read as `system_read`), `name(text)` (js:
@@ -58,9 +58,9 @@ from .zoned import ZONED
 KITS = ["llvm", "js"]
 
 CLOCK = enum("system_clock_reading", ("timespec", SYSTEM_TIME), ("nanos", "i64"), ("millis", "f64"))
-ENVIRONMENT = enum("system_env_reading", "unset", ("value", "bytes_buf"))
+ENVIRONMENT = enum("system_env_reading", "unset", ("value", "bytes_buffer"))
 DEFAULT = enum("system_zone_default_kind", "none", ("path", TEXT), ("name", TEXT))
-OPTION_BYTES_BUFFER = option("bytes_buf")
+OPTION_BYTES_BUFFER = option("bytes_buffer")
 OPTION_TIME_ZONE = option(TIME_ZONE)
 OPTION_I64 = option("i64")
 OPTION_CLOCK = option(CLOCK)
@@ -166,55 +166,62 @@ def system_time_of_reading(context):
     use = context.use
     two_to_63 = 2.0**63
     nanos_arm = context.sequence(
-        *_unsigned_divide_remainder(context, "s", "n", lambda: use("x"), NANOSECONDS_PER_SECOND),
-        _epoch_plus(context, "s", "n"),
+        *_unsigned_divide_remainder(context, "seconds", "nanoseconds", lambda: use("payload"), NANOSECONDS_PER_SECOND),
+        _epoch_plus(context, "seconds", "nanoseconds"),
     )
     # the magnitude's bits (a u64 as an i64): below 2^63 truncated, then the top half, then saturated
     bits = context.if_(
-        context.not_equal(use("abs"), use("abs")),
+        context.not_equal(use("magnitude"), use("magnitude")),
         context.set(use("bits"), context.constant_i64(0)),
         context.if_(
-            context.greater_or_equal(use("abs"), context.constant(2.0**64, "f64")),
+            context.greater_or_equal(use("magnitude"), context.constant(2.0**64, "f64")),
             context.set(use("bits"), context.constant_i64(-1)),
             context.if_(
-                context.greater_or_equal(use("abs"), context.constant(two_to_63, "f64")),
+                context.greater_or_equal(use("magnitude"), context.constant(two_to_63, "f64")),
                 context.set(
                     use("bits"),
                     context.add(
-                        context.truncate(context.subtract(use("abs"), context.constant(two_to_63, "f64")), "i64"),
+                        context.truncate(context.subtract(use("magnitude"), context.constant(two_to_63, "f64")), "i64"),
                         context.constant_i64(I64_MIN),
                     ),
                 ),
-                context.set(use("bits"), context.truncate(use("abs"), "i64")),
+                context.set(use("bits"), context.truncate(use("magnitude"), "i64")),
             ),
         ),
     )
     # `is_sign_positive`: not below zero and not -0 (1 / -0 is negative infinity); NaN is positive
     positive = context.or_(
-        context.greater(use("x"), context.constant(0.0, "f64")),
+        context.greater(use("payload"), context.constant(0.0, "f64")),
         context.or_(
-            context.not_equal(use("x"), use("x")),
+            context.not_equal(use("payload"), use("payload")),
             context.and_(
-                context.equal(use("x"), context.constant(0.0, "f64")),
-                context.greater(context.divide(context.constant(1.0, "f64"), use("x")), context.constant(0.0, "f64")),
+                context.equal(use("payload"), context.constant(0.0, "f64")),
+                context.greater(
+                    context.divide(context.constant(1.0, "f64"), use("payload")), context.constant(0.0, "f64")
+                ),
             ),
         ),
     )
     millis_arm = context.sequence(
         context.let("positive", positive),
         context.let(
-            "abs", context.if_(context.less(use("x"), context.constant(0.0, "f64")), context.negate(use("x")), use("x"))
+            "magnitude",
+            context.if_(
+                context.less(use("payload"), context.constant(0.0, "f64")),
+                context.negate(use("payload")),
+                use("payload"),
+            ),
         ),
         context.let("bits", context.constant_i64(0)),
         bits,
-        *_unsigned_divide_remainder(context, "s", "ms", lambda: use("bits"), 1000),
-        context.let("n", context.multiply(use("ms"), context.constant_i64(1_000_000))),
-        _epoch_offset(context, lambda: use("positive"), "s", "n"),
+        *_unsigned_divide_remainder(context, "seconds", "milliseconds", lambda: use("bits"), 1000),
+        context.let("nanoseconds", context.multiply(use("milliseconds"), context.constant_i64(1_000_000))),
+        _epoch_offset(context, lambda: use("positive"), "seconds", "nanoseconds"),
     )
     return context.match(
         context.parameter("reading"),
-        [("timespec", context.return_(use("x"))), ("nanos", nanos_arm), ("millis", millis_arm)],
-        bind="x",
+        [("timespec", context.return_(use("payload"))), ("nanos", nanos_arm), ("millis", millis_arm)],
+        bind="payload",
     )
 
 
@@ -239,8 +246,8 @@ def timestamp_now(context):
 def zoned_try_from_system_time(context):
     """`TryFrom<SystemTime> for Zoned`: in the system time zone."""
     return context.sequence(
-        context.let("ts", context.call("timestamp_try_from_system_time", context.parameter("system_time"))),
-        context.return_(context.call("zoned_new", context.use("ts"), context.call("time_zone_system"))),
+        context.let("timestamp", context.call("timestamp_try_from_system_time", context.parameter("system_time"))),
+        context.return_(context.call("zoned_new", context.use("timestamp"), context.call("time_zone_system"))),
     )
 
 
@@ -249,21 +256,22 @@ def zoned_now(context):
     return context.return_(context.call("zoned_try_from_system_time", context.call("system_time_now")))
 
 
-@function("system_rfind_zoneinfo", [("t", TEXT)], OPTION_I64, calls=["text_len", "text_byte"])
+@function("system_rfind_zoneinfo", [("text", TEXT)], OPTION_I64, calls=["text_length", "text_byte"])
 def system_rfind_zoneinfo(context):
-    """The index of the last `zoneinfo/` in `t` (Rust's `rfind`), none without one."""
+    """The index of the last `zoneinfo/` in `text` (Rust's `rfind`), none without one."""
     use = context.use
     needle = "zoneinfo/"
     matches = None
     for offset, character in enumerate(needle):
         matched = context.equal(
-            context.call("text_byte", context.parameter("t"), context.add(use("i"), context.constant_i64(offset))),
+            context.call("text_byte", context.parameter("text"), context.add(use("i"), context.constant_i64(offset))),
             context.constant_i32(ord(character)),
         )
         matches = matched if matches is None else context.and_(matches, matched)
     return context.sequence(
         context.let(
-            "i", context.subtract(context.call("text_len", context.parameter("t")), context.constant_i64(len(needle)))
+            "i",
+            context.subtract(context.call("text_length", context.parameter("text")), context.constant_i64(len(needle))),
         ),
         context.loop(
             "find",
@@ -278,7 +286,7 @@ def system_rfind_zoneinfo(context):
 def _database_get(context, name, found, missing):
     """`tz::db().get(name())`: `found` (statements over the local `tz`) when found, else `missing`."""
     call = context.builder.call(
-        context.operation("f_time_zone_database_get"), context.builder.tuple(context.call("tz_db"), name())
+        context.operation("function_time_zone_database_get"), context.builder.tuple(context.call("tz_db"), name())
     )
     return context.match(call, [("ok", found), ("err", missing)], bind="tz")
 
@@ -290,13 +298,13 @@ def _database_get(context, name, found, missing):
     calls=[
         "system_read_link",
         "system_read_file",
-        "bytes_buf_bytes",
-        "bytes_len",
+        "bytes_buffer_bytes",
+        "bytes_length",
         "bytes_text",
         "tzif_utf8_valid",
         "system_rfind_zoneinfo",
-        "text_len",
-        "text_sub",
+        "text_length",
+        "text_slice",
         "tz_db",
         "time_zone_database_get",
         "time_zone_tzif_system",
@@ -310,7 +318,7 @@ def system_read(context):
     use = context.use
 
     def length():
-        return context.call("bytes_len", use("target"))
+        return context.call("bytes_length", use("target"))
 
     named = context.if_(
         context.call("tzif_utf8_valid", use("target"), context.constant_i64(0), length()),
@@ -324,10 +332,10 @@ def system_read(context):
                         _database_get(
                             context,
                             lambda: context.call(
-                                "text_sub",
+                                "text_slice",
                                 use("name"),
-                                context.add(use("pos"), context.constant_i64(9)),
-                                context.call("text_len", use("name")),
+                                context.add(use("zoneinfo_index"), context.constant_i64(9)),
+                                context.call("text_length", use("name")),
                             ),
                             context.return_(context.some(OPTION_TIME_ZONE, use("tz"))),
                             context.sequence(),
@@ -335,20 +343,20 @@ def system_read(context):
                     ),
                     ("none", context.sequence()),
                 ],
-                bind="pos",
+                bind="zoneinfo_index",
             ),
         ),
     )
-    unnamed = context.builder.call(context.operation("f_time_zone_tzif_system"), use("data"))
+    unnamed = context.builder.call(context.operation("function_time_zone_tzif_system"), use("data"))
 
     def viewed(name, then):
-        return context.sequence(context.let(name, context.call("bytes_buf_bytes", use(name + "_buf"))), then)
+        return context.sequence(context.let(name, context.call("bytes_buffer_bytes", use(name + "_buffer"))), then)
 
     return context.sequence(
         context.match(
             context.call("system_read_link", context.parameter("path")),
             [("some", viewed("target", named)), ("none", context.sequence())],
-            bind="target_buf",
+            bind="target_buffer",
         ),
         context.match(
             context.call("system_read_file", context.parameter("path")),
@@ -369,7 +377,7 @@ def system_read(context):
                 ),
                 ("none", context.return_(context.none(OPTION_TIME_ZONE))),
             ],
-            bind="data_buf",
+            bind="data_buffer",
         ),
     )
 
@@ -380,15 +388,15 @@ def system_read(context):
     TIME_ZONE,
     fallible=True,
     calls=[
-        "bytes_len",
+        "bytes_length",
         "bytes_text",
         "tzif_utf8_valid",
         "tz_env_parse",
         "time_zone_posix",
         "time_zone_utc",
         "system_rfind_zoneinfo",
-        "text_len",
-        "text_sub",
+        "text_length",
+        "text_slice",
         "tz_db",
         "time_zone_database_get",
         "system_read",
@@ -399,9 +407,9 @@ def system_env_tz_zone(context):
     use = context.use
 
     def length():
-        return context.call("bytes_len", context.parameter("value"))
+        return context.call("bytes_length", context.parameter("value"))
 
-    parsed = context.builder.call(context.operation("f_tz_env_parse"), context.parameter("value"))
+    parsed = context.builder.call(context.operation("function_tz_env_parse"), context.parameter("value"))
     name_of_value = context.if_(
         context.call("tzif_utf8_valid", context.parameter("value"), context.constant_i64(0), length()),
         context.yield_(
@@ -410,7 +418,7 @@ def system_env_tz_zone(context):
         context.fail("tz_system_failed_posix_tz_and_utf8"),
     )
     # jiff's `TimeZone::posix` of the rule: the zone owns a copy of the text
-    env = context.return_(
+    rule_zone = context.return_(
         context.call(
             "time_zone_posix", context.call("bytes_text", context.parameter("value"), context.constant_i64(0), length())
         )
@@ -429,12 +437,14 @@ def system_env_tz_zone(context):
                 (
                     "ok",
                     context.match(
-                        use("env"), [("rule", env), ("implementation", context.yield_("name", use("k")))], bind="k"
+                        use("tz_env"),
+                        [("rule", rule_zone), ("implementation", context.yield_("name", use("implementation_name")))],
+                        bind="implementation_name",
                     ),
                 ),
                 ("err", name_of_value),
             ],
-            bind="env",
+            bind="tz_env",
         ),
     )
     return context.sequence(
@@ -448,10 +458,10 @@ def system_env_tz_zone(context):
                     _database_get(
                         context,
                         lambda: context.call(
-                            "text_sub",
+                            "text_slice",
                             use("name"),
-                            context.add(use("pos"), context.constant_i64(9)),
-                            context.call("text_len", use("name")),
+                            context.add(use("zoneinfo_index"), context.constant_i64(9)),
+                            context.call("text_length", use("name")),
                         ),
                         context.return_(use("tz")),
                         context.sequence(),
@@ -459,7 +469,7 @@ def system_env_tz_zone(context):
                 ),
                 ("none", _database_get(context, lambda: use("name"), context.return_(use("tz")), context.sequence())),
             ],
-            bind="pos",
+            bind="zoneinfo_index",
         ),
         read,
     )
@@ -472,7 +482,7 @@ def system_env_tz_zone(context):
     fallible=True,
     calls=[
         "system_env_tz",
-        "bytes_buf_bytes",
+        "bytes_buffer_bytes",
         "system_env_tz_zone",
         "system_zone_default",
         "system_read",
@@ -486,7 +496,7 @@ def system_get_force(context):
     use = context.use
 
     def from_environment(value):
-        return context.return_(context.call("system_env_tz_zone", context.call("bytes_buf_bytes", value)))
+        return context.return_(context.call("system_env_tz_zone", context.call("bytes_buffer_bytes", value)))
 
     platform = context.match(
         context.call("system_zone_default"),
@@ -495,23 +505,26 @@ def system_get_force(context):
             (
                 "path",
                 context.match(
-                    context.call("system_read", use("d")),
-                    [("some", context.return_(use("z"))), ("none", context.sequence())],
-                    bind="z",
+                    context.call("system_read", use("zone_default")),
+                    [("some", context.return_(use("zone"))), ("none", context.sequence())],
+                    bind="zone",
                 ),
             ),
-            ("name", _database_get(context, lambda: use("d"), context.return_(use("tz")), context.sequence())),
+            (
+                "name",
+                _database_get(context, lambda: use("zone_default"), context.return_(use("tz")), context.sequence()),
+            ),
         ],
-        bind="d",
+        bind="zone_default",
     )
     return context.sequence(
         context.match(
             context.call("system_env_tz"),
             [
                 ("unset", context.sequence()),
-                ("value", from_environment(use("r"))),
+                ("value", from_environment(use("reading"))),
             ],
-            bind="r",
+            bind="reading",
         ),
         platform,
         context.fail("tz_system_failed_system_time_zone"),
@@ -535,7 +548,7 @@ def system_expiration_after(context):
     monotonic clock or past its range (an `Instant` is a `timespec`: the seconds overflow)."""
     use = context.use
     later = context.sequence(
-        context.let("now", context.call("system_time_of_reading", use("r"))),
+        context.let("now", context.call("system_time_of_reading", use("reading"))),
         context.if_(
             context.greater(context.get(use("now"), "seconds"), context.constant_i64(I64_MAX - TTL_SECONDS)),
             context.return_(context.none(OPTION_SYSTEM_TIME)),
@@ -554,7 +567,7 @@ def system_expiration_after(context):
     return context.match(
         context.call("system_monotonic"),
         [("some", later), ("none", context.return_(context.none(OPTION_SYSTEM_TIME)))],
-        bind="r",
+        bind="reading",
     )
 
 
@@ -574,17 +587,19 @@ def system_expiration_is_expired(context):
             (
                 "some",
                 context.return_(
-                    _later(context, lambda: context.call("system_time_of_reading", use("r")), lambda: use("t"))
+                    _later(
+                        context, lambda: context.call("system_time_of_reading", use("reading")), lambda: use("instant")
+                    )
                 ),
             ),
             ("none", context.return_(context.constant(True, "bool"))),
         ],
-        bind="r",
+        bind="reading",
     )
     return context.match(
         context.parameter("expiration"),
         [("some", reading), ("none", context.return_(context.constant(True, "bool")))],
-        bind="t",
+        bind="instant",
     )
 
 
@@ -631,7 +646,7 @@ def time_zone_try_system(context):
 @function("time_zone_system", [], TIME_ZONE, calls=["time_zone_try_system", "time_zone_unknown"])
 def time_zone_system(context):
     """`TimeZone::system`: the system time zone, else the unknown zone."""
-    tried = context.builder.call(context.operation("f_time_zone_try_system"), context.builder.tuple())
+    tried = context.builder.call(context.operation("function_time_zone_try_system"), context.builder.tuple())
     return context.match(
         tried,
         [("ok", context.return_(context.use("tz"))), ("err", context.return_(context.call("time_zone_unknown")))],
@@ -651,7 +666,7 @@ REPORT_SECONDS = [0, 1_700_000_000, 1_720_000_000]
 
 @function(
     "system_report",
-    [("w", SINK)],
+    [("sink", SINK)],
     "i64",
     calls=[
         "text_print",
@@ -666,7 +681,7 @@ REPORT_SECONDS = [0, 1_700_000_000, 1_720_000_000]
         "timestamp_to_string",
         "zoned_now",
         "zoned_to_string",
-        "sink_len",
+        "sink_length",
     ],
 )
 def system_report(context):
@@ -678,13 +693,13 @@ def system_report(context):
 
     def literal(text):
         return context.sequence(
-            context.call("text_print", context.text_constant(text), context.parameter("w")), context.sequence()
+            context.call("text_print", context.text_constant(text), context.parameter("sink")), context.sequence()
         )
 
     def zone(time_zone):
         printed = builder.call(
-            context.operation("f_datetime_printer_time_zone_to_string"),
-            builder.tuple(context.call("datetime_printer_new"), time_zone, context.parameter("w")),
+            context.operation("function_datetime_printer_time_zone_to_string"),
+            builder.tuple(context.call("datetime_printer_new"), time_zone, context.parameter("sink")),
         )
         return context.match(printed, [("ok", context.sequence()), ("err", literal("!unnamed"))], bind="printed")
 
@@ -698,7 +713,7 @@ def system_report(context):
                     context.call(
                         "offset_print",
                         context.call("time_zone_to_offset", use("tz"), timestamp),
-                        context.parameter("w"),
+                        context.parameter("sink"),
                     ),
                     context.sequence(),
                 )
@@ -706,21 +721,26 @@ def system_report(context):
         return out
 
     error = builder.match_of(use("tz"), "variant", literal("other"), *[(name, literal(name)) for name in SYSTEM_ERRORS])
-    tried = builder.call(context.operation("f_time_zone_try_system"), builder.tuple())
+    tried = builder.call(context.operation("function_time_zone_try_system"), builder.tuple())
 
     def printed_or_error(fallible, printer):
-        made = builder.call(context.operation("f_" + fallible), builder.tuple())
+        made = builder.call(context.operation("function_" + fallible), builder.tuple())
         return context.match(
             made,
             [
-                ("ok", context.sequence(context.call(printer, use("x"), context.parameter("w")), context.sequence())),
+                (
+                    "ok",
+                    context.sequence(
+                        context.call(printer, use("value"), context.parameter("sink")), context.sequence()
+                    ),
+                ),
                 ("err", literal("err")),
             ],
-            bind="x",
+            bind="value",
         )
 
     monotonic = context.match(
-        context.call("system_monotonic"), [("some", literal("some")), ("none", literal("none"))], bind="r"
+        context.call("system_monotonic"), [("some", literal("some")), ("none", literal("none"))], bind="reading"
     )
     return context.sequence(
         literal("try_system "),
@@ -742,7 +762,7 @@ def system_report(context):
         literal("\nzoned "),
         printed_or_error("zoned_now", "zoned_to_string"),
         literal("\n"),
-        context.return_(context.call("sink_len", context.parameter("w"))),
+        context.return_(context.call("sink_length", context.parameter("sink"))),
     )
 
 

@@ -6,7 +6,7 @@ Exports, by the spec's names (spec.py):
   (`date_new((2024 as short, 2 as byte, 29 as byte))`); a fallible one returns its result union;
 - every struct's type (`date`, ...), a declared record: a record literal cast to it constructs one;
 - every enum (`weekday`, ...): `{type, <variant>...}`, a union of payload-less variants (a constructor takes `()`);
-- `e`, the error union, and `r_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
+- `error`, the error union, and `result_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
   variant (`ok`, `err` for a result).
 
 The abstract prims are `byte short int long` (i8 to i64), `double` (f64) and `bool`; an i128 is the struct
@@ -17,7 +17,7 @@ Text (spec.KIT_TYPES): a `text` (and `bytes`, binary data, taken as itself by th
 code can make, so its bytes are copied into a list) and a `sink` the object `jiff sink` over a `list(byte)` (`push`,
 `len`, `text`). The exported form of a function taking or returning a `text` takes and returns strings instead;
 that of a printer has no sink parameter and returns the string it printed. A `text` result, and a `text` inside a
-struct, stays a `list(byte)`: `text_to_string` converts it, returning the result union `r_text` (the string, or the
+struct, stays a `list(byte)`: `text_to_string` converts it, returning the result union `result_text` (the string, or the
 error `text_invalid_utf8` when the bytes are not UTF-8). `text_from_string` and `text_to_string` are exported; the
 kit's sink functions are not."""
 
@@ -57,7 +57,7 @@ class Body:
         return self.builder.lower(self.builder.use(name))
 
     def primitive(self, primitive):
-        if primitive in ("text", "bytes", "text_buf", "bytes_buf"):
+        if primitive in ("text", "bytes", "text_buffer", "bytes_buffer"):
             # an owned buffer (spec.BUFFER_TYPES) is the text or bytes itself: memory is managed
             return text_type(self.builder)
         if primitive == "sink":
@@ -72,7 +72,7 @@ class Body:
         return self.builder.module_builder.builtin("types", PRIMITIVES[primitive])
 
     def struct(self, name):
-        return self.builder.lower(self.builder.field(self.builder.use("rb_" + name), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("struct_definition_" + name), "type"))
 
     def ref_type(self, type_):
         """A borrow is the value (spec.ref_: memory is managed)."""
@@ -83,13 +83,13 @@ class Body:
         return self.struct(name)
 
     def sink(self):
-        return self.builder.lower(self.builder.field(self.builder.use("ob_sink"), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("object_definition_sink"), "type"))
 
     def union(self, name):
-        return self._lower_use("u_" + name)
+        return self._lower_use("union_" + name)
 
     def enum_type(self, name):
-        return self.builder.lower(self.builder.field(self.builder.use("ub_n_" + name), "type"))
+        return self.builder.lower(self.builder.field(self.builder.use("union_definition_enum_" + name), "type"))
 
     def option(self, type_):
         """`types.option` of `ty`, made where it's used (an option type doesn't leave the block making it)."""
@@ -103,14 +103,14 @@ class Body:
         return self.builder.list_type(kit.type_of(self, type_))
 
     def function(self, name):
-        return self._lower_use("fn_" + name)
+        return self._lower_use("function_" + name)
 
     def parameter(self, name):
         return self.parameters[name]()
 
     def text_constant(self, value):
         """The text of the string `value` (`text_from_string`, a function of the set)."""
-        return self.builder.call(self._lower_use("fn_text_from_string"), self.builder.string(value))
+        return self.builder.call(self._lower_use("function_text_from_string"), self.builder.string(value))
 
     def core(self, area):
         return self._lower_use("jiff_" + area)
@@ -123,13 +123,13 @@ class TopBody(Body):
         super().__init__(builder, {})
 
     def struct(self, name):
-        return self.builder.field(self.builder.use("rb_" + name), "type")
+        return self.builder.field(self.builder.use("struct_definition_" + name), "type")
 
     def sink(self):
-        return self.builder.field(self.builder.use("ob_sink"), "type")
+        return self.builder.field(self.builder.use("object_definition_sink"), "type")
 
     def enum_type(self, name):
-        return self.builder.field(self.builder.use("ub_n_" + name), "type")
+        return self.builder.field(self.builder.use("union_definition_enum_" + name), "type")
 
     def option_type(self, type_):
         return self.builder.call(self.builder.module_builder.types_option(), kit.type_of(self, type_))
@@ -138,22 +138,24 @@ class TopBody(Body):
 def _payload(builder, top, payload):
     if payload is None:
         return builder.tuple()
-    if payload == "e":
-        return builder.field(builder.use("ub_e"), "type")
+    if payload == "error":
+        return builder.field(builder.use("union_definition_error"), "type")
     if payload == kit.STRING:
         return string_type(builder)
     return kit.type_of(top, payload)
 
 
 def _union(builder, statements, top, name, variants):
-    """The union `name` of the definition set: `ub_<name>` its builder, `u_<name>` its op value."""
-    statements.append(builder.let("ub_" + name, builder.call_method_no_argument(builder.use("d"), "union")))
+    """The union `name` of the definition set: `union_definition_<name>` its builder, `union_<name>` its op value."""
+    statements.append(
+        builder.let("union_definition_" + name, builder.call_method_no_argument(builder.use("definitions"), "union"))
+    )
     for variant, payload in variants:
         statements.append(
             builder.let(
-                "uv_" + name + "_" + variant,
+                "union_variant_" + name + "_" + variant,
                 builder.call_method(
-                    builder.use("ub_" + name),
+                    builder.use("union_definition_" + name),
                     "variant",
                     builder.record(
                         builder.entry("tag", builder.string(variant)),
@@ -164,24 +166,30 @@ def _union(builder, statements, top, name, variants):
         )
     statements.append(
         builder.let(
-            "u_" + name,
+            "union_" + name,
             builder.record(
-                builder.entry("type", builder.field(builder.use("ub_" + name), "type")),
-                *[builder.entry(variant, builder.use("uv_" + name + "_" + variant)) for variant, _ in variants],
+                builder.entry("type", builder.field(builder.use("union_definition_" + name), "type")),
+                *[
+                    builder.entry(variant, builder.use("union_variant_" + name + "_" + variant))
+                    for variant, _ in variants
+                ],
             ),
         )
     )
 
 
 def _sink(builder, statements):
-    """The sink object `ob_sink`: `push(b)` appends the byte `b` (an int), `len()` its length (a long), `text()` its
-    bytes as a string (a printer writes UTF-8 only: its texts are UTF-8, so other bytes are a bug, a panic)."""
+    """The sink object `object_definition_sink`: `push(b)` appends the byte `b` (an int), `len()` its length (a long),
+    `text()` its bytes as a string (a printer writes UTF-8 only: its texts are UTF-8, so other bytes are a bug, a
+    panic)."""
     module_builder = builder.module_builder
     items = lambda: builder.field(builder.use("inner"), "items")  # noqa: E731
-    statements.append(builder.let("ob_sink", builder.define_object(builder.use("d"), "jiff sink")))
+    statements.append(
+        builder.let("object_definition_sink", builder.define_object(builder.use("definitions"), "jiff sink"))
+    )
     statements.append(
         builder.object_implementation(
-            builder.use("ob_sink"), builder.record(builder.entry("items", text_type(builder)))
+            builder.use("object_definition_sink"), builder.record(builder.entry("items", text_type(builder)))
         )
     )
 
@@ -189,7 +197,7 @@ def _sink(builder, statements):
         return_option = builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
         statements.append(
             builder.method_implementation(
-                builder.use("ob_sink"),
+                builder.use("object_definition_sink"),
                 name,
                 argument_type,
                 return_option,
@@ -220,15 +228,15 @@ def _sink(builder, statements):
         builder.tuple(),
         module_builder.types_string(),
         builder.sequence(
-            builder.return_(_utf8_string(builder, items(), builder.entry("some", builder.use("__s")), printed))
+            builder.return_(_utf8_string(builder, items(), builder.entry("some", builder.use("__string")), printed))
         ),
     )
 
 
 def _utf8_string(builder, bytes_, some, none):
-    """A match of the string of the bytes `bytes_` (a `list(byte)`): the arm `some` over `__s` when they are UTF-8,
+    """A match of the string of the bytes `bytes_` (a `list(byte)`): the arm `some` over `__string` when they are UTF-8,
     else `none`."""
-    return builder.match_of(builder.call(builder.eval_builtin("str_from_utf8"), bytes_), "__s", None, some, none)
+    return builder.match_of(builder.call(builder.eval_builtin("str_from_utf8"), bytes_), "__string", None, some, none)
 
 
 def bytes_loop(builder, label, index, end, *statements):
@@ -284,50 +292,52 @@ def _kit_body(builder, body, function):
 
     def byte(parameter_name):
         return module_builder.operator_and(
-            int_(builder.call_method(parameter(parameter_name), "get", int_(parameter("i")))), builder.int_of(255)
+            int_(builder.call_method(parameter(parameter_name), "get", int_(parameter("index")))), builder.int_of(255)
         )
 
     def tzdb_view(values, at):
-        """A copy of the `i`th name's bytes from its index entry `at` to `at + 1` (kit.tzdb_entry) of the module's
+        """A copy of the `index`th name's bytes from its index entry `at` to `at + 1` (kit.tzdb_entry) of the module's
         list `values` (tzdb_module.flat_lets)."""
 
         def bound(offset):
-            index = kit.tzdb_entry(builder, int_(parameter("i")), at + offset, builder.int_of)
+            index = kit.tzdb_entry(builder, int_(parameter("index")), at + offset, builder.int_of)
             return long_(builder.call_method(body._lower_use("tzdb_index"), "get", index))
 
-        byte_at = builder.call_method(body._lower_use(values), "get", int_(builder.use("tz_j")))
+        byte_at = builder.call_method(body._lower_use(values), "get", int_(builder.use("view_index")))
         return builder.sequence(
-            builder.let("tz_out", builder.list_new(module_builder.types_byte())),
-            builder.let("tz_j", bound(0)),
-            builder.let("tz_end", bound(1)),
+            builder.let("view_bytes", builder.list_new(module_builder.types_byte())),
+            builder.let("view_index", bound(0)),
+            builder.let("view_end", bound(1)),
             bytes_loop(
                 builder,
                 "view",
-                "tz_j",
-                lambda: builder.use("tz_end"),
-                builder.push(builder.use("tz_out"), builder.call_method(byte_at, "wrap", module_builder.types_byte())),
+                "view_index",
+                lambda: builder.use("view_end"),
+                builder.push(
+                    builder.use("view_bytes"), builder.call_method(byte_at, "wrap", module_builder.types_byte())
+                ),
             ),
-            builder.return_(builder.use("tz_out")),
+            builder.return_(builder.use("view_bytes")),
         )
 
     bodies = {
-        "text_len": lambda: long_(builder.field(parameter("t"), "len")),
-        "text_byte": lambda: byte("t"),
-        "text_sub": lambda: copy_range("t"),
-        "bytes_len": lambda: long_(builder.field(parameter("b"), "len")),
-        "bytes_byte": lambda: byte("b"),
-        "bytes_text": lambda: copy_range("b"),
-        "bytes_sub": lambda: copy_range("b"),
+        "text_length": lambda: long_(builder.field(parameter("text"), "len")),
+        "text_byte": lambda: byte("text"),
+        "text_slice": lambda: copy_range("text"),
+        "bytes_length": lambda: long_(builder.field(parameter("bytes"), "len")),
+        "bytes_byte": lambda: byte("bytes"),
+        "bytes_text": lambda: copy_range("bytes"),
+        "bytes_slice": lambda: copy_range("bytes"),
         "sink_push": lambda: builder.sequence(
-            builder.call_method(parameter("w"), "push", parameter("b")),
-            builder.return_(builder.call_method_no_argument(parameter("w"), "len")),
+            builder.call_method(parameter("sink"), "push", parameter("byte")),
+            builder.return_(builder.call_method_no_argument(parameter("sink"), "len")),
         ),
-        "sink_len": lambda: builder.call_method_no_argument(parameter("w"), "len"),
+        "sink_length": lambda: builder.call_method_no_argument(parameter("sink"), "len"),
         # dynamic-only (zic_compiler.py): a `list(i8)` is a `text` and a `bytes` here
-        "zicc_list_text": lambda: parameter("l"),
-        "zicc_list_bytes": lambda: parameter("l"),
+        "zicc_list_text": lambda: parameter("list"),
+        "zicc_list_bytes": lambda: parameter("list"),
         # the bundled time zone database (tzdb.py): the module's constant lists (`_tzdb_data`), read in place
-        "tzdb_len": lambda: module_builder.operator_div(
+        "tzdb_length": lambda: module_builder.operator_div(
             long_(builder.field(body._lower_use("tzdb_index"), "len")), long_(builder.int_of(kit.TZDB_STRIDE))
         ),
         "tzdb_name": lambda: tzdb_view("tzdb_name_bytes", kit.TZDB_NAME),
@@ -349,15 +359,16 @@ def _conversions(builder, statements):
         builder.let("out", builder.list_new(module_builder.types_byte())),
         builder.foreach(
             builder.call(module_builder.eval_str_utf8(), builder.use("arg")),
-            "b",
-            builder.push(builder.use("out"), builder.use("b")),
+            "byte",
+            builder.push(builder.use("out"), builder.use("byte")),
         ),
         builder.return_(builder.use("out")),
     )
-    printer_result = lambda: builder.lower(builder.use("u_" + spec.PRINTER_RESULT))  # noqa: E731
-    error_union = lambda: builder.lower(builder.use("u_e"))  # noqa: E731
+    printer_result = lambda: builder.lower(builder.use("union_" + spec.PRINTER_RESULT))  # noqa: E731
+    error_union = lambda: builder.lower(builder.use("union_error"))  # noqa: E731
     valid = builder.module_builder.as_(
-        builder.call(builder.field(printer_result(), "ok"), builder.use("__s")), builder.field(printer_result(), "type")
+        builder.call(builder.field(printer_result(), "ok"), builder.use("__string")),
+        builder.field(printer_result(), "type"),
     )
     invalid = builder.module_builder.as_(
         builder.call(builder.field(error_union(), "text_invalid_utf8"), builder.tuple()),
@@ -376,13 +387,24 @@ def _conversions(builder, statements):
     )
     for name, argument_type, return_type, code in [
         ("text_from_string", module_builder.types_string(), text_type(builder), from_),
-        ("text_to_string", text_type(builder), builder.field(builder.use("ub_" + spec.PRINTER_RESULT), "type"), to_),
+        (
+            "text_to_string",
+            text_type(builder),
+            builder.field(builder.use("union_definition_" + spec.PRINTER_RESULT), "type"),
+            to_,
+        ),
     ]:
-        statements.append(builder.let("fb_" + name, builder.define_function(builder.use("d"), "jiff." + name)))
-        statements.append(builder.let("fn_" + name, builder.field(builder.use("fb_" + name), "func")))
+        statements.append(
+            builder.let(
+                "function_definition_" + name, builder.define_function(builder.use("definitions"), "jiff." + name)
+            )
+        )
+        statements.append(
+            builder.let("function_" + name, builder.field(builder.use("function_definition_" + name), "func"))
+        )
         statements.append(
             builder.function_implementation(
-                builder.use("fb_" + name),
+                builder.use("function_definition_" + name),
                 argument_type,
                 builder.module_builder.option_some_type(return_type),
                 builder.module_builder.option_none_type(),
@@ -407,17 +429,17 @@ def _public_code(builder, function, parameters):
     arguments = []
     for name, type_ in function.parameters:
         if type_ == "text":
-            arguments.append(builder.call(lower_use("fn_text_from_string"), parameters[name]()))
+            arguments.append(builder.call(lower_use("function_text_from_string"), parameters[name]()))
         elif type_ == "sink":
             arguments.append(builder.use("sink"))
         else:
             arguments.append(parameters[name]())
     call = builder.call(
-        lower_use("fn_" + function.name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        lower_use("function_" + function.name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
     )
     if spec.is_printer(function):
         fresh = builder.call(
-            builder.lower(builder.field(builder.use("ob_sink"), "new")),
+            builder.lower(builder.field(builder.use("object_definition_sink"), "new")),
             builder.record(builder.entry("items", builder.list_new(builder.module_builder.types_byte()))),
         )
         if not function.fallible:
@@ -429,7 +451,7 @@ def _public_code(builder, function, parameters):
 
         printed = kit.printer_result(
             builder,
-            lambda: lower_use("u_" + spec.PRINTER_RESULT),
+            lambda: lower_use("union_" + spec.PRINTER_RESULT),
             call,
             builder.call_method_no_argument(builder.use("sink"), "text"),
         )
@@ -471,7 +493,11 @@ def _tzdb_data(builder, statements):
 def module(builder, which):
     """The kit: `which` is "full" (FILE) or "build" (FILE_BUILD)."""
     functions = {"full": spec.functions_for(KIT), "build": _functions_build()}[which]
-    statements = [*kit.core_imports(builder, KIT), builder.let("d", builder.define()), builder.option_type_let()]
+    statements = [
+        *kit.core_imports(builder, KIT),
+        builder.let("definitions", builder.define()),
+        builder.option_type_let(),
+    ]
     if any(function.name == "tzdb_bundled" for function in functions):
         _tzdb_data(builder, statements)
     top = TopBody(builder)
@@ -479,17 +505,22 @@ def module(builder, which):
     for struct in spec.structs_for(REPRESENTATION, KIT):
         statements.append(
             builder.let(
-                "rb_" + struct.name, builder.call_method(builder.use("d"), "record", builder.string(struct.name))
+                "struct_definition_" + struct.name,
+                builder.call_method(builder.use("definitions"), "record", builder.string(struct.name)),
             )
         )
-    statements.append(builder.let("rb_" + TZDB, builder.call_method(builder.use("d"), "record", builder.string(TZDB))))
-    statements.append(builder.call_method(builder.use("rb_" + TZDB), "impl", builder.record()))
+    statements.append(
+        builder.let(
+            "struct_definition_" + TZDB, builder.call_method(builder.use("definitions"), "record", builder.string(TZDB))
+        )
+    )
+    statements.append(builder.call_method(builder.use("struct_definition_" + TZDB), "impl", builder.record()))
     for name, variants in kit.enums(KIT):
         _union(builder, statements, top, name, variants)
     for struct in spec.structs_for(REPRESENTATION, KIT):
         statements.append(
             builder.call_method(
-                builder.use("rb_" + struct.name),
+                builder.use("struct_definition_" + struct.name),
                 "impl",
                 builder.record(*[builder.entry(name, kit.type_of(top, type_)) for name, type_ in struct.fields]),
             )
@@ -501,18 +532,29 @@ def module(builder, which):
     public = [function for function in functions if kit.exported(function)]
     for function in functions:
         statements.append(
-            builder.let("fb_" + function.name, builder.define_function(builder.use("d"), "jiff." + function.name))
+            builder.let(
+                "function_definition_" + function.name,
+                builder.define_function(builder.use("definitions"), "jiff." + function.name),
+            )
         )
-        statements.append(builder.let("fn_" + function.name, builder.field(builder.use("fb_" + function.name), "func")))
+        statements.append(
+            builder.let(
+                "function_" + function.name, builder.field(builder.use("function_definition_" + function.name), "func")
+            )
+        )
     for function in public:
         if kit.public(function):
             statements.append(
                 builder.let(
-                    "fbp_" + function.name, builder.define_function(builder.use("d"), "jiff.public." + function.name)
+                    "function_definition_public_" + function.name,
+                    builder.define_function(builder.use("definitions"), "jiff.public." + function.name),
                 )
             )
             statements.append(
-                builder.let("fnp_" + function.name, builder.field(builder.use("fbp_" + function.name), "func"))
+                builder.let(
+                    "function_public_" + function.name,
+                    builder.field(builder.use("function_definition_public_" + function.name), "func"),
+                )
             )
 
     def return_type_of(function, type_, public=False):
@@ -520,7 +562,7 @@ def module(builder, which):
             name = (
                 spec.PRINTER_RESULT if public and spec.is_printer(function) else spec.result_name(function.return_type)
             )
-            return builder.field(builder.use("ub_" + name), "type")
+            return builder.field(builder.use("union_definition_" + name), "type")
         return type_
 
     for function in functions:
@@ -532,7 +574,7 @@ def module(builder, which):
             code = kit.core_call(builder, Body(builder, parameters), function, REPRESENTATION)
         statements.append(
             builder.function_implementation(
-                builder.use("fb_" + function.name),
+                builder.use("function_definition_" + function.name),
                 argument_type,
                 builder.module_builder.option_some_type(return_type),
                 builder.module_builder.option_none_type(),
@@ -553,24 +595,26 @@ def module(builder, which):
         code = _public_code(builder, function, parameters)
         statements.append(
             builder.function_implementation(
-                builder.use("fbp_" + function.name),
+                builder.use("function_definition_public_" + function.name),
                 argument_type,
                 builder.module_builder.option_some_type(return_type),
                 builder.module_builder.option_none_type(),
                 builder.stage(code),
             )
         )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definitions")))
     exports = [
-        builder.entry(function.name, builder.use(("fnp_" if kit.public(function) else "fn_") + function.name))
+        builder.entry(
+            function.name, builder.use(("function_public_" if kit.public(function) else "function_") + function.name)
+        )
         for function in public
     ]
-    exports += [builder.entry(name, builder.use("fn_" + name)) for name in ["text_from_string", "text_to_string"]]
+    exports += [builder.entry(name, builder.use("function_" + name)) for name in ["text_from_string", "text_to_string"]]
     exports += [
-        builder.entry(struct.name, builder.field(builder.use("rb_" + struct.name), "type"))
+        builder.entry(struct.name, builder.field(builder.use("struct_definition_" + struct.name), "type"))
         for struct in spec.structs_for(REPRESENTATION, KIT)
     ]
-    exports += [builder.entry(enum.name, builder.use("u_n_" + enum.name)) for enum in spec.enums_for(KIT)]
-    exports += [builder.entry(name, builder.use("u_" + name)) for name, _ in kit.unions(KIT)]
+    exports += [builder.entry(enum.name, builder.use("union_enum_" + enum.name)) for enum in spec.enums_for(KIT)]
+    exports += [builder.entry(name, builder.use("union_" + name)) for name, _ in kit.unions(KIT)]
     statements.append(builder.return_(builder.record(*exports)))
     return statements

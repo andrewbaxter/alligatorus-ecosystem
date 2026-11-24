@@ -103,7 +103,7 @@ def _unit(context, unit):
 
 
 def _rank_at_least(context, unit, least):
-    """A bool: the unit `unit()` (a thunk) is `u` or larger."""
+    """A bool: the unit `unit()` (a thunk) is `least` or larger."""
     return context.greater_or_equal(round_area.rank(context, unit()), context.constant(RANK[least], "i8"))
 
 
@@ -152,7 +152,7 @@ def _try_function(field, primitive, bound):
     def try_unit(context):
         """jiff's `Span::try_<unit>` and its re-signing (`Span::resign`)."""
         span_field = _span_field(context)
-        value = lambda: context.use("v")  # noqa: E731
+        value = lambda: context.use("value")  # noqa: E731
         others_zero = None
         for other, other_primitive, _ in FIELDS:
             if other != field:
@@ -176,8 +176,8 @@ def _try_function(field, primitive, bound):
         )
         fields = {other: (magnitude if other == field else span_field(other)) for other, _, _ in FIELDS}
         return context.sequence(
-            context.let("v", context.parameter(field)),
-            context.check("v", bound),
+            context.let("value", context.parameter(field)),
+            context.check("value", bound),
             context.return_(context.new(SPAN, sign=sign, **fields)),
         )
 
@@ -236,8 +236,8 @@ def span_is_zero(context):
     return context.return_(context.equal(_span_field(context)("sign"), context.constant(0, "i8")))
 
 
-@function("span_fieldwise_eq", [("span", SPAN), ("other", SPAN)], "bool")
-def span_fieldwise_eq(context):
+@function("span_fieldwise_equal", [("span", SPAN), ("other", SPAN)], "bool")
+def span_fieldwise_equal(context):
     """`SpanFieldwise`'s `==`: every field (the sign and each magnitude) equal."""
     span_field_left, span_field_right = _span_field(context), _span_field(context, "other")
     out = context.equal(span_field_left("sign"), span_field_right("sign"))
@@ -263,7 +263,7 @@ def span_checked_mul(context):
     """jiff's `Span::checked_mul`: each nonzero magnitude times `|rhs|` within its bound (for units up to hours,
     `|rhs|` itself too), the sign times `rhs`'s."""
     span_field = _span_field(context)
-    multiplier = lambda: context.use("m")  # noqa: E731
+    multiplier = lambda: context.use("multiplier")  # noqa: E731
     statements = [
         context.if_(
             context.equal(context.parameter("rhs"), context.constant_i64(0)), context.return_(context.call("span_new"))
@@ -275,7 +275,7 @@ def span_checked_mul(context):
             context.equal(context.parameter("rhs"), context.constant_i64(I64_MIN)), context.fail_bounds("span_multiple")
         ),
         context.let(
-            "m",
+            "multiplier",
             context.if_(
                 context.less(context.parameter("rhs"), context.constant_i64(0)),
                 context.negate(context.parameter("rhs")),
@@ -351,17 +351,17 @@ def span_to_invariant_duration(context):
         ),
         context.remainder(magnitude("nanoseconds"), context.constant_i64(NANOSECONDS_PER_SECOND)),
     )
-    total_nanos, sign = (lambda: context.use("n")), (lambda: context.use("sg"))
+    total_nanos, sign = (lambda: context.use("total_nanoseconds")), (lambda: context.use("sign"))
     return context.sequence(
-        context.let("sg", context.wrap(span_field("sign"), "i64")),
-        context.let("n", nanos),
+        context.let("sign", context.wrap(span_field("sign"), "i64")),
+        context.let("total_nanoseconds", nanos),
         context.let(
-            "secs", context.add(secs, context.divide(total_nanos(), context.constant_i64(NANOSECONDS_PER_SECOND)))
+            "seconds", context.add(secs, context.divide(total_nanos(), context.constant_i64(NANOSECONDS_PER_SECOND)))
         ),
         context.return_(
             duration_area.signed_duration_value(
                 context,
-                context.multiply(context.use("secs"), sign()),
+                context.multiply(context.use("seconds"), sign()),
                 context.wrap(
                     context.multiply(
                         context.remainder(total_nanos(), context.constant_i64(NANOSECONDS_PER_SECOND)), sign()
@@ -374,11 +374,11 @@ def span_to_invariant_duration(context):
 
 
 def _fits(context, nanos, bound, done):
-    """`done(v)` with the i128 `nanos()` (a thunk) as an i64, or the bound `bound`'s error when it doesn't fit."""
+    """`done(value)` with the i128 `nanos()` (a thunk) as an i64, or the bound `bound`'s error when it doesn't fit."""
     return context.match(
         context.call("i128_to_i64", nanos()),
-        [("some", done(context.use("__fit"))), ("none", context.fail_bounds(bound))],
-        "__fit",
+        [("some", done(context.use("__fitted"))), ("none", context.fail_bounds(bound))],
+        "__fitted",
     )
 
 
@@ -389,12 +389,16 @@ def _fits(context, nanos, bound, done):
     fallible=True,
     calls=["unit_rank", "span_new"]
     + ["span_try_" + field for field, _, _ in FIELDS[2:]]
-    + ["i128_from_i64", "i128_to_i64", "i128_add", "i128_mul"],
+    + ["i128_from_i64", "i128_to_i64", "i128_add", "i128_multiply"],
 )
 def span_from_invariant_duration(context):
     """jiff's `Span::from_invariant_duration`: the duration split into the units up to `largest` (weeks only when
     `largest` is a week), each within its bound."""
-    secs, nanos, span = (lambda: context.use("secs")), (lambda: context.use("nanos")), (lambda: context.use("span"))
+    secs, nanos, span = (
+        (lambda: context.use("seconds")),
+        (lambda: context.use("nanoseconds")),
+        (lambda: context.use("span")),
+    )
     largest = lambda: context.parameter("largest")  # noqa: E731
     to_i128 = lambda value: context.call("i128_from_i64", value)  # noqa: E731
 
@@ -407,10 +411,11 @@ def span_from_invariant_duration(context):
         )
 
     def split_subsecond(field, per_second, nanos_per_unit):
-        """Milliseconds or microseconds: `secs * per_sec + nanos / nanos_per` (an i128), then `nanos % nanos_per`."""
+        """Milliseconds or microseconds: `seconds * per_second + nanoseconds / nanos_per_unit` (an i128), then
+        `nanoseconds % nanos_per_unit`."""
         total = lambda: context.call(  # noqa: E731
             "i128_add",
-            context.call("i128_mul", to_i128(secs()), to_i128(context.constant_i64(per_second))),
+            context.call("i128_multiply", to_i128(secs()), to_i128(context.constant_i64(per_second))),
             to_i128(context.wrap(context.divide(nanos(), context.constant(nanos_per_unit, "i32")), "i64")),
         )
         return context.sequence(
@@ -426,14 +431,14 @@ def span_from_invariant_duration(context):
 
     total_nanos = lambda: context.call(  # noqa: E731
         "i128_add",
-        context.call("i128_mul", to_i128(secs()), to_i128(context.constant_i64(NANOSECONDS_PER_SECOND))),
+        context.call("i128_multiply", to_i128(secs()), to_i128(context.constant_i64(NANOSECONDS_PER_SECOND))),
         to_i128(context.wrap(nanos(), "i64")),
     )
     at_least = lambda unit: _rank_at_least(context, largest, unit)  # noqa: E731
     return context.sequence(
         context.let("span", context.call("span_new")),
-        context.let("secs", context.get(context.parameter("duration"), "secs")),
-        context.let("nanos", context.get(context.parameter("duration"), "nanos")),
+        context.let("seconds", context.get(context.parameter("duration"), "secs")),
+        context.let("nanoseconds", context.get(context.parameter("duration"), "nanos")),
         context.if_(
             context.equal(round_area.rank(context, largest()), context.constant(RANK["week"], "i8")),
             split("weeks", SECONDS_PER_CIVIL_WEEK),
@@ -549,12 +554,12 @@ def _largest_of_both(context):
 )
 def span_checked_add(context):
     """jiff's `Span::checked_add` of a span (no relative date: invariant units, up to the largest of both)."""
-    left, right = (lambda: context.use("a")), (lambda: context.use("b"))
+    left, right = (lambda: context.use("span_duration")), (lambda: context.use("other_duration"))
     return context.sequence(
         _largest_of_both(context),
         _relative_checks(context, lambda: context.use("unit"), "none", _days_are_24_hours(context)),
-        context.let("a", context.call("span_to_invariant_duration", context.parameter("span"))),
-        context.let("b", context.call("span_to_invariant_duration", context.parameter("other"))),
+        context.let("span_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("other_duration", context.call("span_to_invariant_duration", context.parameter("other"))),
         duration_area.signed_duration_add(
             context,
             left,
@@ -581,10 +586,10 @@ def span_checked_add_duration(context):
     return context.sequence(
         context.let("unit", context.call("span_largest_unit", context.parameter("span"))),
         _relative_checks(context, lambda: context.use("unit"), "none", _days_are_24_hours(context)),
-        context.let("a", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("span_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
         duration_area.signed_duration_add(
             context,
-            lambda: context.use("a"),
+            lambda: context.use("span_duration"),
             lambda: context.parameter("duration"),
             lambda: context.fail("signed_duration_overflow"),
             lambda: context.return_(
@@ -637,12 +642,12 @@ def span_checked_sub_duration(context):
 )
 def span_compare(context):
     """jiff's `Span::compare` (an `Ordering`: -1, 0, 1) of the invariant durations."""
-    left, right = _local_field(context, "a"), _local_field(context, "b")
+    left, right = _local_field(context, "span_duration"), _local_field(context, "other_duration")
     return context.sequence(
         _largest_of_both(context),
         _relative_checks(context, lambda: context.use("unit"), "none", _days_are_24_hours(context)),
-        context.let("a", context.call("span_to_invariant_duration", context.parameter("span"))),
-        context.let("b", context.call("span_to_invariant_duration", context.parameter("other"))),
+        context.let("span_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("other_duration", context.call("span_to_invariant_duration", context.parameter("other"))),
         context.if_(context.less(left("secs"), right("secs")), context.return_(context.constant(-1, "i8"))),
         context.if_(context.greater(left("secs"), right("secs")), context.return_(context.constant(1, "i8"))),
         context.if_(context.less(left("nanos"), right("nanos")), context.return_(context.constant(-1, "i8"))),
@@ -658,61 +663,69 @@ TWO_TO_62 = 2**62
 
 @function(
     "i128_to_f64",
-    [("x", "i128")],
+    [("value", "i128")],
     "f64",
-    calls=["i128_from_i64", "i128_to_i64", "i128_lt", "i128_neg", "i128_div", "i128_rem", "i128_eq"],
+    calls=["i128_from_i64", "i128_to_i64", "i128_less", "i128_negate", "i128_divide", "i128_remainder", "i128_equal"],
 )
 def i128_to_f64(context):
-    """Rust's `x as f64`: the magnitude halved until it fits 62 bits (a nonzero bit shifted out sets the lowest
+    """Rust's `value as f64`: the magnitude halved until it fits 62 bits (a nonzero bit shifted out sets the lowest
     bit: below the 53 kept, it only breaks ties), converted (rounding to nearest) and doubled back (exact)."""
     constant_i128 = lambda value: context.call("i128_from_i64", context.constant_i64(value))  # noqa: E731
     magnitude, scale, sticky = (
-        (lambda: context.use("n")),
+        (lambda: context.use("magnitude")),
         (lambda: context.use("scale")),
         (lambda: context.use("sticky")),
     )
-    fitted = lambda: context.use("q")  # noqa: E731
+    fitted = lambda: context.use("fitted")  # noqa: E731
     fits = context.match(
         context.call("i128_to_i64", magnitude()),
         [
             (
                 "some",
                 context.if_(
-                    context.less(context.use("__v"), context.constant_i64(TWO_TO_62)),
-                    context.yield_("fit", context.use("__v")),
+                    context.less(context.use("__magnitude_i64"), context.constant_i64(TWO_TO_62)),
+                    context.yield_("fit", context.use("__magnitude_i64")),
                 ),
             ),
             ("none", context.sequence()),
         ],
-        bind="__v",
+        bind="__magnitude_i64",
     )
     odd = context.not_(
-        context.call("i128_eq", context.call("i128_rem", magnitude(), constant_i128(2)), constant_i128(0))
+        context.call("i128_equal", context.call("i128_remainder", magnitude(), constant_i128(2)), constant_i128(0))
     )
     return context.sequence(
-        context.let("neg", context.call("i128_lt", context.parameter("x"), constant_i128(0))),
+        context.let("negative", context.call("i128_less", context.parameter("value"), constant_i128(0))),
         context.let(
-            "n",
-            context.if_(context.use("neg"), context.call("i128_neg", context.parameter("x")), context.parameter("x")),
+            "magnitude",
+            context.if_(
+                context.use("negative"),
+                context.call("i128_negate", context.parameter("value")),
+                context.parameter("value"),
+            ),
         ),
         context.let("scale", context.constant(1.0, "f64")),
         context.let("sticky", context.constant(False, "bool")),
         context.let(
-            "q",
+            "fitted",
             context.block(
                 "fit",
                 context.loop(
                     "shift",
                     fits,
                     context.set(sticky(), context.or_(sticky(), odd)),
-                    context.set(magnitude(), context.call("i128_div", magnitude(), constant_i128(2))),
+                    context.set(magnitude(), context.call("i128_divide", magnitude(), constant_i128(2))),
                     context.set(scale(), context.multiply(scale(), context.constant(2.0, "f64"))),
                 ),
             ),
         ),
         context.if_(sticky(), context.set(fitted(), context.or_(fitted(), context.constant_i64(1)))),
-        context.let("mag", context.multiply(context.to_float(fitted()), scale())),
-        context.return_(context.if_(context.use("neg"), context.negate(context.use("mag")), context.use("mag"))),
+        context.let("float_magnitude", context.multiply(context.to_float(fitted()), scale())),
+        context.return_(
+            context.if_(
+                context.use("negative"), context.negate(context.use("float_magnitude")), context.use("float_magnitude")
+            )
+        ),
     )
 
 
@@ -721,19 +734,19 @@ def i128_to_f64(context):
     [("span", SPAN), ("unit", UNIT), DAYS_ARE_24_HOURS],
     "f64",
     fallible=True,
-    calls=INVARIANT_CALLS + ["unit_duration", "i128_to_f64", "i128_from_i64", "i128_add", "i128_mul"],
+    calls=INVARIANT_CALLS + ["unit_duration", "i128_to_f64", "i128_from_i64", "i128_add", "i128_multiply"],
 )
 def span_total(context):
     """jiff's `Span::total` (invariant): the span's nanoseconds over the unit's, as floats."""
-    unit_duration = _local_field(context, "unit_dur")
+    unit_duration = _local_field(context, "unit_duration")
     largest = lambda: context.call("span_largest_unit", context.parameter("span"))  # noqa: E731
     return context.sequence(
-        context.let("max", round_area.unit_max(context, lambda: context.parameter("unit"), largest)),
-        _relative_checks(context, lambda: context.use("max"), "none", _days_are_24_hours(context)),
-        context.let("dur", context.call("span_to_invariant_duration", context.parameter("span"))),
-        context.let("unit_dur", context.call("unit_duration", context.parameter("unit"))),
+        context.let("maximum", round_area.unit_max(context, lambda: context.parameter("unit"), largest)),
+        _relative_checks(context, lambda: context.use("maximum"), "none", _days_are_24_hours(context)),
+        context.let("span_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("unit_duration", context.call("unit_duration", context.parameter("unit"))),
         context.let(
-            "unit_nanos",
+            "unit_nanoseconds",
             context.add(
                 context.multiply(unit_duration("secs"), context.constant_i64(NANOSECONDS_PER_SECOND)),
                 context.wrap(unit_duration("nanos"), "i64"),
@@ -741,8 +754,10 @@ def span_total(context):
         ),
         context.return_(
             context.divide(
-                context.call("i128_to_f64", round_area.signed_duration_as_nanos(context, lambda: context.use("dur"))),
-                context.to_float(context.use("unit_nanos")),
+                context.call(
+                    "i128_to_f64", round_area.signed_duration_as_nanos(context, lambda: context.use("span_duration"))
+                ),
+                context.to_float(context.use("unit_nanoseconds")),
             )
         ),
     )
@@ -791,7 +806,7 @@ def span_round(context):
     existing, largest, maximum = (
         (lambda: context.use("existing")),
         (lambda: context.use("largest")),
-        (lambda: context.use("max")),
+        (lambda: context.use("maximum")),
     )
     days_are_24_hours = lambda: options("days_are_24_hours")  # noqa: E731
     default = round_area.unit_max(context, lambda: options("smallest"), existing)
@@ -800,10 +815,10 @@ def span_round(context):
         context.match(
             options("largest"),
             [
-                ("some", _relative_checks(context, lambda: context.use("__l"), "option_largest")),
+                ("some", _relative_checks(context, lambda: context.use("__largest"), "option_largest")),
                 ("none", context.sequence()),
             ],
-            bind="__l",
+            bind="__largest",
         ),
         _relative_checks(context, existing, "option_largest_in_span"),
     ]
@@ -812,10 +827,17 @@ def span_round(context):
     return context.sequence(
         context.let("existing", context.call("span_largest_unit", context.parameter("span"))),
         context.let(
-            "largest", context.match(options("largest"), [("some", context.use("__g")), ("none", default)], bind="__g")
+            "largest",
+            context.match(
+                options("largest"),
+                [("some", context.use("__given_largest")), ("none", default)],
+                bind="__given_largest",
+            ),
         ),
-        context.let("max", round_area.unit_max(context, existing, largest)),
-        context.let("inc", context.call("round_increment_for_span", options("smallest"), options("increment"))),
+        context.let("maximum", round_area.unit_max(context, existing, largest)),
+        context.let(
+            "validated_increment", context.call("round_increment_for_span", options("smallest"), options("increment"))
+        ),
         context.if_(
             context.less(round_area.rank(context, largest()), round_area.rank(context, options("smallest"))),
             context.fail(
@@ -828,14 +850,23 @@ def span_round(context):
             context.fail("unit_requires_relative_days_are_24_hours", days_are_24_hours_payload),
         ),
         context.if_(context.not_(days_are_24_hours()), context.sequence(*without_days_are_24_hours)),
-        context.let("dur", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("span_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
         context.let(
-            "rounded", context.call("round_increment_round", context.use("inc"), options("mode"), context.use("dur"))
+            "rounded",
+            context.call(
+                "round_increment_round",
+                context.use("validated_increment"),
+                options("mode"),
+                context.use("span_duration"),
+            ),
         ),
         context.match(
             converted,
-            [("ok", context.return_(context.use("__c"))), ("err", context.fail("span_convert_nanoseconds", largest()))],
-            bind="__c",
+            [
+                ("ok", context.return_(context.use("__converted"))),
+                ("err", context.fail("span_convert_nanoseconds", largest())),
+            ],
+            bind="__converted",
         ),
     )
 
@@ -908,7 +939,7 @@ for _left, _right in [
     (span(days=-1), span(days=1)),
     (YEARS, span(years=2, months=3)),
 ]:
-    case("span_fieldwise_eq", _left, _right)
+    case("span_fieldwise_equal", _left, _right)
 
 MULTIPLY_SPANS = [
     ZERO,
@@ -1123,7 +1154,7 @@ ORACLE = {
     "span_is_positive": "{SP0}.is_positive()",
     "span_is_negative": "{SP0}.is_negative()",
     "span_is_zero": "{SP0}.is_zero()",
-    "span_fieldwise_eq": "{SP0}.fieldwise() == {SP1}.fieldwise()",
+    "span_fieldwise_equal": "{SP0}.fieldwise() == {SP1}.fieldwise()",
     "span_largest_unit": "sp_largest({SP0})",
     "span_checked_mul": "{SP0}.checked_mul({a1})",
     "span_to_invariant_duration": "sp_inv({SP0})",

@@ -43,13 +43,18 @@ def declarations(builder, statements, js_object):
     statements.append(builder.let("now_string_or_undefined", string_or_undefined))
     _global(builder, statements, "now_date_now", "Date.now", _function_type(builder, [], _js(builder, "number")))
     js_object(
-        builder, statements, "now_env_t", "NodeJS_ProcessEnv", [entry("TZ", builder.use("now_string_or_undefined"))], []
+        builder,
+        statements,
+        "now_environment_type",
+        "NodeJS_ProcessEnv",
+        [entry("TZ", builder.use("now_string_or_undefined"))],
+        [],
     )
-    _global(builder, statements, "now_env", "process.env", builder.use("now_env_t"))
+    _global(builder, statements, "now_environment", "process.env", builder.use("now_environment_type"))
     js_object(
         builder,
         statements,
-        "now_resolved_t",
+        "now_resolved_options_type",
         "ResolvedDateTimeFormatOptions",
         [entry("timeZone", builder.use("now_string_or_undefined"))],
         [],
@@ -57,21 +62,22 @@ def declarations(builder, statements, js_object):
     js_object(
         builder,
         statements,
-        "now_dtf_t",
+        "now_date_time_format_type",
         "Intl_DateTimeFormat",
         [],
-        [entry("resolvedOptions", _function_type(builder, [], builder.use("now_resolved_t")))],
+        [entry("resolvedOptions", _function_type(builder, [], builder.use("now_resolved_options_type")))],
     )
     constructor = builder.call(
-        _js(builder, "ctor"), builder.record(entry("params", builder.tuple()), entry("ret", builder.use("now_dtf_t")))
+        _js(builder, "ctor"),
+        builder.record(entry("params", builder.tuple()), entry("ret", builder.use("now_date_time_format_type"))),
     )
-    _global(builder, statements, "now_dtf_new", "Intl.DateTimeFormat", constructor)
+    _global(builder, statements, "now_date_time_format_new", "Intl.DateTimeFormat", constructor)
     cache_type = builder.call(
         _js(builder, "union"),
-        builder.record(entry("set", builder.use("s_system_cache")), entry("undefined", _js(builder, "undefined"))),
+        builder.record(entry("set", builder.use("struct_system_cache")), entry("undefined", _js(builder, "undefined"))),
     )
-    statements.append(builder.let("now_cache_t", cache_type))
-    _global(builder, statements, "now_cache", CACHE_GLOBAL, builder.use("now_cache_t"))
+    statements.append(builder.let("now_cache_type", cache_type))
+    _global(builder, statements, "now_cache", CACHE_GLOBAL, builder.use("now_cache_type"))
 
 
 def bodies(builder, body):
@@ -95,35 +101,35 @@ def bodies(builder, body):
         return builder.call(builder.field(body.option(type_), "none"), builder.tuple())
 
     def encode(string):
-        return builder.call_method(builder.call(lower_use("enc_new"), builder.tuple()), "encode", string)
+        return builder.call_method(builder.call(lower_use("encoder_new"), builder.tuple()), "encode", string)
 
     def clock():
         return [
             builder.return_(
-                union("n_system_clock_reading", "millis", builder.call(lower_use("now_date_now"), builder.tuple()))
+                union("enum_system_clock_reading", "millis", builder.call(lower_use("now_date_now"), builder.tuple()))
             )
         ]
 
     def environment_time_zone():
         tz = builder.match_of(
-            builder.field(lower_use("now_env"), "TZ"),
+            builder.field(lower_use("now_environment"), "TZ"),
             "tz",
             None,
-            ("string", union("n_system_env_reading", "value", encode(use("tz")))),
-            ("undefined", union("n_system_env_reading", "unset")),
+            ("string", union("enum_system_env_reading", "value", encode(use("tz")))),
+            ("undefined", union("enum_system_env_reading", "unset")),
         )
         return [builder.return_(tz)]
 
     def zone_default():
         options = builder.call_method(
-            builder.call(lower_use("now_dtf_new"), builder.tuple()), "resolvedOptions", builder.tuple()
+            builder.call(lower_use("now_date_time_format_new"), builder.tuple()), "resolvedOptions", builder.tuple()
         )
         name = builder.match_of(
             builder.field(options, "timeZone"),
             "name",
             None,
-            ("string", union("n_system_zone_default_kind", "name", encode(use("name")))),
-            ("undefined", union("n_system_zone_default_kind", "none")),
+            ("string", union("enum_system_zone_default_kind", "name", encode(use("name")))),
+            ("undefined", union("enum_system_zone_default_kind", "none")),
         )
         return [builder.return_(name)]
 
@@ -140,7 +146,7 @@ def bodies(builder, body):
     def empty():
         """The cell's `undefined`."""
         undefined = builder.module_builder.as_(builder.tuple(), builder.lower(builder.field(use("js"), "undefined")))
-        return builder.module_builder.as_(undefined, lower_use("now_cache_t"))
+        return builder.module_builder.as_(undefined, lower_use("now_cache_type"))
 
     def cache_take():
         return [
@@ -153,7 +159,7 @@ def bodies(builder, body):
         return [
             builder.let("old", held()),
             builder.module_builder.set(
-                lower_use("now_cache"), builder.module_builder.as_(use("entry"), lower_use("now_cache_t"))
+                lower_use("now_cache"), builder.module_builder.as_(use("entry"), lower_use("now_cache_type"))
             ),
             builder.return_(use("old")),
         ]
@@ -163,8 +169,8 @@ def bodies(builder, body):
         "system_monotonic": lambda: [builder.return_(none("system_clock_reading"))],
         "system_env_tz": environment_time_zone,
         "system_zone_default": zone_default,
-        "system_read_link": lambda: [builder.return_(none("bytes_buf"))],
-        "system_read_file": lambda: [builder.return_(none("bytes_buf"))],
+        "system_read_link": lambda: [builder.return_(none("bytes_buffer"))],
+        "system_read_file": lambda: [builder.return_(none("bytes_buffer"))],
         "system_cache_take": cache_take,
         "system_cache_replace": cache_replace,
     }

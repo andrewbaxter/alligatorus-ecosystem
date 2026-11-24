@@ -119,12 +119,13 @@ def _rank(context, unit):
 
 
 def _rank_compare(context, op, unit, other_unit):
-    """A bool: the rank of the unit `unit` (an expression) compared (`op`, a Ctx comparison) with the unit `u`'s."""
+    """A bool: the rank of the unit `unit` (an expression) compared (`op`, a Context comparison) with the unit
+    `other_unit`'s."""
     return op(_rank(context, unit), context.constant(RANK[other_unit], "i8"))
 
 
 def _sign_of(context, value, primitive):
-    """The sign (an i8: -1, 0, 1) of the `prim` value `x()` (a thunk)."""
+    """The sign (an i8: -1, 0, 1) of the `primitive` value `value()` (a thunk)."""
     return context.if_(
         context.greater(value(), context.constant(0, primitive)),
         context.constant(1, "i8"),
@@ -137,7 +138,7 @@ def _sign_of(context, value, primitive):
 def _context_let(context, local, call, variant, payload=None):
     """Binds `local` to the value of the fallible call `call` (round.call_result's union), failing with the error
     `variant` (jiff's context) when it fails."""
-    result_name = context.fresh("ctx")
+    result_name = context.fresh("call_result")
     arms = [("ok", context.use(result_name)), ("err", context.fail(variant, payload() if payload else None))]
     return context.let(local, context.match(call, arms, bind=result_name))
 
@@ -151,12 +152,12 @@ def _all_zero(context, span_field, fields):
 
 
 def _signed(context, span_field, field):
-    """The signed value (an i64) of the span `s`'s field `field` (`s` reads a field)."""
+    """The signed value (an i64) of the span's field `field` (`span_field` reads a field)."""
     return context.multiply(context.wrap(span_field("sign"), "i64"), context.wrap(span_field(field), "i64"))
 
 
 def _signed_duration_compare(context, left, right):
-    """The ordering (an i8) of the signed durations `a()`, `b()` (thunks)."""
+    """The ordering (an i8) of the signed durations `left()`, `right()` (thunks)."""
     less = context.or_(
         context.less(context.get(left(), "secs"), context.get(right(), "secs")),
         context.and_(
@@ -178,7 +179,7 @@ def _signed_duration_sign(context, duration):
 
 
 def _date_compare(context, left, right):
-    """The ordering (an i8) of the dates `a(f)`, `b(f)` (field readers)."""
+    """The ordering (an i8) of the dates `left(field)`, `right(field)` (field readers)."""
     out = context.constant(0, "i8")
     for field, primitive in reversed([("year", "i16"), ("month", "i8"), ("day", "i8")]):
         out = context.if_(
@@ -209,16 +210,18 @@ def _constant_i128(context, value):
 
 
 def _div_euclid_i128(context, value, divisor, quotient, remainder):
-    """Statements binding the i128 locals `q` and `rr` to `x().div_euclid(m)` and `x().rem_euclid(m)` (`m` > 0, an
-    i64 constant), to splice into the statements using them (a `seq` scopes its `let`s)."""
+    """Statements binding the i128 locals `quotient` and `remainder` to `value().div_euclid(divisor)` and
+    `value().rem_euclid(divisor)` (`divisor` > 0, an i64 constant), to splice into the statements using them (a
+    `sequence` scopes its `let`s)."""
     return [
-        context.let(quotient, context.call("i128_div", value(), _constant_i128(context, divisor))),
-        context.let(remainder, context.call("i128_rem", value(), _constant_i128(context, divisor))),
+        context.let(quotient, context.call("i128_divide", value(), _constant_i128(context, divisor))),
+        context.let(remainder, context.call("i128_remainder", value(), _constant_i128(context, divisor))),
         context.if_(
-            context.call("i128_lt", context.use(remainder), _constant_i128(context, 0)),
+            context.call("i128_less", context.use(remainder), _constant_i128(context, 0)),
             context.sequence(
                 context.set(
-                    context.use(quotient), context.call("i128_sub", context.use(quotient), _constant_i128(context, 1))
+                    context.use(quotient),
+                    context.call("i128_subtract", context.use(quotient), _constant_i128(context, 1)),
                 ),
                 context.set(
                     context.use(remainder),
@@ -229,7 +232,7 @@ def _div_euclid_i128(context, value, divisor, quotient, remainder):
     ]
 
 
-DIV_EUCLID_CALLS = ["i128_from_i64", "i128_div", "i128_rem", "i128_lt", "i128_sub", "i128_add"]
+DIV_EUCLID_CALLS = ["i128_from_i64", "i128_divide", "i128_remainder", "i128_less", "i128_subtract", "i128_add"]
 
 
 def _round_default(context, mode, smallest, largest=None):
@@ -247,7 +250,8 @@ def _round_default(context, mode, smallest, largest=None):
 
 
 def _round_days_are_24_hours(context, rounding):
-    """The rounding builder read by `o` with `days_are_24_hours` set (jiff's relative reference replaced by it)."""
+    """The rounding builder read by `rounding` with `days_are_24_hours` set (jiff's relative reference replaced by
+    it)."""
     kept = {name: rounding(name) for name in ["largest", "smallest", "mode", "increment"]}
     return context.new(ROUND_BUILDER, days_are_24_hours=context.constant(True, "bool"), **kept)
 
@@ -255,17 +259,17 @@ def _round_days_are_24_hours(context, rounding):
 # --- kinds of relative reference (jiff's `Relative`: civil here, zoned in zoned_relative.py) ---
 
 # A kind of relative reference, over which the helpers and span methods below are factories (`kind` their first
-# parameter): `names` maps a civil function's name (and `span_to_duration_civil_failed`, an error variant) to the
-# kind's (None: the kind has no such function, as the zoned kind has no `relative_civil_new`; absent: the same); `ref`
-# is the reference's type in the helpers (the civil one is `relative_civil`); `rspan` the relative span's struct;
-# `param` the span methods' `relative` parameter type; `by_relative(c, unit, invariant, body)` is
-# `SpanRelativeTo::to_relative(unit())`: `invariant()` (statements) where the reference resolves to the invariant
-# forms, else `body(start_stmt, start)` (a list of statements), where `start_stmt(variant=None)` makes the statement
-# binding the reference (failing with the error `variant` when given, the kind's conversion error) and `start()`
-# reads it; `nudge(c, inc, largest, calendar, invariant)` chooses the nudge of `Relative::round` (`calendar` and
-# `invariant` the two nudge calls, `inc` the increment reader, `largest` the largest unit thunk); `round_calls` are
-# the extra functions that choice calls; `keep(c, x)` is the relative span's copy of the reference `x` (a parameter:
-# the zoned one's is cloned, jiff's `Relative::Zoned` holding a borrow), calling `keep_calls`.
+# parameter): `names` maps a civil function's name (and `span_to_duration_civil_failed`, an error variant) to the kind's
+# (None: the kind has no such function, as the zoned kind has no `relative_civil_new`; absent: the same); `reference` is
+# the reference's type in the helpers (the civil one is `relative_civil`); `relative_span` the relative span's struct;
+# `param` the span methods' `relative` parameter type; `by_relative(context, unit, invariant, body)` is
+# `SpanRelativeTo::to_relative(unit())`: `invariant()` (statements) where the reference resolves to the invariant forms,
+# else `body(start_statement, start)` (a list of statements), where `start_statement(variant=None)` makes the statement
+# binding the reference (failing with the error `variant` when given, the kind's conversion error) and `start()` reads
+# it; `nudge(context, increment, largest, calendar, invariant)` chooses the nudge of `Relative::round` (`calendar` and
+# `invariant` the two nudge calls, `increment` the increment reader, `largest` the largest unit thunk); `round_calls`
+# are the extra functions that choice calls; `keep(context, reference)` is the relative span's copy of the reference (a
+# parameter: the zoned one's is cloned, jiff's `Relative::Zoned` holding a borrow), calling `keep_calls`.
 RelativeKind = namedtuple(
     "RelativeKind",
     ["names", "reference", "relative_span", "param", "by_relative", "nudge", "round_calls", "keep", "keep_calls"],
@@ -286,7 +290,7 @@ def _by_relative(context, unit, invariant, body):
     """The civil kind's `by_relative`: `invariant()` for `days_are_24_hours` (span.py's forms with
     `days_are_24_hours` true fail for years and months as jiff does) and for a civil reference with `unit` below
     days, the body over the civil reference (`relative_civil_new` of the datetime) otherwise."""
-    datetime = lambda: context.use("__rel")  # noqa: E731
+    datetime = lambda: context.use("__relative")  # noqa: E731
 
     def start_statement(variant=None):
         if variant is None:
@@ -307,7 +311,7 @@ def _by_relative(context, unit, invariant, body):
             ),
             ("days_are_24_hours", invariant()),
         ],
-        bind="__rel",
+        bind="__relative",
     )
 
 
@@ -395,7 +399,7 @@ def _lower_units_function(name, keep_below):
         """jiff's `Span::only_lower` (the units below `unit` kept) or `without_lower` (those below dropped); the
         span becomes zero when every unit is."""
         span_field = _parameter_field(context, "span")
-        kept = _local_field(context, "w")
+        kept = _local_field(context, "lowered")
         fields = {}
         for field, primitive, _ in FIELDS:
             below = context.greater(
@@ -410,7 +414,7 @@ def _lower_units_function(name, keep_below):
             _all_zero(context, kept, [field for field, _, _ in FIELDS]), context.constant(0, "i8"), kept("sign")
         )
         return context.sequence(
-            context.let("w", context.new(SPAN, sign=span_field("sign"), **fields)),
+            context.let("lowered", context.new(SPAN, sign=span_field("sign"), **fields)),
             context.return_(context.new(SPAN, sign=sign, **{field: kept(field) for field, _, _ in FIELDS})),
         )
 
@@ -438,7 +442,7 @@ UTC_CALLS = ["offset_utc", "offset_to_timestamp"]
 
 
 def _utc(context, local, datetime):
-    """Binds `local` to the UTC timestamp of the datetime `dt` (an expression), failing as jiff's
+    """Binds `local` to the UTC timestamp of the datetime `datetime` (an expression), failing as jiff's
     `ConvertDateTimeToTimestamp`."""
     call = round_area.call_result(context, "offset_to_timestamp", context.call("offset_utc"), datetime)
     return _context_let(context, local, call, "span_relative_datetime_to_timestamp")
@@ -447,9 +451,9 @@ def _utc(context, local, datetime):
 @function("relative_civil_new", [("datetime", DATETIME)], RELATIVE_CIVIL, fallible=True, calls=UTC_CALLS)
 def relative_civil_new(context):
     return context.sequence(
-        _utc(context, "ts", context.parameter("datetime")),
+        _utc(context, "timestamp", context.parameter("datetime")),
         context.return_(
-            context.new(RELATIVE_CIVIL, datetime=context.parameter("datetime"), timestamp=context.use("ts"))
+            context.new(RELATIVE_CIVIL, datetime=context.parameter("datetime"), timestamp=context.use("timestamp"))
         ),
     )
 
@@ -461,11 +465,13 @@ def _relative_add(name, argument, type_, add):
     def relative_add(context):
         return context.sequence(
             context.let(
-                "dt",
+                "datetime",
                 context.call(add, context.get(context.parameter("relative"), "datetime"), context.parameter(argument)),
             ),
-            _utc(context, "ts", context.use("dt")),
-            context.return_(context.new(RELATIVE_CIVIL, datetime=context.use("dt"), timestamp=context.use("ts"))),
+            _utc(context, "timestamp", context.use("datetime")),
+            context.return_(
+                context.new(RELATIVE_CIVIL, datetime=context.use("datetime"), timestamp=context.use("timestamp"))
+            ),
         )
 
 
@@ -497,8 +503,8 @@ def relative_civil_until(context):
         context.get(context.parameter("relative"), "datetime"),
     )
     return context.sequence(
-        _context_let(context, "s", call, "span_between_datetimes_failed", lambda: context.parameter("largest")),
-        context.return_(context.use("s")),
+        _context_let(context, "span", call, "span_between_datetimes_failed", lambda: context.parameter("largest")),
+        context.return_(context.use("span")),
     )
 
 
@@ -518,13 +524,13 @@ def into_relative_span_function(kind):
         return context.sequence(
             context.let("end", context.call(add, context.parameter("relative"), context.parameter("span"))),
             context.let(
-                "s",
+                "balanced",
                 context.call(until, context.parameter("relative"), context.parameter("largest"), context.use("end")),
             ),
             context.return_(
                 context.new(
                     kind.relative_span,
-                    span=context.use("s"),
+                    span=context.use("balanced"),
                     start=kind.keep(context, context.parameter("relative")),
                     end=context.use("end"),
                 )
@@ -536,7 +542,8 @@ into_relative_span_function(CIVIL)
 
 
 def _timestamp_duration(context, relative_civil):
-    """The timestamp of the relative civil `rc()` (a thunk) as a signed duration (`Relative::to_duration`)."""
+    """The timestamp of the relative civil `relative_civil()` (a thunk) as a signed duration
+    (`Relative::to_duration`)."""
     return duration_area.signed_duration_value(
         context,
         context.get(relative_civil(), "timestamp", "second"),
@@ -546,7 +553,7 @@ def _timestamp_duration(context, relative_civil):
 
 @function(
     "relative_duration_add",
-    [("lhs", duration_area.SIGNED_DURATION), ("rhs", duration_area.SIGNED_DURATION)],
+    [("left", duration_area.SIGNED_DURATION), ("right", duration_area.SIGNED_DURATION)],
     duration_area.SIGNED_DURATION,
 )
 def relative_duration_add(context):
@@ -554,8 +561,8 @@ def relative_duration_add(context):
     overflowing here: every value lies within a few times the span of all timestamps)."""
     return duration_area.signed_duration_add(
         context,
-        lambda: context.parameter("lhs"),
-        lambda: context.parameter("rhs"),
+        lambda: context.parameter("left"),
+        lambda: context.parameter("right"),
         None,
         lambda: context.return_(duration_area.signed_duration_sum(context)),
     )
@@ -563,15 +570,15 @@ def relative_duration_add(context):
 
 @function(
     "relative_duration_sub",
-    [("lhs", duration_area.SIGNED_DURATION), ("rhs", duration_area.SIGNED_DURATION)],
+    [("left", duration_area.SIGNED_DURATION), ("right", duration_area.SIGNED_DURATION)],
     duration_area.SIGNED_DURATION,
 )
 def relative_duration_sub(context):
-    """`lhs - rhs` (as `relative_duration_add`; `rhs` is never `SignedDuration::MIN`)."""
-    negated = lambda: duration_area.signed_duration_negate(context, lambda: context.parameter("rhs"))  # noqa: E731
+    """`left - right` (as `relative_duration_add`; `right` is never `SignedDuration::MIN`)."""
+    negated = lambda: duration_area.signed_duration_negate(context, lambda: context.parameter("right"))  # noqa: E731
     return duration_area.signed_duration_add(
         context,
-        lambda: context.parameter("lhs"),
+        lambda: context.parameter("left"),
         negated,
         None,
         lambda: context.return_(duration_area.signed_duration_sum(context)),
@@ -591,7 +598,7 @@ def unit_start_and_end_function(kind):
     def span_unit_start_and_end(context):
         """jiff's `unit_start_and_end`: the reference plus the span, and plus the span with `amount` more of `unit`
         (a unit of days or more: the sum never overflows). jiff asserts the two differ."""
-        start_duration, end_duration = (lambda: context.use("r0")), (lambda: context.use("r1"))
+        start_duration, end_duration = (lambda: context.use("start_duration")), (lambda: context.use("end_duration"))
         amount = context.add(
             context.call("span_get_unit", context.parameter("span"), context.parameter("unit")),
             context.parameter("amount"),
@@ -605,10 +612,10 @@ def unit_start_and_end_function(kind):
                 "span_amount",
                 context.call("span_try_unit", context.parameter("span"), context.parameter("unit"), amount),
             ),
-            context.let("a0", context.call(add, context.parameter("relative"), context.parameter("span"))),
-            context.let("a1", context.call(add, context.parameter("relative"), context.use("span_amount"))),
-            context.let("r0", _timestamp_duration(context, lambda: context.use("a0"))),
-            context.let("r1", _timestamp_duration(context, lambda: context.use("a1"))),
+            context.let("start", context.call(add, context.parameter("relative"), context.parameter("span"))),
+            context.let("end", context.call(add, context.parameter("relative"), context.use("span_amount"))),
+            context.let("start_duration", _timestamp_duration(context, lambda: context.use("start"))),
+            context.let("end_duration", _timestamp_duration(context, lambda: context.use("end"))),
             context.if_(same, context.fail("span_relative_unit_zero_length")),
             context.return_(context.new(UNIT_START_END, start=start_duration(), end=end_duration())),
         )
@@ -623,7 +630,7 @@ TIME_OVERFLOW_CALLS = ["span_to_invariant_duration", "time_to_nanosecond", "time
 
 
 def _calendar_units_check(context, span_field):
-    """Fails as jiff's `smallest_non_time_non_zero_unit_error` when the span `s` (a field reader) has calendar
+    """Fails as jiff's `smallest_non_time_non_zero_unit_error` when the span `span_field` (a field reader) has calendar
     units (the largest)."""
     out = context.sequence()
     for field in reversed(CALENDAR):
@@ -644,14 +651,14 @@ def _time_nanos_i128(context, time):
     [("time", TIME), ("span", SPAN)],
     TIME_SPAN_OVERFLOW,
     fallible=True,
-    calls=TIME_OVERFLOW_CALLS + DIV_EUCLID_CALLS + ["i128_mul", "span_new", "span_try_days"],
+    calls=TIME_OVERFLOW_CALLS + DIV_EUCLID_CALLS + ["i128_multiply", "span_new", "span_try_days"],
 )
 def time_overflowing_add(context):
     """jiff's `Time::overflowing_add`: the time plus the span's (time) units, and the whole days overflowing."""
-    invariant = lambda: context.use("inv")  # noqa: E731
+    invariant = lambda: context.use("invariant_duration")  # noqa: E731
     return context.sequence(
         _calendar_units_check(context, _parameter_field(context, "span")),
-        context.let("inv", context.call("span_to_invariant_duration", context.parameter("span"))),
+        context.let("invariant_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
         context.let(
             "sum",
             context.call(
@@ -660,13 +667,20 @@ def time_overflowing_add(context):
                 _time_nanos_i128(context, context.parameter("time")),
             ),
         ),
-        *_div_euclid_i128(context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "q", "rr"),
+        *_div_euclid_i128(
+            context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "overflow_days", "day_nanosecond"
+        ),
         context.let(
             "days",
-            context.call("span_try_days", context.call("span_new"), context.call("i128_as_i64", context.use("q"))),
+            context.call(
+                "span_try_days", context.call("span_new"), context.call("i128_as_i64", context.use("overflow_days"))
+            ),
         ),
-        context.let("t", context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("rr")))),
-        context.return_(context.new(TIME_SPAN_OVERFLOW, time=context.use("t"), span=context.use("days"))),
+        context.let(
+            "result_time",
+            context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("day_nanosecond"))),
+        ),
+        context.return_(context.new(TIME_SPAN_OVERFLOW, time=context.use("result_time"), span=context.use("days"))),
     )
 
 
@@ -675,7 +689,7 @@ def time_overflowing_add(context):
     [("time", TIME), ("duration", duration_area.SIGNED_DURATION)],
     TIME_DURATION_OVERFLOW,
     fallible=True,
-    calls=TIME_OVERFLOW_CALLS[1:] + DIV_EUCLID_CALLS + ["i128_mul", "i128_to_i64"],
+    calls=TIME_OVERFLOW_CALLS[1:] + DIV_EUCLID_CALLS + ["i128_multiply", "i128_to_i64"],
 )
 def time_overflowing_add_duration(context):
     """jiff's `Time::overflowing_add_duration` (its fast path over seconds computes the same): the overflowing days
@@ -690,21 +704,26 @@ def time_overflowing_add_duration(context):
                 _time_nanos_i128(context, context.parameter("time")),
             ),
         ),
-        *_div_euclid_i128(context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "q", "rr"),
+        *_div_euclid_i128(
+            context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "overflow_days", "day_nanosecond"
+        ),
         context.let(
             "days",
             context.match(
-                context.call("i128_to_i64", context.use("q")),
-                [("some", context.use("__q")), ("none", context.fail_bounds("span_days"))],
-                "__q",
+                context.call("i128_to_i64", context.use("overflow_days")),
+                [("some", context.use("__days")), ("none", context.fail_bounds("span_days"))],
+                "__days",
             ),
         ),
         context.check("days", "span_days"),
-        context.let("t", context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("rr")))),
+        context.let(
+            "result_time",
+            context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("day_nanosecond"))),
+        ),
         context.return_(
             context.new(
                 TIME_DURATION_OVERFLOW,
-                time=context.use("t"),
+                time=context.use("result_time"),
                 duration=duration_area.signed_duration_value(
                     context,
                     context.multiply(days(), context.constant_i64(SECONDS_PER_CIVIL_DAY)),
@@ -718,9 +737,11 @@ def time_overflowing_add_duration(context):
 @function("time_checked_add", [("time", TIME), ("span", SPAN)], TIME, fallible=True, calls=["time_overflowing_add"])
 def time_checked_add(context):
     """jiff's `Time::checked_add` of a span: no days may overflow."""
-    overflow = _local_field(context, "o")
+    overflow = _local_field(context, "overflow")
     return context.sequence(
-        context.let("o", context.call("time_overflowing_add", context.parameter("time"), context.parameter("span"))),
+        context.let(
+            "overflow", context.call("time_overflowing_add", context.parameter("time"), context.parameter("span"))
+        ),
         context.if_(
             context.not_equal(overflow("span", "days"), context.constant(0, "i32")),
             context.fail("time_overflow_nanoseconds"),
@@ -734,19 +755,21 @@ def time_checked_add(context):
     [("time", TIME), ("duration", duration_area.SIGNED_DURATION)],
     TIME,
     fallible=True,
-    calls=["time_to_nanosecond", "time_from_nanosecond", "i128_from_i64", "i128_add", "i128_mul", "i128_to_i64"],
+    calls=["time_to_nanosecond", "time_from_nanosecond", "i128_from_i64", "i128_add", "i128_multiply", "i128_to_i64"],
 )
 def time_checked_add_duration(context):
     """jiff's `Time::checked_add` of a signed duration: its nanoseconds as an i64, added, within a day."""
-    start, duration_nanos = (lambda: context.use("start")), (lambda: context.use("dn"))
+    start, duration_nanos = (lambda: context.use("start")), (lambda: context.use("duration_nanos"))
     nanos = context.call(
         "i128_to_i64", round_area.signed_duration_as_nanos(context, lambda: context.parameter("duration"))
     )
     return context.sequence(
         context.let(
-            "dn",
+            "duration_nanos",
             context.match(
-                nanos, [("some", context.use("__n")), ("none", context.fail("time_overflow_nanoseconds"))], "__n"
+                nanos,
+                [("some", context.use("__nanos")), ("none", context.fail("time_overflow_nanoseconds"))],
+                "__nanos",
             ),
         ),
         context.let("start", context.call("time_to_nanosecond", context.parameter("time"))),
@@ -819,10 +842,10 @@ def arithmetic_functions(type_name, type_, parameter_name, parameter_type, satur
             return context.match(
                 result,
                 [
-                    ("ok", context.return_(context.use("__s"))),
+                    ("ok", context.return_(context.use("__added"))),
                     ("err", context.return_(saturated(context, negative(context)))),
                 ],
-                "__s",
+                "__added",
             )
 
     saturating(
@@ -879,26 +902,34 @@ def arithmetic_functions(type_name, type_, parameter_name, parameter_type, satur
 
 arithmetic_functions("time", TIME, "time", TIME, "time_min", "time_max")
 
-WRAP_CALLS = ["i128_from_i64", "i128_from_parts", "i128_rem", "i128_add", "i128_sub", "i128_le", "i128_lt"]
+WRAP_CALLS = [
+    "i128_from_i64",
+    "i128_from_parts",
+    "i128_remainder",
+    "i128_add",
+    "i128_subtract",
+    "i128_less_or_equal",
+    "i128_less",
+]
 
 
 def _wrap64(context, local):
-    """Statements setting the i128 local `x` to its value modulo 2^64 as a signed 64-bit value (Rust's wrapping
+    """Statements setting the i128 local `local` to its value modulo 2^64 as a signed 64-bit value (Rust's wrapping
     i64 arithmetic, done exactly in i128)."""
     two64 = lambda: context.call("i128_from_parts", context.constant_i64(1), context.constant_i64(0))  # noqa: E731
     value = lambda: context.use(local)  # noqa: E731
     return context.sequence(
-        context.set(value(), context.call("i128_rem", value(), two64())),
+        context.set(value(), context.call("i128_remainder", value(), two64())),
         context.if_(
             context.call(
-                "i128_le",
+                "i128_less_or_equal",
                 context.call("i128_from_parts", context.constant_i64(0), context.constant_i64(I64_MIN)),
                 value(),
             ),
-            context.set(value(), context.call("i128_sub", value(), two64())),
+            context.set(value(), context.call("i128_subtract", value(), two64())),
         ),
         context.if_(
-            context.call("i128_lt", value(), context.call("i128_from_i64", context.constant_i64(I64_MIN))),
+            context.call("i128_less", value(), context.call("i128_from_i64", context.constant_i64(I64_MIN))),
             context.set(value(), context.call("i128_add", value(), two64())),
         ),
     )
@@ -919,7 +950,7 @@ WRAP_UNITS = [
     "time_wrapping_add",
     [("time", TIME), ("span", SPAN)],
     TIME,
-    calls=WRAP_CALLS + ["i128_mul", "i128_as_i64", "time_to_nanosecond", "time_nanosecond_to_time"],
+    calls=WRAP_CALLS + ["i128_multiply", "i128_as_i64", "time_to_nanosecond", "time_nanosecond_to_time"],
 )
 def time_wrapping_add(context):
     """jiff's `Time::wrapping_add` of a span: the time's nanoseconds plus the span's time units with wrapping i64
@@ -929,16 +960,16 @@ def time_wrapping_add(context):
     for field, per in WRAP_UNITS:
         part = context.call("i128_from_i64", _signed(context, span_field, field))
         if per != 1:
-            part = context.call("i128_mul", part, _constant_i128(context, per))
+            part = context.call("i128_multiply", part, _constant_i128(context, per))
         total = context.call("i128_add", total, part)
-    wrapped = lambda: context.use("w")  # noqa: E731
+    wrapped = lambda: context.use("wrapped")  # noqa: E731
     return context.sequence(
-        context.let("x", total),
-        _wrap64(context, "x"),
+        context.let("total", total),
+        _wrap64(context, "total"),
         context.let(
-            "w",
+            "wrapped",
             context.remainder(
-                context.call("i128_as_i64", context.use("x")), context.constant_i64(NANOSECONDS_PER_CIVIL_DAY)
+                context.call("i128_as_i64", context.use("total")), context.constant_i64(NANOSECONDS_PER_CIVIL_DAY)
             ),
         ),
         context.if_(
@@ -953,7 +984,7 @@ def time_wrapping_add(context):
     "time_wrapping_add_duration",
     [("time", TIME), ("duration", duration_area.SIGNED_DURATION)],
     TIME,
-    calls=DIV_EUCLID_CALLS + ["i128_mul", "i128_as_i64", "time_to_nanosecond", "time_nanosecond_to_time"],
+    calls=DIV_EUCLID_CALLS + ["i128_multiply", "i128_as_i64", "time_to_nanosecond", "time_nanosecond_to_time"],
 )
 def time_wrapping_add_duration(context):
     """jiff's `Time::wrapping_add` of a signed duration (in i128 nanoseconds, modulo a civil day)."""
@@ -966,8 +997,12 @@ def time_wrapping_add_duration(context):
                 round_area.signed_duration_as_nanos(context, lambda: context.parameter("duration")),
             ),
         ),
-        *_div_euclid_i128(context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "q", "rr"),
-        context.return_(context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("rr")))),
+        *_div_euclid_i128(
+            context, lambda: context.use("sum"), NANOSECONDS_PER_CIVIL_DAY, "overflow_days", "day_nanosecond"
+        ),
+        context.return_(
+            context.call("time_nanosecond_to_time", context.call("i128_as_i64", context.use("day_nanosecond")))
+        ),
     )
 
 
@@ -987,10 +1022,10 @@ def time_wrapping_sub(context):
     calls=[
         "time_wrapping_add_duration",
         "i128_from_i64",
-        "i128_neg",
-        "i128_mul",
+        "i128_negate",
+        "i128_multiply",
         "i128_add",
-        "i128_rem",
+        "i128_remainder",
         "i128_as_i64",
         "time_to_nanosecond",
         "time_nanosecond_to_time",
@@ -1006,15 +1041,15 @@ def time_wrapping_sub_duration(context):
         context.negate(context.get(duration(), "nanos")),
         context.get(duration(), "nanos"),
     )
-    two63 = context.call("i128_neg", context.call("i128_from_i64", context.constant_i64(I64_MIN)))
+    two63 = context.call("i128_negate", context.call("i128_from_i64", context.constant_i64(I64_MIN)))
     unsigned = context.call(
         "i128_add",
-        context.call("i128_mul", two63, _constant_i128(context, NANOSECONDS_PER_SECOND)),
+        context.call("i128_multiply", two63, _constant_i128(context, NANOSECONDS_PER_SECOND)),
         context.call("i128_from_i64", context.wrap(abs_nanos, "i64")),
     )
     total = context.call("i128_add", _time_nanos_i128(context, context.parameter("time")), unsigned)
     end = context.call(
-        "i128_as_i64", context.call("i128_rem", total, _constant_i128(context, NANOSECONDS_PER_CIVIL_DAY))
+        "i128_as_i64", context.call("i128_remainder", total, _constant_i128(context, NANOSECONDS_PER_CIVIL_DAY))
     )
     return context.sequence(
         context.if_(
@@ -1082,8 +1117,8 @@ for _type_name, _type in DIFFERENCES:
 
 
 def _largest_or(context, rounding, default):
-    """The largest unit of the rounding read by `o`, or `default` (an expression)."""
-    return context.match(rounding("largest"), [("some", context.use("__lg")), ("none", default)], bind="__lg")
+    """The largest unit of the rounding read by `rounding`, or `default` (an expression)."""
+    return context.match(rounding("largest"), [("some", context.use("__largest")), ("none", default)], bind="__largest")
 
 
 # --- time differences ---
@@ -1158,16 +1193,16 @@ def time_since(context):
 
 def difference_result(context, type_name, since, calendar_only, helper, rounded):
     """`until`/`since` of the parameter `t` and the difference `other`: the span of `helper(other, t)` (negated for
-    `since`), rounded by `rounded(c)` (over the local `s`) when the rounding may change it."""
+    `since`), rounded by `rounded(c)` (over the local `span`) when the rounding may change it."""
     rounding = lambda field: context.get(context.parameter("other"), "round", field)  # noqa: E731
     span_value = context.call(helper, context.parameter("other"), context.parameter(type_name))
     if since:
         span_value = context.call("span_negate", span_value)
     made = rounded(context)
     return context.sequence(
-        context.let("s", span_value),
+        context.let("span", span_value),
         context.if_(_may_change(context, rounding, calendar_only), context.return_(made)),
-        context.return_(context.use("s")),
+        context.return_(context.use("span")),
     )
 
 
@@ -1182,13 +1217,13 @@ def _difference_result(context, type_name, since, calendar_only):
 
     def rounded(context):
         if type_name == "time":
-            return context.call("span_round", context.use("s"), context.get(context.parameter("other"), "round"))
-        rel_call = "span_relative_to_from_date" if type_name == "date" else "span_relative_to_from_datetime"
+            return context.call("span_round", context.use("span"), context.get(context.parameter("other"), "round"))
+        relative_call = "span_relative_to_from_date" if type_name == "date" else "span_relative_to_from_datetime"
         return context.call(
             "span_round_relative",
-            context.use("s"),
+            context.use("span"),
             context.get(context.parameter("other"), "round"),
-            context.call(rel_call, context.parameter(type_name)),
+            context.call(relative_call, context.parameter(type_name)),
         )
 
     return difference_result(context, type_name, since, calendar_only, helper, rounded)
@@ -1301,7 +1336,7 @@ def date_checked_add(context):
         ),
         context.check("year", "year"),
         context.let(
-            "nd",
+            "month_date",
             context.call(
                 "date_new_constrain",
                 context.wrap(year(), "i16"),
@@ -1313,7 +1348,7 @@ def date_checked_add(context):
             "days",
             context.call(
                 "unix_epoch_day_checked_add",
-                context.call("date_to_unix_epoch_day", context.use("nd")),
+                context.call("date_to_unix_epoch_day", context.use("month_date")),
                 context.multiply(context.constant(7, "i32"), context.multiply(sign("i32"), span_field("weeks"))),
             ),
         ),
@@ -1324,10 +1359,11 @@ def date_checked_add(context):
         context.if_(
             context.not_(_all_zero(context, span_field, TIME_FIELDS)),
             context.sequence(
-                context.let("td", time_days),
-                context.check("td", "unix_epoch_days"),
+                context.let("time_days", time_days),
+                context.check("time_days", "unix_epoch_days"),
                 context.set(
-                    days(), context.call("unix_epoch_day_checked_add", days(), context.wrap(context.use("td"), "i32"))
+                    days(),
+                    context.call("unix_epoch_day_checked_add", days(), context.wrap(context.use("time_days"), "i32")),
                 ),
             ),
         ),
@@ -1390,7 +1426,7 @@ def date_difference_since_with_largest_unit(context):
     sign = lambda: use("sign")  # noqa: E731
     weeks_days = context.sequence(
         context.let(
-            "wd",
+            "days_between",
             context.call(
                 "date_until_days", context.parameter("date"), context.get(context.parameter("difference"), "date")
             ),
@@ -1399,62 +1435,68 @@ def date_difference_since_with_largest_unit(context):
         context.if_(
             context.equal(_rank(context, largest()), constant_i8(RANK["week"])),
             context.sequence(
-                context.set(use("weeks"), context.divide(use("wd"), constant_i32(7))),
-                context.set(use("wd"), context.remainder(use("wd"), constant_i32(7))),
+                context.set(use("weeks"), context.divide(use("days_between"), constant_i32(7))),
+                context.set(use("days_between"), context.remainder(use("days_between"), constant_i32(7))),
             ),
         ),
         context.return_(
             context.call(
                 "span_try_days",
                 context.call("span_try_weeks", context.call("span_new"), context.wrap(use("weeks"), "i64")),
-                context.wrap(use("wd"), "i64"),
+                context.wrap(use("days_between"), "i64"),
             )
         ),
     )
     corrected = context.sequence(
-        # `month_add_one(year2, month2, -sign)`
-        context.set(use("month2"), context.subtract(use("month2"), sign())),
+        # jiff's `month_add_one(year2, month2, -sign)` of the other year and month
+        context.set(use("other_month"), context.subtract(use("other_month"), sign())),
         context.if_(
-            context.less(use("month2"), constant_i8(1)),
+            context.less(use("other_month"), constant_i8(1)),
             context.sequence(
-                context.set(use("year2"), context.subtract(use("year2"), constant_i16(1))),
-                context.set(use("month2"), context.add(use("month2"), constant_i8(12))),
+                context.set(use("other_year"), context.subtract(use("other_year"), constant_i16(1))),
+                context.set(use("other_month"), context.add(use("other_month"), constant_i8(12))),
             ),
             context.if_(
-                context.greater(use("month2"), constant_i8(12)),
+                context.greater(use("other_month"), constant_i8(12)),
                 context.sequence(
-                    context.set(use("year2"), context.add(use("year2"), constant_i16(1))),
-                    context.set(use("month2"), context.subtract(use("month2"), constant_i8(12))),
+                    context.set(use("other_year"), context.add(use("other_year"), constant_i16(1))),
+                    context.set(use("other_month"), context.subtract(use("other_month"), constant_i8(12))),
                 ),
             ),
         ),
-        context.set(use("years"), context.subtract(use("year2"), date_field("year"))),
-        context.set(use("months"), wrap_i32(context.subtract(use("month2"), date_field("month")))),
-        context.let("orig", use("dim2")),
-        context.set(use("dim2"), context.call("days_in_month", use("year2"), use("month2"))),
+        context.set(use("years"), context.subtract(use("other_year"), date_field("year"))),
+        context.set(use("months"), wrap_i32(context.subtract(use("other_month"), date_field("month")))),
+        context.let("original_days_in_month", use("other_days_in_month")),
+        context.set(use("other_days_in_month"), context.call("days_in_month", use("other_year"), use("other_month"))),
         context.set(
-            use("day_correct"),
-            context.if_(context.less(sign(), constant_i8(0)), context.negate(use("orig")), use("dim2")),
+            use("day_correction"),
+            context.if_(
+                context.less(sign(), constant_i8(0)),
+                context.negate(use("original_days_in_month")),
+                use("other_days_in_month"),
+            ),
         ),
     )
     years_correct = context.sequence(
-        context.set(use("months"), wrap_i32(context.subtract(use("month2"), date_field("month")))),
+        context.set(use("months"), wrap_i32(context.subtract(use("other_month"), date_field("month")))),
         context.if_(
             context.equal(_sign_of(context, lambda: use("months"), "i32"), context.negate(sign())),
             context.sequence(
-                context.set(use("year2"), context.subtract(use("year2"), context.wrap(sign(), "i16"))),
-                context.set(use("years"), context.subtract(use("year2"), date_field("year"))),
+                context.set(use("other_year"), context.subtract(use("other_year"), context.wrap(sign(), "i16"))),
+                context.set(use("years"), context.subtract(use("other_year"), date_field("year"))),
                 context.set(
                     use("months"),
                     context.add(
-                        wrap_i32(context.subtract(use("month2"), date_field("month"))),
+                        wrap_i32(context.subtract(use("other_month"), date_field("month"))),
                         context.multiply(wrap_i32(sign()), constant_i32(12)),
                     ),
                 ),
             ),
         ),
     )
-    first_day = context.if_(context.less(date_field("day"), use("dim2")), date_field("day"), use("dim2"))
+    first_day = context.if_(
+        context.less(date_field("day"), use("other_days_in_month")), date_field("day"), use("other_days_in_month")
+    )
     adjust = context.sequence(
         context.let(
             "sign",
@@ -1464,30 +1506,31 @@ def date_difference_since_with_largest_unit(context):
                 _sign_of(context, lambda: use("months"), "i32"),
             ),
         ),
-        context.let("dim2", context.call("days_in_month", use("year2"), use("month2"))),
-        context.let("day_correct", constant_i8(0)),
+        context.let("other_days_in_month", context.call("days_in_month", use("other_year"), use("other_month"))),
+        context.let("day_correction", constant_i8(0)),
         context.if_(context.equal(_sign_of(context, lambda: use("days"), "i32"), context.negate(sign())), corrected),
         context.set(
             use("days"),
             context.add(
-                context.subtract(wrap_i32(other_date_field("day")), wrap_i32(first_day)), wrap_i32(use("day_correct"))
+                context.subtract(wrap_i32(other_date_field("day")), wrap_i32(first_day)),
+                wrap_i32(use("day_correction")),
             ),
         ),
         context.if_(context.not_equal(use("years"), constant_i16(0)), years_correct),
     )
     to_months = context.sequence(
         context.let(
-            "m",
+            "total_months",
             context.add(
                 context.wrap(use("months"), "i64"),
                 context.multiply(context.wrap(use("years"), "i64"), context.constant_i64(12)),
             ),
         ),
-        context.check("m", "span_months"),
-        context.set(use("months"), context.wrap(use("m"), "i32")),
+        context.check("total_months", "span_months"),
+        context.set(use("months"), context.wrap(use("total_months"), "i32")),
         context.set(use("years"), constant_i16(0)),
     )
-    out = lambda: use("out")  # noqa: E731
+    out = lambda: use("span")  # noqa: E731
     return context.sequence(
         context.if_(
             _rank_compare(context, context.less, rounding("smallest"), "day"),
@@ -1500,10 +1543,10 @@ def date_difference_since_with_largest_unit(context):
         ),
         context.if_(_date_equal(context, date_field, other_date_field), context.return_(context.call("span_new"))),
         context.if_(_rank_compare(context, context.less_or_equal, largest(), "week"), weeks_days),
-        context.let("year2", other_date_field("year")),
-        context.let("month2", other_date_field("month")),
-        context.let("years", context.subtract(use("year2"), date_field("year"))),
-        context.let("months", wrap_i32(context.subtract(use("month2"), date_field("month")))),
+        context.let("other_year", other_date_field("year")),
+        context.let("other_month", other_date_field("month")),
+        context.let("years", context.subtract(use("other_year"), date_field("year"))),
+        context.let("months", wrap_i32(context.subtract(use("other_month"), date_field("month")))),
         context.let("days", wrap_i32(context.subtract(other_date_field("day"), date_field("day")))),
         context.if_(
             context.or_(
@@ -1518,7 +1561,9 @@ def date_difference_since_with_largest_unit(context):
             ),
             to_months,
         ),
-        context.let("out", context.call("span_try_years", context.call("span_new"), context.wrap(use("years"), "i64"))),
+        context.let(
+            "span", context.call("span_try_years", context.call("span_new"), context.wrap(use("years"), "i64"))
+        ),
         context.set(out(), context.call("span_try_months", out(), context.wrap(use("months"), "i64"))),
         context.return_(context.call("span_try_days", out(), context.wrap(use("days"), "i64"))),
     )
@@ -1582,7 +1627,7 @@ def datetime_checked_add(context):
     their overflowing days to the date (time first when both are present: `checked_add_span_general`)."""
     span_field = _parameter_field(context, "span")
     datetime_field = _parameter_field(context, "datetime")
-    overflowing = _local_field(context, "o")
+    overflowing = _local_field(context, "overflow")
     cal_empty = _all_zero(context, span_field, CALENDAR)
     time_empty = _all_zero(context, span_field, TIME_FIELDS)
 
@@ -1592,7 +1637,7 @@ def datetime_checked_add(context):
     def add_time(span):
         return _context_let(
             context,
-            "o",
+            "overflow",
             round_area.call_result(context, "time_overflowing_add", datetime_field("time"), span),
             "datetime_add_span_time_failed",
         )
@@ -1603,29 +1648,33 @@ def datetime_checked_add(context):
     general = context.sequence(
         add_time(context.call("span_only_lower", context.parameter("span"), _unit(context, "day"))),
         add_date(
-            "nd",
+            "new_date",
             datetime_field("date"),
             context.call("span_without_lower", context.parameter("span"), _unit(context, "day")),
             "datetime_add_span_date_failed",
         ),
-        add_date("nd2", context.use("nd"), overflowing("span"), "datetime_add_span_overflowing_failed"),
-        done(context.use("nd2"), overflowing("time")),
+        add_date("final_date", context.use("new_date"), overflowing("span"), "datetime_add_span_overflowing_failed"),
+        done(context.use("final_date"), overflowing("time")),
     )
     return context.sequence(
         context.if_(context.and_(cal_empty, time_empty), context.return_(context.parameter("datetime"))),
         context.if_(
             _all_zero(context, span_field, TIME_FIELDS),
             context.sequence(
-                add_date("nd", datetime_field("date"), context.parameter("span"), "datetime_add_span_date_failed"),
-                done(context.use("nd"), datetime_field("time")),
+                add_date(
+                    "new_date", datetime_field("date"), context.parameter("span"), "datetime_add_span_date_failed"
+                ),
+                done(context.use("new_date"), datetime_field("time")),
             ),
         ),
         context.if_(
             _all_zero(context, span_field, CALENDAR),
             context.sequence(
                 add_time(context.parameter("span")),
-                add_date("nd", datetime_field("date"), overflowing("span"), "datetime_add_span_overflowing_failed"),
-                done(context.use("nd"), overflowing("time")),
+                add_date(
+                    "new_date", datetime_field("date"), overflowing("span"), "datetime_add_span_overflowing_failed"
+                ),
+                done(context.use("new_date"), overflowing("time")),
             ),
         ),
         general,
@@ -1642,14 +1691,15 @@ def datetime_checked_add(context):
 def datetime_checked_add_duration(context):
     """jiff's `DateTime::checked_add` of a signed duration: to the time, its overflowing days to the date."""
     datetime_field = _parameter_field(context, "datetime")
-    overflowing = _local_field(context, "o")
+    overflowing = _local_field(context, "overflow")
     call = round_area.call_result(context, "date_checked_add_duration", datetime_field("date"), overflowing("duration"))
     return context.sequence(
         context.let(
-            "o", context.call("time_overflowing_add_duration", datetime_field("time"), context.parameter("duration"))
+            "overflow",
+            context.call("time_overflowing_add_duration", datetime_field("time"), context.parameter("duration")),
         ),
-        _context_let(context, "nd", call, "datetime_add_duration_overflowing_failed"),
-        context.return_(context.new(DATETIME, date=context.use("nd"), time=overflowing("time"))),
+        _context_let(context, "new_date", call, "datetime_add_duration_overflowing_failed"),
+        context.return_(context.new(DATETIME, date=context.use("new_date"), time=overflowing("time"))),
     )
 
 
@@ -1657,7 +1707,7 @@ arithmetic_functions("datetime", DATETIME, "datetime", DATETIME, "datetime_min",
 
 
 def _datetime_duration(context, datetime):
-    """jiff's `DateTime::to_duration` of the datetime `dt(f...)` (a field reader): not balanced (a sum through
+    """jiff's `DateTime::to_duration` of the datetime `datetime(field...)` (a field reader): not balanced (a sum through
     `sd_add` balances it)."""
     secs = context.add(
         context.multiply(
@@ -1701,17 +1751,17 @@ def datetime_difference_until_with_largest_unit(context):
     nanos = lambda value: context.call("time_to_nanosecond", value)  # noqa: E731
     invariant = context.sequence(
         context.let(
-            "diff",
+            "invariant_difference",
             context.call(
                 "relative_duration_sub",
                 _datetime_duration(context, other_datetime_field),
                 _datetime_duration(context, datetime_field),
             ),
         ),
-        context.return_(context.call("span_from_invariant_duration", largest(), use("diff"))),
+        context.return_(context.call("span_from_invariant_duration", largest(), use("invariant_difference"))),
     )
     date_diff = context.new(
-        DIFFERENCE["date"], date=use("d2"), round=_round_default(context, "trunc", "day", largest())
+        DIFFERENCE["date"], date=use("other_date"), round=_round_default(context, "trunc", "day", largest())
     )
     return context.sequence(
         context.let(
@@ -1723,43 +1773,49 @@ def datetime_difference_until_with_largest_unit(context):
             ),
         ),
         context.if_(_rank_compare(context, context.less_or_equal, largest(), "day"), invariant),
-        context.let("d2", other_datetime_field("date")),
+        context.let("other_date", other_datetime_field("date")),
         context.let(
             "sign",
             _date_compare(
                 context, lambda field: other_datetime_field("date", field), lambda field: datetime_field("date", field)
             ),
         ),
-        context.let("tdiff", context.subtract(nanos(other_datetime_field("time")), nanos(datetime_field("time")))),
+        context.let(
+            "time_difference", context.subtract(nanos(other_datetime_field("time")), nanos(datetime_field("time")))
+        ),
         context.if_(
-            context.equal(_sign_of(context, lambda: use("tdiff"), "i64"), context.negate(sign())),
+            context.equal(_sign_of(context, lambda: use("time_difference"), "i64"), context.negate(sign())),
             context.sequence(
                 context.if_(
                     context.greater(sign(), constant_i8(0)),
-                    context.set(use("d2"), context.call("date_yesterday", use("d2"))),
+                    context.set(use("other_date"), context.call("date_yesterday", use("other_date"))),
                     context.if_(
                         context.less(sign(), constant_i8(0)),
-                        context.set(use("d2"), context.call("date_tomorrow", use("d2"))),
+                        context.set(use("other_date"), context.call("date_tomorrow", use("other_date"))),
                     ),
                 ),
                 context.set(
-                    use("tdiff"),
+                    use("time_difference"),
                     context.add(
-                        use("tdiff"),
+                        use("time_difference"),
                         context.multiply(context.constant_i64(NANOSECONDS_PER_CIVIL_DAY), context.wrap(sign(), "i64")),
                     ),
                 ),
             ),
         ),
-        context.let("ds", context.call("date_difference_since_with_largest_unit", date_diff, datetime_field("date"))),
         context.let(
-            "ts",
+            "date_span", context.call("date_difference_since_with_largest_unit", date_diff, datetime_field("date"))
+        ),
+        context.let(
+            "time_span",
             context.call(
-                "span_from_invariant_duration", largest(), context.call("signed_duration_from_nanos", use("tdiff"))
+                "span_from_invariant_duration",
+                largest(),
+                context.call("signed_duration_from_nanos", use("time_difference")),
             ),
         ),
-        _with_calendar(context, "ts", _local_field(context, "ds")),
-        context.return_(use("ts")),
+        _with_calendar(context, "time_span", _local_field(context, "date_span")),
+        context.return_(use("time_span")),
     )
 
 
@@ -1846,7 +1902,7 @@ def span_nudge_relative_invariant(context):
     """`Nudge::relative_invariant`: the balanced span's invariant units rounded (its years, months and weeks
     kept)."""
     balanced = _parameter_field(context, "balanced")
-    rounded_nanos, balanced_nanos = (lambda: context.use("rn")), (lambda: context.use("bn"))
+    rounded_nanos, balanced_nanos = (lambda: context.use("rounded_nanos")), (lambda: context.use("balanced_nanos"))
     call = round_area.call_result(
         context, "span_from_invariant_duration", context.parameter("largest"), rounded_nanos()
     )
@@ -1856,27 +1912,28 @@ def span_nudge_relative_invariant(context):
 
     diff_days = lambda: context.subtract(days(rounded_nanos), days(balanced_nanos))  # noqa: E731
     return context.sequence(
-        context.let("bn", context.call("span_to_invariant_duration", context.parameter("balanced"))),
+        context.let("balanced_nanos", context.call("span_to_invariant_duration", context.parameter("balanced"))),
         context.let(
-            "rn",
+            "rounded_nanos",
             context.call(
                 "round_increment_round", context.parameter("increment"), context.parameter("mode"), balanced_nanos()
             ),
         ),
-        _context_let(context, "s", call, "span_convert_nanoseconds", lambda: context.parameter("largest")),
+        _context_let(context, "span", call, "span_convert_nanoseconds", lambda: context.parameter("largest")),
         *[
             context.set(
-                context.use("s"), context.call("span_try_" + field, context.use("s"), _signed(context, balanced, field))
+                context.use("span"),
+                context.call("span_try_" + field, context.use("span"), _signed(context, balanced, field)),
             )
             for field in CALENDAR[:3]
         ],
-        context.let("diff", context.call("relative_duration_sub", rounded_nanos(), balanced_nanos())),
+        context.let("difference", context.call("relative_duration_sub", rounded_nanos(), balanced_nanos())),
         context.return_(
             context.new(
                 NUDGE,
-                span=context.use("s"),
+                span=context.use("span"),
                 rounded_relative_end=context.call(
-                    "relative_duration_add", context.parameter("relative_end"), context.use("diff")
+                    "relative_duration_add", context.parameter("relative_end"), context.use("difference")
                 ),
                 grew_big_unit=context.equal(_sign_of(context, diff_days, "i64"), balanced("sign")),
             )
@@ -1921,7 +1978,7 @@ def nudge_relative_calendar_function(kind):
         bounds = _local_field(context, "bounds")
         progress, increment_nanos, rounded = (
             (lambda: context.use("progress")),
-            (lambda: context.use("inc_nanos")),
+            (lambda: context.use("increment_nanos")),
             (lambda: context.use("rounded")),
         )
         steps = context.divide(context.get(rounded(), "secs"), context.get(increment_nanos(), "secs"))
@@ -1939,7 +1996,7 @@ def nudge_relative_calendar_function(kind):
                 ),
             ),
             context.let(
-                "s",
+                "truncated_span",
                 context.call(
                     "span_try_unit",
                     context.call("span_without_lower", context.parameter("balanced"), smallest()),
@@ -1952,7 +2009,7 @@ def nudge_relative_calendar_function(kind):
                 context.call(
                     kind_name(kind, "span_unit_start_and_end"),
                     context.parameter("relative_start"),
-                    context.use("s"),
+                    context.use("truncated_span"),
                     smallest(),
                     context.multiply(sign(), units()),
                 ),
@@ -1966,7 +2023,7 @@ def nudge_relative_calendar_function(kind):
                 ),
             ),
             context.let(
-                "inc_nanos",
+                "increment_nanos",
                 context.call(
                     "signed_duration_abs", context.call("relative_duration_sub", bounds("end"), bounds("start"))
                 ),
@@ -1977,10 +2034,10 @@ def nudge_relative_calendar_function(kind):
             ),
             context.let("grew", grew),
             context.let(
-                "s2",
+                "rounded_span",
                 context.call(
                     "span_try_unit",
-                    context.use("s"),
+                    context.use("truncated_span"),
                     smallest(),
                     context.add(truncated(), context.multiply(units(), steps)),
                 ),
@@ -1988,7 +2045,7 @@ def nudge_relative_calendar_function(kind):
             context.return_(
                 context.new(
                     NUDGE,
-                    span=context.use("s2"),
+                    span=context.use("rounded_span"),
                     rounded_relative_end=context.if_(context.use("grew"), bounds("end"), bounds("start")),
                     grew_big_unit=context.use("grew"),
                 )
@@ -2024,7 +2081,7 @@ def nudge_bubble_function(kind):
         nudge = _parameter_field(context, "nudge")
         balanced, sign = (lambda: context.use("balanced")), (lambda: context.use("sign"))
         constant_i8 = lambda value: context.constant(value, "i8")  # noqa: E731
-        smallest_rank = lambda: context.use("sr")  # noqa: E731
+        smallest_rank = lambda: context.use("smallest_rank")  # noqa: E731
         largest_rank = lambda: _rank(context, context.parameter("largest"))  # noqa: E731
 
         def step(unit):
@@ -2049,13 +2106,13 @@ def nudge_bubble_function(kind):
                         ),
                     ),
                 ),
-                context.let("th_" + unit, threshold),
+                context.let("threshold_" + unit, threshold),
                 context.let(
                     "beyond_" + unit,
                     context.call(
                         "relative_duration_sub",
                         nudge("rounded_relative_end"),
-                        _timestamp_duration(context, lambda: context.use("th_" + unit)),
+                        _timestamp_duration(context, lambda: context.use("threshold_" + unit)),
                     ),
                 ),
                 context.if_(
@@ -2084,7 +2141,7 @@ def nudge_bubble_function(kind):
                 context.return_(nudge("span")),
             ),
             context.let(
-                "sr",
+                "smallest_rank",
                 _rank(
                     context,
                     round_area.unit_max(context, lambda: context.parameter("smallest"), lambda: _unit(context, "day")),
@@ -2125,7 +2182,7 @@ def relative_round_function(kind):
     def span_relative_round(context):
         """`Relative::round` of a civil reference: the span balanced up to `largest`, nudged (by calendar lengths for an
         increment of weeks or more, invariantly otherwise) and bubbled up."""
-        relative_span = _local_field(context, "rs")
+        relative_span = _local_field(context, "relative_span")
         increment = _parameter_field(context, "increment")
         calendar = context.call(
             kind_name(kind, "span_nudge_relative_calendar"),
@@ -2145,7 +2202,7 @@ def relative_round_function(kind):
         )
         return context.sequence(
             context.let(
-                "rs",
+                "relative_span",
                 context.call(
                     kind_name(kind, "relative_civil_into_relative_span"),
                     context.parameter("relative"),
@@ -2164,7 +2221,7 @@ def relative_round_function(kind):
                 context.call(
                     kind_name(kind, "span_nudge_bubble"),
                     context.use("nudge"),
-                    context.use("rs"),
+                    context.use("relative_span"),
                     increment("unit"),
                     context.parameter("largest"),
                 )
@@ -2191,9 +2248,9 @@ RELATIVE_ADD_CALLS += ["relative_civil_until"]
 
 
 def _add_relative_function(kind, name, argument, type_, invariant_add, relative_add):
-    """`Span::checked_add((arg, relative))` (`arg` a span or a signed duration): relative to a reference, the span
-    from it to it plus the span and `arg`, up to the largest unit of both spans (of the span, for a duration); the
-    invariant addition `invariant_add` (span.py's, with `days_are_24_hours`) otherwise."""
+    """`Span::checked_add((argument, relative))` (`argument` a span or a signed duration): relative to a reference,
+    the span from it to it plus the span and `argument`, up to the largest unit of both spans (of the span, for a
+    duration); the invariant addition `invariant_add` (span.py's, with `days_are_24_hours`) otherwise."""
     base = kind_calls(kind, RELATIVE_ADD_CALLS)
     relative_add = kind_name(kind, relative_add)
     calls = base + sorted({invariant_add, relative_add} - set(base))
@@ -2220,10 +2277,10 @@ def _add_relative_function(kind, name, argument, type_, invariant_add, relative_
             return [
                 start_statement(),
                 context.let(
-                    "mid",
+                    "middle",
                     context.call(kind_name(kind, "relative_civil_checked_add"), start(), context.parameter("span")),
                 ),
-                context.let("end", context.call(relative_add, context.use("mid"), context.parameter(argument))),
+                context.let("end", context.call(relative_add, context.use("middle"), context.parameter(argument))),
                 context.return_(
                     context.call(
                         kind_name(kind, "relative_civil_until"), start(), context.use("unit"), context.use("end")
@@ -2308,13 +2365,13 @@ def _compare_relative_function(kind):
         def body(start_statement, start):
             return [
                 start_statement(),
-                context.let("end1", context.call(add, start(), context.parameter("span"))),
-                context.let("end2", context.call(add, start(), context.parameter("other"))),
+                context.let("span_end", context.call(add, start(), context.parameter("span"))),
+                context.let("other_end", context.call(add, start(), context.parameter("other"))),
                 context.return_(
                     _signed_duration_compare(
                         context,
-                        lambda: _timestamp_duration(context, lambda: context.use("end1")),
-                        lambda: _timestamp_duration(context, lambda: context.use("end2")),
+                        lambda: _timestamp_duration(context, lambda: context.use("span_end")),
+                        lambda: _timestamp_duration(context, lambda: context.use("other_end")),
                     )
                 ),
             ]
@@ -2338,7 +2395,7 @@ TOTAL_CALLS = [
     "i128_to_f64",
     "i128_from_i64",
     "i128_add",
-    "i128_mul",
+    "i128_multiply",
 ]
 
 
@@ -2361,23 +2418,25 @@ def _total_relative_function(kind):
                 )
             )
 
-        relative_span, bounds = _local_field(context, "rs"), _local_field(context, "bounds")
+        relative_span, bounds = _local_field(context, "relative_span"), _local_field(context, "bounds")
         sign = lambda: context.wrap(relative_span("span", "sign"), "i64")  # noqa: E731
 
         def nanos_f64(end, start):
-            diff = lambda: context.call("relative_duration_sub", end(), start())  # noqa: E731
-            return context.call("i128_to_f64", round_area.signed_duration_as_nanos(context, diff))
+            difference = lambda: context.call("relative_duration_sub", end(), start())  # noqa: E731
+            return context.call("i128_to_f64", round_area.signed_duration_as_nanos(context, difference))
 
         def body(start_statement, start):
             fraction = context.divide(
                 nanos_f64(lambda: _timestamp_duration(context, lambda: relative_span("end")), lambda: bounds("start")),
                 nanos_f64(lambda: bounds("end"), lambda: bounds("start")),
             )
-            unit_val = context.to_float(context.call("span_get_unit", relative_span("span"), context.parameter("unit")))
+            unit_value = context.to_float(
+                context.call("span_get_unit", relative_span("span"), context.parameter("unit"))
+            )
             return [
                 start_statement(),
                 context.let(
-                    "rs",
+                    "relative_span",
                     context.call(
                         kind_name(kind, "relative_civil_into_relative_span"),
                         start(),
@@ -2406,13 +2465,13 @@ def _total_relative_function(kind):
                         sign(),
                     ),
                 ),
-                context.return_(context.add(unit_val, context.multiply(fraction, context.to_float(sign())))),
+                context.return_(context.add(unit_value, context.multiply(fraction, context.to_float(sign())))),
             ]
 
         largest = lambda: context.call("span_largest_unit", context.parameter("span"))  # noqa: E731
         return context.sequence(
-            context.let("max", round_area.unit_max(context, lambda: context.parameter("unit"), largest)),
-            kind.by_relative(context, lambda: context.use("max"), invariant, body),
+            context.let("largest", round_area.unit_max(context, lambda: context.parameter("unit"), largest)),
+            kind.by_relative(context, lambda: context.use("largest"), invariant, body),
         )
 
 
@@ -2449,7 +2508,7 @@ def _round_relative_function(kind):
                         start(),
                         context.parameter("span"),
                         largest(),
-                        context.use("inc"),
+                        context.use("increment"),
                         options("mode"),
                     )
                 ),
@@ -2461,8 +2520,10 @@ def _round_relative_function(kind):
                 "largest",
                 _largest_or(context, options, round_area.unit_max(context, lambda: options("smallest"), existing)),
             ),
-            context.let("max", round_area.unit_max(context, existing, largest)),
-            context.let("inc", context.call("round_increment_for_span", options("smallest"), options("increment"))),
+            context.let("largest_overall", round_area.unit_max(context, existing, largest)),
+            context.let(
+                "increment", context.call("round_increment_for_span", options("smallest"), options("increment"))
+            ),
             context.if_(
                 context.less(_rank(context, largest()), _rank(context, options("smallest"))),
                 context.fail(
@@ -2470,7 +2531,7 @@ def _round_relative_function(kind):
                     context.new(span_area.UNIT_RANGE, smallest=options("smallest"), largest=largest()),
                 ),
             ),
-            kind.by_relative(context, lambda: context.use("max"), invariant, body),
+            kind.by_relative(context, lambda: context.use("largest_overall"), invariant, body),
         )
 
 
@@ -2502,13 +2563,15 @@ def _to_duration_relative_function(kind):
             )
             return [
                 start_statement(failed),
-                _context_let(context, "rs", balanced, failed),
-                context.return_(context.call("span_to_invariant_duration", context.get(context.use("rs"), "span"))),
+                _context_let(context, "relative_span", balanced, failed),
+                context.return_(
+                    context.call("span_to_invariant_duration", context.get(context.use("relative_span"), "span"))
+                ),
             ]
 
         return context.sequence(
-            context.let("max", context.call("span_largest_unit", context.parameter("span"))),
-            kind.by_relative(context, lambda: context.use("max"), invariant, body),
+            context.let("largest", context.call("span_largest_unit", context.parameter("span"))),
+            kind.by_relative(context, lambda: context.use("largest"), invariant, body),
         )
 
 

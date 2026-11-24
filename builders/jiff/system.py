@@ -38,7 +38,7 @@ TZ_ENV = enum("tz_env", ("rule", TZ), ("implementation", TEXT))
 
 # a run of `bytes` (`start` to `end`, within it), the data itself (a view where the kit has views): the value of an
 # environment's entry (now.py)
-kit_function("bytes_sub", [("b", BYTES), ("start", "i64"), ("end", "i64")], BYTES)
+kit_function("bytes_slice", [("bytes", BYTES), ("start", "i64"), ("end", "i64")], BYTES)
 
 error("signed_duration_convert_system_time")
 error("tz_env_colon_invalid_utf8")
@@ -49,7 +49,7 @@ error("tz_env_colon_invalid_utf8")
     [("time1", SYSTEM_TIME), ("time2", SYSTEM_TIME)],
     SIGNED_DURATION,
     fallible=True,
-    calls=["i128_from_i64", "i128_sub", "i128_add", "i128_lt", "i128_to_i64"],
+    calls=["i128_from_i64", "i128_subtract", "i128_add", "i128_less", "i128_to_i64"],
 )
 def signed_duration_system_until(context):
     """`time2.duration_since(time1)` (or its error's duration, negated): the seconds' difference as an i128 (two
@@ -65,51 +65,64 @@ def signed_duration_system_until(context):
     use = context.use
     return context.sequence(
         context.let(
-            "ds",
+            "second_difference",
             context.call(
-                "i128_sub",
+                "i128_subtract",
                 context.call("i128_from_i64", parameter_field("time2", "seconds")),
                 context.call("i128_from_i64", parameter_field("time1", "seconds")),
             ),
         ),
         context.let(
-            "dn", context.subtract(parameter_field("time2", "nanoseconds"), parameter_field("time1", "nanoseconds"))
+            "nanosecond_difference",
+            context.subtract(parameter_field("time2", "nanoseconds"), parameter_field("time1", "nanoseconds")),
         ),
         # the nanoseconds take the seconds' sign (a signed duration's parts share it)
         context.if_(
             context.and_(
-                context.call("i128_lt", i128_of(0), use("ds")), context.less(use("dn"), context.constant_i32(0))
+                context.call("i128_less", i128_of(0), use("second_difference")),
+                context.less(use("nanosecond_difference"), context.constant_i32(0)),
             ),
             context.sequence(
-                context.set(use("ds"), context.call("i128_sub", use("ds"), i128_of(1))),
-                context.set(use("dn"), context.add(use("dn"), context.constant_i32(NANOSECONDS_PER_SECOND))),
+                context.set(
+                    use("second_difference"), context.call("i128_subtract", use("second_difference"), i128_of(1))
+                ),
+                context.set(
+                    use("nanosecond_difference"),
+                    context.add(use("nanosecond_difference"), context.constant_i32(NANOSECONDS_PER_SECOND)),
+                ),
             ),
         ),
         context.if_(
             context.and_(
-                context.call("i128_lt", use("ds"), i128_of(0)), context.greater(use("dn"), context.constant_i32(0))
+                context.call("i128_less", use("second_difference"), i128_of(0)),
+                context.greater(use("nanosecond_difference"), context.constant_i32(0)),
             ),
             context.sequence(
-                context.set(use("ds"), context.call("i128_add", use("ds"), i128_of(1))),
-                context.set(use("dn"), context.subtract(use("dn"), context.constant_i32(NANOSECONDS_PER_SECOND))),
+                context.set(use("second_difference"), context.call("i128_add", use("second_difference"), i128_of(1))),
+                context.set(
+                    use("nanosecond_difference"),
+                    context.subtract(use("nanosecond_difference"), context.constant_i32(NANOSECONDS_PER_SECOND)),
+                ),
             ),
         ),
         context.match(
-            context.call("i128_to_i64", use("ds")),
+            context.call("i128_to_i64", use("second_difference")),
             [
                 (
                     "some",
                     context.sequence(
                         context.if_(
-                            context.equal(use("secs"), context.constant_i64(I64_MIN)),
+                            context.equal(use("seconds"), context.constant_i64(I64_MIN)),
                             context.fail("signed_duration_convert_system_time"),
                         ),
-                        context.return_(context.new(SIGNED_DURATION, secs=use("secs"), nanos=use("dn"))),
+                        context.return_(
+                            context.new(SIGNED_DURATION, secs=use("seconds"), nanos=use("nanosecond_difference"))
+                        ),
                     ),
                 ),
                 ("none", context.fail("signed_duration_convert_system_time")),
             ],
-            bind="secs",
+            bind="seconds",
         ),
     )
 
@@ -128,9 +141,9 @@ def _epoch(context):
 def timestamp_try_from_system_time(context):
     return context.sequence(
         context.let(
-            "dur", context.call("signed_duration_system_until", _epoch(context), context.parameter("system_time"))
+            "duration", context.call("signed_duration_system_until", _epoch(context), context.parameter("system_time"))
         ),
-        context.return_(context.call("timestamp_from_duration", context.use("dur"))),
+        context.return_(context.call("timestamp_from_duration", context.use("duration"))),
     )
 
 
@@ -173,11 +186,11 @@ def zoned_to_system_time(context):
     [("value", BYTES)],
     TZ_ENV,
     fallible=True,
-    calls=["bytes_len", "bytes_byte", "bytes_text", "tzif_utf8_valid", "posix_tz_parse"],
+    calls=["bytes_length", "bytes_byte", "bytes_text", "tzif_utf8_valid", "posix_tz_parse"],
 )
 def tz_env_parse(context):
     def length():
-        return context.call("bytes_len", context.parameter("value"))
+        return context.call("bytes_length", context.parameter("value"))
 
     colon = context.and_(
         context.greater(length(), context.constant_i64(0)),

@@ -10,14 +10,14 @@ a fallible function's is `{"ok": value}` or `{"err": [variant, payload]}` (paylo
 A text (spec.KIT_TYPES) is a JSON string: the root's `string(value)` is the target's string of it (what a kit's
 exported function takes, and a printer's returns), `text(value)` the kit's `text` of it (what a struct holds and a
 function returns) and `text_out(x)` the kit's `text_to_string` of a kit `text` (the result union of the target's
-string, or the error `text_invalid_utf8`); texts compare by the kit's `text_eq` (a text not UTF-8 differs). A
+string, or the error `text_invalid_utf8`); texts compare by the kit's `text_equal` (a text not UTF-8 differs). A
 printer's case has no argument for its sink: the root's `sink()` is the target's buffer argument (None where the
 exported form has no sink parameter) and the expected value is the printed text.
 
 A list (dynamic-only: spec.list_) is a JSON array (the root's `list_type(ty)` makes its type); a `bytes` value is a
-fixture's name (spec.FIXTURES), compared with tz.py's `bytes_eq`.
+fixture's name (spec.FIXTURES), compared with tz.py's `bytes_equal`.
 
-A value of a type owning something (spec.owns) is made by its kit functions (an owned buffer's `*_buf_of`, a counted
+A value of a type owning something (spec.owns) is made by its kit functions (an owned buffer's `*_buffer_of`, a counted
 struct's handle `new` of the owned struct's JSON value, `Handle.owned_json`), passed to a borrow parameter as a binding
 (spec.ref_), and compared through a borrow (the root's `borrow(ty, x)`, the value itself where memory is managed), a
 counted struct by its handle's view (whose JSON value the expected one is).
@@ -55,9 +55,9 @@ def const(builder, body, type_, value):
         return body.fixture(value)
     if type_ in spec.BUFFER_TYPES:
         # an owned buffer (spec.BUFFER_TYPES): a copy of the text or fixture
-        if type_ == "text_buf":
-            return builder.call(body.function("text_buf_of"), body.string(value))
-        return builder.call(body.function("bytes_buf_of"), body.fixture(value))
+        if type_ == "text_buffer":
+            return builder.call(body.function("text_buffer_of"), body.string(value))
+        return builder.call(body.function("bytes_buffer_of"), body.fixture(value))
     if spec.is_ref(type_):
         # a borrow argument: the value (case_statement binds it first)
         return const(builder, body, spec.ref_inner(type_), value)
@@ -110,10 +110,10 @@ def _differs(builder, body, numbers, type_, got, value, public=False):
     numbers the payload bindings made (the case's: a root's names depend on its cases alone)."""
     if type_ == "text":
         if public:
-            return builder.not_(builder.call(body.function("text_eq"), builder.tuple(got(), body.string(value))))
-        name = "__t" + str(next(numbers))
+            return builder.not_(builder.call(body.function("text_equal"), builder.tuple(got(), body.string(value))))
+        name = "__string_" + str(next(numbers))
         same = builder.not_(
-            builder.call(body.function("text_eq"), builder.tuple(builder.use(name), body.string(value)))
+            builder.call(body.function("text_equal"), builder.tuple(builder.use(name), body.string(value)))
         )
         return builder.match_of(
             body.text_out(got()),
@@ -123,19 +123,21 @@ def _differs(builder, body, numbers, type_, got, value, public=False):
             builder.entry("err", builder.module_builder.as_(builder.boolean(True), body.primitive("bool"))),
         )
     if type_ == "i128":
-        return builder.not_(builder.call(body.function("i128_eq"), builder.tuple(got(), _i128(builder, body, value))))
+        return builder.not_(
+            builder.call(body.function("i128_equal"), builder.tuple(got(), _i128(builder, body, value)))
+        )
     if spec.is_shared(type_):
         # a counted struct (a borrow of one: `got` is reached through `body.borrow`): its view, as expected
         handle = spec.handle_of(type_)
-        name = "__h" + str(next(numbers))
+        name = "__view_" + str(next(numbers))
         view = builder.call(body.function(handle.name + "_view"), got())
         differs = _differs(builder, body, numbers, handle.view, lambda: builder.use(name), value)
         return builder.module_builder.labeled(
             name, builder.sequence(builder.let(name, view), builder.module_builder.return_to(name, differs))
         )
     if type_ == "bytes":
-        # a fixture's name (`const`): the same bytes (tz.py's `bytes_eq`)
-        return builder.not_(builder.call(body.function("bytes_eq"), builder.tuple(got(), body.fixture(value))))
+        # a fixture's name (`const`): the same bytes (tz.py's `bytes_equal`)
+        return builder.not_(builder.call(body.function("bytes_equal"), builder.tuple(got(), body.fixture(value))))
     if spec.is_list(type_):
         # the length first: an element is read only from a list long enough
         inner = spec.list_inner(type_)
@@ -162,7 +164,7 @@ def _differs(builder, body, numbers, type_, got, value, public=False):
     if spec.is_primitive(type_):
         return builder.module_builder.operator_ne(got(), const(builder, body, type_, value))
     if spec.is_enum(type_):
-        name = "__n" + str(next(numbers))
+        name = "__enum_payload_" + str(next(numbers))
         enum = spec.enum_named(type_)
         variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
         if enum.payloads[variant] is not None:
@@ -177,7 +179,7 @@ def _differs(builder, body, numbers, type_, got, value, public=False):
             builder.entry(variant, arm),
         )
     if spec.is_option(type_):
-        name = "__o" + str(next(numbers))
+        name = "__option_" + str(next(numbers))
         if "some" in value:
             some = _differs(builder, body, numbers, spec.option_inner(type_), lambda: builder.use(name), value["some"])
             none = builder.module_builder.as_(builder.boolean(True), body.primitive("bool"))
@@ -210,10 +212,12 @@ def _check_error(builder, body, numbers, index, name, want):
         arm = builder.sequence()
     else:
         arm = builder.if_only(
-            _differs(builder, body, numbers, declaration.payload, lambda: builder.use(name + "_p"), payload),
+            _differs(builder, body, numbers, declaration.payload, lambda: builder.use(name + "_payload"), payload),
             body.fail(index),
         )
-    return builder.match_of(builder.use(name), name + "_p", body.fail(index), builder.entry(declaration.name, arm))
+    return builder.match_of(
+        builder.use(name), name + "_payload", body.fail(index), builder.entry(declaration.name, arm)
+    )
 
 
 def case_statement(builder, body, index, case, expected):
@@ -222,7 +226,7 @@ def case_statement(builder, body, index, case, expected):
     numbers = itertools.count(1)
     function = spec.function_named(case.function)
     values = iter(case.arguments)
-    name = "c" + str(index)
+    name = "case_" + str(index)
     # a borrow argument is a binding (spec.ref_): the case's arguments of the borrowed types are bound first
     lets = []
     arguments = []
@@ -234,7 +238,7 @@ def case_statement(builder, body, index, case, expected):
         elif type_ == "text":
             arguments.append(body.string(next(values)))
         elif spec.is_ref(type_):
-            arg = name + "_a" + str(len(lets) + 1)
+            arg = name + "_argument_" + str(len(lets) + 1)
             lets.append(builder.let(arg, const(builder, body, type_, next(values))))
             arguments.append(builder.use(arg))
         else:
@@ -254,22 +258,23 @@ def case_statement(builder, body, index, case, expected):
                 _differs(builder, body, numbers, return_type, lambda: builder.use(got), want, public=public),
                 body.fail(index),
             )
-        differs = _differs(builder, body, numbers, return_type, lambda: builder.use(got + "_b"), want)
+        differs = _differs(builder, body, numbers, return_type, lambda: builder.use(got + "_borrow"), want)
         return builder.sequence(
-            builder.let(got + "_b", body.borrow(return_type, builder.use(got))),
+            builder.let(got + "_borrow", body.borrow(return_type, builder.use(got))),
             builder.if_only(differs, body.fail(index)),
         )
 
     if not function.fallible:
         return builder.sequence(*lets, builder.let(name, call), check(name, expected))
     if "ok" in expected:
-        ok_arm = check(name + "_v", expected["ok"])
+        ok_arm = check(name + "_value", expected["ok"])
         error_arm = body.fail(index)
     else:
         ok_arm = body.fail(index)
-        error_arm = _check_error(builder, body, numbers, index, name + "_v", expected["err"])
+        error_arm = _check_error(builder, body, numbers, index, name + "_value", expected["err"])
     return builder.sequence(
-        *lets, builder.match_of(call, name + "_v", None, builder.entry("ok", ok_arm), builder.entry("err", error_arm))
+        *lets,
+        builder.match_of(call, name + "_value", None, builder.entry("ok", ok_arm), builder.entry("err", error_arm))
     )
 
 
@@ -302,7 +307,7 @@ def utf8_statement(builder, body, index, fixture):
     text = builder.call(
         body.function("bytes_text"), builder.tuple(body.fixture(fixture), integer(0), integer(len(data)))
     )
-    name = "u" + str(index) + "_v"
+    name = "utf8_" + str(index) + "_value"
     try:
         want = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -311,7 +316,7 @@ def utf8_statement(builder, body, index, fixture):
         error_arm = _check_error(builder, body, itertools.count(1), index, name, ["text_invalid_utf8", None])
         ok_arm = body.fail(index)
     else:
-        same = builder.call(body.function("text_eq"), builder.tuple(builder.use(name), body.string(want)))
+        same = builder.call(body.function("text_equal"), builder.tuple(builder.use(name), body.string(want)))
         ok_arm, error_arm = builder.if_only(builder.not_(same), body.fail(index)), body.fail(index)
     return builder.match_of(
         body.text_out(text), name, None, builder.entry("ok", ok_arm), builder.entry("err", error_arm)

@@ -201,7 +201,7 @@ PARSED_UNTIL = _parsed("until", (ZONE_UNTIL, UNTIL_ERROR))
 
 
 def _text_length(context, text):
-    return context.call("text_len", text)
+    return context.call("text_length", text)
 
 
 def _at(context, text, i):
@@ -209,12 +209,12 @@ def _at(context, text, i):
 
 
 def _substring(context, text, start, end):
-    return context.call("text_sub", text, start, end)
+    return context.call("text_slice", text, start, end)
 
 
 def _text_parameter(context):
-    """The parameter `t` (a field parser's text)."""
-    return context.parameter("t")
+    """The parameter `text` (a field parser's text)."""
+    return context.parameter("text")
 
 
 def _is_space(context, value):
@@ -242,7 +242,7 @@ def _is_alpha(context, value):
 
 def _ok_payload(context, value, on_error):
     """The `ok` payload of the `zic_parsed_*` value `value`; its `err` payload `e` leaves with `on_error(e)`."""
-    name = context.fresh("p")
+    name = context.fresh("payload")
     return context.match(value, [("ok", context.use(name)), ("err", on_error(context.use(name)))], bind=name)
 
 
@@ -257,7 +257,7 @@ def _return_error(context, parsed, value):
 def _abbreviates(context, text, length, name, prefix):
     """A bool: the text `text()` (of the length `length()`) starts with `prefix` and `name` starts with it (jiff's
     `field.starts_with(prefix) && name.starts_with(field)`)."""
-    label = context.fresh("abbrev")
+    label = context.fresh("abbreviates")
 
     def no():
         return context.yield_(label, context.constant(False, "bool"))
@@ -281,7 +281,7 @@ def _abbreviates(context, text, length, name, prefix):
 
 
 def _scan(context, label, index, end, predicate):
-    """A loop moving the i64 local `index` up to `end()` while its byte (a thunk) satisfies `pred`."""
+    """A loop moving the i64 local `index` up to `end()` while its byte (a thunk) satisfies `predicate`."""
     return context.loop(
         label,
         context.if_(context.greater_or_equal(context.use(index), end()), context.break_(label)),
@@ -295,7 +295,7 @@ def _scan(context, label, index, end, predicate):
 
 def _find_pair(context, out, length, first, second):
     """Statements setting the i64 local `out` (bound already) to the first index of the two bytes `first`, `second` in
-    the parameter `t` (of the length `length()`), -1 without one."""
+    the parameter `text` (of the length `length()`), -1 without one."""
     label = context.fresh("find")
     i = context.fresh("i")
     return [
@@ -323,7 +323,7 @@ def _find_pair(context, out, length, first, second):
 
 
 def _find_byte(context, out, length, wanted):
-    """Statements setting the i64 local `out` (bound already) to the first index of the byte `wanted` in `t`, -1."""
+    """Statements setting the i64 local `out` (bound already) to the first index of the byte `wanted` in `text`, -1."""
     label = context.fresh("find")
     i = context.fresh("i")
     return [
@@ -346,13 +346,13 @@ def _find_byte(context, out, length, wanted):
 WHITESPACE, UNQUOTED, QUOTED, AFTER_QUOTE = 0, 1, 2, 3
 
 
-@function("zic_fields_count", [("line", TEXT)], "i64", fallible=True, calls=["text_len", "text_byte"])
+@function("zic_fields_count", [("line", TEXT)], "i64", fallible=True, calls=["text_length", "text_byte"])
 def zic_fields_count(context):
     """The number of fields of `line` (jiff's `parse_fields`: its length and NUL checks first, then its state
     machine over the bytes: a field's special bytes are ASCII, so bytes stand for jiff's chars)."""
     use = context.use
     line = lambda: context.parameter("line")  # noqa: E731
-    current = lambda: use("b")  # noqa: E731
+    current = lambda: use("current_byte")  # noqa: E731
 
     def state_is(state):
         return context.equal(use("state"), context.constant_i32(state))
@@ -385,14 +385,14 @@ def zic_fields_count(context):
         to(WHITESPACE),
     )
     return context.sequence(
-        context.let("n", _text_length(context, line())),
+        context.let("length", _text_length(context, line())),
         context.if_(
-            context.greater(use("n"), context.constant_i64(MAX_LINE_LENGTH)), context.fail("zic_line_max_length")
+            context.greater(use("length"), context.constant_i64(MAX_LINE_LENGTH)), context.fail("zic_line_max_length")
         ),
         context.let("i", context.constant_i64(0)),
         context.loop(
             "nul",
-            context.if_(context.greater_or_equal(use("i"), use("n")), context.break_("nul")),
+            context.if_(context.greater_or_equal(use("i"), use("length")), context.break_("nul")),
             context.if_(
                 context.equal(_at(context, line(), use("i")), context.constant_i32(0)), context.fail("zic_line_nul")
             ),
@@ -401,11 +401,11 @@ def zic_fields_count(context):
         context.set(use("i"), context.constant_i64(0)),
         context.let("state", context.constant_i32(WHITESPACE)),
         context.let("count", context.constant_i64(0)),
-        context.let("b", context.constant_i32(0)),
+        context.let("current_byte", context.constant_i32(0)),
         context.loop(
             "scan",
-            context.if_(context.greater_or_equal(use("i"), use("n")), context.break_("scan")),
-            context.set(use("b"), _at(context, line(), use("i"))),
+            context.if_(context.greater_or_equal(use("i"), use("length")), context.break_("scan")),
+            context.set(use("current_byte"), _at(context, line(), use("i"))),
             context.if_(context.equal(current(), byte(context, "\n")), context.fail("zic_line_newline")),
             context.if_(
                 state_is(WHITESPACE),
@@ -420,9 +420,9 @@ def zic_fields_count(context):
     )
 
 
-@function("zic_field_next", [("line", TEXT), ("pos", "i64")], OPTION_FIELD, calls=["text_len", "text_byte"])
+@function("zic_field_next", [("line", TEXT), ("position", "i64")], OPTION_FIELD, calls=["text_length", "text_byte"])
 def zic_field_next(context):
-    """The first field of `line` (a line `zic_fields_count` accepts) from the position `pos` (at a field's end or
+    """The first field of `line` (a line `zic_fields_count` accepts) from the position `position` (at a field's end or
     the line's start), none when no more: a quoted field's bytes are those between its quotes, its `next` past the
     closing quote; an unquoted one ends at a space, a `#` or the end of the line."""
     use = context.use
@@ -433,43 +433,49 @@ def zic_field_next(context):
         return context.return_(context.some(OPTION_FIELD, context.new(FIELD, start=start, end=end, next=next_)))
 
     quoted = context.sequence(
-        context.set(use("j"), context.add(use("i"), context.constant_i64(1))),
+        context.set(use("end"), context.add(use("start"), context.constant_i64(1))),
         context.loop(
             "quoted",
-            context.if_(context.equal(at(use("j")), byte(context, '"')), context.break_("quoted")),
-            context.set(use("j"), context.add(use("j"), context.constant_i64(1))),
+            context.if_(context.equal(at(use("end")), byte(context, '"')), context.break_("quoted")),
+            context.set(use("end"), context.add(use("end"), context.constant_i64(1))),
         ),
-        field(context.add(use("i"), context.constant_i64(1)), use("j"), context.add(use("j"), context.constant_i64(1))),
+        field(
+            context.add(use("start"), context.constant_i64(1)),
+            use("end"),
+            context.add(use("end"), context.constant_i64(1)),
+        ),
     )
     return context.sequence(
-        context.let("n", _text_length(context, line())),
-        context.let("i", context.parameter("pos")),
+        context.let("length", _text_length(context, line())),
+        context.let("start", context.parameter("position")),
         context.loop(
             "spaces",
-            context.if_(context.greater_or_equal(use("i"), use("n")), context.return_(context.none(OPTION_FIELD))),
-            context.if_(context.not_(_is_space(context, lambda: at(use("i")))), context.break_("spaces")),
-            context.set(use("i"), context.add(use("i"), context.constant_i64(1))),
+            context.if_(
+                context.greater_or_equal(use("start"), use("length")), context.return_(context.none(OPTION_FIELD))
+            ),
+            context.if_(context.not_(_is_space(context, lambda: at(use("start")))), context.break_("spaces")),
+            context.set(use("start"), context.add(use("start"), context.constant_i64(1))),
         ),
-        context.if_(context.equal(at(use("i")), byte(context, "#")), context.return_(context.none(OPTION_FIELD))),
-        context.let("j", use("i")),
-        context.if_(context.equal(at(use("i")), byte(context, '"')), quoted),
+        context.if_(context.equal(at(use("start")), byte(context, "#")), context.return_(context.none(OPTION_FIELD))),
+        context.let("end", use("start")),
+        context.if_(context.equal(at(use("start")), byte(context, '"')), quoted),
         context.loop(
             "unquoted",
-            context.if_(context.greater_or_equal(use("j"), use("n")), context.break_("unquoted")),
-            context.if_(_is_space(context, lambda: at(use("j"))), context.break_("unquoted")),
-            context.if_(context.equal(at(use("j")), byte(context, "#")), context.break_("unquoted")),
-            context.set(use("j"), context.add(use("j"), context.constant_i64(1))),
+            context.if_(context.greater_or_equal(use("end"), use("length")), context.break_("unquoted")),
+            context.if_(_is_space(context, lambda: at(use("end"))), context.break_("unquoted")),
+            context.if_(context.equal(at(use("end")), byte(context, "#")), context.break_("unquoted")),
+            context.set(use("end"), context.add(use("end"), context.constant_i64(1))),
         ),
-        field(use("i"), use("j"), use("j")),
+        field(use("start"), use("end"), use("end")),
     )
 
 
 # --- numbers (jiff's `parse::i64`, `parse::bi64`) ---
 
 
-@function("zic_parse_int", [("t", TEXT), ("start", "i64"), ("end", "i64")], PARSED_I64, calls=["text_byte"])
+@function("zic_parse_int", [("text", TEXT), ("start", "i64"), ("end", "i64")], PARSED_I64, calls=["text_byte"])
 def zic_parse_int(context):
-    """The decimal number of the bytes `start..end` of `t` (jiff's `parse::i64`: no digits, a byte not a digit, or
+    """The decimal number of the bytes `start..end` of `text` (jiff's `parse::i64`: no digits, a byte not a digit, or
     beyond `i64::MAX`)."""
     use = context.use
 
@@ -478,35 +484,42 @@ def zic_parse_int(context):
 
     return context.sequence(
         context.if_(context.equal(context.parameter("start"), context.parameter("end")), error("no_digits")),
-        context.let("n", context.constant_i64(0)),
+        context.let("number", context.constant_i64(0)),
         context.let("i", context.parameter("start")),
-        context.let("b", context.constant_i32(0)),
-        context.let("d", context.constant_i64(0)),
+        context.let("current_byte", context.constant_i32(0)),
+        context.let("digit", context.constant_i64(0)),
         context.loop(
             "digits",
             context.if_(context.greater_or_equal(use("i"), context.parameter("end")), context.break_("digits")),
-            context.set(use("b"), _at(context, _text_parameter(context), use("i"))),
-            context.if_(context.not_(_is_digit(context, lambda: use("b"))), error("invalid_digit", use("b"))),
-            context.set(use("d"), context.wrap(context.subtract(use("b"), byte(context, "0")), "i64")),
+            context.set(use("current_byte"), _at(context, _text_parameter(context), use("i"))),
+            context.if_(
+                context.not_(_is_digit(context, lambda: use("current_byte"))),
+                error("invalid_digit", use("current_byte")),
+            ),
+            context.set(use("digit"), context.wrap(context.subtract(use("current_byte"), byte(context, "0")), "i64")),
             # `checked_mul(10)` then `checked_add(digit)`
             context.if_(
                 context.greater(
-                    use("n"),
-                    context.divide(context.subtract(context.constant_i64(I64_MAX), use("d")), context.constant_i64(10)),
+                    use("number"),
+                    context.divide(
+                        context.subtract(context.constant_i64(I64_MAX), use("digit")), context.constant_i64(10)
+                    ),
                 ),
                 error("too_big"),
             ),
-            context.set(use("n"), context.add(context.multiply(use("n"), context.constant_i64(10)), use("d"))),
+            context.set(
+                use("number"), context.add(context.multiply(use("number"), context.constant_i64(10)), use("digit"))
+            ),
             context.set(use("i"), context.add(use("i"), context.constant_i64(1))),
         ),
-        _return_ok(context, PARSED_I64, use("n")),
+        _return_ok(context, PARSED_I64, use("number")),
     )
 
 
 def _bounded(context, start, end, low, high, on_error):
-    """The number of the bytes `start()..end()` of `t` within `low..=high` (jiff's `parse::bi64`), an i64; a number
+    """The number of the bytes `start()..end()` of `text` within `low..=high` (jiff's `parse::bi64`), an i64; a number
     error leaves with `on_error(number error)`."""
-    name = context.fresh("n")
+    name = context.fresh("number")
     value = _ok_payload(context, context.call("zic_parse_int", _text_parameter(context), start(), end()), on_error)
     return [
         context.let(name, value),
@@ -520,24 +533,24 @@ def _bounded(context, start, end, low, high, on_error):
     ], name
 
 
-@function("zic_parse_year", [("t", TEXT)], PARSED_I16, calls=["text_len", "text_byte", "zic_parse_int"])
+@function("zic_parse_year", [("text", TEXT)], PARSED_I16, calls=["text_length", "text_byte", "zic_parse_int"])
 def zic_parse_year(context):
     """jiff's `parse_year`: an optional `-`, then a year within -9999..=9999."""
     use = context.use
     statements, year = _bounded(
         context,
         lambda: use("start"),
-        lambda: use("n"),
+        lambda: use("length"),
         -9999,
         9999,
         lambda builder: _return_error(context, PARSED_I16, builder),
     )
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.let("start", context.constant_i64(0)),
         context.let("sign", context.constant_i64(1)),
         context.if_(
-            context.greater(use("n"), context.constant_i64(0)),
+            context.greater(use("length"), context.constant_i64(0)),
             context.if_(
                 context.equal(_at(context, _text_parameter(context), context.constant_i64(0)), byte(context, "-")),
                 context.sequence(
@@ -551,7 +564,7 @@ def zic_parse_year(context):
     )
 
 
-@function("zic_parse_day", [("t", TEXT)], PARSED_I8, calls=["text_len", "zic_parse_int"])
+@function("zic_parse_day", [("text", TEXT)], PARSED_I8, calls=["text_length", "zic_parse_int"])
 def zic_parse_day(context):
     """jiff's `parse_day`: a day within 1..=31."""
     statements, day = _bounded(
@@ -586,9 +599,9 @@ WEEKDAY_PREFIXES = ["M", "Tu", "W", "Th", "F", "Sa", "Su"]
 
 
 def _named(context, option_type, names):
-    """The body choosing among `names` ((name, prefix, value thunk)): the value of the first name `t` abbreviates
+    """The body choosing among `names` ((name, prefix, value thunk)): the value of the first name `text` abbreviates
     (to at least its prefix), none for none of them."""
-    length = lambda: context.use("n")  # noqa: E731
+    length = lambda: context.use("length")  # noqa: E731
     checks = [
         context.if_(
             _abbreviates(context, lambda: _text_parameter(context), length, name, prefix),
@@ -597,13 +610,13 @@ def _named(context, option_type, names):
         for name, prefix, value in names
     ]
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         *checks,
         context.return_(context.none(option_type)),
     )
 
 
-@function("zic_parse_month", [("t", TEXT)], option("i8"), calls=["text_len", "text_byte"])
+@function("zic_parse_month", [("text", TEXT)], option("i8"), calls=["text_length", "text_byte"])
 def zic_parse_month(context):
     """jiff's `RuleInP`: a month's name, abbreviated to at least its prefix (none for no month's)."""
     return _named(
@@ -616,7 +629,7 @@ def zic_parse_month(context):
     )
 
 
-@function("zic_parse_weekday", [("t", TEXT)], option(WEEKDAY), calls=["text_len", "text_byte"])
+@function("zic_parse_weekday", [("text", TEXT)], option(WEEKDAY), calls=["text_length", "text_byte"])
 def zic_parse_weekday(context):
     """jiff's `parse_weekday`: a weekday's name, abbreviated to at least its prefix."""
     names = [
@@ -631,20 +644,20 @@ def zic_parse_weekday(context):
 
 @function(
     "zic_parse_on",
-    [("t", TEXT)],
+    [("text", TEXT)],
     PARSED_ON,
-    calls=["text_len", "text_byte", "text_sub", "zic_parse_weekday", "zic_parse_day"],
+    calls=["text_length", "text_byte", "text_slice", "zic_parse_weekday", "zic_parse_day"],
 )
 def zic_parse_on(context):
     """A day of the month: `lastSun`, `Sun<=25`, `Sun>=8` or a day (`5`); the day isn't checked against a month."""
     use = context.use
-    length = lambda: use("n")  # noqa: E731
+    length = lambda: use("length")  # noqa: E731
 
     def error(variant, payload=None):
         return _return_error(context, PARSED_ON, context.enum(ON_ERROR, variant, payload))
 
     def weekday(start, end):
-        name = context.fresh("w")
+        name = context.fresh("weekday")
         return context.match(
             context.call("zic_parse_weekday", _substring(context, _text_parameter(context), start, end)),
             [("some", context.use(name)), ("none", error("unrecognized_day_of_week"))],
@@ -655,21 +668,24 @@ def zic_parse_on(context):
         return _ok_payload(context, context.call("zic_parse_day", text), lambda builder: error("day", builder))
 
     def relative(variant):
-        """`<weekday><op><day>` with the operator at `op`."""
+        """`<weekday><op><day>` with the operator at `operator_index`."""
         return context.sequence(
-            context.let("wd", weekday(context.constant_i64(0), use("op"))),
+            context.let("weekday", weekday(context.constant_i64(0), use("operator_index"))),
             context.let(
-                "d",
+                "day",
                 day(
                     _substring(
-                        context, _text_parameter(context), context.add(use("op"), context.constant_i64(2)), length()
+                        context,
+                        _text_parameter(context),
+                        context.add(use("operator_index"), context.constant_i64(2)),
+                        length(),
                     )
                 ),
             ),
             _return_ok(
                 context,
                 PARSED_ON,
-                context.enum(RULE_ON, variant, context.new(WEEKDAY_DAY, weekday=use("wd"), day=use("d"))),
+                context.enum(RULE_ON, variant, context.new(WEEKDAY_DAY, weekday=use("weekday"), day=use("day"))),
             ),
         )
 
@@ -688,16 +704,16 @@ def zic_parse_on(context):
         context.yield_("last", context.constant(True, "bool")),
     )
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.if_(
             last,
             _return_ok(context, PARSED_ON, context.enum(RULE_ON, "last", weekday(context.constant_i64(4), length()))),
         ),
-        context.let("op", context.constant_i64(0)),
-        *_find_pair(context, "op", length, "<", "="),
-        context.if_(context.greater_or_equal(use("op"), context.constant_i64(0)), relative("on_or_before")),
-        *_find_pair(context, "op", length, ">", "="),
-        context.if_(context.greater_or_equal(use("op"), context.constant_i64(0)), relative("on_or_after")),
+        context.let("operator_index", context.constant_i64(0)),
+        *_find_pair(context, "operator_index", length, "<", "="),
+        context.if_(context.greater_or_equal(use("operator_index"), context.constant_i64(0)), relative("on_or_before")),
+        *_find_pair(context, "operator_index", length, ">", "="),
+        context.if_(context.greater_or_equal(use("operator_index"), context.constant_i64(0)), relative("on_or_after")),
         context.let("i", context.constant_i64(0)),
         _scan(context, "digits", "i", length, lambda value: _is_digit(context, value)),
         context.if_(
@@ -711,57 +727,65 @@ def zic_parse_on(context):
 # --- times (jiff's `parse_duration`, `RuleAtP`, `RuleSaveP`) ---
 
 
-@function("zic_parse_duration", [("t", TEXT)], PARSED_DURATION, calls=["text_len", "text_byte", "zic_parse_int"])
+@function("zic_parse_duration", [("text", TEXT)], PARSED_DURATION, calls=["text_length", "text_byte", "zic_parse_int"])
 def zic_parse_duration(context):
     """`[-]H+[:M+[:S+[.N+]]]` (a lone `-` is zero): hours within jiff's span hours, minutes and seconds within
     0..=59, at most nine fraction digits."""
     use = context.use
-    length = lambda: use("n")  # noqa: E731
+    length = lambda: use("length")  # noqa: E731
 
     def error(variant, payload=None):
         return _return_error(context, PARSED_DURATION, context.enum(DURATION_ERROR, variant, payload))
 
     def done():
         return _return_ok(
-            context, PARSED_DURATION, context.new(SIGNED_DURATION, secs=use("secs"), nanos=context.constant(0, "i32"))
+            context,
+            PARSED_DURATION,
+            context.new(SIGNED_DURATION, secs=use("seconds"), nanos=context.constant(0, "i32")),
         )
 
     def component(missing, variant, high, scale):
-        """The digits at `i` (`missing` without any) as the component `variant`, within `0..=hi`, added to `secs`
-        times `scale`; returns when the text ends after it."""
+        """The digits at `position` (`missing` without any) as the component `variant`, within `0..=high`, added to
+        `seconds` times `scale`; returns when the text ends after it."""
         statements, value = _bounded(
-            context, lambda: use("i"), lambda: use("j"), 0, high, lambda builder: error(variant, builder)
+            context,
+            lambda: use("position"),
+            lambda: use("digits_end"),
+            0,
+            high,
+            lambda builder: error(variant, builder),
         )
         return [
-            context.set(use("j"), use("i")),
-            _scan(context, context.fresh("digits"), "j", length, lambda value: _is_digit(context, value)),
-            context.if_(context.equal(use("j"), use("i")), error(missing)),
+            context.set(use("digits_end"), use("position")),
+            _scan(context, context.fresh("digits"), "digits_end", length, lambda value: _is_digit(context, value)),
+            context.if_(context.equal(use("digits_end"), use("position")), error(missing)),
             *statements,
             context.set(
-                use("secs"),
+                use("seconds"),
                 context.add(
-                    use("secs"),
+                    use("seconds"),
                     context.multiply(context.multiply(use("sign"), use(value)), context.constant_i64(scale)),
                 ),
             ),
-            context.set(use("i"), use("j")),
-            context.if_(context.equal(use("i"), length()), done()),
+            context.set(use("position"), use("digits_end")),
+            context.if_(context.equal(use("position"), length()), done()),
         ]
 
     def separator(ch, variant):
         return [
             context.if_(
-                context.not_equal(_at(context, _text_parameter(context), use("i")), byte(context, ch)), error(variant)
+                context.not_equal(_at(context, _text_parameter(context), use("position")), byte(context, ch)),
+                error(variant),
             ),
-            context.set(use("i"), context.add(use("i"), context.constant_i64(1))),
+            context.set(use("position"), context.add(use("position"), context.constant_i64(1))),
         ]
 
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.let("sign", context.constant_i64(1)),
-        context.let("i", context.constant_i64(0)),
-        context.let("j", context.constant_i64(0)),
-        context.let("secs", context.constant_i64(0)),
+        context.let("position", context.constant_i64(0)),
+        context.let("digits_end", context.constant_i64(0)),
+        context.let("seconds", context.constant_i64(0)),
         context.if_(
             context.greater(length(), context.constant_i64(0)),
             context.if_(
@@ -769,7 +793,7 @@ def zic_parse_duration(context):
                 context.sequence(
                     context.if_(context.equal(length(), context.constant_i64(1)), done()),
                     context.set(use("sign"), context.constant_i64(-1)),
-                    context.set(use("i"), context.constant_i64(1)),
+                    context.set(use("position"), context.constant_i64(1)),
                 ),
             ),
         ),
@@ -779,29 +803,33 @@ def zic_parse_duration(context):
         *separator(":", "expected_colon_after_minute"),
         *component("expected_second_after_minutes", "second", 59, 1),
         *separator(".", "expected_dot_after_seconds"),
-        context.set(use("j"), use("i")),
-        _scan(context, "fraction", "j", length, lambda value: _is_digit(context, value)),
-        context.if_(context.equal(use("j"), use("i")), error("expected_nanosecond_digits")),
+        context.set(use("digits_end"), use("position")),
+        _scan(context, "fraction", "digits_end", length, lambda value: _is_digit(context, value)),
+        context.if_(context.equal(use("digits_end"), use("position")), error("expected_nanosecond_digits")),
         context.if_(
-            context.greater(context.subtract(use("j"), use("i")), context.constant_i64(9)),
+            context.greater(context.subtract(use("digits_end"), use("position")), context.constant_i64(9)),
             error("nanosecond_too_many_digits"),
         ),
         # `parse::fraction`: the digits, padded to nine
-        context.let("ns", context.constant_i64(0)),
-        context.let("k", context.constant_i64(0)),
+        context.let("nanoseconds", context.constant_i64(0)),
+        context.let("digit_index", context.constant_i64(0)),
         context.loop(
             "fraction_value",
-            context.if_(context.greater_or_equal(use("k"), context.constant_i64(9)), context.break_("fraction_value")),
-            context.set(use("ns"), context.multiply(use("ns"), context.constant_i64(10))),
             context.if_(
-                context.less(context.add(use("i"), use("k")), use("j")),
+                context.greater_or_equal(use("digit_index"), context.constant_i64(9)), context.break_("fraction_value")
+            ),
+            context.set(use("nanoseconds"), context.multiply(use("nanoseconds"), context.constant_i64(10))),
+            context.if_(
+                context.less(context.add(use("position"), use("digit_index")), use("digits_end")),
                 context.set(
-                    use("ns"),
+                    use("nanoseconds"),
                     context.add(
-                        use("ns"),
+                        use("nanoseconds"),
                         context.wrap(
                             context.subtract(
-                                _at(context, _text_parameter(context), context.add(use("i"), use("k"))),
+                                _at(
+                                    context, _text_parameter(context), context.add(use("position"), use("digit_index"))
+                                ),
                                 byte(context, "0"),
                             ),
                             "i64",
@@ -809,14 +837,16 @@ def zic_parse_duration(context):
                     ),
                 ),
             ),
-            context.set(use("k"), context.add(use("k"), context.constant_i64(1))),
+            context.set(use("digit_index"), context.add(use("digit_index"), context.constant_i64(1))),
         ),
-        context.if_(context.not_equal(use("j"), length()), error("unrecognized_trailing")),
+        context.if_(context.not_equal(use("digits_end"), length()), error("unrecognized_trailing")),
         _return_ok(
             context,
             PARSED_DURATION,
             context.new(
-                SIGNED_DURATION, secs=use("secs"), nanos=context.wrap(context.multiply(use("sign"), use("ns")), "i32")
+                SIGNED_DURATION,
+                secs=use("seconds"),
+                nanos=context.wrap(context.multiply(use("sign"), use("nanoseconds")), "i32"),
             ),
         ),
     )
@@ -826,7 +856,7 @@ def _time_function(name, parsed, struct_, suffix_enum, suffixes):
     """The function `name` parsing an AT or SAVE field: a duration and an optional one-letter suffix
     (`suffixes`: (letter, variant))."""
 
-    @function(name, [("t", TEXT)], parsed, calls=["text_len", "text_byte", "text_sub", "zic_parse_duration"])
+    @function(name, [("text", TEXT)], parsed, calls=["text_length", "text_byte", "text_slice", "zic_parse_duration"])
     def gen(context):
         use = context.use
 
@@ -852,26 +882,28 @@ def _time_function(name, parsed, struct_, suffix_enum, suffixes):
         )
         with_suffix = context.sequence(
             context.let(
-                "d",
+                "duration",
                 duration(
                     _substring(
                         context,
                         _text_parameter(context),
                         context.constant_i64(0),
-                        context.subtract(use("n"), context.constant_i64(1)),
+                        context.subtract(use("length"), context.constant_i64(1)),
                     )
                 ),
             ),
-            context.let("s", suffix),
+            context.let("suffix_value", suffix),
             _return_ok(
-                context, parsed, context.new(struct_, dur=use("d"), suffix=context.some(option_suffix, use("s")))
+                context,
+                parsed,
+                context.new(struct_, dur=use("duration"), suffix=context.some(option_suffix, use("suffix_value"))),
             ),
         )
         return context.sequence(
-            context.let("n", _text_length(context, _text_parameter(context))),
-            context.if_(context.equal(use("n"), context.constant_i64(0)), error("empty")),
+            context.let("length", _text_length(context, _text_parameter(context))),
+            context.if_(context.equal(use("length"), context.constant_i64(0)), error("empty")),
             context.let(
-                "last", _at(context, _text_parameter(context), context.subtract(use("n"), context.constant_i64(1)))
+                "last", _at(context, _text_parameter(context), context.subtract(use("length"), context.constant_i64(1)))
             ),
             # jiff's `split_at(len - 1)` panics inside a character: a last byte beyond ASCII
             context.if_(
@@ -899,7 +931,7 @@ _time_function("zic_parse_save", PARSED_SAVE, RULE_SAVE, SAVE_SUFFIX, [("s", "st
 # --- names, rules, formats ---
 
 
-@function("zic_check_rule_name", [("t", TEXT)], option(NAME_ERROR), calls=["text_len", "text_byte"])
+@function("zic_check_rule_name", [("text", TEXT)], option(NAME_ERROR), calls=["text_length", "text_byte"])
 def zic_check_rule_name(context):
     """jiff's `RuleNameP`: the error of a rule name (empty, or starting with a digit, `+` or `-`), none for a good
     one."""
@@ -921,22 +953,26 @@ def zic_check_rule_name(context):
     )
 
 
-@function("zic_check_zone_name", [("t", TEXT)], option(ZONE_NAME_ERROR), calls=["text_len", "text_byte", "text_sub"])
+@function(
+    "zic_check_zone_name", [("text", TEXT)], option(ZONE_NAME_ERROR), calls=["text_length", "text_byte", "text_slice"]
+)
 def zic_check_zone_name(context):
     """jiff's `ZoneNameP`: the error of a zone name (empty, or a `/`-separated component `.` or `..`), none for a
     good one."""
     use = context.use
     one = option(ZONE_NAME_ERROR)
     at = lambda i: _at(context, _text_parameter(context), i)  # noqa: E731
-    size = lambda: context.subtract(use("i"), use("s"))  # noqa: E731
+    size = lambda: context.subtract(use("i"), use("component_start"))  # noqa: E731
     dot = lambda i: context.equal(at(i), byte(context, "."))  # noqa: E731
     dots = context.if_(
         context.equal(size(), context.constant_i64(1)),
-        dot(use("s")),
+        dot(use("component_start")),
         context.if_(
             context.equal(size(), context.constant_i64(2)),
             context.if_(
-                dot(use("s")), dot(context.add(use("s"), context.constant_i64(1))), context.constant(False, "bool")
+                dot(use("component_start")),
+                dot(context.add(use("component_start"), context.constant_i64(1))),
+                context.constant(False, "bool"),
             ),
             context.constant(False, "bool"),
         ),
@@ -945,30 +981,32 @@ def zic_check_zone_name(context):
         context.some(
             one,
             context.enum(
-                ZONE_NAME_ERROR, "component_dots", _substring(context, _text_parameter(context), use("s"), use("i"))
+                ZONE_NAME_ERROR,
+                "component_dots",
+                _substring(context, _text_parameter(context), use("component_start"), use("i")),
             ),
         )
     )
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.if_(
-            context.equal(use("n"), context.constant_i64(0)),
+            context.equal(use("length"), context.constant_i64(0)),
             context.return_(context.some(one, context.enum(ZONE_NAME_ERROR, "empty"))),
         ),
-        context.let("s", context.constant_i64(0)),
+        context.let("component_start", context.constant_i64(0)),
         context.let("i", context.constant_i64(0)),
         context.loop(
             "components",
             context.if_(
                 context.if_(
-                    context.equal(use("i"), use("n")),
+                    context.equal(use("i"), use("length")),
                     context.constant(True, "bool"),
                     context.equal(at(use("i")), byte(context, "/")),
                 ),
                 context.sequence(
                     context.if_(dots, bad),
-                    context.if_(context.equal(use("i"), use("n")), context.break_("components")),
-                    context.set(use("s"), context.add(use("i"), context.constant_i64(1))),
+                    context.if_(context.equal(use("i"), use("length")), context.break_("components")),
+                    context.set(use("component_start"), context.add(use("i"), context.constant_i64(1))),
                 ),
             ),
             context.set(use("i"), context.add(use("i"), context.constant_i64(1))),
@@ -979,9 +1017,9 @@ def zic_check_zone_name(context):
 
 @function(
     "zic_parse_zone_rules",
-    [("t", TEXT)],
+    [("text", TEXT)],
     PARSED_RULES,
-    calls=["text_len", "text_byte", "zic_parse_save", "zic_check_rule_name"],
+    calls=["text_length", "text_byte", "zic_parse_save", "zic_check_rule_name"],
 )
 def zic_parse_zone_rules(context):
     """jiff's `ZoneRulesP`: `-` (none), a SAVE (starting with `-` or a digit) or a rule name."""
@@ -994,28 +1032,28 @@ def zic_parse_zone_rules(context):
     save = context.sequence(
         context.if_(
             context.and_(
-                context.equal(use("n"), context.constant_i64(1)), context.equal(current(), byte(context, "-"))
+                context.equal(use("length"), context.constant_i64(1)), context.equal(current(), byte(context, "-"))
             ),
             _return_ok(context, PARSED_RULES, context.enum(ZONE_RULES, "none")),
         ),
         context.let(
-            "s",
+            "save",
             _ok_payload(
                 context,
                 context.call("zic_parse_save", _text_parameter(context)),
                 lambda builder: error("save", builder),
             ),
         ),
-        _return_ok(context, PARSED_RULES, context.enum(ZONE_RULES, "save", use("s"))),
+        _return_ok(context, PARSED_RULES, context.enum(ZONE_RULES, "save", use("save"))),
     )
     is_save = context.if_(
-        context.equal(use("n"), context.constant_i64(0)),
+        context.equal(use("length"), context.constant_i64(0)),
         context.constant(False, "bool"),
         context.or_(context.equal(current(), byte(context, "-")), _is_digit(context, current)),
     )
-    name = context.fresh("e")
+    name = context.fresh("error")
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.if_(is_save, save),
         context.match(
             context.call("zic_check_rule_name", _text_parameter(context)),
@@ -1032,13 +1070,16 @@ def zic_parse_zone_rules(context):
 
 
 @function(
-    "zic_check_abbreviation", [("t", TEXT), ("start", "i64"), ("end", "i64")], option(FORMAT_ERROR), calls=["text_byte"]
+    "zic_check_abbreviation",
+    [("text", TEXT), ("start", "i64"), ("end", "i64")],
+    option(FORMAT_ERROR),
+    calls=["text_byte"],
 )
 def zic_check_abbreviation(context):
-    """jiff's `check_abbrev` of the bytes `start..end` of `t`: not empty, only `+`, `-` and ASCII alphanumerics."""
+    """jiff's `check_abbrev` of the bytes `start..end` of `text`: not empty, only `+`, `-` and ASCII alphanumerics."""
     use = context.use
     one = option(FORMAT_ERROR)
-    current = lambda: use("b")  # noqa: E731
+    current = lambda: use("current_byte")  # noqa: E731
     good = context.or_(
         context.or_(_is_alpha(context, current), _is_digit(context, current)),
         context.or_(context.equal(current(), byte(context, "+")), context.equal(current(), byte(context, "-"))),
@@ -1049,11 +1090,11 @@ def zic_check_abbreviation(context):
             context.return_(context.some(one, context.enum(FORMAT_ERROR, "empty_abbreviation"))),
         ),
         context.let("i", context.parameter("start")),
-        context.let("b", context.constant_i32(0)),
+        context.let("current_byte", context.constant_i32(0)),
         context.loop(
             "bytes",
             context.if_(context.greater_or_equal(use("i"), context.parameter("end")), context.break_("bytes")),
-            context.set(use("b"), _at(context, _text_parameter(context), use("i"))),
+            context.set(use("current_byte"), _at(context, _text_parameter(context), use("i"))),
             context.if_(
                 context.not_(good),
                 context.return_(context.some(one, context.enum(FORMAT_ERROR, "invalid_abbreviation"))),
@@ -1066,17 +1107,17 @@ def zic_check_abbreviation(context):
 
 @function(
     "zic_parse_format",
-    [("t", TEXT)],
+    [("text", TEXT)],
     PARSED_FORMAT,
-    calls=["text_len", "text_byte", "text_sub", "zic_check_abbreviation"],
+    calls=["text_length", "text_byte", "text_slice", "zic_check_abbreviation"],
 )
 def zic_parse_format(context):
     """jiff's `ZoneFormatP`: `%z`, `<before>%s<after>`, `<std>/<dst>` or a fixed abbreviation."""
     use = context.use
-    length = lambda: use("n")  # noqa: E731
+    length = lambda: use("length")  # noqa: E731
 
     def check(start, end):
-        name = context.fresh("e")
+        name = context.fresh("error")
         return context.match(
             context.call("zic_check_abbreviation", _text_parameter(context), start, end),
             [("some", _return_error(context, PARSED_FORMAT, context.use(name))), ("none", context.sequence())],
@@ -1085,10 +1126,10 @@ def zic_parse_format(context):
 
     def split(width, variant, struct_, first_field, second_field):
         return context.if_(
-            context.greater_or_equal(use("at"), context.constant_i64(0)),
+            context.greater_or_equal(use("separator_index"), context.constant_i64(0)),
             context.sequence(
-                check(context.constant_i64(0), use("at")),
-                check(context.add(use("at"), context.constant_i64(width)), length()),
+                check(context.constant_i64(0), use("separator_index")),
+                check(context.add(use("separator_index"), context.constant_i64(width)), length()),
                 _return_ok(
                     context,
                     PARSED_FORMAT,
@@ -1099,12 +1140,12 @@ def zic_parse_format(context):
                             struct_,
                             **{
                                 first_field: _substring(
-                                    context, _text_parameter(context), context.constant_i64(0), use("at")
+                                    context, _text_parameter(context), context.constant_i64(0), use("separator_index")
                                 ),
                                 second_field: _substring(
                                     context,
                                     _text_parameter(context),
-                                    context.add(use("at"), context.constant_i64(width)),
+                                    context.add(use("separator_index"), context.constant_i64(width)),
                                     length(),
                                 ),
                             },
@@ -1124,24 +1165,24 @@ def zic_parse_format(context):
         context.constant(False, "bool"),
     )
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.if_(is_offset, _return_ok(context, PARSED_FORMAT, context.enum(ZONE_FORMAT, "offset"))),
-        context.let("at", context.constant_i64(0)),
-        *_find_pair(context, "at", length, "%", "s"),
+        context.let("separator_index", context.constant_i64(0)),
+        *_find_pair(context, "separator_index", length, "%", "s"),
         split(2, "variable", FORMAT_VARIABLE, "before", "after"),
-        *_find_byte(context, "at", length, "/"),
+        *_find_byte(context, "separator_index", length, "/"),
         split(1, "pair", FORMAT_PAIR, "std", "dst"),
         check(context.constant_i64(0), length()),
         _return_ok(context, PARSED_FORMAT, context.enum(ZONE_FORMAT, "static", _text_parameter(context))),
     )
 
 
-@function("zic_parse_rule_to", [("t", TEXT)], PARSED_TO, calls=["text_len", "text_byte", "zic_parse_year"])
+@function("zic_parse_rule_to", [("text", TEXT)], PARSED_TO, calls=["text_length", "text_byte", "zic_parse_year"])
 def zic_parse_rule_to(context):
     """jiff's `RuleToP`: `max[imum]`, `o[nly]` or a year."""
-    length = lambda: context.use("n")  # noqa: E731
+    length = lambda: context.use("length")  # noqa: E731
     return context.sequence(
-        context.let("n", _text_length(context, _text_parameter(context))),
+        context.let("length", _text_length(context, _text_parameter(context))),
         context.if_(
             _abbreviates(context, lambda: _text_parameter(context), length, "maximum", "m"),
             _return_ok(context, PARSED_TO, context.enum(RULE_TO, "max")),
@@ -1151,14 +1192,14 @@ def zic_parse_rule_to(context):
             _return_ok(context, PARSED_TO, context.enum(RULE_TO, "only")),
         ),
         context.let(
-            "y",
+            "year",
             _ok_payload(
                 context,
                 context.call("zic_parse_year", _text_parameter(context)),
                 lambda builder: _return_error(context, PARSED_TO, builder),
             ),
         ),
-        _return_ok(context, PARSED_TO, context.enum(RULE_TO, "year", context.use("y"))),
+        _return_ok(context, PARSED_TO, context.enum(RULE_TO, "year", context.use("year"))),
     )
 
 
@@ -1197,12 +1238,12 @@ def _fields(context, names, position, missing, body):
 
 @function(
     "zic_parse_until",
-    [("line", TEXT), ("pos", "i64")],
+    [("line", TEXT), ("position", "i64")],
     PARSED_UNTIL,
-    calls=["text_sub", "zic_field_next", "zic_parse_year", "zic_parse_month", "zic_parse_on", "zic_parse_at"],
+    calls=["text_slice", "zic_field_next", "zic_parse_year", "zic_parse_month", "zic_parse_on", "zic_parse_at"],
 )
 def zic_parse_until(context):
-    """jiff's `ZoneUntilP`: the UNTIL fields of `line` from `pos`: a year, then optionally a month, a day and a
+    """jiff's `ZoneUntilP`: the UNTIL fields of `line` from `position`: a year, then optionally a month, a day and a
     time, nothing after."""
     use = context.use
 
@@ -1220,75 +1261,93 @@ def zic_parse_until(context):
             bind=name,
         )
 
-    month = context.fresh("m")
+    month = context.fresh("month")
     time = context.sequence(
         context.let(
-            "at",
+            "time",
             _ok_payload(
-                context, context.call("zic_parse_at", _text(context, "ft")), lambda builder: error("time", builder)
+                context,
+                context.call("zic_parse_at", _text(context, "time_field")),
+                lambda builder: error("time", builder),
             ),
         ),
         next_(
-            "ft",
-            "fx",
+            "time_field",
+            "extra_field",
             error("expected_nothing_after_time"),
             ok(
                 "year_month_day_time",
                 context.new(
-                    UNTIL_YEAR_MONTH_DAY_TIME, year=use("y"), month=use("mo"), day=use("d"), duration=use("at")
+                    UNTIL_YEAR_MONTH_DAY_TIME,
+                    year=use("year"),
+                    month=use("month"),
+                    day=use("day"),
+                    duration=use("time"),
                 ),
             ),
         ),
     )
     day = context.sequence(
         context.let(
-            "d",
+            "day",
             _ok_payload(
-                context, context.call("zic_parse_on", _text(context, "fd")), lambda builder: error("day", builder)
+                context,
+                context.call("zic_parse_on", _text(context, "day_field")),
+                lambda builder: error("day", builder),
             ),
         ),
         next_(
-            "fd",
-            "ft",
+            "day_field",
+            "time_field",
             time,
-            ok("year_month_day", context.new(UNTIL_YEAR_MONTH_DAY, year=use("y"), month=use("mo"), day=use("d"))),
+            ok(
+                "year_month_day",
+                context.new(UNTIL_YEAR_MONTH_DAY, year=use("year"), month=use("month"), day=use("day")),
+            ),
         ),
     )
     month_ = context.sequence(
         context.let(
-            "mo",
+            "month",
             context.match(
-                context.call("zic_parse_month", _text(context, "fm")),
+                context.call("zic_parse_month", _text(context, "month_field")),
                 [("some", use(month)), ("none", error("month"))],
                 bind=month,
             ),
         ),
-        next_("fm", "fd", day, ok("year_month", context.new(UNTIL_YEAR_MONTH, year=use("y"), month=use("mo")))),
+        next_(
+            "month_field",
+            "day_field",
+            day,
+            ok("year_month", context.new(UNTIL_YEAR_MONTH, year=use("year"), month=use("month"))),
+        ),
     )
     year = context.sequence(
         context.let(
-            "y",
+            "year",
             _ok_payload(
-                context, context.call("zic_parse_year", _text(context, "fy")), lambda builder: error("year", builder)
+                context,
+                context.call("zic_parse_year", _text(context, "year_field")),
+                lambda builder: error("year", builder),
             ),
         ),
-        next_("fy", "fm", month_, ok("year", use("y"))),
+        next_("year_field", "month_field", month_, ok("year", use("year"))),
     )
     return context.match(
-        context.call("zic_field_next", _line_parameter(context), context.parameter("pos")),
+        context.call("zic_field_next", _line_parameter(context), context.parameter("position")),
         [("some", year), ("none", error("expected_year"))],
-        bind="fy",
+        bind="year_field",
     )
 
 
 @function(
     "zic_parse_rule",
-    [("line", TEXT), ("pos", "i64")],
+    [("line", TEXT), ("position", "i64")],
     RULE,
     fallible=True,
     calls=[
         "text_byte",
-        "text_sub",
+        "text_slice",
         "zic_field_next",
         "zic_check_rule_name",
         "zic_parse_year",
@@ -1300,10 +1359,20 @@ def zic_parse_until(context):
     ],
 )
 def zic_parse_rule(context):
-    """jiff's `RuleP`: the nine fields of a `Rule` line after its keyword (from `pos`): NAME FROM TO - IN ON AT
+    """jiff's `RuleP`: the nine fields of a `Rule` line after its keyword (from `position`): NAME FROM TO - IN ON AT
     SAVE LETTER/S (the fourth is reserved, ignored); fails with `zic_rule_line`."""
     use = context.use
-    names = ["f_name", "f_from", "f_to", "f_reserved", "f_in", "f_on", "f_at", "f_save", "f_letters"]
+    names = [
+        "name_field",
+        "from_field",
+        "to_field",
+        "reserved_field",
+        "in_field",
+        "on_field",
+        "at_field",
+        "save_field",
+        "letters_field",
+    ]
 
     def fail(variant, payload=None):
         return context.fail("zic_rule_line", context.enum(RULE_ERROR, variant, payload))
@@ -1314,44 +1383,46 @@ def zic_parse_rule(context):
     def more():
         """Ten fields or more: their number."""
         return context.sequence(
-            context.let("got", context.constant_i64(9)),
-            context.let("at", context.get(use("f_letters"), "next")),
+            context.let("field_count", context.constant_i64(9)),
+            context.let("next_position", context.get(use("letters_field"), "next")),
             context.loop(
                 "count",
                 context.match(
-                    context.call("zic_field_next", _line_parameter(context), use("at")),
+                    context.call("zic_field_next", _line_parameter(context), use("next_position")),
                     [
                         (
                             "some",
                             context.sequence(
-                                context.set(use("got"), context.add(use("got"), context.constant_i64(1))),
-                                context.set(use("at"), context.get(use("fx"), "next")),
+                                context.set(
+                                    use("field_count"), context.add(use("field_count"), context.constant_i64(1))
+                                ),
+                                context.set(use("next_position"), context.get(use("extra_field"), "next")),
                             ),
                         ),
                         ("none", context.break_("count")),
                     ],
-                    bind="fx",
+                    bind="extra_field",
                 ),
             ),
-            fail("expected_nine_fields", use("got")),
+            fail("expected_nine_fields", use("field_count")),
         )
 
     def body():
         letters_dash = context.if_(
             context.equal(
-                context.get(use("f_letters"), "end"),
-                context.add(context.get(use("f_letters"), "start"), context.constant_i64(1)),
+                context.get(use("letters_field"), "end"),
+                context.add(context.get(use("letters_field"), "start"), context.constant_i64(1)),
             ),
             context.equal(
-                _at(context, _line_parameter(context), context.get(use("f_letters"), "start")), byte(context, "-")
+                _at(context, _line_parameter(context), context.get(use("letters_field"), "start")), byte(context, "-")
             ),
             context.constant(False, "bool"),
         )
-        name_error = context.fresh("e")
-        month = context.fresh("m")
+        name_error = context.fresh("error")
+        month = context.fresh("month")
         rule = context.new(
             RULE,
-            name=_text(context, "f_name"),
+            name=_text(context, "name_field"),
             **{"from": use("from")},
             to=use("to"),
             inn=use("inn"),
@@ -1361,58 +1432,58 @@ def zic_parse_rule(context):
             letters=context.if_(
                 letters_dash,
                 _substring(context, _line_parameter(context), context.constant_i64(0), context.constant_i64(0)),
-                _text(context, "f_letters"),
+                _text(context, "letters_field"),
             ),
         )
         return context.match(
-            context.call("zic_field_next", _line_parameter(context), context.get(use("f_letters"), "next")),
+            context.call("zic_field_next", _line_parameter(context), context.get(use("letters_field"), "next")),
             [
                 ("some", more()),
                 (
                     "none",
                     context.sequence(
                         context.match(
-                            context.call("zic_check_rule_name", _text(context, "f_name")),
+                            context.call("zic_check_rule_name", _text(context, "name_field")),
                             [("some", fail("name", use(name_error))), ("none", context.sequence())],
                             bind=name_error,
                         ),
-                        context.let("from", field("f_from", "zic_parse_year", "from")),
-                        context.let("to", field("f_to", "zic_parse_rule_to", "to")),
+                        context.let("from", field("from_field", "zic_parse_year", "from")),
+                        context.let("to", field("to_field", "zic_parse_rule_to", "to")),
                         context.let(
                             "inn",
                             context.match(
-                                context.call("zic_parse_month", _text(context, "f_in")),
+                                context.call("zic_parse_month", _text(context, "in_field")),
                                 [("some", use(month)), ("none", fail("inn"))],
                                 bind=month,
                             ),
                         ),
-                        context.let("on", field("f_on", "zic_parse_on", "on")),
-                        context.let("at", field("f_at", "zic_parse_at", "at")),
-                        context.let("save", field("f_save", "zic_parse_save", "save")),
+                        context.let("on", field("on_field", "zic_parse_on", "on")),
+                        context.let("at", field("at_field", "zic_parse_at", "at")),
+                        context.let("save", field("save_field", "zic_parse_save", "save")),
                         context.return_(rule),
                     ),
                 ),
             ],
-            bind="fx",
+            bind="extra_field",
         )
 
     return _fields(
         context,
         names,
-        lambda: context.parameter("pos"),
+        lambda: context.parameter("position"),
         lambda count: fail("expected_nine_fields", context.constant_i64(count)),
         body,
     )
 
 
 def _zone_function(name, struct_, top, missing, with_name):
-    """The function `name` parsing a zone line's fields from `pos` (`with_name`: a first line, NAME first) into
+    """The function `name` parsing a zone line's fields from `position` (`with_name`: a first line, NAME first) into
     `struct_`, failing with the error variant `top` (`missing`: its field count error)."""
-    fields = (["f_name"] if with_name else []) + ["f_stdoff", "f_rules", "f_format"]
-    calls = ["text_sub", "zic_field_next", "zic_parse_duration", "zic_parse_zone_rules", "zic_parse_format"]
+    fields = (["name_field"] if with_name else []) + ["stdoff_field", "rules_field", "format_field"]
+    calls = ["text_slice", "zic_field_next", "zic_parse_duration", "zic_parse_zone_rules", "zic_parse_format"]
     calls += ["zic_parse_until"] + (["zic_check_zone_name"] if with_name else [])
 
-    @function(name, [("line", TEXT), ("pos", "i64")], struct_, fallible=True, calls=calls)
+    @function(name, [("line", TEXT), ("position", "i64")], struct_, fallible=True, calls=calls)
     def gen(context):
         use = context.use
 
@@ -1425,12 +1496,12 @@ def _zone_function(name, struct_, top, missing, with_name):
             )
 
         def body():
-            until = context.fresh("u")
-            name_error = context.fresh("e")
-            named = {"name": _text(context, "f_name")} if with_name else {}
+            until = context.fresh("until")
+            name_error = context.fresh("error")
+            named = {"name": _text(context, "name_field")} if with_name else {}
             check_name = [
                 context.match(
-                    context.call("zic_check_zone_name", _text(context, "f_name")),
+                    context.call("zic_check_zone_name", _text(context, "name_field")),
                     [("some", fail("name", use(name_error))), ("none", context.sequence())],
                     bind=name_error,
                 )
@@ -1438,18 +1509,20 @@ def _zone_function(name, struct_, top, missing, with_name):
             ]
             parsed_until = _ok_payload(
                 context,
-                context.call("zic_parse_until", _line_parameter(context), context.get(use("f_format"), "next")),
+                context.call("zic_parse_until", _line_parameter(context), context.get(use("format_field"), "next")),
                 lambda builder: fail("until", builder),
             )
             return context.sequence(
                 *check_name,
-                context.let("stdoff", field("f_stdoff", "zic_parse_duration", "stdoff")),
-                context.let("rules", field("f_rules", "zic_parse_zone_rules", "rules")),
-                context.let("format", field("f_format", "zic_parse_format", "format")),
+                context.let("stdoff", field("stdoff_field", "zic_parse_duration", "stdoff")),
+                context.let("rules", field("rules_field", "zic_parse_zone_rules", "rules")),
+                context.let("format", field("format_field", "zic_parse_format", "format")),
                 context.let(
                     "until",
                     context.match(
-                        context.call("zic_field_next", _line_parameter(context), context.get(use("f_format"), "next")),
+                        context.call(
+                            "zic_field_next", _line_parameter(context), context.get(use("format_field"), "next")
+                        ),
                         [("some", context.some(OPTION_UNTIL, parsed_until)), ("none", context.none(OPTION_UNTIL))],
                         bind=until,
                     ),
@@ -1466,7 +1539,7 @@ def _zone_function(name, struct_, top, missing, with_name):
                 ),
             )
 
-        return _fields(context, fields, lambda: context.parameter("pos"), lambda count: fail(missing), body)
+        return _fields(context, fields, lambda: context.parameter("position"), lambda count: fail(missing), body)
 
 
 _zone_function("zic_parse_zone_first", ZONE_FIRST, "zic_zone_first", "expected_first_four_fields", True)
@@ -1481,20 +1554,20 @@ _zone_function(
 
 @function(
     "zic_parse_link",
-    [("line", TEXT), ("pos", "i64")],
+    [("line", TEXT), ("position", "i64")],
     LINK,
     fallible=True,
-    calls=["text_sub", "zic_field_next", "zic_check_zone_name"],
+    calls=["text_slice", "zic_field_next", "zic_check_zone_name"],
 )
 def zic_parse_link(context):
-    """jiff's `LinkP`: exactly two fields after the keyword (from `pos`), TARGET and LINK-NAME."""
+    """jiff's `LinkP`: exactly two fields after the keyword (from `position`), TARGET and LINK-NAME."""
     use = context.use
 
     def fail(variant, payload=None):
         return context.fail("zic_link_line", context.enum(LINK_ERROR, variant, payload))
 
     def check(field, variant):
-        name = context.fresh("e")
+        name = context.fresh("error")
         return context.match(
             context.call("zic_check_zone_name", _text(context, field)),
             [("some", fail(variant, use(name))), ("none", context.sequence())],
@@ -1503,27 +1576,27 @@ def zic_parse_link(context):
 
     def body():
         return context.match(
-            context.call("zic_field_next", _line_parameter(context), context.get(use("f_name"), "next")),
+            context.call("zic_field_next", _line_parameter(context), context.get(use("name_field"), "next")),
             [
                 ("some", fail("expected_two_fields")),
                 (
                     "none",
                     context.sequence(
-                        check("f_target", "target"),
-                        check("f_name", "name"),
+                        check("target_field", "target"),
+                        check("name_field", "name"),
                         context.return_(
-                            context.new(LINK, target=_text(context, "f_target"), name=_text(context, "f_name"))
+                            context.new(LINK, target=_text(context, "target_field"), name=_text(context, "name_field"))
                         ),
                     ),
                 ),
             ],
-            bind="fx",
+            bind="extra_field",
         )
 
     return _fields(
         context,
-        ["f_target", "f_name"],
-        lambda: context.parameter("pos"),
+        ["target_field", "name_field"],
+        lambda: context.parameter("position"),
         lambda count: fail("expected_two_fields"),
         body,
     )
@@ -1536,7 +1609,7 @@ def zic_parse_link(context):
     fallible=True,
     calls=[
         "text_byte",
-        "text_sub",
+        "text_slice",
         "zic_fields_count",
         "zic_field_next",
         "zic_parse_rule",
@@ -1557,7 +1630,7 @@ def zic_parse_line(context):
 
     def until_state(zone, name):
         """The state after a zone line: its zone's name (`name()`) when it has an UNTIL."""
-        until = context.fresh("u")
+        until = context.fresh("until")
         return context.match(
             context.get(use(zone), "until"),
             [("some", context.some(OPTION_TEXT, name())), ("none", context.none(OPTION_TEXT))],
@@ -1565,9 +1638,11 @@ def zic_parse_line(context):
         )
 
     def kind(keyword, prefix):
-        return _abbreviates(context, lambda: _text(context, "f0"), lambda: use("n0"), keyword, prefix)
+        return _abbreviates(
+            context, lambda: _text(context, "first_field"), lambda: use("first_length"), keyword, prefix
+        )
 
-    after = lambda: context.get(use("f0"), "next")  # noqa: E731
+    after = lambda: context.get(use("first_field"), "next")  # noqa: E731
     rule = context.sequence(
         context.let("rule", context.call("zic_parse_rule", _line_parameter(context), after())),
         line_of(context.some(option_entry, context.enum(ENTRY, "rule", use("rule"))), context.none(OPTION_TEXT)),
@@ -1584,7 +1659,10 @@ def zic_parse_line(context):
         line_of(context.some(option_entry, context.enum(ENTRY, "link", use("link"))), context.none(OPTION_TEXT)),
     )
     first = context.sequence(
-        context.let("n0", context.subtract(context.get(use("f0"), "end"), context.get(use("f0"), "start"))),
+        context.let(
+            "first_length",
+            context.subtract(context.get(use("first_field"), "end"), context.get(use("first_field"), "start")),
+        ),
         context.if_(kind("Rule", "R"), rule),
         context.if_(kind("Zone", "Z"), zone),
         context.if_(kind("Link", "L"), link),
@@ -1592,11 +1670,12 @@ def zic_parse_line(context):
     )
     continuation = context.sequence(
         context.let(
-            "cont", context.call("zic_parse_zone_continuation", _line_parameter(context), context.constant_i64(0))
+            "continuation",
+            context.call("zic_parse_zone_continuation", _line_parameter(context), context.constant_i64(0)),
         ),
         line_of(
-            context.some(option_entry, context.enum(ENTRY, "continuation", use("cont"))),
-            until_state("cont", lambda: use("zone_name")),
+            context.some(option_entry, context.enum(ENTRY, "continuation", use("continuation"))),
+            until_state("continuation", lambda: use("zone_name")),
         ),
     )
     return context.sequence(
@@ -1615,7 +1694,7 @@ def zic_parse_line(context):
                 ),
                 ("none", line_of(context.none(option_entry), context.parameter("continuation_zone_for"))),
             ],
-            bind="f0",
+            bind="first_field",
         ),
     )
 

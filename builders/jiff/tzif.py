@@ -1,6 +1,6 @@
 """TZif data (jiff-core src/tz/tzif: the parser and its queries, as jiff's `TimeZone::tzif` uses them).
 
-The data is binary (the kit type `bytes`, spec.KIT_TYPES: `bytes_len`, `bytes_byte`, `bytes_text`) and is never
+The data is binary (the kit type `bytes`, spec.KIT_TYPES: `bytes_length`, `bytes_byte`, `bytes_text`) and is never
 copied: `tzif_parse` validates it all as jiff-core's parser does and yields `tzif`, the header of the data block used
 (the v1 block of a v1 file, else the v2+ block), the offsets of the block's sections, the footer's POSIX time zone
 (posix.py) and the length the data takes; the queries (`tzif_to_offset`, `tzif_to_offset_info`,
@@ -8,8 +8,8 @@ copied: `tzif_parse` validates it all as jiff-core's parser does and yields `tzi
 transitions, local time types and designations from the data, by Rust's binary search over the transition times
 (`tzif_search_second`) and over the transitions' civil starts (`tzif_search_civil`): the same algorithm as Rust's
 `binary_search`, so even unsorted or duplicated transitions give jiff's results. jiff-core's precomputed sequences are
-derived per index: transition 0 is its dummy (`Timestamp::MIN`, local time type 0), transition `j > 0` the data's
-`j - 1`th, its time clamped to the timestamps (`tzif_transition_second`), its civil start and end and kind from its
+derived per index: transition 0 is its dummy (`Timestamp::MIN`, local time type 0), transition `index > 0` the data's
+`index - 1`th, its time clamped to the timestamps (`tzif_transition_second`), its civil start and end and kind from its
 offset and the previous one's (`tzif_civil`).
 
 jiff-core "fattens" TZif data with transitions from the POSIX time zone up to 2038 when its `tz-fat` feature is on (a
@@ -50,9 +50,9 @@ from .timestamp import TIMESTAMP
 
 BYTES = "bytes"
 
-kit_function("bytes_len", [("b", BYTES)], "i64")
-kit_function("bytes_byte", [("b", BYTES), ("i", "i64")], "i32")
-kit_function("bytes_text", [("b", BYTES), ("start", "i64"), ("end", "i64")], TEXT)
+kit_function("bytes_length", [("bytes", BYTES)], "i64")
+kit_function("bytes_byte", [("bytes", BYTES), ("index", "i64")], "i32")
+kit_function("bytes_text", [("bytes", BYTES), ("start", "i64"), ("end", "i64")], TEXT)
 
 # --- the parsed data ---
 
@@ -154,12 +154,12 @@ def _byte(context, at):
 
 
 def _length(context):
-    return context.call("bytes_len", context.parameter("data"))
+    return context.call("bytes_length", context.parameter("data"))
 
 
-def _tz(context, *fields):
-    """A field of the parameter `tz` (a `tzif`)."""
-    return context.get(context.parameter("tz"), *fields)
+def _tzif(context, *fields):
+    """A field of the parameter `tzif`."""
+    return context.get(context.parameter("tzif"), *fields)
 
 
 def _for(context, label, index, end, *statements):
@@ -194,12 +194,12 @@ def tzif_u32(context):
 def tzif_i32(context):
     """The big-endian i32 at `at`, as an i64."""
     return context.sequence(
-        context.let("u", context.call("tzif_u32", context.parameter("data"), context.parameter("at"))),
+        context.let("unsigned", context.call("tzif_u32", context.parameter("data"), context.parameter("at"))),
         context.return_(
             context.if_(
-                context.greater_or_equal(context.use("u"), context.constant_i64(2**31)),
-                context.subtract(context.use("u"), context.constant_i64(2**32)),
-                context.use("u"),
+                context.greater_or_equal(context.use("unsigned"), context.constant_i64(2**31)),
+                context.subtract(context.use("unsigned"), context.constant_i64(2**32)),
+                context.use("unsigned"),
             )
         ),
     )
@@ -223,56 +223,56 @@ def tzif_i64(context):
 
 @function(
     "tzif_transition_second",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64")],
     "i64",
     calls=["tzif_i32", "tzif_i64"],
 )
 def tzif_transition_second(context):
-    """The Unix second of transition `j` (0 is jiff-core's dummy, `Timestamp::MIN`), clamped to the timestamps."""
+    """The Unix second of transition `index` (0 is jiff-core's dummy, `Timestamp::MIN`), clamped to the timestamps."""
     at = context.add(
-        _tz(context, "block", "times"),
+        _tzif(context, "block", "times"),
         context.multiply(
-            context.subtract(context.parameter("j"), context.constant_i64(1)), _tz(context, "block", "time_size")
+            context.subtract(context.parameter("index"), context.constant_i64(1)), _tzif(context, "block", "time_size")
         ),
     )
     return context.sequence(
         context.if_(
-            context.equal(context.parameter("j"), context.constant_i64(0)),
+            context.equal(context.parameter("index"), context.constant_i64(0)),
             context.return_(context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
         ),
         context.let("at", at),
         context.let(
-            "s",
+            "second",
             context.if_(
-                context.equal(_tz(context, "block", "time_size"), context.constant_i64(4)),
+                context.equal(_tzif(context, "block", "time_size"), context.constant_i64(4)),
                 context.call("tzif_i32", context.parameter("data"), context.use("at")),
                 context.call("tzif_i64", context.parameter("data"), context.use("at")),
             ),
         ),
         context.if_(
-            context.less(context.use("s"), context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
+            context.less(context.use("second"), context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
             context.return_(context.constant_i64(UNIX_EPOCH_SECONDS_MIN)),
         ),
         context.if_(
-            context.greater(context.use("s"), context.constant_i64(UNIX_EPOCH_SECONDS_MAX)),
+            context.greater(context.use("second"), context.constant_i64(UNIX_EPOCH_SECONDS_MAX)),
             context.return_(context.constant_i64(UNIX_EPOCH_SECONDS_MAX)),
         ),
-        context.return_(context.use("s")),
+        context.return_(context.use("second")),
     )
 
 
-@function("tzif_transition_type", [("data", BYTES), ("tz", TZIF), ("j", "i64")], "i64", calls=["bytes_byte"])
+@function("tzif_transition_type", [("data", BYTES), ("tzif", TZIF), ("index", "i64")], "i64", calls=["bytes_byte"])
 def tzif_transition_type(context):
-    """The local time type of transition `j` (the dummy's is 0)."""
+    """The local time type of transition `index` (the dummy's is 0)."""
     return context.sequence(
         context.if_(
-            context.equal(context.parameter("j"), context.constant_i64(0)), context.return_(context.constant_i64(0))
+            context.equal(context.parameter("index"), context.constant_i64(0)), context.return_(context.constant_i64(0))
         ),
         context.return_(
             _byte(
                 context,
                 context.subtract(
-                    context.add(_tz(context, "block", "types"), context.parameter("j")), context.constant_i64(1)
+                    context.add(_tzif(context, "block", "types"), context.parameter("index")), context.constant_i64(1)
                 ),
             )
         ),
@@ -281,22 +281,24 @@ def tzif_transition_type(context):
 
 @function(
     "tzif_type_offset",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64")],
     OFFSET,
     calls=["tzif_transition_type", "tzif_i32"],
 )
 def tzif_type_offset(context):
-    """The offset of transition `j`'s local time type."""
+    """The offset of transition `index`'s local time type."""
     return context.sequence(
         context.let(
-            "t",
+            "type_index",
             context.call(
-                "tzif_transition_type", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                "tzif_transition_type", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
             ),
         ),
         context.let(
             "at",
-            context.add(_tz(context, "block", "infos"), context.multiply(context.use("t"), context.constant_i64(6))),
+            context.add(
+                _tzif(context, "block", "infos"), context.multiply(context.use("type_index"), context.constant_i64(6))
+            ),
         ),
         context.return_(
             context.new(
@@ -309,27 +311,29 @@ def tzif_type_offset(context):
 
 @function(
     "tzif_type_info",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64")],
     OFFSET_INFO,
     calls=["tzif_transition_type", "tzif_type_offset", "bytes_byte", "bytes_text"],
 )
 def tzif_type_info(context):
-    """The offset, abbreviation and DST of transition `j`'s local time type (its designation runs from its start in
+    """The offset, abbreviation and DST of transition `index`'s local time type (its designation runs from its start in
     the designations to the NUL the parser found)."""
 
     def chars():
-        return _tz(context, "block", "chars")
+        return _tzif(context, "block", "chars")
 
     return context.sequence(
         context.let(
-            "t",
+            "type_index",
             context.call(
-                "tzif_transition_type", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                "tzif_transition_type", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
             ),
         ),
         context.let(
             "at",
-            context.add(_tz(context, "block", "infos"), context.multiply(context.use("t"), context.constant_i64(6))),
+            context.add(
+                _tzif(context, "block", "infos"), context.multiply(context.use("type_index"), context.constant_i64(6))
+            ),
         ),
         context.let(
             "start", context.add(chars(), _byte(context, context.add(context.use("at"), context.constant_i64(5))))
@@ -356,7 +360,7 @@ def tzif_type_info(context):
             context.new(
                 OFFSET_INFO,
                 offset=context.call(
-                    "tzif_type_offset", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                    "tzif_type_offset", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
                 ),
                 abbreviation=context.call(
                     "bytes_text", context.parameter("data"), context.use("start"), context.use("end")
@@ -369,12 +373,12 @@ def tzif_type_info(context):
 
 @function(
     "tzif_transition",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64")],
     TRANSITION,
     calls=["tzif_type_info", "tzif_transition_second"],
 )
 def tzif_transition(context):
-    """Transition `j` as a `time_zone_transition`."""
+    """Transition `index` as a `time_zone_transition`."""
 
     def info(field):
         return context.get(context.use("info"), field)
@@ -382,18 +386,23 @@ def tzif_transition(context):
     return context.sequence(
         context.let(
             "info",
-            context.call("tzif_type_info", context.parameter("data"), context.parameter("tz"), context.parameter("j")),
+            context.call(
+                "tzif_type_info", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
+            ),
         ),
         context.let(
-            "s",
+            "second",
             context.call(
-                "tzif_transition_second", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                "tzif_transition_second",
+                context.parameter("data"),
+                context.parameter("tzif"),
+                context.parameter("index"),
             ),
         ),
         context.return_(
             context.new(
                 TRANSITION,
-                timestamp=context.new(TIMESTAMP, second=context.use("s"), nanosecond=context.constant_i32(0)),
+                timestamp=context.new(TIMESTAMP, second=context.use("second"), nanosecond=context.constant_i32(0)),
                 offset=info("offset"),
                 abbreviation=info("abbreviation"),
                 dst=info("dst"),
@@ -444,16 +453,16 @@ def tzif_datetime_second(context):
     )
 
 
-@function("tzif_datetime_cmp", [("a", DATETIME), ("b", DATETIME)], "i8", calls=["posix_datetime_lt"])
-def tzif_datetime_cmp(context):
-    """The order of `a` and `b` (-1, 0, 1)."""
+@function("tzif_datetime_compare", [("left", DATETIME), ("right", DATETIME)], "i8", calls=["posix_datetime_less"])
+def tzif_datetime_compare(context):
+    """The order of `left` and `right` (-1, 0, 1)."""
     return context.sequence(
         context.if_(
-            context.call("posix_datetime_lt", context.parameter("a"), context.parameter("b")),
+            context.call("posix_datetime_less", context.parameter("left"), context.parameter("right")),
             context.return_(context.constant(-1, "i8")),
         ),
         context.if_(
-            context.call("posix_datetime_lt", context.parameter("b"), context.parameter("a")),
+            context.call("posix_datetime_less", context.parameter("right"), context.parameter("left")),
             context.return_(context.constant(1, "i8")),
         ),
         context.return_(context.constant(0, "i8")),
@@ -462,16 +471,16 @@ def tzif_datetime_cmp(context):
 
 @function(
     "tzif_civil",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64")],
     CIVIL,
     calls=["tzif_transition_second", "tzif_type_offset", "timestamp_to_datetime"],
 )
 def tzif_civil(context):
-    """Transition `j`'s civil start and end (`add_civil_datetimes_to_transitions`): the dummy's are `DateTime::MIN`;
+    """Transition `index`'s civil start and end (`add_civil_datetimes_to_transitions`): the dummy's are `DateTime::MIN`;
     an offset ahead of the previous one makes a gap, one behind it a fold, from the wall clock time of the earlier
     offset to that of the later."""
 
-    def off(name):
+    def offset_seconds(name):
         return context.get(context.use(name), "seconds")
 
     def at(offset):
@@ -482,7 +491,7 @@ def tzif_civil(context):
 
     return context.sequence(
         context.if_(
-            context.equal(context.parameter("j"), context.constant_i64(0)),
+            context.equal(context.parameter("index"), context.constant_i64(0)),
             civil("unambiguous", _datetime_min(context), _datetime_min(context)),
         ),
         context.let(
@@ -490,56 +499,67 @@ def tzif_civil(context):
             context.new(
                 TIMESTAMP,
                 second=context.call(
-                    "tzif_transition_second", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                    "tzif_transition_second",
+                    context.parameter("data"),
+                    context.parameter("tzif"),
+                    context.parameter("index"),
                 ),
                 nanosecond=context.constant_i32(0),
             ),
         ),
         context.let(
-            "off",
+            "offset",
             context.call(
-                "tzif_type_offset", context.parameter("data"), context.parameter("tz"), context.parameter("j")
+                "tzif_type_offset", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
             ),
         ),
         context.let(
-            "prev",
+            "previous",
             context.call(
                 "tzif_type_offset",
                 context.parameter("data"),
-                context.parameter("tz"),
-                context.subtract(context.parameter("j"), context.constant_i64(1)),
+                context.parameter("tzif"),
+                context.subtract(context.parameter("index"), context.constant_i64(1)),
             ),
         ),
-        context.if_(context.equal(off("prev"), off("off")), civil("unambiguous", at("prev"), at("prev"))),
-        context.if_(context.less(off("prev"), off("off")), civil("gap", at("prev"), at("off"))),
-        civil("fold", at("off"), at("prev")),
+        context.if_(
+            context.equal(offset_seconds("previous"), offset_seconds("offset")),
+            civil("unambiguous", at("previous"), at("previous")),
+        ),
+        context.if_(
+            context.less(offset_seconds("previous"), offset_seconds("offset")),
+            civil("gap", at("previous"), at("offset")),
+        ),
+        civil("fold", at("offset"), at("previous")),
     )
 
 
 @function(
-    "tzif_civil_start_cmp",
-    [("data", BYTES), ("tz", TZIF), ("j", "i64"), ("dt", DATETIME)],
+    "tzif_civil_start_compare",
+    [("data", BYTES), ("tzif", TZIF), ("index", "i64"), ("dt", DATETIME)],
     "i8",
-    calls=["tzif_civil", "tzif_datetime_cmp"],
+    calls=["tzif_civil", "tzif_datetime_compare"],
 )
-def tzif_civil_start_cmp(context):
-    """The order of transition `j`'s civil start and `dt`."""
+def tzif_civil_start_compare(context):
+    """The order of transition `index`'s civil start and `dt`."""
     return context.sequence(
         context.let(
             "civil",
-            context.call("tzif_civil", context.parameter("data"), context.parameter("tz"), context.parameter("j")),
+            context.call(
+                "tzif_civil", context.parameter("data"), context.parameter("tzif"), context.parameter("index")
+            ),
         ),
         context.return_(
-            context.call("tzif_datetime_cmp", context.get(context.use("civil"), "start"), context.parameter("dt"))
+            context.call("tzif_datetime_compare", context.get(context.use("civil"), "start"), context.parameter("dt"))
         ),
     )
 
 
 def _search(context, compare):
-    """Rust's `binary_search_by` over the transitions (`timecnt + 1`, the dummy first) with `cmp(index)` (an i8 or
+    """Rust's `binary_search_by` over the transitions (`timecnt + 1`, the dummy first) with `compare(index)` (an i8 or
     i64 expression: the element's order against the target), as it is written in Rust 1.99's core."""
     return context.sequence(
-        context.let("size", context.add(_tz(context, "header", "timecnt"), context.constant_i64(1))),
+        context.let("size", context.add(_tzif(context, "header", "timecnt"), context.constant_i64(1))),
         context.let("base", context.constant_i64(0)),
         context.loop(
             "search",
@@ -552,9 +572,9 @@ def _search(context, compare):
             ),
             context.set(context.use("size"), context.subtract(context.use("size"), context.use("half"))),
         ),
-        context.let("last", compare(context.use("base"))),
+        context.let("order", compare(context.use("base"))),
         context.if_(
-            context.equal(context.use("last"), context.use("zero")),
+            context.equal(context.use("order"), context.use("zero")),
             context.return_(context.new(SEARCH, found=context.constant(True, "bool"), index=context.use("base"))),
         ),
         context.return_(
@@ -562,7 +582,7 @@ def _search(context, compare):
                 SEARCH,
                 found=context.constant(False, "bool"),
                 index=context.if_(
-                    context.less(context.use("last"), context.use("zero")),
+                    context.less(context.use("order"), context.use("zero")),
                     context.add(context.use("base"), context.constant_i64(1)),
                     context.use("base"),
                 ),
@@ -573,7 +593,7 @@ def _search(context, compare):
 
 @function(
     "tzif_search_second",
-    [("data", BYTES), ("tz", TZIF), ("second", "i64")],
+    [("data", BYTES), ("tzif", TZIF), ("second", "i64")],
     SEARCH,
     calls=["tzif_transition_second"],
 )
@@ -585,7 +605,7 @@ def tzif_search_second(context):
         _search(
             context,
             lambda index: context.subtract(
-                context.call("tzif_transition_second", context.parameter("data"), context.parameter("tz"), index),
+                context.call("tzif_transition_second", context.parameter("data"), context.parameter("tzif"), index),
                 context.parameter("second"),
             ),
         ),
@@ -594,9 +614,9 @@ def tzif_search_second(context):
 
 @function(
     "tzif_search_civil",
-    [("data", BYTES), ("tz", TZIF), ("dt", DATETIME)],
+    [("data", BYTES), ("tzif", TZIF), ("dt", DATETIME)],
     SEARCH,
-    calls=["tzif_civil_start_cmp"],
+    calls=["tzif_civil_start_compare"],
 )
 def tzif_search_civil(context):
     """`civil_starts.binary_search(&dt)` (`dt` to the second, `tzif_datetime_second`)."""
@@ -605,9 +625,9 @@ def tzif_search_civil(context):
         _search(
             context,
             lambda index: context.call(
-                "tzif_civil_start_cmp",
+                "tzif_civil_start_compare",
                 context.parameter("data"),
-                context.parameter("tz"),
+                context.parameter("tzif"),
                 index,
                 context.parameter("dt"),
             ),
@@ -617,7 +637,7 @@ def tzif_search_civil(context):
 
 @function(
     "tzif_local_index",
-    [("data", BYTES), ("tz", TZIF), ("timestamp", TIMESTAMP)],
+    [("data", BYTES), ("tzif", TZIF), ("timestamp", TIMESTAMP)],
     "i64",
     calls=["tzif_transition_second", "tzif_search_second"],
 )
@@ -627,7 +647,7 @@ def tzif_local_index(context):
     when there is one."""
 
     def transition_count():
-        return _tz(context, "header", "timecnt")
+        return _tzif(context, "header", "timecnt")
 
     def second():
         return context.get(context.parameter("timestamp"), "second")
@@ -637,19 +657,19 @@ def tzif_local_index(context):
             context.greater(
                 second(),
                 context.call(
-                    "tzif_transition_second", context.parameter("data"), context.parameter("tz"), transition_count()
+                    "tzif_transition_second", context.parameter("data"), context.parameter("tzif"), transition_count()
                 ),
             ),
             context.return_(transition_count()),
         ),
         context.let(
-            "s", context.call("tzif_search_second", context.parameter("data"), context.parameter("tz"), second())
+            "search", context.call("tzif_search_second", context.parameter("data"), context.parameter("tzif"), second())
         ),
         context.return_(
             context.if_(
-                context.get(context.use("s"), "found"),
-                context.get(context.use("s"), "index"),
-                context.subtract(context.get(context.use("s"), "index"), context.constant_i64(1)),
+                context.get(context.use("search"), "found"),
+                context.get(context.use("search"), "index"),
+                context.subtract(context.get(context.use("search"), "index"), context.constant_i64(1)),
             )
         ),
     )
@@ -659,9 +679,9 @@ def _posix_at_last(context, index, answer):
     """The statement returning `answer(posix)` (the POSIX time zone bound as `posix`) when the transition `index()`
     is the last and the data has a POSIX time zone."""
     return context.if_(
-        context.equal(index(), _tz(context, "header", "timecnt")),
+        context.equal(index(), _tzif(context, "header", "timecnt")),
         context.match(
-            _tz(context, "posix_tz"),
+            _tzif(context, "posix_tz"),
             [("some", context.return_(answer(context.use("posix")))), ("none", context.sequence())],
             bind="posix",
         ),
@@ -674,28 +694,28 @@ def _local_function(name, return_type, posix_function, local_function):
 
     @function(
         name,
-        [("data", BYTES), ("tz", TZIF), ("timestamp", TIMESTAMP)],
+        [("data", BYTES), ("tzif", TZIF), ("timestamp", TIMESTAMP)],
         return_type,
         calls=["tzif_local_index", posix_function, local_function],
     )
     def gen(context):
         return context.sequence(
             context.let(
-                "j",
+                "index",
                 context.call(
                     "tzif_local_index",
                     context.parameter("data"),
-                    context.parameter("tz"),
+                    context.parameter("tzif"),
                     context.parameter("timestamp"),
                 ),
             ),
             _posix_at_last(
                 context,
-                lambda: context.use("j"),
+                lambda: context.use("index"),
                 lambda posix: context.call(posix_function, posix, context.parameter("timestamp")),
             ),
             context.return_(
-                context.call(local_function, context.parameter("data"), context.parameter("tz"), context.use("j"))
+                context.call(local_function, context.parameter("data"), context.parameter("tzif"), context.use("index"))
             ),
         )
 
@@ -706,14 +726,14 @@ _local_function("tzif_to_offset_info", OFFSET_INFO, "posix_tz_to_offset_info", "
 
 @function(
     "tzif_to_ambiguous_offset",
-    [("data", BYTES), ("tz", TZIF), ("datetime", DATETIME)],
+    [("data", BYTES), ("tzif", TZIF), ("datetime", DATETIME)],
     AMBIGUOUS,
     calls=[
         "tzif_datetime_second",
         "tzif_search_civil",
         "tzif_civil",
         "tzif_type_offset",
-        "posix_datetime_lt",
+        "posix_datetime_less",
         "posix_tz_to_ambiguous_offset",
     ],
 )
@@ -726,51 +746,58 @@ def tzif_to_ambiguous_offset(context):
         return context.parameter("datetime")
 
     def this():
-        return context.use("this")
+        return context.use("index")
 
     def ambiguous(kind):
         before = context.call(
             "tzif_type_offset",
             context.parameter("data"),
-            context.parameter("tz"),
+            context.parameter("tzif"),
             context.subtract(this(), context.constant_i64(1)),
         )
-        pair = context.new(AMBIGUOUS_PAIR, before=before, after=context.use("off"))
+        pair = context.new(AMBIGUOUS_PAIR, before=before, after=context.use("offset"))
         return context.if_(
-            context.call("posix_datetime_lt", context.use("dtt"), context.get(context.use("civil"), "end")),
+            context.call(
+                "posix_datetime_less", context.use("datetime_second"), context.get(context.use("civil"), "end")
+            ),
             context.return_(context.enum(AMBIGUOUS, kind, pair)),
         )
 
     return context.sequence(
-        context.let("dtt", context.call("tzif_datetime_second", datetime())),
+        context.let("datetime_second", context.call("tzif_datetime_second", datetime())),
         context.let(
-            "s",
-            context.call("tzif_search_civil", context.parameter("data"), context.parameter("tz"), context.use("dtt")),
-        ),
-        context.let(
-            "this",
-            context.if_(
-                context.get(context.use("s"), "found"),
-                context.get(context.use("s"), "index"),
-                context.subtract(context.get(context.use("s"), "index"), context.constant_i64(1)),
+            "search",
+            context.call(
+                "tzif_search_civil",
+                context.parameter("data"),
+                context.parameter("tzif"),
+                context.use("datetime_second"),
             ),
         ),
-        context.let("civil", context.call("tzif_civil", context.parameter("data"), context.parameter("tz"), this())),
         context.let(
-            "off", context.call("tzif_type_offset", context.parameter("data"), context.parameter("tz"), this())
+            "index",
+            context.if_(
+                context.get(context.use("search"), "found"),
+                context.get(context.use("search"), "index"),
+                context.subtract(context.get(context.use("search"), "index"), context.constant_i64(1)),
+            ),
+        ),
+        context.let("civil", context.call("tzif_civil", context.parameter("data"), context.parameter("tzif"), this())),
+        context.let(
+            "offset", context.call("tzif_type_offset", context.parameter("data"), context.parameter("tzif"), this())
         ),
         context.match(
             context.get(context.use("civil"), "kind"),
             [("unambiguous", context.sequence()), ("gap", ambiguous("gap")), ("fold", ambiguous("fold"))],
         ),
         _posix_at_last(context, this, lambda posix: context.call("posix_tz_to_ambiguous_offset", posix, datetime())),
-        context.return_(context.enum(AMBIGUOUS, "unambiguous", context.use("off"))),
+        context.return_(context.enum(AMBIGUOUS, "unambiguous", context.use("offset"))),
     )
 
 
 @function(
     "tzif_previous_transition",
-    [("data", BYTES), ("tz", TZIF), ("timestamp", TIMESTAMP)],
+    [("data", BYTES), ("tzif", TZIF), ("timestamp", TIMESTAMP)],
     OPTION_TRANSITION,
     calls=["tzif_search_second", "tzif_transition", "posix_tz_previous_transition"],
 )
@@ -784,10 +811,10 @@ def tzif_previous_transition(context):
     posix_previous = context.match(
         context.call("posix_tz_previous_transition", context.use("posix"), context.parameter("timestamp")),
         [
-            ("some", context.return_(context.some(OPTION_TRANSITION, context.use("trans")))),
+            ("some", context.return_(context.some(OPTION_TRANSITION, context.use("transition")))),
             ("none", context.sequence()),
         ],
-        bind="trans",
+        bind="transition",
     )
     return context.sequence(
         context.let("second", timestamp_field("second")),
@@ -800,27 +827,27 @@ def tzif_previous_transition(context):
             ),
         ),
         context.let(
-            "s",
+            "search",
             context.call(
-                "tzif_search_second", context.parameter("data"), context.parameter("tz"), context.use("second")
+                "tzif_search_second", context.parameter("data"), context.parameter("tzif"), context.use("second")
             ),
         ),
-        context.let("index", context.subtract(context.get(context.use("s"), "index"), context.constant_i64(1))),
+        context.let("index", context.subtract(context.get(context.use("search"), "index"), context.constant_i64(1))),
         context.if_(
             context.less_or_equal(context.use("index"), context.constant_i64(0)),
             context.return_(context.none(OPTION_TRANSITION)),
         ),
         context.if_(
-            context.equal(context.use("index"), _tz(context, "header", "timecnt")),
+            context.equal(context.use("index"), _tzif(context, "header", "timecnt")),
             context.match(
-                _tz(context, "posix_tz"), [("some", posix_previous), ("none", context.sequence())], bind="posix"
+                _tzif(context, "posix_tz"), [("some", posix_previous), ("none", context.sequence())], bind="posix"
             ),
         ),
         context.return_(
             context.some(
                 OPTION_TRANSITION,
                 context.call(
-                    "tzif_transition", context.parameter("data"), context.parameter("tz"), context.use("index")
+                    "tzif_transition", context.parameter("data"), context.parameter("tzif"), context.use("index")
                 ),
             )
         ),
@@ -829,7 +856,7 @@ def tzif_previous_transition(context):
 
 @function(
     "tzif_next_transition",
-    [("data", BYTES), ("tz", TZIF), ("timestamp", TIMESTAMP)],
+    [("data", BYTES), ("tzif", TZIF), ("timestamp", TIMESTAMP)],
     OPTION_TRANSITION,
     calls=["tzif_search_second", "tzif_transition", "posix_tz_next_transition"],
 )
@@ -838,24 +865,24 @@ def tzif_next_transition(context):
     it has one (none when it has none), else the last."""
 
     def transition_count():
-        return _tz(context, "header", "timecnt")
+        return _tzif(context, "header", "timecnt")
 
     return context.sequence(
         context.let(
-            "s",
+            "search",
             context.call(
                 "tzif_search_second",
                 context.parameter("data"),
-                context.parameter("tz"),
+                context.parameter("tzif"),
                 context.get(context.parameter("timestamp"), "second"),
             ),
         ),
         context.let(
             "index",
             context.if_(
-                context.get(context.use("s"), "found"),
-                context.add(context.get(context.use("s"), "index"), context.constant_i64(1)),
-                context.get(context.use("s"), "index"),
+                context.get(context.use("search"), "found"),
+                context.add(context.get(context.use("search"), "index"), context.constant_i64(1)),
+                context.get(context.use("search"), "index"),
             ),
         ),
         context.if_(
@@ -865,7 +892,7 @@ def tzif_next_transition(context):
         context.if_(
             context.greater(context.use("index"), transition_count()),
             context.match(
-                _tz(context, "posix_tz"),
+                _tzif(context, "posix_tz"),
                 [
                     (
                         "some",
@@ -884,7 +911,7 @@ def tzif_next_transition(context):
             context.some(
                 OPTION_TRANSITION,
                 context.call(
-                    "tzif_transition", context.parameter("data"), context.parameter("tz"), context.use("index")
+                    "tzif_transition", context.parameter("data"), context.parameter("tzif"), context.use("index")
                 ),
             )
         ),
@@ -894,7 +921,7 @@ def tzif_next_transition(context):
 # --- parsing ---
 
 
-@function("tzif_is_possibly_tzif", [("data", BYTES)], "bool", calls=["bytes_len", "bytes_byte"])
+@function("tzif_is_possibly_tzif", [("data", BYTES)], "bool", calls=["bytes_length", "bytes_byte"])
 def tzif_is_possibly_tzif(context):
     """jiff-core's `is_possibly_tzif`: the data starts with `TZif`."""
     statements = [
@@ -916,7 +943,7 @@ def _header_function(name, variant):
     """jiff-core's `Header::parse` of the header at `at`, its errors as the error `variant`."""
 
     @function(
-        name, [("data", BYTES), ("at", "i64")], HEADER, fallible=True, calls=["bytes_len", "bytes_byte", "tzif_u32"]
+        name, [("data", BYTES), ("at", "i64")], HEADER, fallible=True, calls=["bytes_length", "bytes_byte", "tzif_u32"]
     )
     def gen(context):
         def fail(kind):
@@ -994,7 +1021,7 @@ def tzif_utf8_valid(context):
     use = context.use
 
     def byte_value():
-        return use("b")
+        return use("byte")
 
     def within(value, low, high):
         return context.and_(
@@ -1006,16 +1033,16 @@ def tzif_utf8_valid(context):
         return context.if_(
             condition,
             context.sequence(
-                context.set(use("w"), context.constant_i64(width)),
-                context.set(use("lo"), context.constant_i64(low)),
-                context.set(use("hi"), context.constant_i64(high)),
+                context.set(use("width"), context.constant_i64(width)),
+                context.set(use("low"), context.constant_i64(low)),
+                context.set(use("high"), context.constant_i64(high)),
             ),
         )
 
     def continuation(index):
         return context.if_(
             context.and_(
-                context.greater(use("w"), context.constant_i64(index)),
+                context.greater(use("width"), context.constant_i64(index)),
                 context.not_(within(_byte(context, context.add(use("i"), context.constant_i64(index))), 0x80, 0xBF)),
             ),
             context.return_(context.constant(False, "bool")),
@@ -1024,12 +1051,12 @@ def tzif_utf8_valid(context):
     return context.sequence(
         context.let("i", context.parameter("start")),
         context.loop(
-            "chars",
-            context.if_(context.greater_or_equal(use("i"), context.parameter("end")), context.break_("chars")),
-            context.let("b", _byte(context, use("i"))),
-            context.let("w", context.constant_i64(0)),
-            context.let("lo", context.constant_i64(0x80)),
-            context.let("hi", context.constant_i64(0xBF)),
+            "characters",
+            context.if_(context.greater_or_equal(use("i"), context.parameter("end")), context.break_("characters")),
+            context.let("byte", _byte(context, use("i"))),
+            context.let("width", context.constant_i64(0)),
+            context.let("low", context.constant_i64(0x80)),
+            context.let("high", context.constant_i64(0xBF)),
             lead(context.less(byte_value(), context.constant_i64(0x80)), 1),
             lead(within(byte_value(), 0xC2, 0xDF), 2),
             lead(context.equal(byte_value(), context.constant_i64(0xE0)), 3, low=0xA0),
@@ -1039,22 +1066,22 @@ def tzif_utf8_valid(context):
             lead(within(byte_value(), 0xF1, 0xF3), 4),
             lead(context.equal(byte_value(), context.constant_i64(0xF4)), 4, high=0x8F),
             context.if_(
-                context.equal(use("w"), context.constant_i64(0)), context.return_(context.constant(False, "bool"))
+                context.equal(use("width"), context.constant_i64(0)), context.return_(context.constant(False, "bool"))
             ),
             context.if_(
-                context.greater(context.add(use("i"), use("w")), context.parameter("end")),
+                context.greater(context.add(use("i"), use("width")), context.parameter("end")),
                 context.return_(context.constant(False, "bool")),
             ),
             context.if_(
                 context.and_(
-                    context.greater(use("w"), context.constant_i64(1)),
+                    context.greater(use("width"), context.constant_i64(1)),
                     context.not_(
                         context.and_(
                             context.greater_or_equal(
-                                _byte(context, context.add(use("i"), context.constant_i64(1))), use("lo")
+                                _byte(context, context.add(use("i"), context.constant_i64(1))), use("low")
                             ),
                             context.less_or_equal(
-                                _byte(context, context.add(use("i"), context.constant_i64(1))), use("hi")
+                                _byte(context, context.add(use("i"), context.constant_i64(1))), use("high")
                             ),
                         )
                     ),
@@ -1063,7 +1090,7 @@ def tzif_utf8_valid(context):
             ),
             continuation(2),
             continuation(3),
-            context.set(use("i"), context.add(use("i"), use("w"))),
+            context.set(use("i"), context.add(use("i"), use("width"))),
         ),
         context.return_(context.constant(True, "bool")),
     )
@@ -1074,7 +1101,7 @@ def tzif_utf8_valid(context):
     [("data", BYTES), ("header", HEADER), ("at", "i64"), ("time_size", "i64")],
     BLOCK,
     fallible=True,
-    calls=["bytes_len", "bytes_byte", "tzif_i32", "tzif_utf8_valid"],
+    calls=["bytes_length", "bytes_byte", "tzif_i32", "tzif_utf8_valid"],
 )
 def tzif_block_parse(context):
     """jiff-core's `parse_transitions` to `parse_indicators` over the data block at `at` (`time_size` bytes a time):
@@ -1087,14 +1114,14 @@ def tzif_block_parse(context):
         return context.get(context.parameter("header"), field)
 
     def position():
-        return use("pos")
+        return use("position")
 
     def section(name, size, fail):
         """Binds `name` to the section's offset, fails unless `size()` bytes remain, moves past them."""
         return [
             context.let(name, position()),
-            context.if_(context.greater(size(), context.subtract(use("len"), position())), fail),
-            context.set(use("pos"), context.add(position(), size())),
+            context.if_(context.greater(size(), context.subtract(use("length"), position())), fail),
+            context.set(use("position"), context.add(position(), size())),
         ]
 
     def split(variant, kind, nested=False):
@@ -1108,12 +1135,13 @@ def tzif_block_parse(context):
 
     def info(index):
         return context.add(
-            context.add(use("infos"), context.multiply(use("t"), context.constant_i64(6))), context.constant_i64(index)
+            context.add(use("infos"), context.multiply(use("type_index"), context.constant_i64(6))),
+            context.constant_i64(index),
         )
 
     def designation():
         def start():
-            return use("dstart")
+            return use("designation_start")
 
         def bad(kind):
             return fail("tzif_time_zone_designator", DESIGNATOR_ERROR, kind)
@@ -1126,22 +1154,26 @@ def tzif_block_parse(context):
             context.constant_i64(2),
         )
         return context.sequence(
-            context.let("dstart", _byte(context, info(5))),
+            context.let("designation_start", _byte(context, info(5))),
             context.if_(context.greater(start(), header_field("charcnt")), bad("invalid_start")),
             context.if_(
                 context.and_(context.less(start(), header_field("charcnt")), continuation), bad("invalid_start")
             ),
-            context.let("dend", start()),
+            context.let("designation_end", start()),
             context.loop(
                 "nul",
-                context.if_(context.greater_or_equal(use("dend"), header_field("charcnt")), bad("missing_nul")),
                 context.if_(
-                    context.equal(_byte(context, context.add(use("chars"), use("dend"))), context.constant_i64(0)),
+                    context.greater_or_equal(use("designation_end"), header_field("charcnt")), bad("missing_nul")
+                ),
+                context.if_(
+                    context.equal(
+                        _byte(context, context.add(use("chars"), use("designation_end"))), context.constant_i64(0)
+                    ),
                     context.break_("nul"),
                 ),
-                context.set(use("dend"), context.add(use("dend"), context.constant_i64(1))),
+                context.set(use("designation_end"), context.add(use("designation_end"), context.constant_i64(1))),
             ),
-            context.if_(context.greater(use("dend"), context.constant_i64(255)), bad("invalid_end")),
+            context.if_(context.greater(use("designation_end"), context.constant_i64(255)), bad("invalid_end")),
         )
 
     def indicator(kind):
@@ -1174,20 +1206,20 @@ def tzif_block_parse(context):
         "both",
         "i",
         lambda: header_field("isstdcnt"),
-        context.let("s", std_indicator()),
-        context.let("u", ut_indicator()),
+        context.let("std_indicator", std_indicator()),
+        context.let("ut_indicator", ut_indicator()),
         context.if_(
             context.not_(
                 context.or_(
                     context.or_(
-                        context.and_(equals(use("s"), 0), equals(use("u"), 0)),
-                        context.and_(equals(use("s"), 1), equals(use("u"), 0)),
+                        context.and_(equals(use("std_indicator"), 0), equals(use("ut_indicator"), 0)),
+                        context.and_(equals(use("std_indicator"), 1), equals(use("ut_indicator"), 0)),
                     ),
-                    context.and_(equals(use("s"), 1), equals(use("u"), 1)),
+                    context.and_(equals(use("std_indicator"), 1), equals(use("ut_indicator"), 1)),
                 )
             ),
             context.if_(
-                context.and_(equals(use("s"), 0), equals(use("u"), 1)),
+                context.and_(equals(use("std_indicator"), 0), equals(use("ut_indicator"), 1)),
                 indicator("invalid_ut_wall_combination"),
                 indicator("invalid_combination"),
             ),
@@ -1202,8 +1234,8 @@ def tzif_block_parse(context):
     )
     no_std, no_ut = equals(header_field("isstdcnt"), 0), equals(header_field("isutcnt"), 0)
     return context.sequence(
-        context.let("len", _length(context)),
-        context.let("pos", context.parameter("at")),
+        context.let("length", _length(context)),
+        context.let("position", context.parameter("at")),
         *section(
             "times",
             lambda: context.multiply(header_field("timecnt"), context.parameter("time_size")),
@@ -1232,12 +1264,12 @@ def tzif_block_parse(context):
         _for(
             context,
             "offsets",
-            "t",
+            "type_index",
             lambda: header_field("typecnt"),
-            context.let("off", context.call("tzif_i32", context.parameter("data"), info(0))),
+            context.let("offset", context.call("tzif_i32", context.parameter("data"), info(0))),
             context.if_(
-                context.not_(context.in_bounds(lambda: use("off"), "offset_total_seconds")),
-                context.fail("tzif_local_time_type", context.wrap(use("off"), "i32")),
+                context.not_(context.in_bounds(lambda: use("offset"), "offset_total_seconds")),
+                context.fail("tzif_local_time_type", context.wrap(use("offset"), "i32")),
             ),
         ),
         *section(
@@ -1256,7 +1288,7 @@ def tzif_block_parse(context):
             ),
             fail("tzif_time_zone_designator", DESIGNATOR_ERROR, "invalid_utf8"),
         ),
-        _for(context, "designations", "t", lambda: header_field("typecnt"), designation()),
+        _for(context, "designations", "type_index", lambda: header_field("typecnt"), designation()),
         *section(
             "leaps",
             lambda: context.multiply(
@@ -1299,7 +1331,7 @@ def tzif_block_parse(context):
     [("data", BYTES), ("at", "i64")],
     FOOTER,
     fallible=True,
-    calls=["bytes_len", "bytes_byte", "bytes_text", "posix_tz_parse"],
+    calls=["bytes_length", "bytes_byte", "bytes_text", "posix_tz_parse"],
 )
 def tzif_footer_parse(context):
     """jiff-core's `parse_footer`: a newline, the POSIX time zone (none when empty; a newline within the first 1024
@@ -1310,30 +1342,30 @@ def tzif_footer_parse(context):
         return context.fail("tzif_footer", context.enum(FOOTER_ERROR, kind))
 
     return context.sequence(
-        context.let("len", _length(context)),
-        context.if_(context.greater_or_equal(context.parameter("at"), use("len")), fail("unexpected_end")),
+        context.let("length", _length(context)),
+        context.if_(context.greater_or_equal(context.parameter("at"), use("length")), fail("unexpected_end")),
         context.if_(
             context.not_equal(_byte(context, context.parameter("at")), context.constant_i64(10)), fail("mismatch_end")
         ),
         context.let("start", context.add(context.parameter("at"), context.constant_i64(1))),
-        context.let("scan", context.subtract(use("len"), use("start"))),
+        context.let("scan_limit", context.subtract(use("length"), use("start"))),
         context.if_(
-            context.greater(use("scan"), context.constant_i64(FOOTER_SCAN)),
-            context.set(use("scan"), context.constant_i64(FOOTER_SCAN)),
+            context.greater(use("scan_limit"), context.constant_i64(FOOTER_SCAN)),
+            context.set(use("scan_limit"), context.constant_i64(FOOTER_SCAN)),
         ),
-        context.let("k", context.constant_i64(0)),
+        context.let("posix_length", context.constant_i64(0)),
         context.loop(
-            "nl",
-            context.if_(context.greater_or_equal(use("k"), use("scan")), fail("terminator_not_found")),
+            "newline",
+            context.if_(context.greater_or_equal(use("posix_length"), use("scan_limit")), fail("terminator_not_found")),
             context.if_(
-                context.equal(_byte(context, context.add(use("start"), use("k"))), context.constant_i64(10)),
-                context.break_("nl"),
+                context.equal(_byte(context, context.add(use("start"), use("posix_length"))), context.constant_i64(10)),
+                context.break_("newline"),
             ),
-            context.set(use("k"), context.add(use("k"), context.constant_i64(1))),
+            context.set(use("posix_length"), context.add(use("posix_length"), context.constant_i64(1))),
         ),
-        context.let("end", context.add(context.add(use("start"), use("k")), context.constant_i64(1))),
+        context.let("end", context.add(context.add(use("start"), use("posix_length")), context.constant_i64(1))),
         context.if_(
-            context.equal(use("k"), context.constant_i64(0)),
+            context.equal(use("posix_length"), context.constant_i64(0)),
             context.return_(context.new(FOOTER, posix_tz=context.none(OPTION_TZ), end=use("end"))),
         ),
         context.let(
@@ -1341,7 +1373,10 @@ def tzif_footer_parse(context):
             context.call(
                 "posix_tz_parse",
                 context.call(
-                    "bytes_text", context.parameter("data"), use("start"), context.add(use("start"), use("k"))
+                    "bytes_text",
+                    context.parameter("data"),
+                    use("start"),
+                    context.add(use("start"), use("posix_length")),
                 ),
             ),
         ),
@@ -1354,7 +1389,7 @@ def tzif_footer_parse(context):
     [("data", BYTES)],
     TZIF,
     fallible=True,
-    calls=["bytes_len", "tzif_header32_parse", "tzif_header64_parse", "tzif_block_parse", "tzif_footer_parse"],
+    calls=["bytes_length", "tzif_header32_parse", "tzif_header64_parse", "tzif_block_parse", "tzif_footer_parse"],
 )
 def tzif_parse_blocks(context):
     """jiff-core's `parse32` (a v1 file: version 0) or `parse64` (the v1 block skipped, the v2+ block and the
@@ -1362,7 +1397,7 @@ def tzif_parse_blocks(context):
     use = context.use
 
     def header_field(field):
-        return context.get(use("h32"), field)
+        return context.get(use("header32"), field)
 
     def tzif(header, posix_tz, end):
         return context.return_(context.new(TZIF, header=header, block=use("block"), posix_tz=posix_tz, end=end))
@@ -1386,29 +1421,31 @@ def tzif_parse_blocks(context):
             context.call(
                 "tzif_block_parse",
                 context.parameter("data"),
-                use("h32"),
+                use("header32"),
                 context.constant_i64(HEADER_LENGTH),
                 context.constant_i64(4),
             ),
         ),
-        tzif(use("h32"), context.none(OPTION_TZ), context.get(use("block"), "end")),
+        tzif(use("header32"), context.none(OPTION_TZ), context.get(use("block"), "end")),
     )
     return context.sequence(
-        context.let("h32", context.call("tzif_header32_parse", context.parameter("data"), context.constant_i64(0))),
+        context.let(
+            "header32", context.call("tzif_header32_parse", context.parameter("data"), context.constant_i64(0))
+        ),
         context.if_(context.equal(header_field("version"), context.constant_i32(0)), v1),
-        context.let("v1_len", v1_length),
+        context.let("v1_length", v1_length),
         context.if_(
-            context.greater(use("v1_len"), context.subtract(_length(context), context.constant_i64(HEADER_LENGTH))),
+            context.greater(use("v1_length"), context.subtract(_length(context), context.constant_i64(HEADER_LENGTH))),
             context.fail("tzif_split_at", context.enum(SPLIT_ERROR, "v1")),
         ),
-        context.let("at", context.add(context.constant_i64(HEADER_LENGTH), use("v1_len"))),
-        context.let("h64", context.call("tzif_header64_parse", context.parameter("data"), use("at"))),
+        context.let("at", context.add(context.constant_i64(HEADER_LENGTH), use("v1_length"))),
+        context.let("header64", context.call("tzif_header64_parse", context.parameter("data"), use("at"))),
         context.let(
             "block",
             context.call(
                 "tzif_block_parse",
                 context.parameter("data"),
-                use("h64"),
+                use("header64"),
                 context.add(use("at"), context.constant_i64(HEADER_LENGTH)),
                 context.constant_i64(8),
             ),
@@ -1416,7 +1453,7 @@ def tzif_parse_blocks(context):
         context.let(
             "footer", context.call("tzif_footer_parse", context.parameter("data"), context.get(use("block"), "end"))
         ),
-        tzif(use("h64"), context.get(use("footer"), "posix_tz"), context.get(use("footer"), "end")),
+        tzif(use("header64"), context.get(use("footer"), "posix_tz"), context.get(use("footer"), "end")),
     )
 
 
@@ -1425,7 +1462,7 @@ def tzif_parse_blocks(context):
     [("data", BYTES)],
     TZIF,
     fallible=True,
-    calls=["tzif_parse_blocks", "tzif_transition_second", "tzif_type_info", "posix_tz_to_offset_info", "text_eq"],
+    calls=["tzif_parse_blocks", "tzif_transition_second", "tzif_type_info", "posix_tz_to_offset_info", "text_equal"],
 )
 def tzif_parse(context):
     """jiff-core's `TimeZone::parse` (jiff's `TimeZone::tzif`): the data blocks, then
@@ -1434,7 +1471,7 @@ def tzif_parse(context):
     use = context.use
 
     def transition_count():
-        return context.get(use("tz"), "header", "timecnt")
+        return context.get(use("tzif"), "header", "timecnt")
 
     def fail(kind):
         return context.fail("tzif_inconsistent_posix_time_zone", context.enum(INCONSISTENT_ERROR, kind))
@@ -1443,18 +1480,20 @@ def tzif_parse(context):
         return context.match(dst, [("no", context.constant(False, "bool")), ("yes", context.constant(True, "bool"))])
 
     def posix_info(field):
-        return context.get(use("pinfo"), field)
+        return context.get(use("posix_info"), field)
 
     def type_info(field):
-        return context.get(use("tinfo"), field)
+        return context.get(use("type_info"), field)
 
     check = context.sequence(
         context.let(
-            "second", context.call("tzif_transition_second", context.parameter("data"), use("tz"), transition_count())
+            "second", context.call("tzif_transition_second", context.parameter("data"), use("tzif"), transition_count())
         ),
-        context.let("tinfo", context.call("tzif_type_info", context.parameter("data"), use("tz"), transition_count())),
         context.let(
-            "pinfo",
+            "type_info", context.call("tzif_type_info", context.parameter("data"), use("tzif"), transition_count())
+        ),
+        context.let(
+            "posix_info",
             context.call(
                 "posix_tz_to_offset_info",
                 use("posix"),
@@ -1467,23 +1506,23 @@ def tzif_parse(context):
             ),
             fail("offset"),
         ),
-        context.let("pdst", is_dst(posix_info("dst"))),
-        context.let("tdst", is_dst(type_info("dst"))),
-        context.if_(context.if_(use("pdst"), context.not_(use("tdst")), use("tdst")), fail("dst")),
+        context.let("posix_dst", is_dst(posix_info("dst"))),
+        context.let("type_dst", is_dst(type_info("dst"))),
+        context.if_(context.if_(use("posix_dst"), context.not_(use("type_dst")), use("type_dst")), fail("dst")),
         context.if_(
-            context.not_(context.call("text_eq", posix_info("abbreviation"), type_info("abbreviation"))),
+            context.not_(context.call("text_equal", posix_info("abbreviation"), type_info("abbreviation"))),
             fail("designation"),
         ),
     )
     return context.sequence(
-        context.let("tz", context.call("tzif_parse_blocks", context.parameter("data"))),
+        context.let("tzif", context.call("tzif_parse_blocks", context.parameter("data"))),
         context.if_(
             context.greater(transition_count(), context.constant_i64(0)),
             context.match(
-                context.get(use("tz"), "posix_tz"), [("some", check), ("none", context.sequence())], bind="posix"
+                context.get(use("tzif"), "posix_tz"), [("some", check), ("none", context.sequence())], bind="posix"
             ),
         ),
-        context.return_(use("tz")),
+        context.return_(use("tzif")),
     )
 
 
@@ -1623,16 +1662,16 @@ GOOD = {
 BAD = {
     "short": b"TZif2",
     "magic": b"TZjf" + _file(ord("2"))[4:],
-    "h32_ut": _file(0, v1=_block(4, counts=(2, 0, 0, 0, 1, 4))),
-    "h32_std": _file(0, v1=_block(4, counts=(0, 2, 0, 0, 1, 4))),
-    "h32_zero_type": _file(0, v1=_block(4, counts=(0, 0, 0, 0, 0, 4))),
-    "h32_zero_char": _file(0, v1=_block(4, counts=(0, 0, 0, 0, 1, 0))),
-    "h64_short": _file(ord("2"))[: HEADER_LENGTH + 10 + 20],
-    "h64_magic": _file(ord("2"))[:54] + b"X" + _file(ord("2"))[55:],
-    "h64_ut": _file(ord("2"), _block(8, counts=(1, 1, 0, 0, 2, 4))),
-    "h64_std": _file(ord("2"), _block(8, counts=(0, 3, 0, 0, 2, 4))),
-    "h64_zero_type": _file(ord("2"), _block(8, counts=(0, 0, 0, 0, 0, 4))),
-    "h64_zero_char": _file(ord("2"), _block(8, counts=(0, 0, 0, 0, 1, 0))),
+    "header32_ut": _file(0, v1=_block(4, counts=(2, 0, 0, 0, 1, 4))),
+    "header32_std": _file(0, v1=_block(4, counts=(0, 2, 0, 0, 1, 4))),
+    "header32_zero_type": _file(0, v1=_block(4, counts=(0, 0, 0, 0, 0, 4))),
+    "header32_zero_char": _file(0, v1=_block(4, counts=(0, 0, 0, 0, 1, 0))),
+    "header64_short": _file(ord("2"))[: HEADER_LENGTH + 10 + 20],
+    "header64_magic": _file(ord("2"))[:54] + b"X" + _file(ord("2"))[55:],
+    "header64_ut": _file(ord("2"), _block(8, counts=(1, 1, 0, 0, 2, 4))),
+    "header64_std": _file(ord("2"), _block(8, counts=(0, 3, 0, 0, 2, 4))),
+    "header64_zero_type": _file(ord("2"), _block(8, counts=(0, 0, 0, 0, 0, 4))),
+    "header64_zero_char": _file(ord("2"), _block(8, counts=(0, 0, 0, 0, 1, 0))),
     "split_v1": _file(ord("2"), v1=_block(4, counts=(0, 0, 0, 0, 1, 400))),
     "split_times": _file(0, v1=_block(4, counts=(0, 0, 0, 100, 1, 4))),
     "split_types": _file(ord("2"), _block(8, [0, 1], counts=(0, 0, 0, 2, 1, 4)))[:-11],
@@ -1647,7 +1686,7 @@ BAD = {
     "utf8_surrogate": _file(ord("2"), _block(8, chars=b"\xed\xa0\x80\0"), footer=b"\n\n"),
     "utf8_too_big": _file(ord("2"), _block(8, chars=b"\xf4\x90\x80\x80\0"), footer=b"\n\n"),
     "utf8_truncated": _file(ord("2"), _block(8, chars=b"A\xe3\x81"), footer=b"\n\n"),
-    "utf8_bad_cont": _file(ord("2"), _block(8, chars=b"\xe3\x41\x81\0"), footer=b"\n\n"),
+    "utf8_bad_continuation": _file(ord("2"), _block(8, chars=b"\xe3\x41\x81\0"), footer=b"\n\n"),
     "start_past": _file(ord("2"), _block(8, types=[(0, 0, 9)]), footer=b"\n\n"),
     "start_mid_char": _file(ord("2"), _block(8, types=[(0, 0, 1)], chars="é\0".encode()), footer=b"\n\n"),
     "no_nul": _file(ord("2"), _block(8, chars=b"UTC"), footer=b"\n\n"),
@@ -1661,10 +1700,12 @@ BAD = {
     "ut_non_zero": _file(ord("2"), _block(8, types=EST, chars=EST_CHARS, isut=b"\0\1"), footer=b"\n\n"),
     "std_bad": _file(ord("2"), _block(8, types=EST, chars=EST_CHARS, isstd=b"\0\2"), footer=b"\n\n"),
     "ut_wall": _file(ord("2"), _block(8, types=EST, chars=EST_CHARS, isstd=b"\1\0", isut=b"\1\1"), footer=b"\n\n"),
-    "ind_bad": _file(ord("2"), _block(8, types=EST, chars=EST_CHARS, isstd=b"\2\0", isut=b"\0\0"), footer=b"\n\n"),
+    "indicator_bad": _file(
+        ord("2"), _block(8, types=EST, chars=EST_CHARS, isstd=b"\2\0", isut=b"\0\0"), footer=b"\n\n"
+    ),
     "footer_end": _file(ord("2"), footer=b""),
     "footer_mismatch": _file(ord("2"), footer=b"UTC0\n"),
-    "footer_no_nl": _file(ord("2"), footer=b"\nUTC0"),
+    "footer_no_newline": _file(ord("2"), footer=b"\nUTC0"),
     "footer_long": _file(ord("2"), footer=b"\n" + b"A" * 1100 + b"\n"),
     "footer_posix": _file(ord("2"), footer=b"\nEST5EDT\n"),
     "footer_posix_abbrev": _file(ord("2"), footer=b"\nE5\n"),
@@ -1685,7 +1726,7 @@ def case(function, *arguments):
 
 
 for _name in ["new_york", "minimal_v1", "short", "magic"]:
-    case("bytes_len", _name)
+    case("bytes_length", _name)
 for _name, _index in [("new_york", 0), ("new_york", 4), ("new_york", 1743), ("vx_utf8", 120)]:
     case("bytes_byte", _name, _index)
 _new_york = tzif_of(REAL["new_york"])
@@ -1815,7 +1856,7 @@ CORE_DATETIME = (
 TZIF_QUERY = "tzq({B0}, {Z1})"
 
 ORACLE = {
-    "bytes_len": "{B0}.len() as i64",
+    "bytes_length": "{B0}.len() as i64",
     "bytes_byte": "{B0}[{a1}] as i32",
     "bytes_text": "std::str::from_utf8(&{B0}[{a1}..{a2}]).unwrap()",
     "tzif_is_possibly_tzif": "jiff_core::tz::tzif::is_possibly_tzif({B0})",

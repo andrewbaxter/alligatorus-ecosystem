@@ -7,8 +7,8 @@ a kit's `Body`, which gives each op's value where the body is staged:
     shared_type(name)   the counted type of the struct `name` (spec.shared_; where memory is managed, the struct's)
     option(ty)          the option of `ty`'s op value (its `some` and `none` constructors); option_type(ty) its type
     list_type(ty)       the list type of `ty` (the dynamic kit's: spec.list_)
-    union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
-                        `e` or a result union `r_<ty>`)
+    union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `enum_<enum>`, the error union
+                        `error` or a result union `result_<ty>`)
     function(name)      a function's value
     text_constant(value)the kit `text` of the text constant `value` (core.Context.text_constant)
     param(name)         a parameter of the function the body belongs to
@@ -29,8 +29,8 @@ def public(function):
 
 
 def function_type(builder, library, parameter_types, return_type):
-    """The function type over the parameter types `params` returning `ret`, by the target library bound as `lib`'s
-    `fn` (llvm `lib`, js `js`)."""
+    """The function type over the parameter types `params` returning `ret`, by the target library bound as `library`'s
+    `fn` (llvm `library`, js `js`)."""
     return builder.call(
         builder.field(builder.use(library), "fn"),
         builder.record(entry("params", builder.tuple(*parameter_types)), entry("ret", return_type)),
@@ -88,22 +88,22 @@ def type_of(body, type_):
 
 
 def operation_value(builder, body, function, name):
-    if name.startswith("t_"):
-        return body.primitive(name[2:])
-    if name.startswith("s_"):
-        return body.struct(name[2:])
-    if name.startswith("rt_"):
-        return body.ref_type(name[3:])
-    if name == "e" or name.startswith("r_") or name.startswith("n_"):
+    if name.startswith("type_"):
+        return body.primitive(name[len("type_") :])
+    if name.startswith("struct_"):
+        return body.struct(name[len("struct_") :])
+    if name.startswith("reference_type_"):
+        return body.ref_type(name[len("reference_type_") :])
+    if name == core.ERROR_OPERATION or name.startswith("result_") or name.startswith("enum_"):
         return body.union(name)
-    if name.startswith("o_"):
-        return body.option(name[2:])
-    if name.startswith("ot_"):
-        return body.option_type(name[3:])
-    if name.startswith("l_"):
-        return body.list_type(name[2:])
-    if name.startswith("f_"):
-        return body.function(name[2:])
+    if name.startswith("option_constructors_"):
+        return body.option(name[len("option_constructors_") :])
+    if name.startswith("option_type_"):
+        return body.option_type(name[len("option_type_") :])
+    if name.startswith("list_type_"):
+        return body.list_type(name[len("list_type_") :])
+    if name.startswith("function_"):
+        return body.function(name[len("function_") :])
     if core.is_text_operation(name):
         return body.text_constant(core.text_of_operation(name))
     assert name in [name for name, _ in function.parameters], (function.name, name)
@@ -125,9 +125,9 @@ def core_call(builder, body, function, representation):
 
 
 def enums(kit):
-    """(name, [(variant, payload ty or None)]) of every enum's union (`n_<enum>`) on the kit `kit`."""
+    """(name, [(variant, payload ty or None)]) of every enum's union (`enum_<enum>`) on the kit `kit`."""
     return [
-        ("n_" + enum.name, [(variant, enum.payloads[variant]) for variant in enum.variants])
+        ("enum_" + enum.name, [(variant, enum.payloads[variant]) for variant in enum.variants])
         for enum in spec.enums_for(kit)
     ]
 
@@ -143,13 +143,13 @@ STRING = "__string"
 
 def unions(kit):
     """(name, [(variant, payload ty or None)]) of the unions made after the structs on the kit `kit`: the error
-    union `e`, then the result unions, then the result union of the fallible printers' public forms
+    union `error`, then the result unions, then the result union of the fallible printers' public forms
     (spec.PRINTER_RESULT, whose `ok` is the target's string: `STRING`) when the kit builds one."""
-    out = [("e", [(variant.name, variant.payload) for variant in spec.errors_for(kit)])]
+    out = [("error", [(variant.name, variant.payload) for variant in spec.errors_for(kit)])]
     for type_ in spec.results_for(kit):
-        out.append((spec.result_name(type_), [("ok", type_), ("err", "e")]))
+        out.append((spec.result_name(type_), [("ok", type_), ("err", "error")]))
     if spec.fallible_printers(kit):
-        out.append((spec.PRINTER_RESULT, [("ok", STRING), ("err", "e")]))
+        out.append((spec.PRINTER_RESULT, [("ok", STRING), ("err", "error")]))
     return out
 
 
@@ -169,22 +169,24 @@ def managed_bodies(builder, return_, struct, parameter):
     body returning `x`; `struct(name)`: the struct's type there; `param(name)`: a parameter."""
     read_parameter = parameter
     out = {
-        "text_buf_of": lambda: return_(read_parameter("t")),
-        "text_buf_text": lambda: return_(read_parameter("b")),
-        "bytes_buf_of": lambda: return_(read_parameter("b")),
-        "bytes_buf_bytes": lambda: return_(read_parameter("b")),
+        "text_buffer_of": lambda: return_(read_parameter("text")),
+        "text_buffer_text": lambda: return_(read_parameter("buffer")),
+        "bytes_buffer_of": lambda: return_(read_parameter("bytes")),
+        "bytes_buffer_bytes": lambda: return_(read_parameter("buffer")),
     }
     for handle in spec.HANDLES.values():
         out[handle.name + "_new"] = lambda: return_(read_parameter("value"))
-        out[handle.name + "_clone"] = lambda: return_(read_parameter("h"))
+        out[handle.name + "_clone"] = lambda: return_(read_parameter("handle"))
         if handle.field is not None:
-            out[handle.name + "_view"] = lambda handle=handle: return_(builder.field(read_parameter("h"), handle.field))
+            out[handle.name + "_view"] = lambda handle=handle: return_(
+                builder.field(read_parameter("handle"), handle.field)
+            )
         else:
             out[handle.name + "_view"] = lambda handle=handle: return_(
                 builder.module_builder.as_(
                     builder.record(
                         *[
-                            entry(name, builder.field(read_parameter("h"), name))
+                            entry(name, builder.field(read_parameter("handle"), name))
                             for name, _ in spec.struct_named(handle.owned).fields
                         ]
                     ),

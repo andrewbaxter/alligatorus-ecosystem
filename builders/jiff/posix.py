@@ -53,12 +53,12 @@ RULE = struct("posix_rule", ("start", DAY_TIME), ("end", DAY_TIME))
 DST = struct("posix_dst", ("abbrev", TEXT), ("offset", OFFSET), ("rule", RULE))
 TZ = struct("posix_tz", ("std_abbrev", TEXT), ("std_offset", OFFSET), ("dst", option(DST)))
 # `TimeZone::parse_prefix`'s `(TimeZone, usize)`
-TZ_PREFIX = struct("posix_tz_prefix", ("tz", TZ), ("len", "i64"))
+TZ_PREFIX = struct("posix_tz_prefix", ("tz", TZ), ("length", "i64"))
 
 # a parser function's value and the position after it
-PARSED_I32 = struct("posix_parsed_i32", ("value", "i32"), ("pos", "i64"))
-PARSED_TEXT = struct("posix_parsed_text", ("text", TEXT), ("pos", "i64"))
-PARSED_DAY_TIME = struct("posix_parsed_day_time", ("day_time", DAY_TIME), ("pos", "i64"))
+PARSED_I32 = struct("posix_parsed_i32", ("value", "i32"), ("position", "i64"))
+PARSED_TEXT = struct("posix_parsed_text", ("text", TEXT), ("position", "i64"))
+PARSED_DAY_TIME = struct("posix_parsed_day_time", ("day_time", DAY_TIME), ("position", "i64"))
 
 # --- the parse errors (jiff-core's error types, see the module docs) ---
 
@@ -131,45 +131,45 @@ error("posix_offset_std", OFFSET_ERROR)
 error("posix_rule", RULE_ERROR)
 
 
-# --- the parser's state: the parameter `text`, the i64 locals `pos` (the position) and `len` (the text's length) ---
+# --- the parser's state: the parameter `text`, the i64 locals `position` and `length` (the text's length) ---
 
-PARSE_CALLS = ["text_len", "text_byte"]
+PARSE_CALLS = ["text_length", "text_byte"]
 
 
 def _start(context):
-    """A parser function's first statements: `pos` from its parameter, `len` the text's."""
+    """A parser function's first statements: `position` from its parameter, `length` the text's."""
     return [
-        context.let("pos", context.parameter("pos")),
-        context.let("len", context.call("text_len", context.parameter("text"))),
+        context.let("position", context.parameter("position")),
+        context.let("length", context.call("text_length", context.parameter("text"))),
     ]
 
 
 def _position(context):
-    return context.use("pos")
+    return context.use("position")
 
 
 def _is_done(context):
-    return context.equal(context.use("pos"), context.use("len"))
+    return context.equal(context.use("position"), context.use("length"))
 
 
 def _byte(context):
     """The byte at the position (the parser isn't done)."""
-    return context.call("text_byte", context.parameter("text"), context.use("pos"))
+    return context.call("text_byte", context.parameter("text"), context.use("position"))
 
 
 def _bump(context):
     """Moves past the byte at the position (the parser isn't done): jiff-core's `bump`, whose result (the parser
     isn't done after it) callers test with `_is_done`."""
-    return context.set(context.use("pos"), context.add(context.use("pos"), context.constant_i64(1)))
+    return context.set(context.use("position"), context.add(context.use("position"), context.constant_i64(1)))
 
 
 def _byte_is(context, predicate):
-    """A bool: the parser isn't done and its byte (a thunk) satisfies `pred` (`maybe_byte() == Some(..)`)."""
+    """A bool: the parser isn't done and its byte (a thunk) satisfies `predicate` (`maybe_byte() == Some(..)`)."""
     return context.if_(_is_done(context), context.constant(False, "bool"), predicate(lambda: _byte(context)))
 
 
 def _in(context, byte_value, low, high):
-    """A bool: the byte `b()` lies within the ASCII characters `lo..=hi`."""
+    """A bool: the byte `byte_value()` lies within the ASCII characters `low..=high`."""
     return context.and_(
         context.greater_or_equal(byte_value(), byte(context, low)),
         context.less_or_equal(byte_value(), byte(context, high)),
@@ -202,9 +202,9 @@ def _digit(context):
 
 
 def _number_up_to(context, out, digits, fail):
-    """Statements setting the i32 local `out` (bound already) to a number of 1 to `n` digits
+    """Statements setting the i32 local `out` (bound already) to a number of 1 to `digits` digits
     (`parse_number_with_upto_n_digits`); `fail(variant)` leaves with the `posix_number_error`."""
-    count = context.fresh("i")
+    count = context.fresh("digit_count")
     label = context.fresh("digits")
     return [
         context.set(context.use(out), context.constant_i32(0)),
@@ -232,7 +232,7 @@ def _number_up_to(context, out, digits, fail):
 
 
 def _number_exactly(context, out, digits, fail):
-    """Statements setting the i32 local `out` (bound already) to a number of exactly `n` digits
+    """Statements setting the i32 local `out` (bound already) to a number of exactly `digits` digits
     (`parse_number_with_exactly_n_digits`)."""
     statements = [context.set(context.use(out), context.constant_i32(0))]
     for _ in range(digits):
@@ -250,7 +250,7 @@ def _number_exactly(context, out, digits, fail):
 
 def _field(context, out, digits, exactly, low, high, fail):
     """Statements setting the i32 local `out` (bound already) to an int field of `digits` digits (exactly, or up to)
-    within `lo..=hi` (jiff-core's `parse_month`, `parse_minute`, ...); `fail(payload)` leaves with the
+    within `low..=high` (jiff-core's `parse_month`, `parse_minute`, ...); `fail(payload)` leaves with the
     `posix_field_error` payload."""
     parse = _number_exactly if exactly else _number_up_to
     statements = parse(
@@ -291,10 +291,11 @@ def _optional_sign(context, out, fail):
 
 
 def _hms(context, hour, fail, hour_digits, hour_max, hour_variant):
-    """Statements parsing `h[:mm[:ss]]` into the i32 locals `hour`, `<hour>_m`, `<hour>_s` (bound here) and setting
-    `hour` to the total seconds: the hour of up to `hour_digits` digits within `0..=hour_max`; `fail(variant,
-    payload)` leaves with the error enum's variant (`OffsetError` and `TimeError` share the variant names)."""
-    minute, second = hour + "_m", hour + "_s"
+    """Statements parsing `h[:mm[:ss]]` into the i32 locals `hour`, `<hour>_minute`, `<hour>_second` (bound here)
+    and setting `hour` to the total seconds: the hour of up to `hour_digits` digits within `0..=hour_max`;
+    `fail(variant, payload)` leaves with the error enum's variant (`OffsetError` and `TimeError` share the variant
+    names)."""
+    minute, second = hour + "_minute", hour + "_second"
     return [
         context.let(hour, context.constant_i32(0)),
         *_field(context, hour, hour_digits, False, 0, hour_max, lambda payload: fail(hour_variant, payload)),
@@ -330,17 +331,19 @@ def _hms(context, hour, fail, hour_digits, hour_max, hour_variant):
 
 
 def _parsed(context, struct_, name, value):
-    return context.return_(context.new(struct_, **{name: value, "pos": _position(context)}))
+    return context.return_(context.new(struct_, **{name: value, "position": _position(context)}))
 
 
 # --- abbreviations ---
 
 
 def _abbreviation_function(name, top):
-    """The function `name` parsing an abbreviation (`parse_abbreviation`) at the position `pos` of `text`, failing
+    """The function `name` parsing an abbreviation (`parse_abbreviation`) at the position `position` of `text`, failing
     with the error variant `top`."""
 
-    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_TEXT, fallible=True, calls=PARSE_CALLS + ["text_sub"])
+    @function(
+        name, [("text", TEXT), ("position", "i64")], PARSED_TEXT, fallible=True, calls=PARSE_CALLS + ["text_slice"]
+    )
     def gen(context):
         def fail(kind, variant):
             enum_ = QUOTED_ERROR if kind == "quoted" else UNQUOTED_ERROR
@@ -370,7 +373,7 @@ def _abbreviation_function(name, top):
             )
 
         def abbrev():
-            return context.call("text_sub", context.parameter("text"), context.use("start"), context.use("end"))
+            return context.call("text_slice", context.parameter("text"), context.use("start"), context.use("end"))
 
         quoted = context.sequence(
             _bump(context),
@@ -403,10 +406,10 @@ _abbreviation_function("posix_parse_abbreviation_dst", "posix_abbreviation_dst")
 
 
 def _offset_function(name, top):
-    """The function `name` parsing an offset (`parse_posix_offset`) at the position `pos` of `text` into its
+    """The function `name` parsing an offset (`parse_posix_offset`) at the position `position` of `text` into its
     seconds, failing with the error variant `top`."""
 
-    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_I32, fallible=True, calls=PARSE_CALLS)
+    @function(name, [("text", TEXT), ("position", "i64")], PARSED_I32, fallible=True, calls=PARSE_CALLS)
     def gen(context):
         def fail(variant, payload=None):
             return context.fail(top, context.enum(OFFSET_ERROR, variant, payload))
@@ -415,13 +418,13 @@ def _offset_function(name, top):
             *_start(context),
             context.let("sign", context.constant_i32(0)),
             *_optional_sign(context, "sign", lambda variant: fail("optional_sign", context.enum(SIGN_ERROR, variant))),
-            *_hms(context, "secs", fail, 2, 24, "hour_posix"),
+            *_hms(context, "offset", fail, 2, 24, "hour_posix"),
             # POSIX is backwards: `EST5` is `-05`
             context.if_(
                 context.greater(context.use("sign"), context.constant_i32(0)),
-                context.set(context.use("secs"), context.negate(context.use("secs"))),
+                context.set(context.use("offset"), context.negate(context.use("offset"))),
             ),
-            _parsed(context, PARSED_I32, "value", context.use("secs")),
+            _parsed(context, PARSED_I32, "value", context.use("offset")),
         )
 
 
@@ -442,14 +445,14 @@ def _date(context, fail):
 
     def julian_day(kind, low):
         return context.sequence(
-            context.let("n", context.constant_i32(0)),
-            *field("n", 3, False, low, 365, lambda payload: fail(context.enum(DATE_ERROR, kind, payload))),
+            context.let("julian_day", context.constant_i32(0)),
+            *field("julian_day", 3, False, low, 365, lambda payload: fail(context.enum(DATE_ERROR, kind, payload))),
             context.yield_(
                 label,
                 context.enum(
                     DAY,
                     "julian_one" if kind == "julian_no_leap" else "julian_zero",
-                    context.wrap(context.use("n"), "i16"),
+                    context.wrap(context.use("julian_day"), "i16"),
                 ),
             ),
         )
@@ -467,7 +470,7 @@ def _date(context, fail):
         ]
 
     def weekday_sunday_zero():
-        return context.wrap(context.use("wd"), "i8")
+        return context.wrap(context.use("weekday_sunday_zero"), "i8")
 
     def weekday_monday_one():
         return context.if_(
@@ -485,9 +488,9 @@ def _date(context, fail):
         context.let("week", context.constant_i32(0)),
         *field("week", 1, True, 1, 5, lambda payload: weekday_of_month_fail("week_of_month", payload)),
         *dot("expected_dot_after_week", "expected_day_of_week_after_week"),
-        context.let("wd", context.constant_i32(0)),
-        *field("wd", 1, True, 0, 6, lambda payload: weekday_of_month_fail("weekday", payload)),
-        context.let("mo", weekday_monday_one()),
+        context.let("weekday_sunday_zero", context.constant_i32(0)),
+        *field("weekday_sunday_zero", 1, True, 0, 6, lambda payload: weekday_of_month_fail("weekday", payload)),
+        context.let("weekday_monday_one", weekday_monday_one()),
         context.yield_(
             label,
             context.enum(
@@ -497,7 +500,7 @@ def _date(context, fail):
                     WEEKDAY_OF_MONTH,
                     month=context.wrap(context.use("month"), "i8"),
                     week=context.wrap(context.use("week"), "i8"),
-                    weekday=civil.weekday_of(context, lambda: context.use("mo")),
+                    weekday=civil.weekday_of(context, lambda: context.use("weekday_monday_one")),
                 ),
             ),
         ),
@@ -519,10 +522,10 @@ def _date(context, fail):
 
 
 def _datetime_function(name, side):
-    """The function `name` parsing a transition's date and time (`parse_posix_datetime`) at the position `pos` of
+    """The function `name` parsing a transition's date and time (`parse_posix_datetime`) at the position `position` of
     `text`, failing with `posix_rule` of the rule error `side` (`datetime_start`, `datetime_end`)."""
 
-    @function(name, [("text", TEXT), ("pos", "i64")], PARSED_DAY_TIME, fallible=True, calls=PARSE_CALLS)
+    @function(name, [("text", TEXT), ("position", "i64")], PARSED_DAY_TIME, fallible=True, calls=PARSE_CALLS)
     def gen(context):
         def fail(variant, payload=None):
             return context.fail(
@@ -539,8 +542,8 @@ def _datetime_function(name, side):
             *_optional_sign(
                 context, "sign", lambda variant: time_fail("optional_sign", context.enum(SIGN_ERROR, variant))
             ),
-            *_hms(context, "secs", time_fail, 3, 167, "hour_iana"),
-            context.set(context.use("time"), context.multiply(context.use("secs"), context.use("sign"))),
+            *_hms(context, "time_magnitude", time_fail, 3, 167, "hour_iana"),
+            context.set(context.use("time"), context.multiply(context.use("time_magnitude"), context.use("sign"))),
         )
         return context.sequence(
             *_start(context),
@@ -582,7 +585,7 @@ def posix_tz_parse_prefix(context):
     def part(local, name):
         return [
             context.let(local, context.call(name, context.parameter("text"), _position(context))),
-            context.set(_position(context), context.get(context.use(local), "pos")),
+            context.set(_position(context), context.get(context.use(local), "position")),
         ]
 
     def tz(dst):
@@ -595,7 +598,7 @@ def posix_tz_parse_prefix(context):
                     std_offset=context.new(OFFSET, seconds=context.get(context.use("std_offset"), "value")),
                     dst=dst,
                 ),
-                len=_position(context),
+                length=_position(context),
             )
         )
 
@@ -604,7 +607,7 @@ def posix_tz_parse_prefix(context):
     )
     dst_offset = context.sequence(
         *part("dst_offset", "posix_parse_offset_dst"),
-        context.set(context.use("dst_secs"), context.get(context.use("dst_offset"), "value")),
+        context.set(context.use("dst_seconds"), context.get(context.use("dst_offset"), "value")),
         context.if_(_is_done(context), context.fail("posix_found_dst_no_rule_with_offset")),
     )
     rule = context.new(
@@ -613,12 +616,12 @@ def posix_tz_parse_prefix(context):
     dst = context.new(
         DST,
         abbrev=context.get(context.use("dst_abbrev"), "text"),
-        offset=context.new(OFFSET, seconds=context.use("dst_secs")),
+        offset=context.new(OFFSET, seconds=context.use("dst_seconds")),
         rule=rule,
     )
     return context.sequence(
-        context.let("pos", context.constant_i64(0)),
-        context.let("len", context.call("text_len", context.parameter("text"))),
+        context.let("position", context.constant_i64(0)),
+        context.let("length", context.call("text_length", context.parameter("text"))),
         context.if_(_is_done(context), context.fail("posix_empty")),
         *part("std_abbrev", "posix_parse_abbreviation_std"),
         *part("std_offset", "posix_parse_offset_std"),
@@ -627,7 +630,7 @@ def posix_tz_parse_prefix(context):
         context.if_(_is_done(context), context.fail("posix_found_dst_no_rule")),
         # the default: an hour ahead of standard time (parsed offsets are at most 24:59:59, so it fits)
         context.let(
-            "dst_secs", context.add(context.get(context.use("std_offset"), "value"), context.constant_i32(3600))
+            "dst_seconds", context.add(context.get(context.use("std_offset"), "value"), context.constant_i32(3600))
         ),
         context.if_(context.not_equal(_byte(context), byte(context, ",")), dst_offset),
         context.if_(
@@ -647,14 +650,14 @@ def posix_tz_parse_prefix(context):
     )
 
 
-@function("posix_tz_parse", [("text", TEXT)], TZ, fallible=True, calls=["text_len", "posix_tz_parse_prefix"])
+@function("posix_tz_parse", [("text", TEXT)], TZ, fallible=True, calls=["text_length", "posix_tz_parse_prefix"])
 def posix_tz_parse(context):
     """jiff-core's `TimeZone::parse` (jiff's `TimeZone::posix`): the whole of `text` is one time zone."""
     return context.sequence(
         context.let("prefix", context.call("posix_tz_parse_prefix", context.parameter("text"))),
         context.if_(
             context.not_equal(
-                context.get(context.use("prefix"), "len"), context.call("text_len", context.parameter("text"))
+                context.get(context.use("prefix"), "length"), context.call("text_length", context.parameter("text"))
             ),
             context.fail("posix_found_remaining"),
         ),
@@ -666,15 +669,15 @@ def posix_tz_parse(context):
 
 
 def _print(context, name, *args):
-    """The statement calling the printer `name` with `args` and the sink `w`."""
-    return context.sequence(context.call(name, *args, context.parameter("w")), context.sequence())
+    """The statement calling the printer `name` with `args` and the sink `sink`."""
+    return context.sequence(context.call(name, *args, context.parameter("sink")), context.sequence())
 
 
 @function(
     "posix_print_abbreviation",
-    [("abbrev", TEXT), ("w", SINK)],
+    [("abbrev", TEXT), ("sink", SINK)],
     "i64",
-    calls=["text_len", "text_byte", "text_print", "sink_push", "sink_len"],
+    calls=["text_length", "text_byte", "text_print", "sink_push", "sink_length"],
 )
 def posix_print_abbreviation(context):
     """An abbreviation, quoted (`<...>`) when it holds a `+` or a `-`."""
@@ -683,72 +686,75 @@ def posix_print_abbreviation(context):
         return context.call("text_byte", context.parameter("abbrev"), context.use("i"))
 
     return context.sequence(
-        context.let("n", context.call("text_len", context.parameter("abbrev"))),
+        context.let("length", context.call("text_length", context.parameter("abbrev"))),
         context.let("quote", context.constant(False, "bool")),
         context.let("i", context.constant_i64(0)),
         context.loop(
             "bytes",
-            context.if_(context.greater_or_equal(context.use("i"), context.use("n")), context.break_("bytes")),
+            context.if_(context.greater_or_equal(context.use("i"), context.use("length")), context.break_("bytes")),
             context.if_(
                 context.or_(_is(context, "+")(abbreviation_byte), _is(context, "-")(abbreviation_byte)),
                 context.set(context.use("quote"), context.constant(True, "bool")),
             ),
             context.set(context.use("i"), context.add(context.use("i"), context.constant_i64(1))),
         ),
-        context.if_(context.use("quote"), push(context, "w", "<")),
+        context.if_(context.use("quote"), push(context, "sink", "<")),
         _print(context, "text_print", context.parameter("abbrev")),
-        context.if_(context.use("quote"), push(context, "w", ">")),
-        done(context, "w"),
+        context.if_(context.use("quote"), push(context, "sink", ">")),
+        done(context, "sink"),
     )
 
 
 @function(
-    "posix_print_seconds", [("second", "i32"), ("w", SINK)], "i64", calls=["text_print_int", "sink_push", "sink_len"]
+    "posix_print_seconds",
+    [("second", "i32"), ("sink", SINK)],
+    "i64",
+    calls=["text_print_int", "sink_push", "sink_length"],
 )
 def posix_print_seconds(context):
     """`print_posix_time_offset_seconds`: the magnitude of `second` as `h[:mm[:ss]]`."""
 
     def absolute():
-        return context.use("a")
+        return context.use("absolute")
 
     return context.sequence(
-        context.let("a", context.wrap(context.parameter("second"), "i64")),
+        context.let("absolute", context.wrap(context.parameter("second"), "i64")),
         context.if_(
             context.less(absolute(), context.constant_i64(0)), context.set(absolute(), context.negate(absolute()))
         ),
         context.let(
-            "m", context.remainder(context.divide(absolute(), context.constant_i64(60)), context.constant_i64(60))
+            "minute", context.remainder(context.divide(absolute(), context.constant_i64(60)), context.constant_i64(60))
         ),
-        context.let("s", context.remainder(absolute(), context.constant_i64(60))),
+        context.let("second", context.remainder(absolute(), context.constant_i64(60))),
         _print(
             context, "text_print_int", context.divide(absolute(), context.constant_i64(3600)), context.constant(1, "i8")
         ),
         context.if_(
             context.or_(
-                context.not_equal(context.use("m"), context.constant_i64(0)),
-                context.not_equal(context.use("s"), context.constant_i64(0)),
+                context.not_equal(context.use("minute"), context.constant_i64(0)),
+                context.not_equal(context.use("second"), context.constant_i64(0)),
             ),
             context.sequence(
-                push(context, "w", ":"),
-                _print(context, "text_print_int", context.use("m"), context.constant(2, "i8")),
+                push(context, "sink", ":"),
+                _print(context, "text_print_int", context.use("minute"), context.constant(2, "i8")),
                 context.if_(
-                    context.not_equal(context.use("s"), context.constant_i64(0)),
+                    context.not_equal(context.use("second"), context.constant_i64(0)),
                     context.sequence(
-                        push(context, "w", ":"),
-                        _print(context, "text_print_int", context.use("s"), context.constant(2, "i8")),
+                        push(context, "sink", ":"),
+                        _print(context, "text_print_int", context.use("second"), context.constant(2, "i8")),
                     ),
                 ),
             ),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "posix_print_day_time",
-    [("day_time", DAY_TIME), ("w", SINK)],
+    [("day_time", DAY_TIME), ("sink", SINK)],
     "i64",
-    calls=["text_print_int", "posix_print_seconds", "weekday_to_sunday_zero", "sink_push", "sink_len"],
+    calls=["text_print_int", "posix_print_seconds", "weekday_to_sunday_zero", "sink_push", "sink_length"],
 )
 def posix_print_day_time(context):
     """`print_posix_day_time`: the day, then the time unless it is the default (`/` and the time, `-` first when
@@ -764,37 +770,40 @@ def posix_print_day_time(context):
         return _print(context, "text_print_int", context.wrap(number, "i64"), context.constant(1, "i8"))
 
     def weekday_of_month_field(field):
-        return context.get(context.use("d"), field)
+        return context.get(context.use("day_payload"), field)
 
     return context.sequence(
         context.match(
             day(),
             [
-                ("julian_one", context.sequence(push(context, "w", "J"), print_one_digit(context.use("d")))),
-                ("julian_zero", print_one_digit(context.use("d"))),
+                (
+                    "julian_one",
+                    context.sequence(push(context, "sink", "J"), print_one_digit(context.use("day_payload"))),
+                ),
+                ("julian_zero", print_one_digit(context.use("day_payload"))),
                 (
                     "weekday_of_month",
                     context.sequence(
-                        push(context, "w", "M"),
+                        push(context, "sink", "M"),
                         print_one_digit(weekday_of_month_field("month")),
-                        push(context, "w", "."),
+                        push(context, "sink", "."),
                         print_one_digit(weekday_of_month_field("week")),
-                        push(context, "w", "."),
+                        push(context, "sink", "."),
                         print_one_digit(context.call("weekday_to_sunday_zero", weekday_of_month_field("weekday"))),
                     ),
                 ),
             ],
-            bind="d",
+            bind="day_payload",
         ),
         context.if_(
             context.not_equal(second(), context.constant_i32(TIME_DEFAULT)),
             context.sequence(
-                push(context, "w", "/"),
-                context.if_(context.less(second(), context.constant_i32(0)), push(context, "w", "-")),
+                push(context, "sink", "/"),
+                context.if_(context.less(second(), context.constant_i32(0)), push(context, "sink", "-")),
                 _print(context, "posix_print_seconds", second()),
             ),
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -802,7 +811,7 @@ def _print_offset(context, offset):
     """Statements printing the offset `offset()` (POSIX's backwards sign: `-` when it is positive)."""
     return [
         context.if_(
-            context.greater(context.get(offset(), "seconds"), context.constant_i32(0)), push(context, "w", "-")
+            context.greater(context.get(offset(), "seconds"), context.constant_i32(0)), push(context, "sink", "-")
         ),
         _print(context, "posix_print_seconds", context.get(offset(), "seconds")),
     ]
@@ -810,9 +819,9 @@ def _print_offset(context, offset):
 
 @function(
     "posix_tz_to_string",
-    [("tz", TZ), ("w", SINK)],
+    [("tz", TZ), ("sink", SINK)],
     "i64",
-    calls=["posix_print_abbreviation", "posix_print_seconds", "posix_print_day_time", "sink_push", "sink_len"],
+    calls=["posix_print_abbreviation", "posix_print_seconds", "posix_print_day_time", "sink_push", "sink_length"],
 )
 def posix_tz_to_string(context):
     """jiff's `Display` of a POSIX time zone (`print_posix_time_zone`): the DST offset only when it isn't the
@@ -822,7 +831,7 @@ def posix_tz_to_string(context):
         return context.get(context.parameter("tz"), "std_offset", "seconds")
 
     def dst_field(*fields):
-        return context.get(context.use("d"), *fields)
+        return context.get(context.use("dst"), *fields)
 
     default = context.and_(
         context.less_or_equal(
@@ -833,18 +842,18 @@ def posix_tz_to_string(context):
     dst = context.sequence(
         _print(context, "posix_print_abbreviation", dst_field("abbrev")),
         context.if_(context.not_(default), context.sequence(*_print_offset(context, lambda: dst_field("offset")))),
-        push(context, "w", ","),
+        push(context, "sink", ","),
         _print(context, "posix_print_day_time", dst_field("rule", "start")),
-        push(context, "w", ","),
+        push(context, "sink", ","),
         _print(context, "posix_print_day_time", dst_field("rule", "end")),
     )
     return context.sequence(
         _print(context, "posix_print_abbreviation", context.get(context.parameter("tz"), "std_abbrev")),
         *_print_offset(context, lambda: context.get(context.parameter("tz"), "std_offset")),
         context.match(
-            context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.sequence())], bind="d"
+            context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.sequence())], bind="dst"
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -922,15 +931,15 @@ def _outside_dates(context, day):
     return context.not_(context.in_bounds(day, "unix_epoch_days"))
 
 
-@function("posix_datetime_lt", [("a", DATETIME), ("b", DATETIME)], "bool")
-def posix_datetime_lt(context):
-    """`a < b` (datetimes order by their date, then their time)."""
+@function("posix_datetime_less", [("left", DATETIME), ("right", DATETIME)], "bool")
+def posix_datetime_less(context):
+    """`left < right` (datetimes order by their date, then their time)."""
     statements = []
     for part, field in [("date", "year"), ("date", "month"), ("date", "day")] + [
         ("time", field_name) for field_name in ["hour", "minute", "second", "subsec_nanosecond"]
     ]:
-        left, right = (lambda: context.get(context.parameter("a"), part, field)), (
-            lambda: context.get(context.parameter("b"), part, field)
+        left, right = (lambda: context.get(context.parameter("left"), part, field)), (
+            lambda: context.get(context.parameter("right"), part, field)
         )
         statements += [
             context.if_(context.less(left(), right()), context.return_(context.constant(True, "bool"))),
@@ -941,7 +950,7 @@ def posix_datetime_lt(context):
 
 @function(
     "posix_datetime_checked_add_seconds",
-    [("dt", DATETIME), ("seconds", "i32")],
+    [("datetime", DATETIME), ("seconds", "i32")],
     OPTION_DATETIME,
     calls=["ts_time_to_second", "ts_time_from_second", "date_to_unix_epoch_day", "date_from_unix_epoch_day"],
 )
@@ -949,25 +958,25 @@ def posix_datetime_checked_add_seconds(context):
     """jiff-core's `DateTime::checked_add_seconds`, its error as none: the date leaves the dates."""
 
     def datetime_field(*fields):
-        return context.get(context.parameter("dt"), *fields)
+        return context.get(context.parameter("datetime"), *fields)
 
     def time_field(field):
-        return context.get(context.use("t"), field)
+        return context.get(context.use("time"), field)
 
     return context.sequence(
         context.let(
-            "s",
+            "second",
             context.add(
                 context.wrap(context.call("ts_time_to_second", datetime_field("time")), "i64"),
                 context.wrap(context.parameter("seconds"), "i64"),
             ),
         ),
-        *_div_euclid(context, "s", "days", 86400),
+        *_div_euclid(context, "second", "days", 86400),
         context.let("day", context.add(_epoch(context, datetime_field("date")), context.use("days"))),
         context.if_(
             _outside_dates(context, lambda: context.use("day")), context.return_(context.none(OPTION_DATETIME))
         ),
-        context.let("t", context.call("ts_time_from_second", context.wrap(context.use("s"), "i32"))),
+        context.let("time", context.call("ts_time_from_second", context.wrap(context.use("second"), "i32"))),
         context.return_(
             context.some(
                 OPTION_DATETIME,
@@ -989,7 +998,7 @@ def posix_datetime_checked_add_seconds(context):
 
 @function(
     "posix_datetime_saturating_add_seconds",
-    [("dt", DATETIME), ("seconds", "i32")],
+    [("datetime", DATETIME), ("seconds", "i32")],
     DATETIME,
     calls=["posix_datetime_checked_add_seconds"],
 )
@@ -1006,7 +1015,9 @@ def posix_datetime_saturating_add_seconds(context):
     )
     return context.return_(
         context.match(
-            context.call("posix_datetime_checked_add_seconds", context.parameter("dt"), context.parameter("seconds")),
+            context.call(
+                "posix_datetime_checked_add_seconds", context.parameter("datetime"), context.parameter("seconds")
+            ),
             [("some", context.use("sum")), ("none", saturated)],
             bind="sum",
         )
@@ -1015,7 +1026,7 @@ def posix_datetime_saturating_add_seconds(context):
 
 @function(
     "posix_datetime_to_timestamp_utc",
-    [("dt", DATETIME)],
+    [("datetime", DATETIME)],
     OPTION_TIMESTAMP,
     calls=["date_to_unix_epoch_day", "ts_time_to_second"],
 )
@@ -1023,18 +1034,18 @@ def posix_datetime_to_timestamp_utc(context):
     """jiff-core's `DateTime::to_timestamp(Offset::UTC)`, its error as none (outside the timestamps)."""
 
     def datetime_field(*fields):
-        return context.get(context.parameter("dt"), *fields)
+        return context.get(context.parameter("datetime"), *fields)
 
-    sec, nanosecond = (lambda: context.use("sec")), (lambda: context.use("nano"))
+    sec, nanosecond = (lambda: context.use("second")), (lambda: context.use("nanosecond"))
     return context.sequence(
         context.let(
-            "sec",
+            "second",
             context.add(
                 context.multiply(_epoch(context, datetime_field("date")), context.constant_i64(86400)),
                 context.wrap(context.call("ts_time_to_second", datetime_field("time")), "i64"),
             ),
         ),
-        context.let("nano", datetime_field("time", "subsec_nanosecond")),
+        context.let("nanosecond", datetime_field("time", "subsec_nanosecond")),
         context.if_(
             context.and_(
                 context.less(sec(), context.constant_i64(0)), context.not_equal(nanosecond(), context.constant_i32(0))
@@ -1072,10 +1083,10 @@ def posix_day_to_date(context):
         return context.parameter("year")
 
     def day_number():
-        return context.wrap(context.use("n"), "i64")
+        return context.wrap(context.use("day_payload"), "i64")
 
     def weekday_of_month_field(field):
-        return context.get(context.use("n"), field)
+        return context.get(context.use("day_payload"), field)
 
     def monday_zero(weekday):
         return context.wrap(context.call("weekday_to_monday_zero", weekday), "i64")
@@ -1127,7 +1138,7 @@ def posix_day_to_date(context):
         context.constant_i64(-1),
     )
     return context.sequence(
-        context.let("jan1", _epoch(context, _civil_date(context, year(), 1, 1))),
+        context.let("january_first", _epoch(context, _civil_date(context, year(), 1, 1))),
         context.return_(
             context.match(
                 context.parameter("day"),
@@ -1137,7 +1148,7 @@ def posix_day_to_date(context):
                         context.some(
                             OPTION_DATE,
                             _from_epoch(
-                                context, context.add(context.add(context.use("jan1"), day_number()), leap_skip)
+                                context, context.add(context.add(context.use("january_first"), day_number()), leap_skip)
                             ),
                         ),
                     ),
@@ -1149,7 +1160,8 @@ def posix_day_to_date(context):
                             ),
                             context.none(OPTION_DATE),
                             context.some(
-                                OPTION_DATE, _from_epoch(context, context.add(context.use("jan1"), day_number()))
+                                OPTION_DATE,
+                                _from_epoch(context, context.add(context.use("january_first"), day_number())),
                             ),
                         ),
                     ),
@@ -1168,7 +1180,7 @@ def posix_day_to_date(context):
                         ),
                     ),
                 ],
-                bind="n",
+                bind="day_payload",
             )
         ),
     )
@@ -1188,18 +1200,18 @@ def posix_day_time_to_datetime(context):
         return context.parameter("year")
 
     def date():
-        return context.use("d")
+        return context.use("rule_date")
 
     on_date = context.sequence(
         context.let(
-            "s",
+            "second",
             context.subtract(
                 context.wrap(context.get(context.parameter("day_time"), "time", "second"), "i64"),
                 context.wrap(context.parameter("offset"), "i64"),
             ),
         ),
-        context.let("negative", context.less(context.use("s"), context.constant_i64(0))),
-        *_div_euclid(context, "s", "days", 86400),
+        context.let("negative", context.less(context.use("second"), context.constant_i64(0))),
+        *_div_euclid(context, "second", "days", 86400),
         context.let("day", context.add(_epoch(context, date()), context.use("days"))),
         context.if_(
             _outside_dates(context, lambda: context.use("day")),
@@ -1216,7 +1228,7 @@ def posix_day_time_to_datetime(context):
             context.new(
                 DATETIME,
                 date=context.use("date"),
-                time=context.call("ts_time_from_second", context.wrap(context.use("s"), "i32")),
+                time=context.call("ts_time_from_second", context.wrap(context.use("second"), "i32")),
             )
         ),
     )
@@ -1224,13 +1236,13 @@ def posix_day_time_to_datetime(context):
         context.match(
             context.call("posix_day_to_date", context.get(context.parameter("day_time"), "date"), year()),
             [("some", on_date), ("none", context.return_(_year_max(context, year)))],
-            bind="d",
+            bind="rule_date",
         ),
     )
 
 
 def _less(context, left, right):
-    return context.call("posix_datetime_lt", left, right)
+    return context.call("posix_datetime_less", left, right)
 
 
 @function(
@@ -1311,13 +1323,13 @@ def posix_dst_info_wall(context):
     return context.return_(context.new(DST_INFO, start=at("start"), end=at("end")))
 
 
-@function("posix_dst_info_in_dst", [("info", DST_INFO), ("dt", DATETIME)], "bool", calls=["posix_datetime_lt"])
+@function("posix_dst_info_in_dst", [("info", DST_INFO), ("datetime", DATETIME)], "bool", calls=["posix_datetime_less"])
 def posix_dst_info_in_dst(context):
     """jiff-core's `DstInfo::in_dst`."""
     start, end, datetime = (
         (lambda: context.get(context.parameter("info"), "start")),
         (lambda: context.get(context.parameter("info"), "end")),
-        (lambda: context.parameter("dt")),
+        (lambda: context.parameter("datetime")),
     )
     return context.return_(
         context.if_(
@@ -1330,7 +1342,7 @@ def posix_dst_info_in_dst(context):
     )
 
 
-@function("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_lt"])
+@function("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_less"])
 def posix_dst_info_ordered(context):
     """jiff-core's `DstInfo::ordered`: the range's earlier datetime as `start`, its later as `end`."""
     start, end = (lambda: context.get(context.parameter("info"), "start")), (
@@ -1355,13 +1367,13 @@ def _utc(context):
 
 def _utc_info(context):
     """Statements binding `dt` (the parameter `timestamp` in UTC) and `info` (the DST range of its year, of the DST
-    `d` bound by a match)."""
+    `dst` bound by a match)."""
     return [
         context.let("dt", context.call("timestamp_to_datetime", context.parameter("timestamp"), _utc(context))),
         context.let(
             "info",
             context.call(
-                "posix_dst_info_utc", context.use("d"), _std(context), context.get(context.use("dt"), "date", "year")
+                "posix_dst_info_utc", context.use("dst"), _std(context), context.get(context.use("dt"), "date", "year")
             ),
         ),
     ]
@@ -1383,14 +1395,14 @@ def _by_dst(context, dst_value, std_value):
         *_in_dst_utc(context), context.return_(context.if_(context.use("in_dst"), dst_value(), std_value()))
     )
     return context.match(
-        context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.return_(std_value()))], bind="d"
+        context.get(context.parameter("tz"), "dst"), [("some", dst), ("none", context.return_(std_value()))], bind="dst"
     )
 
 
 @function("posix_tz_to_offset", [("tz", TZ), ("timestamp", TIMESTAMP)], OFFSET, calls=UTC_CALLS)
 def posix_tz_to_offset(context):
     """jiff-core's `TimeZone::to_offset`."""
-    return _by_dst(context, lambda: context.get(context.use("d"), "offset"), lambda: _std(context))
+    return _by_dst(context, lambda: context.get(context.use("dst"), "offset"), lambda: _std(context))
 
 
 def _info(context, kind, offset, abbreviation, struct_=OFFSET_INFO, **fields):
@@ -1405,8 +1417,8 @@ def _dst_info(context, struct_=OFFSET_INFO, **fields):
     return _info(
         context,
         "yes",
-        context.get(context.use("d"), "offset"),
-        context.get(context.use("d"), "abbrev"),
+        context.get(context.use("dst"), "offset"),
+        context.get(context.use("dst"), "abbrev"),
         struct_,
         **fields,
     )
@@ -1426,7 +1438,7 @@ def posix_tz_to_offset_info(context):
         "posix_dst_info_wall",
         "posix_dst_info_in_dst",
         "posix_datetime_saturating_add_seconds",
-        "posix_datetime_lt",
+        "posix_datetime_less",
     ],
 )
 def posix_tz_to_ambiguous_offset(context):
@@ -1440,7 +1452,7 @@ def posix_tz_to_ambiguous_offset(context):
         return _std(context)
 
     def dst():
-        return context.get(context.use("d"), "offset")
+        return context.get(context.use("dst"), "offset")
 
     def info(field):
         return context.get(context.use("info"), field)
@@ -1479,7 +1491,7 @@ def posix_tz_to_ambiguous_offset(context):
     )
     some = context.sequence(
         context.let(
-            "info", context.call("posix_dst_info_wall", context.use("d"), context.get(datetime(), "date", "year"))
+            "info", context.call("posix_dst_info_wall", context.use("dst"), context.get(datetime(), "date", "year"))
         ),
         context.let("diff", context.subtract(context.get(dst(), "seconds"), context.get(std(), "seconds"))),
         context.if_(context.equal(diff(), context.constant_i32(0)), unambiguous(std())),
@@ -1488,31 +1500,31 @@ def posix_tz_to_ambiguous_offset(context):
         ahead,
     )
     return context.match(
-        context.get(context.parameter("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="d"
+        context.get(context.parameter("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="dst"
     )
 
 
-TRANSITION_CALLS = UTC_CALLS + ["posix_dst_info_ordered", "posix_datetime_lt", "posix_datetime_to_timestamp_utc"]
+TRANSITION_CALLS = UTC_CALLS + ["posix_dst_info_ordered", "posix_datetime_less", "posix_datetime_to_timestamp_utc"]
 
 
 def _transition(context, at, info):
     """Returns the transition at the UTC datetime `at()` with the DST range `info()` (none outside the
     timestamps)."""
-    at_datetime = context.call("timestamp_to_datetime", context.use("ts"), _utc(context))
+    at_datetime = context.call("timestamp_to_datetime", context.use("transition_timestamp"), _utc(context))
     in_dst = context.call("posix_dst_info_in_dst", info(), at_datetime)
     found = context.some(
         OPTION_TRANSITION,
         context.if_(
             in_dst,
-            _dst_info(context, TRANSITION, timestamp=context.use("ts")),
-            _std_info(context, TRANSITION, timestamp=context.use("ts")),
+            _dst_info(context, TRANSITION, timestamp=context.use("transition_timestamp")),
+            _std_info(context, TRANSITION, timestamp=context.use("transition_timestamp")),
         ),
     )
     return context.return_(
         context.match(
             context.call("posix_datetime_to_timestamp_utc", at()),
             [("some", found), ("none", context.none(OPTION_TRANSITION))],
-            bind="ts",
+            bind="transition_timestamp",
         )
     )
 
@@ -1527,7 +1539,7 @@ def _transition_function(name, before):
             return context.use("dt")
 
         def option_field(field):
-            return context.get(context.use("o"), field)
+            return context.get(context.use("ordered"), field)
 
         def year():
             return context.get(datetime(), "date", "year")
@@ -1545,7 +1557,7 @@ def _transition_function(name, before):
             first = _less(context, datetime(), option_field(near))
             second = _less(context, datetime(), option_field(far))
         other_info = context.call(
-            "posix_dst_info_utc", context.use("d"), _std(context), context.add(year(), context.constant(step, "i16"))
+            "posix_dst_info_utc", context.use("dst"), _std(context), context.add(year(), context.constant(step, "i16"))
         )
         at = context.if_(
             first,
@@ -1553,25 +1565,25 @@ def _transition_function(name, before):
             context.if_(
                 second,
                 option_field(far),
-                context.get(context.call("posix_dst_info_ordered", context.use("info2")), other_edge),
+                context.get(context.call("posix_dst_info_ordered", context.use("transition_info")), other_edge),
             ),
         )
         some = context.sequence(
             *_utc_info(context),
-            context.let("o", context.call("posix_dst_info_ordered", context.use("info"))),
-            context.let("other", other),
+            context.let("ordered", context.call("posix_dst_info_ordered", context.use("info"))),
+            context.let("other_year", other),
             context.if_(
-                context.and_(context.use("other"), context.equal(year(), context.constant(edge, "i16"))),
+                context.and_(context.use("other_year"), context.equal(year(), context.constant(edge, "i16"))),
                 context.return_(context.none(OPTION_TRANSITION)),
             ),
-            context.let("info2", context.if_(context.use("other"), other_info, context.use("info"))),
+            context.let("transition_info", context.if_(context.use("other_year"), other_info, context.use("info"))),
             context.let("at", at),
-            _transition(context, lambda: context.use("at"), lambda: context.use("info2")),
+            _transition(context, lambda: context.use("at"), lambda: context.use("transition_info")),
         )
         return context.match(
             context.get(context.parameter("tz"), "dst"),
             [("some", some), ("none", context.return_(context.none(OPTION_TRANSITION)))],
-            bind="d",
+            bind="dst",
         )
 
 
@@ -2236,7 +2248,7 @@ impl Out for jiff_core::tz::posix::TimeZone {
 
 impl Out for (jiff_core::tz::posix::TimeZone, usize) {
     fn out(&self) -> String {
-        format!("{{\"tz\":{},\"len\":{}}}", self.0.out(), self.1)
+        format!("{{\"tz\":{},\"length\":{}}}", self.0.out(), self.1)
     }
 }
 

@@ -5,8 +5,8 @@ in on overflow (`new`, `abs`, `from_<unit>_i128`) are fallible, failing with `si
 panicking on a bad float (`from_secs_f64`, `mul_f64`, `div_f64`) fail with the error of `try_from_secs_f64` they
 unwrap. The i128 totals and constructors use int128.py's functions. jiff's f32 methods aren't ported (no f32 prim).
 
-The statement helpers here (`sd_add`, `balance`, `add_overflows`, ...) are shared with offset.py and timestamp.py,
-which do signed duration arithmetic inside their own bodies (with their own errors)."""
+The statement helpers here (`signed_duration_add`, `balance`, `add_overflows`, ...) are shared with offset.py and
+timestamp.py, which do signed duration arithmetic inside their own bodies (with their own errors)."""
 
 from .spec import I64_MAX, I64_MIN, NANOSECONDS_PER_SECOND, Case, error, function, option, struct
 
@@ -20,8 +20,8 @@ SUBSEC_MAX = NANOSECONDS_PER_SECOND - 1
 
 
 def add_overflows(context, left, right):
-    """A bool: the i64 sum `a() + b()` (thunks, without effects) overflows (the bound is computed only on the side
-    where it can't overflow itself)."""
+    """A bool: the i64 sum `left() + right()` (thunks, without effects) overflows (the bound is computed only on the
+    side where it can't overflow itself)."""
     below = context.if_(
         context.less(right(), context.constant_i64(0)),
         context.less(left(), context.subtract(context.constant_i64(I64_MIN), right())),
@@ -35,7 +35,7 @@ def add_overflows(context, left, right):
 
 
 def is_negative(context, duration):
-    """The signed duration `d()` (a thunk) is negative."""
+    """The signed duration `duration()` (a thunk) is negative."""
     return context.or_(
         context.less(context.get(duration(), "secs"), context.constant_i64(0)),
         context.less(context.get(duration(), "nanos"), context.constant_i32(0)),
@@ -50,7 +50,8 @@ def is_positive(context, duration):
 
 
 def balance(context, seconds_local, nanoseconds_local):
-    """Statements giving the locals `s` (i64) and `n` (i32, `|n| < 10^9`) the same sign, moving one second toward
+    """Statements giving the locals `seconds_local` (i64) and `nanoseconds_local` (i32,
+    `|nanoseconds_local| < 10^9`) the same sign, moving one second toward
     zero (never overflows)."""
     seconds, nanoseconds = (lambda: context.use(seconds_local)), (lambda: context.use(nanoseconds_local))
     return context.sequence(
@@ -92,7 +93,7 @@ def signed_duration_maximum(context):
 
 
 def signed_duration_negate(context, duration):
-    """The negation of the signed duration `d()` whose seconds aren't `i64::MIN`."""
+    """The negation of the signed duration `duration()` whose seconds aren't `i64::MIN`."""
     return signed_duration_value(
         context, context.negate(context.get(duration(), "secs")), context.negate(context.get(duration(), "nanos"))
     )
@@ -103,9 +104,10 @@ def seconds_is_min(context, duration):
 
 
 def signed_duration_add(context, left, right, overflow, done):
-    """Statements adding the signed durations `a()`, `b()` (jiff's `checked_add`) into the locals `__ss`, `__sn`, then
-    `done()`. On overflow, `overflow()` (a statement leaving the body); `overflow` None: the sum can't overflow."""
-    seconds, nanoseconds = (lambda: context.use("__ss")), (lambda: context.use("__sn"))
+    """Statements adding the signed durations `left()`, `right()` (jiff's `checked_add`) into the locals
+    `__sum_seconds`, `__sum_nanoseconds`, then `done()`. On overflow, `overflow()` (a statement leaving the body);
+    `overflow` None: the sum can't overflow."""
+    seconds, nanoseconds = (lambda: context.use("__sum_seconds")), (lambda: context.use("__sum_nanoseconds"))
     left_seconds, right_seconds = (lambda: context.get(left(), "secs")), (lambda: context.get(right(), "secs"))
     checks = [] if overflow is None else [context.if_(add_overflows(context, left_seconds, right_seconds), overflow())]
     carry_up = (
@@ -116,8 +118,8 @@ def signed_duration_add(context, left, right, overflow, done):
     )
     return context.sequence(
         *checks,
-        context.let("__ss", context.add(left_seconds(), right_seconds())),
-        context.let("__sn", context.add(context.get(left(), "nanos"), context.get(right(), "nanos"))),
+        context.let("__sum_seconds", context.add(left_seconds(), right_seconds())),
+        context.let("__sum_nanoseconds", context.add(context.get(left(), "nanos"), context.get(right(), "nanos"))),
         context.if_(
             context.not_equal(nanoseconds(), context.constant_i32(0)),
             context.sequence(
@@ -141,7 +143,7 @@ def signed_duration_add(context, left, right, overflow, done):
                         ),
                     ),
                 ),
-                balance(context, "__ss", "__sn"),
+                balance(context, "__sum_seconds", "__sum_nanoseconds"),
             ),
         ),
         done(),
@@ -149,7 +151,7 @@ def signed_duration_add(context, left, right, overflow, done):
 
 
 def signed_duration_sum(context):
-    return signed_duration_value(context, context.use("__ss"), context.use("__sn"))
+    return signed_duration_value(context, context.use("__sum_seconds"), context.use("__sum_nanoseconds"))
 
 
 def _overflow(context):
@@ -174,10 +176,10 @@ def _duration_parameter(context, name="duration"):
 
 @function("signed_duration_new", [("secs", "i64"), ("nanos", "i32")], SIGNED_DURATION, fallible=True)
 def signed_duration_new(context):
-    seconds, nanoseconds = (lambda: context.use("s")), (lambda: context.use("n"))
+    seconds, nanoseconds = (lambda: context.use("seconds")), (lambda: context.use("nanoseconds"))
     return context.sequence(
-        context.let("s", context.parameter("secs")),
-        context.let("n", context.parameter("nanos")),
+        context.let("seconds", context.parameter("secs")),
+        context.let("nanoseconds", context.parameter("nanos")),
         context.if_(
             context.not_(
                 context.and_(
@@ -187,17 +189,17 @@ def signed_duration_new(context):
             ),
             context.sequence(
                 context.let(
-                    "add",
+                    "addsecs",
                     context.wrap(context.divide(nanoseconds(), context.constant_i32(NANOSECONDS_PER_SECOND)), "i64"),
                 ),
-                context.if_(add_overflows(context, seconds, lambda: context.use("add")), _overflow(context)),
-                context.set(seconds(), context.add(seconds(), context.use("add"))),
+                context.if_(add_overflows(context, seconds, lambda: context.use("addsecs")), _overflow(context)),
+                context.set(seconds(), context.add(seconds(), context.use("addsecs"))),
                 context.set(
                     nanoseconds(), context.remainder(nanoseconds(), context.constant_i32(NANOSECONDS_PER_SECOND))
                 ),
             ),
         ),
-        balance(context, "s", "n"),
+        balance(context, "seconds", "nanoseconds"),
         context.return_(signed_duration_value(context, seconds(), nanoseconds())),
     )
 
@@ -457,11 +459,11 @@ def signed_duration_saturating_sub(context):
 
 
 def _multiply(context, overflow, done):
-    """`checked_mul` of the parameters `duration` and `rhs` (i32), `overflow()` leaving on overflow, `done(v)` with
-    the product `v`."""
+    """`checked_mul` of the parameters `duration` and `rhs` (i32), `overflow()` leaving on overflow, `done(product)`
+    with the product."""
     duration = _duration_parameter(context)
     factor, secs, added_seconds = (
-        (lambda: context.use("r")),
+        (lambda: context.use("factor")),
         (lambda: context.get(duration(), "secs")),
         (lambda: context.use("addsecs")),
     )
@@ -470,10 +472,15 @@ def _multiply(context, overflow, done):
         return context.constant_i64(NANOSECONDS_PER_SECOND)
 
     return context.sequence(
-        context.let("r", context.wrap(context.parameter("rhs"), "i64")),
-        context.let("n64", context.multiply(context.wrap(context.get(duration(), "nanos"), "i64"), factor())),
-        context.let("addsecs", context.divide(context.use("n64"), nanoseconds_per_second())),
-        context.let("nanos", context.wrap(context.remainder(context.use("n64"), nanoseconds_per_second()), "i32")),
+        context.let("factor", context.wrap(context.parameter("rhs"), "i64")),
+        context.let(
+            "nanoseconds_product", context.multiply(context.wrap(context.get(duration(), "nanos"), "i64"), factor())
+        ),
+        context.let("addsecs", context.divide(context.use("nanoseconds_product"), nanoseconds_per_second())),
+        context.let(
+            "nanos",
+            context.wrap(context.remainder(context.use("nanoseconds_product"), nanoseconds_per_second()), "i32"),
+        ),
         context.if_(
             context.greater(factor(), context.constant_i64(0)),
             context.if_(
@@ -529,7 +536,7 @@ def signed_duration_checked_div(context):
     duration = _duration_parameter(context)
 
     def divisor():
-        return context.use("r")
+        return context.use("divisor")
 
     return context.sequence(
         context.if_(context.equal(context.parameter("rhs"), context.constant_i32(0)), _none(context)),
@@ -539,13 +546,13 @@ def signed_duration_checked_div(context):
             ),
             _none(context),
         ),
-        context.let("r", context.wrap(context.parameter("rhs"), "i64")),
+        context.let("divisor", context.wrap(context.parameter("rhs"), "i64")),
         context.let("secs", context.divide(context.get(duration(), "secs"), divisor())),
         context.let("addsecs", context.remainder(context.get(duration(), "secs"), divisor())),
         context.let("nanos", context.divide(context.get(duration(), "nanos"), context.parameter("rhs"))),
         context.let("addnanos", context.remainder(context.get(duration(), "nanos"), context.parameter("rhs"))),
         context.let(
-            "left",
+            "leftover_nanos",
             context.add(
                 context.multiply(context.use("addsecs"), context.constant_i64(NANOSECONDS_PER_SECOND)),
                 context.wrap(context.use("addnanos"), "i64"),
@@ -553,7 +560,9 @@ def signed_duration_checked_div(context):
         ),
         context.set(
             context.use("nanos"),
-            context.add(context.use("nanos"), context.wrap(context.divide(context.use("left"), divisor()), "i32")),
+            context.add(
+                context.use("nanos"), context.wrap(context.divide(context.use("leftover_nanos"), divisor()), "i32")
+            ),
         ),
         _some(context, signed_duration_value(context, context.use("secs"), context.use("nanos"))),
     )
@@ -561,23 +570,25 @@ def signed_duration_checked_div(context):
 
 # --- i128 totals and constructors ---
 
-I128_TOTALS = ["i128_from_i64", "i128_mul", "i128_add"]
+I128_TOTALS = ["i128_from_i64", "i128_multiply", "i128_add"]
 
 
 def i128_total(context, secs, subsecond, per_second):
-    """`secs * per_sec + sub` as an i128 (`secs()`, `sub()` thunks of i64 values): jiff's `as_<unit>` totals, which
-    never overflow an i128."""
+    """`secs * per_second + subsecond` as an i128 (`secs()`, `subsecond()` thunks of i64 values): jiff's `as_<unit>`
+    totals, which never overflow an i128."""
 
     def wide(value):
         return context.call("i128_from_i64", value)
 
     return context.call(
-        "i128_add", context.call("i128_mul", wide(secs()), wide(context.constant_i64(per_second))), wide(subsecond())
+        "i128_add",
+        context.call("i128_multiply", wide(secs()), wide(context.constant_i64(per_second))),
+        wide(subsecond()),
     )
 
 
 def subsec_units(context, nanos, per_second):
-    """The subsecond nanoseconds `nanos` (an i32) in whole units of `1 / per_sec` seconds, as an i64."""
+    """The subsecond nanoseconds `nanos` (an i32) in whole units of `1 / per_second` seconds, as an i64."""
     return context.wrap(context.divide(nanos, context.constant_i32(NANOSECONDS_PER_SECOND // per_second)), "i64")
 
 
@@ -605,40 +616,47 @@ def signed_duration_as_nanos(context):
     return _as_total(context, NANOSECONDS_PER_SECOND)
 
 
-I128_SPLIT = ["i128_from_i64", "i128_div", "i128_rem", "i128_to_i64", "i128_as_i64"]
+I128_SPLIT = ["i128_from_i64", "i128_divide", "i128_remainder", "i128_to_i64", "i128_as_i64"]
 
 
 def i128_split(context, name, per_second, out_of_range, done):
-    """Splits the i128 parameter `name` of a unit `per_sec` to the second into whole seconds and the remainder:
-    `out_of_range()` leaves when the seconds don't fit an i64, else `done(secs, rem)` (expressions: i64 seconds, i64
-    remainder, `|rem| < per_sec`)."""
+    """Splits the i128 parameter `name` of a unit `per_second` to the second into whole seconds and the
+    remainder: `out_of_range()` leaves when the seconds don't fit an i64, else `done(seconds, remainder)`
+    (expressions: i64 seconds, i64 remainder, `|remainder| < per_second`)."""
 
     def per():
         return context.call("i128_from_i64", context.constant_i64(per_second))
 
-    remainder = context.call("i128_as_i64", context.call("i128_rem", context.parameter(name), per()))
+    remainder = context.call("i128_as_i64", context.call("i128_remainder", context.parameter(name), per()))
     return context.match(
-        context.call("i128_to_i64", context.call("i128_div", context.parameter(name), per())),
+        context.call("i128_to_i64", context.call("i128_divide", context.parameter(name), per())),
         [
-            ("some", context.sequence(context.let("rem", remainder), done(context.use("secs"), context.use("rem")))),
+            (
+                "some",
+                context.sequence(
+                    context.let("remainder", remainder), done(context.use("seconds"), context.use("remainder"))
+                ),
+            ),
             ("none", out_of_range()),
         ],
-        bind="secs",
+        bind="seconds",
     )
 
 
 def _try_from_i128(context, name, per_second, out_of_range, done):
-    """`SignedDuration::try_from_<unit>_i128` of the i128 parameter `name`: `done(v)` with the duration."""
+    """`SignedDuration::try_from_<unit>_i128` of the i128 parameter `name`: `done(value)` with the duration."""
 
-    def nanos(rem):
-        return context.multiply(context.wrap(rem, "i32"), context.constant_i32(NANOSECONDS_PER_SECOND // per_second))
+    def nanos(remainder):
+        return context.multiply(
+            context.wrap(remainder, "i32"), context.constant_i32(NANOSECONDS_PER_SECOND // per_second)
+        )
 
     return i128_split(
         context,
         name,
         per_second,
         out_of_range,
-        lambda secs, rem: done(signed_duration_value(context, secs, nanos(rem))),
+        lambda secs, remainder: done(signed_duration_value(context, secs, nanos(remainder))),
     )
 
 
@@ -676,7 +694,7 @@ def _f64_i64_bound(context):
 
 
 def _as_f64(context, duration, secs_scale, nanos_per):
-    """`(secs as f64) * secs_scale + (nanos as f64) / nanos_per` of the signed duration `d()` (no scaling of the
+    """`(secs as f64) * secs_scale + (nanos as f64) / nanos_per` of the signed duration `duration()` (no scaling of the
     seconds when `secs_scale` is None)."""
     secs = context.to_float(context.get(duration(), "secs"))
     if secs_scale is not None:
@@ -711,17 +729,17 @@ def signed_duration_try_from_secs_f64(context):
     of 10^9 needs a fraction, so seconds below 2^52 in magnitude: the carry into the seconds never overflows (jiff's
     `checked_add` there can't fail)."""
     seconds_float, seconds, nanoseconds = (
-        (lambda: context.use("x")),
-        (lambda: context.use("s")),
-        (lambda: context.use("n")),
+        (lambda: context.use("seconds_float")),
+        (lambda: context.use("seconds")),
+        (lambda: context.use("nanoseconds")),
     )
     nanoseconds_float, nanoseconds_truncated, fraction = (
-        (lambda: context.use("y")),
-        (lambda: context.use("t")),
-        (lambda: context.use("r")),
+        (lambda: context.use("nanoseconds_float")),
+        (lambda: context.use("nanoseconds_truncated")),
+        (lambda: context.use("fraction")),
     )
     return context.sequence(
-        context.let("x", context.parameter("secs")),
+        context.let("seconds_float", context.parameter("secs")),
         context.if_(
             context.not_(context.equal(context.subtract(seconds_float(), seconds_float()), f64_constant(context, 0))),
             context.fail("signed_duration_convert_non_finite"),
@@ -736,7 +754,7 @@ def signed_duration_try_from_secs_f64(context):
             context.fail("signed_duration_float_out_of_range"),
         ),
         context.let(
-            "s",
+            "seconds",
             context.if_(
                 context.greater_or_equal(seconds_float(), context.negate(_f64_i64_bound(context))),
                 context.constant_i64(I64_MAX),
@@ -744,14 +762,14 @@ def signed_duration_try_from_secs_f64(context):
             ),
         ),
         context.let(
-            "y",
+            "nanoseconds_float",
             context.multiply(
                 context.subtract(seconds_float(), context.to_float(seconds())),
                 f64_constant(context, NANOSECONDS_PER_SECOND),
             ),
         ),
-        context.let("t", context.truncate(nanoseconds_float(), "i64")),
-        context.let("r", context.subtract(nanoseconds_float(), context.to_float(nanoseconds_truncated()))),
+        context.let("nanoseconds_truncated", context.truncate(nanoseconds_float(), "i64")),
+        context.let("fraction", context.subtract(nanoseconds_float(), context.to_float(nanoseconds_truncated()))),
         context.if_(
             context.greater_or_equal(fraction(), f64_constant(context, 0.5)),
             context.set(nanoseconds_truncated(), context.add(nanoseconds_truncated(), context.constant_i64(1))),
@@ -760,7 +778,7 @@ def signed_duration_try_from_secs_f64(context):
             context.less_or_equal(fraction(), f64_constant(context, -0.5)),
             context.set(nanoseconds_truncated(), context.subtract(nanoseconds_truncated(), context.constant_i64(1))),
         ),
-        context.let("n", context.wrap(nanoseconds_truncated(), "i32")),
+        context.let("nanoseconds", context.wrap(nanoseconds_truncated(), "i32")),
         context.if_(
             context.equal(nanoseconds(), context.constant_i32(NANOSECONDS_PER_SECOND)),
             context.sequence(

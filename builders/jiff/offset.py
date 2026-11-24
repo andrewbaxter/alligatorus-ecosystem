@@ -32,8 +32,8 @@ def _seconds(context, name):
 @function("offset_from_seconds", [("seconds", "i32")], OFFSET, fallible=True)
 def offset_from_seconds(context):
     return context.sequence(
-        context.let("s", context.wrap(context.parameter("seconds"), "i64")),
-        context.check("s", "offset_total_seconds"),
+        context.let("total_seconds", context.wrap(context.parameter("seconds"), "i64")),
+        context.check("total_seconds", "offset_total_seconds"),
         context.return_(offset_value(context, context.parameter("seconds"))),
     )
 
@@ -42,11 +42,11 @@ def offset_from_seconds(context):
 def offset_from_hours(context):
     return context.sequence(
         context.let(
-            "s",
+            "total_seconds",
             context.multiply(context.wrap(context.parameter("hours"), "i64"), context.constant_i64(SECONDS_PER_HOUR)),
         ),
-        context.check("s", "offset_total_seconds"),
-        context.return_(_seconds(context, "s")),
+        context.check("total_seconds", "offset_total_seconds"),
+        context.return_(_seconds(context, "total_seconds")),
     )
 
 
@@ -183,7 +183,7 @@ def offset_saturating_sub(context):
 
 
 def _between(context, start, end):
-    """The signed duration from the offset parameter `a` to `b` (`SignedDuration::offset_until`)."""
+    """The signed duration from the offset parameter `start` to `end` (`SignedDuration::offset_until`)."""
     difference = context.subtract(
         context.wrap(seconds_of(context, end), "i64"), context.wrap(seconds_of(context, start), "i64")
     )
@@ -212,9 +212,11 @@ def offset_to_signed_duration(context):
 def offset_try_from_signed_duration(context):
     """`Offset::try_from(SignedDuration)`: the duration rounded half away from zero to the second (saturating at the
     i64 limits)."""
-    seconds, nanoseconds = (lambda: context.use("s")), (lambda: context.get(context.parameter("duration"), "nanos"))
+    seconds, nanoseconds = (lambda: context.use("total_seconds")), (
+        lambda: context.get(context.parameter("duration"), "nanos")
+    )
     return context.sequence(
-        context.let("s", context.get(context.parameter("duration"), "secs")),
+        context.let("total_seconds", context.get(context.parameter("duration"), "secs")),
         context.if_(
             context.and_(
                 context.greater_or_equal(nanoseconds(), context.constant_i32(500_000_000)),
@@ -233,7 +235,7 @@ def offset_try_from_signed_duration(context):
             context.not_(context.in_bounds(seconds, "offset_total_seconds")),
             context.fail("offset_overflow_signed_duration"),
         ),
-        context.return_(_seconds(context, "s")),
+        context.return_(_seconds(context, "total_seconds")),
     )
 
 

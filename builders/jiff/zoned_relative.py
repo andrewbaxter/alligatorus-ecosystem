@@ -89,7 +89,7 @@ error("span_to_duration_zoned_failed")
 
 def _or_fail(context, call, variant):
     """The value of the fallible call `call` (round.call_result's union), failing with `variant` (jiff's context)."""
-    name = context.fresh("ctx")
+    name = context.fresh("result")
     return context.match(call, [("ok", context.use(name)), ("err", context.fail(variant))], bind=name)
 
 
@@ -108,11 +108,11 @@ difference_functions("zoned", ZONED_REF, ZONED_DIFFERENCE, "trunc", "nanosecond"
     fallible=True,
     calls=[
         "time_zone_clone",
-        "zoned_cmp",
+        "zoned_compare",
         "span_new",
         "unit_rank",
         "timestamp_difference_until_with_largest_unit",
-        "time_zone_eq",
+        "time_zone_equal",
         "time_to_nanosecond",
         "span_try_days",
         "date_checked_add",
@@ -136,13 +136,13 @@ def zoned_until_outcome(context):
     zoned_field, difference_field = _parameter_field(context, "zoned"), _parameter_field(context, "difference")
     sign, largest = (lambda: context.use("sign")), (lambda: context.use("largest"))
 
-    def nanos(time):
+    def nanoseconds(time):
         return context.call("time_to_nanosecond", time)
 
     time_sign = _sign_of(
         context,
         lambda: context.subtract(
-            nanos(zoned_field("datetime", "time")), nanos(difference_field("zoned", "datetime", "time"))
+            nanoseconds(zoned_field("datetime", "time")), nanoseconds(difference_field("zoned", "datetime", "time"))
         ),
         "i64",
     )
@@ -160,36 +160,40 @@ def zoned_until_outcome(context):
 
     default = rounding.unit_max(context, lambda: round_field("smallest"), lambda: _unit(context, "hour"))
 
-    def mid():
+    def middle_datetime():
         days = context.call(
             "span_try_days",
             context.call("span_new"),
-            context.multiply(context.use("day_correct"), context.negate(context.wrap(sign(), "i64"))),
+            context.multiply(context.use("day_correction"), context.negate(context.wrap(sign(), "i64"))),
         )
         moved = rounding.call_result(context, "date_checked_add", difference_field("zoned", "datetime", "date"), days)
         return context.call(
             "date_to_datetime", _or_fail(context, moved, "zoned_add_days"), zoned_field("datetime", "time")
         )
 
-    def zoned_middle():
+    def middle_zoned():
         made = rounding.call_result(
-            context, "datetime_to_zoned", context.use("mid"), context.call("time_zone_clone", zoned_field("time_zone"))
+            context,
+            "datetime_to_zoned",
+            context.use("middle_datetime"),
+            context.call("time_zone_clone", zoned_field("time_zone")),
         )
         return _or_fail(context, made, "zoned_convert_intermediate_datetime")
 
     def overshoots():
         return context.equal(
-            context.call("zoned_cmp", difference_field("zoned"), context.use("zmid")), context.negate(sign())
+            context.call("zoned_compare", difference_field("zoned"), context.use("middle_zoned")),
+            context.negate(sign()),
         )
 
-    date_diff = context.new(
+    date_difference = context.new(
         DIFFERENCE["date"],
-        date=context.get(context.use("mid"), "date"),
+        date=context.get(context.use("middle_datetime"), "date"),
         round=_round_default(context, "trunc", "day", largest()),
     )
 
     def middle_timestamp():
-        return context.get(context.use("zmid"), "timestamp")
+        return context.get(context.use("middle_zoned"), "timestamp")
 
     remainder = context.call(
         "relative_duration_sub",
@@ -197,47 +201,49 @@ def zoned_until_outcome(context):
         as_duration(context, middle_timestamp),
     )
     return context.sequence(
-        context.let("sign", context.call("zoned_cmp", difference_field("zoned"), context.parameter("zoned"))),
+        context.let("sign", context.call("zoned_compare", difference_field("zoned"), context.parameter("zoned"))),
         context.if_(context.equal(sign(), context.constant(0, "i8")), outcome("span", context.call("span_new"))),
         context.let(
             "largest",
-            context.match(round_field("largest"), [("some", context.use("__lg")), ("none", default)], bind="__lg"),
+            context.match(
+                round_field("largest"), [("some", context.use("__largest")), ("none", default)], bind="__largest"
+            ),
         ),
         context.if_(_rank_compare(context, context.less, largest(), "day"), outcome("span", by_timestamps)),
         context.if_(
             context.not_(
-                context.call("time_zone_eq", zoned_field("time_zone"), difference_field("zoned", "time_zone"))
+                context.call("time_zone_equal", zoned_field("time_zone"), difference_field("zoned", "time_zone"))
             ),
             context.fail("zoned_mismatch_time_zone_until", largest()),
         ),
         context.let(
-            "day_correct",
+            "day_correction",
             context.if_(context.equal(time_sign, sign()), context.constant_i64(1), context.constant_i64(0)),
         ),
-        context.let("mid", mid()),
-        context.let("zmid", zoned_middle()),
+        context.let("middle_datetime", middle_datetime()),
+        context.let("middle_zoned", middle_zoned()),
         context.if_(
             overshoots(),
             context.sequence(
                 context.if_(context.less(sign(), context.constant(0, "i8")), outcome("overshoot_negative")),
                 context.set(
-                    context.use("day_correct"), context.add(context.use("day_correct"), context.constant_i64(1))
+                    context.use("day_correction"), context.add(context.use("day_correction"), context.constant_i64(1))
                 ),
-                context.set(context.use("mid"), mid()),
-                context.set(context.use("zmid"), zoned_middle()),
+                context.set(context.use("middle_datetime"), middle_datetime()),
+                context.set(context.use("middle_zoned"), middle_zoned()),
                 context.if_(overshoots(), outcome("overshoot_twice")),
             ),
         ),
         context.let("remainder", remainder),
         context.let(
             "date_span",
-            context.call("date_difference_since_with_largest_unit", date_diff, zoned_field("datetime", "date")),
+            context.call("date_difference_since_with_largest_unit", date_difference, zoned_field("datetime", "date")),
         ),
         context.let(
-            "s", context.call("span_from_invariant_duration", _unit(context, "hour"), context.use("remainder"))
+            "span", context.call("span_from_invariant_duration", _unit(context, "hour"), context.use("remainder"))
         ),
-        _with_calendar(context, "s", _local_field(context, "date_span")),
-        outcome("span", context.use("s")),
+        _with_calendar(context, "span", _local_field(context, "date_span")),
+        outcome("span", context.use("span")),
     )
 
 
@@ -284,7 +290,7 @@ def _zoned_difference_result(since):
             since,
             False,
             helper,
-            lambda context: context.call("span_round_zoned", context.use("s"), round_, context.parameter("zoned")),
+            lambda context: context.call("span_round_zoned", context.use("span"), round_, context.parameter("zoned")),
         )
 
 
@@ -333,12 +339,16 @@ def relative_zoned_until(context):
     """`RelativeZoned::until`: `zoned.until((largest, other))` (truncating to nanoseconds: no rounding); its errors
     in jiff's context, its panics not."""
     round_ = _round_default(context, "trunc", "nanosecond", context.parameter("largest"))
-    diff = context.new(ZONED_DIFFERENCE, zoned=context.call("zoned_clone", context.parameter("other")), round=round_)
-    call = rounding.call_result(context, "zoned_until_outcome", context.use("diff"), context.parameter("relative"))
+    difference = context.new(
+        ZONED_DIFFERENCE, zoned=context.call("zoned_clone", context.parameter("other")), round=round_
+    )
+    call = rounding.call_result(
+        context, "zoned_until_outcome", context.use("difference"), context.parameter("relative")
+    )
     return context.sequence(
-        context.let("diff", diff),
-        _context_let(context, "o", call, "span_between_zoned_failed", lambda: context.parameter("largest")),
-        _outcome(context, context.use("o")),
+        context.let("difference", difference),
+        _context_let(context, "outcome", call, "span_between_zoned_failed", lambda: context.parameter("largest")),
+        _outcome(context, context.use("outcome")),
     )
 
 
@@ -351,20 +361,20 @@ def _by_relative(context, unit, invariant, body):
     )
 
 
-def _nudge(context, inc, largest, calendar, invariant):
+def _nudge(context, increment, largest, calendar, invariant):
     """The zoned kind's `nudge`: by calendar lengths for an increment of days or more, by the zoned day
     (`span_nudge_relative_zoned_time`) for a largest unit of days or more, invariantly otherwise (over the relative
-    span `rs` of `span_relative_round_zoned`)."""
-    rs = _local_field(context, "rs")
+    span `relative_span` of `span_relative_round_zoned`)."""
+    relative_span = _local_field(context, "relative_span")
     zoned_time = context.call(
         "span_nudge_relative_zoned_time",
-        rs("span"),
-        rs("start"),
+        relative_span("span"),
+        relative_span("start"),
         context.parameter("increment"),
         context.parameter("mode"),
     )
     by_largest = context.if_(_rank_compare(context, context.greater_or_equal, largest(), "day"), zoned_time, invariant)
-    return context.if_(_rank_compare(context, context.greater_or_equal, inc("unit"), "day"), calendar, by_largest)
+    return context.if_(_rank_compare(context, context.greater_or_equal, increment("unit"), "day"), calendar, by_largest)
 
 
 _NAMES = {
@@ -441,7 +451,9 @@ def span_nudge_relative_zoned_time(context):
     def rounded(amount):
         return context.call("round_increment_round", context.parameter("increment"), context.parameter("mode"), amount)
 
-    span_call = rounding.call_result(context, "span_from_invariant_duration", _unit(context, "hour"), context.use("rt"))
+    span_call = rounding.call_result(
+        context, "span_from_invariant_duration", _unit(context, "hour"), context.use("rounded_time")
+    )
     grows = context.or_(
         context.equal(_signed_duration_sign(context, beyond), context.constant(0, "i8")),
         context.equal(_signed_duration_sign(context, beyond), sign()),
@@ -453,12 +465,12 @@ def span_nudge_relative_zoned_time(context):
 
     return context.sequence(
         context.let(
-            "time_dur",
+            "time_duration",
             context.call(
                 "span_to_invariant_duration", context.call("span_only_lower", context.parameter("balanced"), day)
             ),
         ),
-        context.let("rt", rounded(context.use("time_dur"))),
+        context.let("rounded_time", rounded(context.use("time_duration"))),
         context.let(
             "bounds",
             context.call(
@@ -469,27 +481,31 @@ def span_nudge_relative_zoned_time(context):
                 context.wrap(sign(), "i64"),
             ),
         ),
-        context.let("day_nanos", context.call("relative_duration_sub", bounds("end"), bounds("start"))),
-        context.let("beyond", context.call("relative_duration_sub", context.use("rt"), context.use("day_nanos"))),
+        context.let("day_length", context.call("relative_duration_sub", bounds("end"), bounds("start"))),
+        context.let(
+            "beyond", context.call("relative_duration_sub", context.use("rounded_time"), context.use("day_length"))
+        ),
         context.let("day_delta", context.if_(grows, context.constant_i64(1), context.constant_i64(0))),
-        context.if_(grew(), context.set(context.use("rt"), rounded(beyond()))),
+        context.if_(grew(), context.set(context.use("rounded_time"), rounded(beyond()))),
         context.let(
             "end",
             context.call(
-                "relative_duration_add", context.if_(grew(), bounds("end"), bounds("start")), context.use("rt")
+                "relative_duration_add",
+                context.if_(grew(), bounds("end"), bounds("start")),
+                context.use("rounded_time"),
             ),
         ),
-        _context_let(context, "s", span_call, "span_convert_nanoseconds", lambda: _unit(context, "hour")),
+        _context_let(context, "span", span_call, "span_convert_nanoseconds", lambda: _unit(context, "hour")),
         *[
             context.set(
-                context.use("s"),
-                context.call("span_try_" + field, context.use("s"), _signed(context, balanced_field, field)),
+                context.use("span"),
+                context.call("span_try_" + field, context.use("span"), _signed(context, balanced_field, field)),
             )
             for field in ["years", "months", "weeks"]
         ],
-        context.set(context.use("s"), context.call("span_try_days", context.use("s"), days)),
+        context.set(context.use("span"), context.call("span_try_days", context.use("span"), days)),
         context.return_(
-            context.new(NUDGE, span=context.use("s"), rounded_relative_end=context.use("end"), grew_big_unit=grew())
+            context.new(NUDGE, span=context.use("span"), rounded_relative_end=context.use("end"), grew_big_unit=grew())
         ),
     )
 

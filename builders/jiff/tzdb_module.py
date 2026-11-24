@@ -41,7 +41,7 @@ def flat_lets(builder, bundle):
     module_builder = builder.module_builder
 
     def index():
-        return builder.call_method(builder.use("tzdb_i"), "wrap", module_builder.types_int())
+        return builder.call_method(builder.use("tzdb_name_index"), "wrap", module_builder.types_int())
 
     def byte(list_, byte_name):
         return builder.push(
@@ -59,32 +59,33 @@ def flat_lets(builder, bundle):
 
     starts = [
         builder.push(builder.use("tzdb_starts"), size("tzdb_data_bytes")),
-        builder.foreach(builder.use("tzdb_t"), "tzdb_b", byte("tzdb_data_bytes", "tzdb_b")),
+        builder.foreach(builder.use("tzdb_tzif"), "tzdb_byte", byte("tzdb_data_bytes", "tzdb_byte")),
     ]
 
     def data():
-        return builder.call_method(at("tzdb_which", index()), "wrap", module_builder.types_int())
+        return builder.call_method(at("tzdb_data_index", index()), "wrap", module_builder.types_int())
 
     names = [
         builder.push(builder.use("tzdb_index"), size("tzdb_name_bytes")),
-        builder.foreach(builder.use("tzdb_n"), "tzdb_b", byte("tzdb_name_bytes", "tzdb_b")),
+        builder.foreach(builder.use("tzdb_name"), "tzdb_byte", byte("tzdb_name_bytes", "tzdb_byte")),
         builder.push(builder.use("tzdb_index"), size("tzdb_name_bytes")),
         builder.push(builder.use("tzdb_index"), at("tzdb_starts", data())),
         builder.push(
             builder.use("tzdb_index"), at("tzdb_starts", module_builder.operator_add(data(), builder.int_of(1)))
         ),
         module_builder.set(
-            builder.use("tzdb_i"), module_builder.operator_add(builder.use("tzdb_i"), builder.int_of(1))
+            builder.use("tzdb_name_index"),
+            module_builder.operator_add(builder.use("tzdb_name_index"), builder.int_of(1)),
         ),
     ]
     return [
-        builder.let("tzdb_which", builder.field(bundle(), "index")),
+        builder.let("tzdb_data_index", builder.field(bundle(), "index")),
         *[builder.let(name, builder.list_new(module_builder.types_int())) for name in FLAT],
         builder.let("tzdb_starts", builder.list_new(module_builder.types_int())),
-        builder.foreach(builder.field(bundle(), "tzifs"), "tzdb_t", builder.sequence(*starts)),
+        builder.foreach(builder.field(bundle(), "tzifs"), "tzdb_tzif", builder.sequence(*starts)),
         builder.push(builder.use("tzdb_starts"), size("tzdb_data_bytes")),
-        builder.let("tzdb_i", builder.int_of(0)),
-        builder.foreach(builder.field(bundle(), "names"), "tzdb_n", builder.sequence(*names)),
+        builder.let("tzdb_name_index", builder.int_of(0)),
+        builder.foreach(builder.field(bundle(), "names"), "tzdb_name", builder.sequence(*names)),
     ]
 
 
@@ -96,9 +97,9 @@ def build(builder):
     statements += source_files(builder, lambda: builder.use("tzdb_git"))
     built = builder.match_of(
         builder.call(builder.field(builder.use("jiff"), "tzdb_bundle_compile"), builder.use("tzdb_files")),
-        "tzdb_r",
+        "tzdb_compiled",
         None,
-        builder.entry("ok", builder.use("tzdb_r")),
+        builder.entry("ok", builder.use("tzdb_compiled")),
         builder.entry(
             "err",
             builder.module_builder.panic(builder.string("jiff: the bundled time zone database failed to compile")),

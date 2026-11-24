@@ -41,7 +41,7 @@ from .zicc_lang import zicc_function
 from .zoned import NEW_YORK, zoned
 
 # the parser's state after a step: the broken down time and the input position (also `parse_prefix`'s result)
-struct("strptime_step", ("tm", BROKEN_DOWN_TIME), ("pos", "i64"))
+struct("strptime_step", ("tm", BROKEN_DOWN_TIME), ("position", "i64"))
 NUMBER_ERROR = enum("strptime_number_error", "no_digits_found", "too_big", "range")
 enum("strptime_number_result", ("parsed", "fmt_parsed_int"), "no_digits_found", "too_big")
 LITERAL_MISMATCH = struct("strptime_literal_mismatch", ("expected", "i32"), ("got", "i32"))
@@ -79,132 +79,168 @@ error("strtime_zoned_offset_or_tz")
 # --- small helpers ---
 
 zicc_function(
-    "strptime_is_space(b: i32) -> bool",
+    "strptime_is_space(byte: i32) -> bool",
     """
     // Rust's `u8::is_ascii_whitespace`
-    return b == ' ' || b == '\\t' || b == '\\n' || b == 12 || b == '\\r';
+    return byte == ' ' || byte == '\\t' || byte == '\\n' || byte == 12 || byte == '\\r';
     """,
 )
 
 zicc_function(
-    "strptime_lower(b: i32) -> i32",
+    "strptime_lower(byte: i32) -> i32",
     """
     // Rust's `u8::to_ascii_lowercase`
-    if (b >= 'A' && b <= 'Z') { return b + 32i32; }
-    return b;
+    if (byte >= 'A' && byte <= 'Z') { return byte + 32i32; }
+    return byte;
     """,
 )
 
 zicc_function(
-    "strptime_is_iana_char(b: i32) -> bool",
+    "strptime_is_iana_char(byte: i32) -> bool",
     """
-    return b == '_' || b == '.' || b == '+' || b == '-' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z')
-        || (b >= 'a' && b <= 'z');
+    return byte == '_' || byte == '.' || byte == '+' || byte == '-' || (byte >= '0' && byte <= '9')
+        || (byte >= 'A' && byte <= 'Z')
+        || (byte >= 'a' && byte <= 'z');
     """,
 )
 
 zicc_function(
-    "strptime_skip_space(input: text, pos: i64) -> i64",
+    "strptime_skip_space(input: text, start: i64) -> i64",
     """
-    // zero or more ASCII whitespace bytes from `pos`: the position after them
-    let len = text_len(input);
-    let p = pos;
-    while ws (p < len && strptime_is_space(text_byte(input, p))) { p = p + 1; }
-    return p;
+    // zero or more ASCII whitespace bytes from `start`: the position after them
+    let length = text_length(input);
+    let position = start;
+    while whitespace (position < length && strptime_is_space(text_byte(input, position))) { position = position + 1; }
+    return position;
     """,
 )
 
 zicc_function(
-    "strptime_literal(input: text, pos: i64, expected: i32) -> i64 !",
+    "strptime_literal(input: text, start: i64, expected: i32) -> i64 !",
     """
     // jiff's `parse_literal`: a whitespace byte of the format matches any whitespace (none too), another byte itself
-    if (strptime_is_space(expected)) { return strptime_skip_space(input, pos); }
-    if (pos >= text_len(input)) { fail strptime_expected_match_literal_end_of_input(expected); }
-    let got = text_byte(input, pos);
+    if (strptime_is_space(expected)) { return strptime_skip_space(input, start); }
+    if (start >= text_length(input)) { fail strptime_expected_match_literal_end_of_input(expected); }
+    let got = text_byte(input, start);
     if (got != expected) {
         fail strptime_expected_match_literal_byte(strptime_literal_mismatch{expected: expected, got: got});
     }
-    return pos + 1;
+    return start + 1;
     """,
 )
 
 zicc_function(
-    "strptime_number(ext: strtime_extension, width: i64, flag: strtime_flag, input: text, pos: i64) "
+    "strptime_number(extension: strtime_extension, width: i64, flag: strtime_flag, input: text, start: i64) "
     "-> strptime_number_result",
     """
     // jiff's `Extension::parse_number` (the default width `width` and flag `flag`)
-    let f = match ext.flag as x { some => x, none => flag };
-    let given = match ext.width as w { some => wrap(w, i64), none => width };
-    let pad = match f as g { pad_space => 0, no_pad => 0, pad_zero => given, uppercase => given, swapcase => given };
+    let used_flag = match extension.flag as value { some => value, none => flag };
+    let given_width = match extension.width as value { some => wrap(value, i64), none => width };
+    let pad = match used_flag as value {
+        pad_space => 0, no_pad => 0, pad_zero => given_width, uppercase => given_width, swapcase => given_width
+    };
     let most = width;
     if (pad > most) { most = pad; }
-    let len = text_len(input);
-    let start = strptime_skip_space(input, pos);
-    let p = start;
-    while zeros (p - start < pad && p < len && text_byte(input, p) == '0') { p = p + 1; }
-    let n = 0;
-    while digits (p - start < most && p < len && text_byte(input, p) >= '0' && text_byte(input, p) <= '9') {
-        let d = wrap(text_byte(input, p) - '0', i64);
-        if (n > (9223372036854775807 - d) / 10) { return strptime_number_result::too_big; }
-        n = n * 10 + d;
-        p = p + 1;
+    let length = text_length(input);
+    let digits_start = strptime_skip_space(input, start);
+    let position = digits_start;
+    while zeros (position - digits_start < pad && position < length && text_byte(input, position) == '0') {
+        position = position + 1;
     }
-    if (p == start) { return strptime_number_result::no_digits_found; }
-    return strptime_number_result::parsed(fmt_parsed_int{value: n, pos: p});
+    let number = 0;
+    while digits (position - digits_start < most && position < length && text_byte(input, position) >= '0'
+        && text_byte(input, position) <= '9') {
+        let digit = wrap(text_byte(input, position) - '0', i64);
+        if (number > (9223372036854775807 - digit) / 10) { return strptime_number_result::too_big; }
+        number = number * 10 + digit;
+        position = position + 1;
+    }
+    if (position == digits_start) { return strptime_number_result::no_digits_found; }
+    return strptime_number_result::parsed(fmt_parsed_int{value: number, position: position});
     """,
 )
 
 # --- the numeric directives ---
 
 # (function suffix, error variant suffix, default width, default flag, signed, checked value, lo, hi, the new
-# broken down time (over `tm`, `n`, `sign`))
+# broken down time (over `tm`, `number`, `sign`))
 _NUMERIC = [
-    ("day", "day", 2, "pad_zero", False, "n", 1, 31, "broken_down_time_set_day(tm, some(option_i8, wrap(n, i8)))"),
+    (
+        "day",
+        "day",
+        2,
+        "pad_zero",
+        False,
+        "number",
+        1,
+        31,
+        "broken_down_time_set_day(tm, some(option_i8, wrap(number, i8)))",
+    ),
     (
         "day_of_year",
         "day_of_year",
         3,
         "pad_zero",
         False,
-        "n",
+        "number",
         1,
         366,
-        "broken_down_time_set_day_of_year(tm, some(option_i16, wrap(n, i16)))",
+        "broken_down_time_set_day_of_year(tm, some(option_i16, wrap(number, i16)))",
     ),
-    ("hour24", "hour", 2, "pad_zero", False, "n", 0, 23, "broken_down_time_set_hour(tm, some(option_i8, wrap(n, i8)))"),
-    ("hour12", "hour", 2, "pad_zero", False, "n", 1, 12, "broken_down_time_set_hour(tm, some(option_i8, wrap(n, i8)))"),
     (
-        "minute",
-        "minute",
+        "hour24",
+        "hour",
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         0,
-        59,
-        "broken_down_time_set_minute(tm, some(option_i8, wrap(n, i8)))",
+        23,
+        "broken_down_time_set_hour(tm, some(option_i8, wrap(number, i8)))",
     ),
     (
-        "second",
-        "second",
+        "hour12",
+        "hour",
         2,
         "pad_zero",
         False,
-        "n",
-        0,
-        59,
-        "broken_down_time_set_second(tm, some(option_i8, wrap(n, i8)))",
-    ),
-    (
-        "month",
-        "month",
-        2,
-        "pad_zero",
-        False,
-        "n",
+        "number",
         1,
         12,
-        "broken_down_time_set_month(tm, some(option_i8, wrap(n, i8)))",
+        "broken_down_time_set_hour(tm, some(option_i8, wrap(number, i8)))",
+    ),
+    (
+        "minute",
+        "minute",
+        2,
+        "pad_zero",
+        False,
+        "number",
+        0,
+        59,
+        "broken_down_time_set_minute(tm, some(option_i8, wrap(number, i8)))",
+    ),
+    (
+        "second",
+        "second",
+        2,
+        "pad_zero",
+        False,
+        "number",
+        0,
+        59,
+        "broken_down_time_set_second(tm, some(option_i8, wrap(number, i8)))",
+    ),
+    (
+        "month",
+        "month",
+        2,
+        "pad_zero",
+        False,
+        "number",
+        1,
+        12,
+        "broken_down_time_set_month(tm, some(option_i8, wrap(number, i8)))",
     ),
     (
         "week_sun",
@@ -212,10 +248,10 @@ _NUMERIC = [
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         0,
         53,
-        "broken_down_time_set_sunday_based_week(tm, some(option_i8, wrap(n, i8)))",
+        "broken_down_time_set_sunday_based_week(tm, some(option_i8, wrap(number, i8)))",
     ),
     (
         "week_mon",
@@ -223,10 +259,10 @@ _NUMERIC = [
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         0,
         53,
-        "broken_down_time_set_monday_based_week(tm, some(option_i8, wrap(n, i8)))",
+        "broken_down_time_set_monday_based_week(tm, some(option_i8, wrap(number, i8)))",
     ),
     (
         "week_iso",
@@ -234,10 +270,10 @@ _NUMERIC = [
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         1,
         53,
-        "broken_down_time_set_iso_week(tm, some(option_i8, wrap(n, i8)))",
+        "broken_down_time_set_iso_week(tm, some(option_i8, wrap(number, i8)))",
     ),
     (
         "weekday_mon",
@@ -245,10 +281,10 @@ _NUMERIC = [
         1,
         "no_pad",
         False,
-        "n",
+        "number",
         1,
         7,
-        "broken_down_time_set_weekday(tm, some(option_weekday, weekday_from_monday_one(wrap(n, i8))))",
+        "broken_down_time_set_weekday(tm, some(option_weekday, weekday_from_monday_one(wrap(number, i8))))",
     ),
     (
         "weekday_sun",
@@ -256,10 +292,10 @@ _NUMERIC = [
         1,
         "no_pad",
         False,
-        "n",
+        "number",
         0,
         6,
-        "broken_down_time_set_weekday(tm, some(option_weekday, weekday_from_sunday_zero(wrap(n, i8))))",
+        "broken_down_time_set_weekday(tm, some(option_weekday, weekday_from_sunday_zero(wrap(number, i8))))",
     ),
     (
         "year",
@@ -267,10 +303,10 @@ _NUMERIC = [
         4,
         "pad_zero",
         True,
-        "sign * n",
+        "sign * number",
         -9999,
         9999,
-        "broken_down_time_set_year(tm, some(option_i16, wrap(sign * n, i16)))",
+        "broken_down_time_set_year(tm, some(option_i16, wrap(sign * number, i16)))",
     ),
     (
         "year2",
@@ -278,10 +314,10 @@ _NUMERIC = [
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         0,
         99,
-        "broken_down_time_set_year(tm, some(option_i16, wrap(n <= 68 ? n + 2000 : n + 1900, i16)))",
+        "broken_down_time_set_year(tm, some(option_i16, wrap(number <= 68 ? number + 2000 : number + 1900, i16)))",
     ),
     (
         "century",
@@ -289,10 +325,10 @@ _NUMERIC = [
         2,
         "no_pad",
         True,
-        "n",
+        "number",
         0,
         99,
-        "broken_down_time_set_year(tm, some(option_i16, wrap(sign * n * 100, i16)))",
+        "broken_down_time_set_year(tm, some(option_i16, wrap(sign * number * 100, i16)))",
     ),
     (
         "iso_week_year",
@@ -300,10 +336,10 @@ _NUMERIC = [
         4,
         "pad_zero",
         True,
-        "sign * n",
+        "sign * number",
         -9999,
         9999,
-        "broken_down_time_set_iso_week_year(tm, some(option_i16, wrap(sign * n, i16)))",
+        "broken_down_time_set_iso_week_year(tm, some(option_i16, wrap(sign * number, i16)))",
     ),
     (
         "iso_week_year2",
@@ -311,10 +347,11 @@ _NUMERIC = [
         2,
         "pad_zero",
         False,
-        "n",
+        "number",
         0,
         99,
-        "broken_down_time_set_iso_week_year(tm, some(option_i16, wrap(n <= 68 ? n + 2000 : n + 1900, i16)))",
+        "broken_down_time_set_iso_week_year(tm, some(option_i16, "
+        "wrap(number <= 68 ? number + 2000 : number + 1900, i16)))",
     ),
     (
         "timestamp",
@@ -322,10 +359,10 @@ _NUMERIC = [
         19,
         "pad_space",
         True,
-        "sign * n",
+        "sign * number",
         UNIX_EPOCH_SECONDS_MIN,
         UNIX_EPOCH_SECONDS_MAX,
-        "broken_down_time_set_timestamp(tm, some(option_timestamp, timestamp_from_second(sign * n)))",
+        "broken_down_time_set_timestamp(tm, some(option_timestamp, timestamp_from_second(sign * number)))",
     ),
 ]
 for _variant in dict.fromkeys(entry[1] for entry in _NUMERIC):
@@ -334,58 +371,67 @@ for _name, _variant, _width, _flag, _signed, _checked, _low, _high, _set in _NUM
     _error = "strptime_parse_" + _variant
     _sign = (
         """
-    if (p < len && text_byte(input, p) == '-') { sign = -1; p = p + 1; }
-    else if (p < len && text_byte(input, p) == '+') { p = p + 1; }
+    if (position < length && text_byte(input, position) == '-') { sign = -1; position = position + 1; }
+    else if (position < length && text_byte(input, position) == '+') { position = position + 1; }
     """
         if _signed
         else ""
     )
     # `%S` takes 60 as 59 (jiff has no leap seconds)
-    _leap = "if (n == 60) { n = 59; }" if _name == "second" else ""
+    _leap = "if (number == 60) { number = 59; }" if _name == "second" else ""
     zicc_function(
-        f"strptime_directive_{_name}(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) "
+        f"strptime_directive_{_name}(tm: broken_down_time, input: text, start: i64, extension: strtime_extension) "
         "-> strptime_step !",
         f"""
-    let len = text_len(input);
-    let p = pos;
+    let length = text_length(input);
+    let position = start;
     let sign = 1;
     {_sign}
-    let n = 0;
-    match strptime_number(ext, {_width}, strtime_flag::{_flag}, input, p) as r {{
-        parsed => {{ n = r.value; p = r.pos; }},
+    let number = 0;
+    match strptime_number(extension, {_width}, strtime_flag::{_flag}, input, position) as result {{
+        parsed => {{ number = result.value; position = result.position; }},
         no_digits_found => {{ fail {_error}(strptime_number_error::no_digits_found); }},
         too_big => {{ fail {_error}(strptime_number_error::too_big); }},
     }}
     {_leap}
     if ({_checked} < {_low} || {_checked} > {_high}) {{ fail {_error}(strptime_number_error::range); }}
-    return strptime_step{{tm: {_set}, pos: p}};
+    return strptime_step{{tm: {_set}, position: position}};
     """,
     )
 
 # --- the other directives ---
 
 zicc_function(
-    "strptime_fraction(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
+    "strptime_fraction(tm: broken_down_time, input: text, start: i64) -> strptime_step !",
     """
     // jiff's `parse_fractional` (`%f`, `%N`): one to nine digits as nanoseconds (no whitespace skipped)
-    let len = text_len(input);
-    let p = pos;
-    while digits (p - pos < 9 && p < len && text_byte(input, p) >= '0' && text_byte(input, p) <= '9') { p = p + 1; }
-    if (p == pos) { fail strptime_expected_fractional_digit; }
-    let n = fmt_fraction(input, pos, p);
-    return strptime_step{tm: broken_down_time_set_subsec_nanosecond(tm, some(option_i32, n)), pos: p};
+    let length = text_length(input);
+    let position = start;
+    while digits (position - start < 9 && position < length && text_byte(input, position) >= '0'
+        && text_byte(input, position) <= '9') {
+        position = position + 1;
+    }
+    if (position == start) { fail strptime_expected_fractional_digit; }
+    let nanoseconds = fmt_fraction(input, start, position);
+    return strptime_step{
+        tm: broken_down_time_set_subsec_nanosecond(tm, some(option_i32, nanoseconds)), position: position
+    };
     """,
 )
 
 zicc_function(
-    "strptime_ampm(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
+    "strptime_ampm(tm: broken_down_time, input: text, start: i64) -> strptime_step !",
     """
     // jiff's `parse_ampm` (`%p`, `%P`): `AM` or `PM` in any case
-    if (pos + 2 > text_len(input)) { fail strptime_expected_am_pm_too_short; }
-    let a = strptime_lower(text_byte(input, pos));
-    if (strptime_lower(text_byte(input, pos + 1)) != 'm' || (a != 'a' && a != 'p')) { fail strptime_expected_am_pm; }
-    let m = a == 'a' ? meridiem::am : meridiem::pm;
-    return strptime_step{tm: broken_down_time_set_meridiem(tm, some(option_meridiem, m)), pos: pos + 2};
+    if (start + 2 > text_length(input)) { fail strptime_expected_am_pm_too_short; }
+    let letter = strptime_lower(text_byte(input, start));
+    if (strptime_lower(text_byte(input, start + 1)) != 'm' || (letter != 'a' && letter != 'p')) {
+        fail strptime_expected_am_pm;
+    }
+    let parsed_meridiem = letter == 'a' ? meridiem::am : meridiem::pm;
+    return strptime_step{
+        tm: broken_down_time_set_meridiem(tm, some(option_meridiem, parsed_meridiem)), position: start + 2
+    };
     """,
 )
 
@@ -400,16 +446,16 @@ def _matches(word, at):
 def _abbreviation(name, words, too_short, expected, result):
     """jiff's `parse_weekday_abbrev` / `parse_month_name_abbrev`: three bytes, one of `words` in any case."""
     chain = " else ".join(
-        "if ({}) {{ i = {}; }}".format(_matches(word, "pos"), index) for index, word in enumerate(words)
+        "if ({}) {{ i = {}; }}".format(_matches(word, "start"), index) for index, word in enumerate(words)
     )
     zicc_function(
-        f"strptime_{name}(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
+        f"strptime_{name}(tm: broken_down_time, input: text, start: i64) -> strptime_step !",
         f"""
-    if (pos + 3 > text_len(input)) {{ fail {too_short}; }}
+    if (start + 3 > text_length(input)) {{ fail {too_short}; }}
     let i = -1;
     {chain}
     if (i < 0) {{ fail {expected}; }}
-    return strptime_step{{tm: {result}, pos: pos + 3}};
+    return strptime_step{{tm: {result}, position: start + 3}};
     """,
     )
 
@@ -417,20 +463,20 @@ def _abbreviation(name, words, too_short, expected, result):
 def _choice(name, words, unknown, result):
     """jiff's `parse_choice`: the first of `words` the input starts with, in any case."""
     chain = " else ".join(
-        "if (pos + {} <= len && {}) {{ i = {}; p = pos + {}; }}".format(
-            len(word), _matches(word, "pos"), index, len(word)
+        "if (start + {} <= length && {}) {{ i = {}; position = start + {}; }}".format(
+            len(word), _matches(word, "start"), index, len(word)
         )
         for index, word in enumerate(words)
     )
     zicc_function(
-        f"strptime_{name}(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
+        f"strptime_{name}(tm: broken_down_time, input: text, start: i64) -> strptime_step !",
         f"""
-    let len = text_len(input);
+    let length = text_length(input);
     let i = -1;
-    let p = pos;
+    let position = start;
     {chain}
     if (i < 0) {{ fail {unknown}; }}
-    return strptime_step{{tm: {result}, pos: p}};
+    return strptime_step{{tm: {result}, position: position}};
     """,
     )
 
@@ -462,30 +508,38 @@ _choice(
 _choice("month_full", [month.lower() for month in MONTH_FULL], "strptime_unknown_month_name", _MONTH_SET)
 
 zicc_function(
-    "strptime_iana(tm: broken_down_time, input: text, pos: i64) -> strptime_step !",
+    "strptime_iana(tm: broken_down_time, input: text, start: i64) -> strptime_step !",
     """
     // jiff's `parse_iana`: components (a letter, `_` or `.`, then IANA bytes) separated by `/`
-    let len = text_len(input);
-    let p = pos;
+    let length = text_length(input);
+    let position = start;
     loop components {
-        if (p >= len) { fail strptime_expected_iana_tz_end_of_input; }
-        let b = text_byte(input, p);
-        let first = b == '_' || b == '.' || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z');
+        if (position >= length) { fail strptime_expected_iana_tz_end_of_input; }
+        let byte = text_byte(input, position);
+        let first = byte == '_' || byte == '.' || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z');
         if (!first) { fail strptime_expected_iana_tz; }
-        p = p + 1;
-        while chars (p < len && strptime_is_iana_char(text_byte(input, p))) { p = p + 1; }
-        if (p < len && text_byte(input, p) == '/') { p = p + 1; } else { break components; }
+        position = position + 1;
+        while chars (position < length && strptime_is_iana_char(text_byte(input, position))) {
+            position = position + 1;
+        }
+        if (position < length && text_byte(input, position) == '/') {
+            position = position + 1;
+        } else {
+            break components;
+        }
     }
-    let name = text_sub(input, pos, p);
-    return strptime_step{tm: broken_down_time_set_iana_time_zone(tm, some(option_text, name)), pos: p};
+    let name = text_slice(input, start, position);
+    return strptime_step{tm: broken_down_time_set_iana_time_zone(tm, some(option_text, name)), position: position};
     """,
 )
 
 zicc_function(
-    "strptime_offset(tm: broken_down_time, input: text, pos: i64, parser: fmt_offset_parser) -> strptime_step !",
+    "strptime_offset(tm: broken_down_time, input: text, start: i64, parser: fmt_offset_parser) -> strptime_step !",
     """
-    let r = fmt_offset_parse_offset(parser, input, pos);
-    return strptime_step{tm: broken_down_time_set_offset(tm, some(option_offset, r.offset)), pos: r.pos};
+    let parsed = fmt_offset_parse_offset(parser, input, start);
+    return strptime_step{
+        tm: broken_down_time_set_offset(tm, some(option_offset, parsed.offset)), position: parsed.position
+    };
     """,
 )
 
@@ -530,12 +584,14 @@ _DIRECTIVES = {
     "timestamp": "s",
 }
 _NUMERIC_ARMS = "\n".join(
-    "if (d == '{}') {{ return strptime_directive_{}(tm, input, pos, ext); }}".format(character, function_name)
+    "if (directive == '{}') {{ return strptime_directive_{}(tm, input, start, extension); }}".format(
+        character, function_name
+    )
     for function_name, chars in _DIRECTIVES.items()
     for character in chars
 )
 _STEP_ARMS = "\n".join(
-    "if (d == '{}') {{ return strptime_{}(tm, input, pos); }}".format(character, function_name)
+    "if (directive == '{}') {{ return strptime_{}(tm, input, start); }}".format(character, function_name)
     for character, function_name in [
         ("A", "weekday_full"),
         ("a", "weekday_abbrev"),
@@ -549,7 +605,7 @@ _STEP_ARMS = "\n".join(
     ]
 )
 _NOT_ALLOWED = "\n".join(
-    "if (d == '{}') {{ fail strptime_not_allowed_{}; }}".format(character, variant)
+    "if (directive == '{}') {{ fail strptime_not_allowed_{}; }}".format(character, variant)
     for character, variant in [
         ("c", "locale_date_and_time"),
         ("r", "locale_twelve_hour_clock_time"),
@@ -560,55 +616,57 @@ _NOT_ALLOWED = "\n".join(
 )
 
 zicc_function(
-    "strptime_simple(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) -> strptime_step !",
+    "strptime_simple(tm: broken_down_time, input: text, start: i64, extension: strtime_extension) -> strptime_step !",
     f"""
-    // one directive (not a composite one) at `pos`: jiff's `Parser::parse` dispatch
-    let d = ext.directive;
+    // one directive (not a composite one) at `start`: jiff's `Parser::parse` dispatch
+    let directive = extension.directive;
     {_NUMERIC_ARMS}
     {_STEP_ARMS}
     {_NOT_ALLOWED}
-    if (d == '%') {{
-        let got = text_byte(input, pos);
+    if (directive == '%') {{
+        let got = text_byte(input, start);
         if (got != '%') {{
             fail strptime_expected_match_literal_byte(strptime_literal_mismatch{{expected: 37i32, got: got}});
         }}
-        return strptime_step{{tm: tm, pos: pos + 1}};
+        return strptime_step{{tm: tm, position: start + 1}};
     }}
-    if (d == 'n' || d == 't') {{
-        return strptime_step{{tm: tm, pos: strptime_skip_space(input, pos)}};
+    if (directive == 'n' || directive == 't') {{
+        return strptime_step{{tm: tm, position: strptime_skip_space(input, start)}};
     }}
-    if (d == '.') {{
+    if (directive == '.') {{
         // `%.f`: nothing without a dot
-        if (pos < text_len(input) && text_byte(input, pos) == '.') {{ return strptime_fraction(tm, input, pos + 1); }}
-        return strptime_step{{tm: tm, pos: pos}};
-    }}
-    if (d == 'Q') {{
-        let b = text_byte(input, pos);
-        if (b == '+' || b == '-') {{
-            if (ext.colons == 0) {{ return strptime_offset(tm, input, pos, {_OFFSETS[0]}); }}
-            return strptime_offset(tm, input, pos, {_OFFSETS[1]});
+        if (start < text_length(input) && text_byte(input, start) == '.') {{
+            return strptime_fraction(tm, input, start + 1);
         }}
-        return strptime_iana(tm, input, pos);
+        return strptime_step{{tm: tm, position: start}};
     }}
-    if (d == 'z') {{
-        if (ext.colons == 0) {{ return strptime_offset(tm, input, pos, {_OFFSETS[0]}); }}
-        if (ext.colons == 1) {{ return strptime_offset(tm, input, pos, {_OFFSETS[1]}); }}
-        if (ext.colons == 2) {{ return strptime_offset(tm, input, pos, {_OFFSETS[2]}); }}
-        return strptime_offset(tm, input, pos, {_OFFSETS[3]});
+    if (directive == 'Q') {{
+        let byte = text_byte(input, start);
+        if (byte == '+' || byte == '-') {{
+            if (extension.colons == 0) {{ return strptime_offset(tm, input, start, {_OFFSETS[0]}); }}
+            return strptime_offset(tm, input, start, {_OFFSETS[1]});
+        }}
+        return strptime_iana(tm, input, start);
+    }}
+    if (directive == 'z') {{
+        if (extension.colons == 0) {{ return strptime_offset(tm, input, start, {_OFFSETS[0]}); }}
+        if (extension.colons == 1) {{ return strptime_offset(tm, input, start, {_OFFSETS[1]}); }}
+        if (extension.colons == 2) {{ return strptime_offset(tm, input, start, {_OFFSETS[2]}); }}
+        return strptime_offset(tm, input, start, {_OFFSETS[3]});
     }}
     // `%q` (the printer's alone)
-    fail strftime_unknown_directive(d);
+    fail strftime_unknown_directive(directive);
     """,
 )
 
 zicc_function(
-    "strptime_nested(tm: broken_down_time, input: text, pos: i64, directive: i32) -> strptime_step !",
+    "strptime_nested(tm: broken_down_time, input: text, start: i64, directive: i32) -> strptime_step !",
     """
     // a directive of a composite's format (no extension): its non-empty input check, then its parse
-    if (pos >= text_len(input)) { fail strptime_expected_non_empty(directive); }
-    let ext = strtime_extension{flag: none(option_strtime_flag), width: none(option_i16), colons: 0i8,
-        directive: directive, pos: 0};
-    return strptime_simple(tm, input, pos, ext);
+    if (start >= text_length(input)) { fail strptime_expected_non_empty(directive); }
+    let extension = strtime_extension{flag: none(option_strtime_flag), width: none(option_i16), colons: 0i8,
+        directive: directive, position: 0};
+    return strptime_simple(tm, input, start, extension);
     """,
 )
 
@@ -617,60 +675,62 @@ _COMPOSITES = {"D": "%m/%d/%y", "F": "%Y-%m-%d", "R": "%H:%M", "T": "%H:%M:%S"}
 
 
 def _composite(format_):
-    """zicc_lang statements parsing the fixed format `format_` (directives and literals) from `pos`."""
-    out = ["let s = strptime_step{tm: tm, pos: pos};"]
+    """zicc_lang statements parsing the fixed format `format_` (directives and literals) from `start`."""
+    out = ["let step = strptime_step{tm: tm, position: start};"]
     i = 0
     while i < len(format_):
         if format_[i] == "%":
-            out.append(f"s = strptime_nested(s.tm, input, s.pos, wrap('{format_[i + 1]}', i32));")
+            out.append(f"step = strptime_nested(step.tm, input, step.position, wrap('{format_[i + 1]}', i32));")
             i += 2
         else:
             out.append(
-                f"s = strptime_step{{tm: s.tm, pos: strptime_literal(input, s.pos, wrap('{format_[i]}', i32))}};"
+                f"step = strptime_step{{tm: step.tm, "
+                f"position: strptime_literal(input, step.position, wrap('{format_[i]}', i32))}};"
             )
             i += 1
-    out.append("return s;")
+    out.append("return step;")
     return "\n".join(out)
 
 
 zicc_function(
-    "strptime_directive(tm: broken_down_time, input: text, pos: i64, ext: strtime_extension) -> strptime_step !",
-    "let d = ext.directive;\n"
+    "strptime_directive(tm: broken_down_time, input: text, start: i64, extension: strtime_extension) "
+    "-> strptime_step !",
+    "let directive = extension.directive;\n"
     + "\n".join(
-        "if (d == '{}') {{ {} }}".format(directive, _composite(composite_format))
+        "if (directive == '{}') {{ {} }}".format(directive, _composite(composite_format))
         for directive, composite_format in _COMPOSITES.items()
     )
-    + "\nreturn strptime_simple(tm, input, pos, ext);",
+    + "\nreturn strptime_simple(tm, input, start, extension);",
 )
 
 zicc_function(
     "strptime_parser_parse(fmt: text, input: text) -> strptime_step !",
     """
     // jiff's `Parser::parse` from the start of both: the format's items in order
-    let flen = text_len(fmt);
-    let len = text_len(input);
+    let format_length = text_length(fmt);
+    let length = text_length(input);
     let tm = broken_down_time_default();
-    let fpos = 0;
-    let pos = 0;
-    while items (fpos < flen) {
-        let f = text_byte(fmt, fpos);
-        if (f != '%') {
-            pos = strptime_literal(input, pos, f);
-            fpos = fpos + 1;
+    let format_position = 0;
+    let position = 0;
+    while items (format_position < format_length) {
+        let format_byte = text_byte(fmt, format_position);
+        if (format_byte != '%') {
+            position = strptime_literal(input, position, format_byte);
+            format_position = format_position + 1;
             continue items;
         }
-        fpos = fpos + 1;
-        if (fpos >= flen) { fail strftime_unexpected_end_after_percent; }
-        let d = text_byte(fmt, fpos);
+        format_position = format_position + 1;
+        if (format_position >= format_length) { fail strftime_unexpected_end_after_percent; }
+        let directive = text_byte(fmt, format_position);
         // `%.f` can parse nothing
-        if (pos >= len && d != '.') { fail strptime_expected_non_empty(d); }
-        let ext = strtime_extension_parse(fmt, fpos);
-        let s = strptime_directive(tm, input, pos, ext);
-        tm = s.tm;
-        pos = s.pos;
-        fpos = ext.pos;
+        if (position >= length && directive != '.') { fail strptime_expected_non_empty(directive); }
+        let extension = strtime_extension_parse(fmt, format_position);
+        let step = strptime_directive(tm, input, position, extension);
+        tm = step.tm;
+        position = step.position;
+        format_position = extension.position;
     }
-    return strptime_step{tm: tm, pos: pos};
+    return strptime_step{tm: tm, position: position};
     """,
 )
 
@@ -678,10 +738,10 @@ zicc_function(
     "broken_down_time_parse(fmt: text, input: text) -> broken_down_time !",
     """
     // jiff's `BrokenDownTime::parse`: the whole input
-    let s = strptime_parser_parse(fmt, input);
-    let len = text_len(input);
-    if (s.pos < len) { fail strptime_unconsumed(len - s.pos); }
-    return s.tm;
+    let step = strptime_parser_parse(fmt, input);
+    let length = text_length(input);
+    if (step.position < length) { fail strptime_unconsumed(length - step.position); }
+    return step.tm;
     """,
 )
 
@@ -707,47 +767,48 @@ zicc_function(
     // jiff's `BrokenDownTime::to_zoned_with`
     match tm.iana as name {
         none => {
-            match tm.offset as o {
+            match tm.offset as offset {
                 none => {
-                    match tm.timestamp as ts {
-                        some => { return timestamp_to_zoned(ts, time_zone_unknown()); },
+                    match tm.timestamp as timestamp {
+                        some => { return timestamp_to_zoned(timestamp, time_zone_unknown()); },
                         none => { fail strtime_zoned_offset_or_tz; },
                     }
                 },
                 some => {
-                    match tm.timestamp as ts {
-                        some => { return timestamp_to_zoned(ts, time_zone_fixed(o)); },
+                    match tm.timestamp as timestamp {
+                        some => { return timestamp_to_zoned(timestamp, time_zone_fixed(offset)); },
                         none => {
-                            let at = offset_to_timestamp(o, broken_down_time_to_datetime(tm));
-                            return timestamp_to_zoned(at, time_zone_fixed(o));
+                            let at = offset_to_timestamp(offset, broken_down_time_to_datetime(tm));
+                            return timestamp_to_zoned(at, time_zone_fixed(offset));
                         },
                     }
                 },
             }
         },
         some => {
-            let tz = time_zone_database_get(db, name);
-            match tm.offset as o {
+            let time_zone = time_zone_database_get(db, name);
+            match tm.offset as offset {
                 none => {
-                    match tm.timestamp as ts {
-                        some => { return timestamp_to_zoned(ts, tz); },
-                        none => { return time_zone_to_zoned(tz, broken_down_time_to_datetime(tm)); },
+                    match tm.timestamp as timestamp {
+                        some => { return timestamp_to_zoned(timestamp, time_zone); },
+                        none => { return time_zone_to_zoned(time_zone, broken_down_time_to_datetime(tm)); },
                     }
                 },
                 some => {
-                    match tm.timestamp as ts {
+                    match tm.timestamp as timestamp {
                         some => {
-                            let got = time_zone_to_offset(tz, ts);
-                            if (got.seconds != o.seconds) {
-                                fail strtime_mismatch_offset(strtime_offset_mismatch{parsed: o, got: got});
+                            let got = time_zone_to_offset(time_zone, timestamp);
+                            if (got.seconds != offset.seconds) {
+                                fail strtime_mismatch_offset(strtime_offset_mismatch{parsed: offset, got: got});
                             }
-                            return timestamp_to_zoned(ts, tz);
+                            return timestamp_to_zoned(timestamp, time_zone);
                         },
                         none => {
-                            let dt = broken_down_time_to_datetime(tm);
-                            let amb = offset_conflict_resolve(offset_conflict::reject, dt, o, tz);
-                            let at = ambiguous_timestamp_unambiguous(amb);
-                            return zoned_new(at, tz);
+                            let datetime = broken_down_time_to_datetime(tm);
+                            let ambiguous =
+                                offset_conflict_resolve(offset_conflict::reject, datetime, offset, time_zone);
+                            let at = ambiguous_timestamp_unambiguous(ambiguous);
+                            return zoned_new(at, time_zone);
                         },
                     }
                 },
@@ -1220,7 +1281,7 @@ struct StepOut(Bt, usize);
 
 impl Out for StepOut {
     fn out(&self) -> String {
-        format!("{{\"tm\":{},\"pos\":{}}}", self.0.out(), self.1)
+        format!("{{\"tm\":{},\"position\":{}}}", self.0.out(), self.1)
     }
 }
 

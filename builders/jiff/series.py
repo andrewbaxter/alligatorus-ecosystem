@@ -1,7 +1,7 @@
 """Series: jiff's `series(period)` of `Date`, `Time`, `DateTime`, `Timestamp` and `Zoned` and their iterators
 (`DateSeries`, `TimeSeries`, `DateTimeSeries`, `TimestampSeries`, `ZonedSeries`), over the zoned_arith area.
 
-An iterator is its state, a struct (`<t>_series_iter`, jiff's fields): `<t>_series(value, period)` makes it,
+An iterator is its state, a struct (`<t>_series_iterator`, jiff's fields): `<t>_series(value, period)` makes it,
 `<t>_series_next(series)` is `Iterator::next`, an option of the item `<t>_series_item`: the value yielded and the
 state after it (the state is a value: the caller keeps the item's to go on); `<t>_series_nth(series, n)` is
 `Iterator::nth` (the `n`th item, none for a negative `n`: Rust's `usize` has none). Every series is fused (jiff's
@@ -53,11 +53,11 @@ CIVIL.append((DATETIME, "datetime", "datetime_checked_add"))
 ITERATORS = {}
 ITEMS = {}
 for _type, _, _ in CIVIL:
-    ITERATORS[_type] = struct(_type + "_series_iter", ("start", _type), ("period", SPAN), ("step", "i64"))
+    ITERATORS[_type] = struct(_type + "_series_iterator", ("start", _type), ("period", SPAN), ("step", "i64"))
 ITERATORS[ZONED] = struct(
-    "zoned_series_iter", ("start", ZONED), ("prev", OPTION_TIMESTAMP), ("period", SPAN), ("step", "i64")
+    "zoned_series_iterator", ("start", ZONED), ("prev", OPTION_TIMESTAMP), ("period", SPAN), ("step", "i64")
 )
-ITERATORS[TIMESTAMP] = struct("timestamp_series_iter", ("ts", TIMESTAMP), ("duration", OPTION_SIGNED_DURATION))
+ITERATORS[TIMESTAMP] = struct("timestamp_series_iterator", ("ts", TIMESTAMP), ("duration", OPTION_SIGNED_DURATION))
 for _type, _iterator in list(ITERATORS.items()):
     ITEMS[_type] = struct(_type + "_series_item", ("series", _iterator), ("value", _type))
 OPTION_ITEMS = {_type: option(_item) for _type, _item in ITEMS.items()}
@@ -77,11 +77,11 @@ def _stepped(context, type_, add, accept):
         return context.new(
             ITEMS[type_],
             series=_state(context, type_),
-            value=context.use("v"),
+            value=context.use("value"),
         )
 
     on_value = (
-        [context.return_(context.some(option_item, item()))] if accept is None else accept(lambda: context.use("v"))
+        [context.return_(context.some(option_item, item()))] if accept is None else accept(lambda: context.use("value"))
     )
     added = context.match(
         call_result(context, "span_checked_mul", _series_field(context, "period"), context.use("step")),
@@ -98,7 +98,7 @@ def _stepped(context, type_, add, accept):
                     context.match(
                         call_result(context, add, context.use("start"), context.use("span")),
                         [("err", context.return_(context.none(option_item))), ("ok", context.sequence(*on_value))],
-                        bind="v",
+                        bind="value",
                     ),
                 ),
             ),
@@ -114,12 +114,12 @@ def _stepped(context, type_, add, accept):
 
 
 def _state(context, type_):
-    """The state after the item `v` at the step `step` from `start` (locals)."""
+    """The state after the item `value` at the step `step` from `start` (locals)."""
     if type_ == ZONED:
         return context.new(
             ITERATORS[type_],
             start=context.use("start"),
-            prev=context.some(OPTION_TIMESTAMP, context.get(context.use("v"), "timestamp")),
+            prev=context.some(OPTION_TIMESTAMP, context.get(context.use("value"), "timestamp")),
             period=_series_field(context, "period"),
             step=context.use("step"),
         )
@@ -160,7 +160,7 @@ def _nth_function(type_):
         """`Iterator::nth`: `n` items skipped (as `next` yields them, ending at the first none), then the next."""
         option_item = OPTION_ITEMS[type_]
         step = context.match(
-            context.use("cur"),
+            context.use("current"),
             [
                 ("none", context.return_(context.none(option_item))),
                 (
@@ -168,17 +168,17 @@ def _nth_function(type_):
                     context.sequence(
                         context.if_(
                             context.equal(context.use("i"), context.parameter("n")),
-                            context.return_(context.some(option_item, context.use("it"))),
+                            context.return_(context.some(option_item, context.use("item"))),
                         ),
                         context.set(
-                            context.use("cur"),
-                            context.call(type_ + "_series_next", context.get(context.use("it"), "series")),
+                            context.use("current"),
+                            context.call(type_ + "_series_next", context.get(context.use("item"), "series")),
                         ),
                         context.set(context.use("i"), context.add(context.use("i"), context.constant_i64(1))),
                     ),
                 ),
             ],
-            bind="it",
+            bind="item",
         )
         return context.sequence(
             context.if_(
@@ -186,7 +186,7 @@ def _nth_function(type_):
                 context.return_(context.none(option_item)),
             ),
             context.let("i", context.constant_i64(0)),
-            context.let("cur", context.call(type_ + "_series_next", context.parameter("series"))),
+            context.let("current", context.call(type_ + "_series_next", context.parameter("series"))),
             context.loop("items", step),
         )
 
@@ -225,7 +225,9 @@ def zoned_series_next(context):
             return context.get(_series_field(context, "period"), "sign")
 
         def compare():
-            return _timestamp_compare(context, lambda: context.use("prev"), lambda: context.get(value(), "timestamp"))
+            return _timestamp_compare(
+                context, lambda: context.use("previous"), lambda: context.get(value(), "timestamp")
+            )
 
         ordered = context.if_(
             context.greater(sign(), context.constant(0, "i8")),
@@ -247,7 +249,7 @@ def zoned_series_next(context):
                     ("none", context.return_(context.some(OPTION_ITEMS[ZONED], item()))),
                     ("some", context.if_(ordered, context.return_(context.some(OPTION_ITEMS[ZONED], item())))),
                 ],
-                bind="prev",
+                bind="previous",
             )
         ]
 
@@ -276,10 +278,10 @@ def timestamp_series(context):
         context.match(
             call_result(context, "span_to_signed_duration", context.parameter("period")),
             [
-                ("ok", made(context.some(OPTION_SIGNED_DURATION, context.use("sd")))),
+                ("ok", made(context.some(OPTION_SIGNED_DURATION, context.use("signed_duration")))),
                 ("err", made(context.none(OPTION_SIGNED_DURATION))),
             ],
-            bind="sd",
+            bind="signed_duration",
         )
     )
 
@@ -305,13 +307,13 @@ def timestamp_series_next(context):
         )
 
     added = context.match(
-        call_result(context, "timestamp_checked_add", _series_field(context, "ts"), context.use("dur")),
+        call_result(context, "timestamp_checked_add", _series_field(context, "ts"), context.use("duration")),
         [("err", context.none(option_item)), ("ok", context.some(option_item, item()))],
         bind="next",
     )
     return context.return_(
         context.match(
-            _series_field(context, "duration"), [("none", context.none(option_item)), ("some", added)], bind="dur"
+            _series_field(context, "duration"), [("none", context.none(option_item)), ("some", added)], bind="duration"
         )
     )
 

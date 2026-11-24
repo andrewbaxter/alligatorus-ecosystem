@@ -31,15 +31,15 @@ def _bodies(code):
 
     def clock(clock_id, wrap):
         def nanos():
-            cell = pointer_at(builder, code.cast(code.data("ns"), "t_u64_p"), builder.number(0))
-            reading = code.union("n_system_clock_reading", "nanos", code.wrap(cell, "i64"))
+            cell = pointer_at(builder, code.cast(code.data("nanoseconds"), "type_u64_pointer"), builder.number(0))
+            reading = code.union("enum_system_clock_reading", "nanos", code.wrap(cell, "i64"))
             return code.block(
-                *code.fresh_bytes("ns", code.number(8, "usize")),
+                *code.fresh_bytes("nanoseconds", code.number(8, "usize")),
                 code.call(
                     "wasi_clock_time_get",
                     code.number(clock_id, "u32"),
                     code.number(1, "u64"),
-                    code.cast(code.data("ns"), "t_u64_p"),
+                    code.cast(code.data("nanoseconds"), "type_u64_pointer"),
                 ),
                 code.leave(wrap(reading)),
             )
@@ -49,8 +49,8 @@ def _bodies(code):
     return {
         "system_clock": clock(CLOCK_REALTIME, lambda reading: reading),
         "system_monotonic": clock(CLOCK_MONOTONIC, lambda reading: code.some("system_clock_reading", reading)),
-        "system_zone_default": lambda: code.block(code.leave(code.union("n_system_zone_default_kind", "none"))),
-        "system_read_link": lambda: code.block(code.leave(code.none("bytes_buf"))),
+        "system_zone_default": lambda: code.block(code.leave(code.union("enum_system_zone_default_kind", "none"))),
+        "system_read_link": lambda: code.block(code.leave(code.none("bytes_buffer"))),
     }
 
 

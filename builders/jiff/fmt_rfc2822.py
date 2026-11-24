@@ -2,7 +2,7 @@
 `to_string` and `parse`.
 
 The printer's forms are fallible printers (spec.is_printer: their public form returns the printed string in the
-result union `r_text`): `rfc2822_printer_print_zoned` (also `zoned_to_string` and the module's `to_string`,
+result union `result_text`): `rfc2822_printer_print_zoned` (also `zoned_to_string` and the module's `to_string`,
 `rfc2822_to_string`), `rfc2822_printer_print_timestamp` (`timestamp_to_string`) and
 `rfc2822_printer_print_timestamp_rfc9110` (`timestamp_to_rfc9110_string`); a negative year is an error. The printer
 has no configuration (jiff's `DateTimePrinter::new()` is the only one), so its forms take no printer value.
@@ -44,17 +44,17 @@ OPTION_WEEKDAY = option(WEEKDAY)
 OPTION_OFFSET = option(OFFSET)
 
 # a parser step's value and the position after it
-PARSED_INT = struct("rfc2822_parsed_int", ("value", "i64"), ("pos", "i64"))
-PARSED_WEEKDAY = struct("rfc2822_parsed_weekday", ("weekday", OPTION_WEEKDAY), ("pos", "i64"))
-PARSED_DATETIME = struct("rfc2822_parsed_datetime", ("datetime", DATETIME), ("pos", "i64"))
-PARSED_OFFSET = struct("rfc2822_parsed_offset", ("offset", OFFSET), ("pos", "i64"))
+PARSED_INT = struct("rfc2822_parsed_int", ("value", "i64"), ("position", "i64"))
+PARSED_WEEKDAY = struct("rfc2822_parsed_weekday", ("weekday", OPTION_WEEKDAY), ("position", "i64"))
+PARSED_DATETIME = struct("rfc2822_parsed_datetime", ("datetime", DATETIME), ("position", "i64"))
+PARSED_OFFSET = struct("rfc2822_parsed_offset", ("offset", OFFSET), ("position", "i64"))
 PARSED_DATETIME_OFFSET = struct(
-    "rfc2822_parsed_datetime_offset", ("datetime", DATETIME), ("offset", OFFSET), ("pos", "i64")
+    "rfc2822_parsed_datetime_offset", ("datetime", DATETIME), ("offset", OFFSET), ("position", "i64")
 )
 
 # --- errors (jiff's error/fmt/rfc2822.rs `Error`) ---
 
-SHORT_WEEKDAY = struct("rfc2822_short_weekday", ("got_non_digit", "i32"), ("len", "i8"))
+SHORT_WEEKDAY = struct("rfc2822_short_weekday", ("got_non_digit", "i32"), ("length", "i8"))
 WEEKDAY_PAIR = struct("rfc2822_weekday_pair", ("parsed", WEEKDAY), ("from_date", WEEKDAY))
 
 error("rfc2822_comment_opening_paren_without_close")
@@ -110,7 +110,7 @@ OBSOLETE = [
 # u8's maximum: a comment's nesting depth beyond it is an error
 DEPTH_MAX = 255
 
-PARSE_CALLS = ["text_len", "text_byte", "rfc2822_skip_whitespace"]
+PARSE_CALLS = ["text_length", "text_byte", "rfc2822_skip_whitespace"]
 
 
 def _no(context):
@@ -121,14 +121,14 @@ def _yes(context):
     return context.constant(True, "bool")
 
 
-# --- the parser's state: the parameter `input` and the i64 locals `pos` and `len` (the input's length) ---
+# --- the parser's state: the parameter `input` and the i64 locals `position` and `length` (the input's length) ---
 
 
 def _start(context):
-    """A step's first statements: `pos` from its parameter, `len` the input's."""
+    """A step's first statements: `position` from its parameter, `length` the input's."""
     return [
-        context.let("pos", context.parameter("pos")),
-        context.let("len", context.call("text_len", context.parameter("input"))),
+        context.let("position", context.parameter("position")),
+        context.let("length", context.call("text_length", context.parameter("input"))),
     ]
 
 
@@ -138,12 +138,12 @@ def _at(context, i):
 
 
 def _bump(context, count=1):
-    return context.set(context.use("pos"), context.add(context.use("pos"), context.constant_i64(count)))
+    return context.set(context.use("position"), context.add(context.use("position"), context.constant_i64(count)))
 
 
 def _left(context):
     """The count of input bytes from the position on."""
-    return context.subtract(context.use("len"), context.use("pos"))
+    return context.subtract(context.use("length"), context.use("position"))
 
 
 def _in(context, value, low, high):
@@ -180,15 +180,15 @@ def _letters_are(context, names, word):
 
 
 def _lowered(context, prefix, count):
-    """Statements binding `<prefix>0..<prefix><n-1>` to the lowercased bytes from the position on (the input holds
+    """Statements binding `<prefix>0..<prefix><count-1>` to the lowercased bytes from the position on (the input holds
     `count` bytes there); their names."""
     names = [prefix + str(i) for i in range(count)]
     statements = []
     for i, name in enumerate(names):
         statements.append(
-            context.let(name + "_b", _at(context, context.add(context.use("pos"), context.constant_i64(i))))
+            context.let(name + "_byte", _at(context, context.add(context.use("position"), context.constant_i64(i))))
         )
-        statements.append(context.let(name, _lower(context, lambda name=name: context.use(name + "_b"))))
+        statements.append(context.let(name, _lower(context, lambda name=name: context.use(name + "_byte"))))
     return statements, names
 
 
@@ -196,7 +196,7 @@ def _digits(context, out, start, count, fail):
     """Statements setting the i64 local `out` (bound already) to the decimal value of the `count` bytes (an i64
     expression thunk; all within the input) from the position `start()` (jiff's `util::parse::i64`, fmt_util.py's
     `fmt_digits`); a byte that isn't a digit leaves with `fail(payload)`, the `fmt_int_error`."""
-    digits = context.fresh("d")
+    digits = context.fresh("digits")
     return [
         context.match(
             context.call("fmt_digits", context.parameter("input"), start(), count()),
@@ -226,7 +226,7 @@ def _field(context, out, start, count, high, variant, low=0):
 
 
 def _parsed_int(context, value, position):
-    return context.new(PARSED_INT, value=value, pos=position)
+    return context.new(PARSED_INT, value=value, position=position)
 
 
 def _skip(context, position):
@@ -239,37 +239,43 @@ def _whitespace_after(context, after, variant):
     `parse_whitespace` in the context `variant`'s error, its `WhitespaceAfterTime` otherwise); `after` names the
     i64 local the position is before."""
     return [
-        context.let(after, _skip(context, context.use("pos"))),
-        context.if_(context.equal(context.use(after), context.use("pos")), context.fail(variant)),
-        context.set(context.use("pos"), context.use(after)),
+        context.let(after, _skip(context, context.use("position"))),
+        context.if_(context.equal(context.use(after), context.use("position")), context.fail(variant)),
+        context.set(context.use("position"), context.use(after)),
     ]
 
 
 # --- the parser's steps (jiff's private `DateTimeParser` methods) ---
 
 
-@function("rfc2822_skip_whitespace", [("input", TEXT), ("pos", "i64")], "i64", calls=["text_len", "text_byte"])
+@function("rfc2822_skip_whitespace", [("input", TEXT), ("position", "i64")], "i64", calls=["text_length", "text_byte"])
 def rfc2822_skip_whitespace(context):
-    """`skip_whitespace`: the position after the ASCII whitespace from `pos` on (whether there was any is the
+    """`skip_whitespace`: the position after the ASCII whitespace from `position` on (whether there was any is the
     position's change)."""
     return context.sequence(
         *_start(context),
         context.loop(
-            "ws",
-            context.if_(context.greater_or_equal(context.use("pos"), context.use("len")), context.break_("ws")),
-            context.let("b", _at(context, context.use("pos"))),
-            context.if_(context.not_(_is_whitespace(context, lambda: context.use("b"))), context.break_("ws")),
+            "whitespace",
+            context.if_(
+                context.greater_or_equal(context.use("position"), context.use("length")), context.break_("whitespace")
+            ),
+            context.let("byte", _at(context, context.use("position"))),
+            context.if_(
+                context.not_(_is_whitespace(context, lambda: context.use("byte"))), context.break_("whitespace")
+            ),
             _bump(context),
         ),
-        context.return_(context.use("pos")),
+        context.return_(context.use("position")),
     )
 
 
-@function("rfc2822_parse_weekday", [("input", TEXT), ("pos", "i64")], PARSED_WEEKDAY, fallible=True, calls=PARSE_CALLS)
+@function(
+    "rfc2822_parse_weekday", [("input", TEXT), ("position", "i64")], PARSED_WEEKDAY, fallible=True, calls=PARSE_CALLS
+)
 def rfc2822_parse_weekday(context):
     """`parse_weekday` (the input holds a byte at the position): none before a digit, else a weekday abbreviation
     (any case), whitespace, a comma and whitespace."""
-    letters, names = _lowered(context, "l", 3)
+    letters, names = _lowered(context, "letter_", 3)
     weekday = context.block(
         "weekday",
         *[
@@ -279,24 +285,32 @@ def rfc2822_parse_weekday(context):
             )
             for weekday_name in ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
         ],
-        context.fail("rfc2822_invalid_weekday", context.use("b0")),
+        context.fail("rfc2822_invalid_weekday", context.use("first_byte")),
     )
-    short = context.new(SHORT_WEEKDAY, got_non_digit=context.use("b0"), len=context.wrap(_left(context), "i8"))
+    short = context.new(
+        SHORT_WEEKDAY, got_non_digit=context.use("first_byte"), length=context.wrap(_left(context), "i8")
+    )
     return context.sequence(
         *_start(context),
-        context.let("b0", _at(context, context.use("pos"))),
+        context.let("first_byte", _at(context, context.use("position"))),
         context.if_(
-            _is_digit(context, lambda: context.use("b0")),
-            context.return_(context.new(PARSED_WEEKDAY, weekday=context.none(OPTION_WEEKDAY), pos=context.use("pos"))),
+            _is_digit(context, lambda: context.use("first_byte")),
+            context.return_(
+                context.new(PARSED_WEEKDAY, weekday=context.none(OPTION_WEEKDAY), position=context.use("position"))
+            ),
         ),
         context.if_(
             context.less(_left(context), context.constant_i64(4)), context.fail("rfc2822_too_short_weekday", short)
         ),
         *letters,
-        context.let("wd", weekday),
-        context.set(context.use("pos"), _skip(context, context.add(context.use("pos"), context.constant_i64(3)))),
-        context.if_(context.equal(context.use("pos"), context.use("len")), context.fail("rfc2822_end_of_input_comma")),
-        context.let("comma", _at(context, context.use("pos"))),
+        context.let("found_weekday", weekday),
+        context.set(
+            context.use("position"), _skip(context, context.add(context.use("position"), context.constant_i64(3)))
+        ),
+        context.if_(
+            context.equal(context.use("position"), context.use("length")), context.fail("rfc2822_end_of_input_comma")
+        ),
+        context.let("comma", _at(context, context.use("position"))),
         context.if_(
             context.not_equal(context.use("comma"), byte(context, ",")),
             context.fail("rfc2822_unexpected_byte_comma", context.use("comma")),
@@ -304,8 +318,8 @@ def rfc2822_parse_weekday(context):
         context.return_(
             context.new(
                 PARSED_WEEKDAY,
-                weekday=context.some(OPTION_WEEKDAY, context.use("wd")),
-                pos=_skip(context, context.add(context.use("pos"), context.constant_i64(1))),
+                weekday=context.some(OPTION_WEEKDAY, context.use("found_weekday")),
+                position=_skip(context, context.add(context.use("position"), context.constant_i64(1))),
             )
         ),
     )
@@ -313,7 +327,7 @@ def rfc2822_parse_weekday(context):
 
 @function(
     "rfc2822_parse_day",
-    [("input", TEXT), ("pos", "i64")],
+    [("input", TEXT), ("position", "i64")],
     PARSED_INT,
     fallible=True,
     calls=PARSE_CALLS + ["fmt_digits"],
@@ -322,28 +336,36 @@ def rfc2822_parse_day(context):
     """`parse_day`: one digit, or two when the second byte is one, within 1 to 31, then whitespace."""
     second_is_digit = context.if_(
         context.greater_or_equal(_left(context), context.constant_i64(2)),
-        _is_digit(context, lambda: _at(context, context.add(context.use("pos"), context.constant_i64(1)))),
+        _is_digit(context, lambda: _at(context, context.add(context.use("position"), context.constant_i64(1)))),
         _no(context),
     )
     return context.sequence(
         *_start(context),
-        context.if_(context.equal(context.use("pos"), context.use("len")), context.fail("rfc2822_end_of_input_day")),
+        context.if_(
+            context.equal(context.use("position"), context.use("length")), context.fail("rfc2822_end_of_input_day")
+        ),
         context.let("digits", context.constant_i64(1)),
         context.if_(second_is_digit, context.set(context.use("digits"), context.constant_i64(2))),
         context.let("day", context.constant_i64(0)),
         *_field(
-            context, "day", lambda: context.use("pos"), lambda: context.use("digits"), 31, "rfc2822_parse_day", low=1
+            context,
+            "day",
+            lambda: context.use("position"),
+            lambda: context.use("digits"),
+            31,
+            "rfc2822_parse_day",
+            low=1,
         ),
-        context.set(context.use("pos"), context.add(context.use("pos"), context.use("digits"))),
+        context.set(context.use("position"), context.add(context.use("position"), context.use("digits"))),
         *_whitespace_after(context, "after", "rfc2822_whitespace_after_day"),
-        context.return_(_parsed_int(context, context.use("day"), context.use("pos"))),
+        context.return_(_parsed_int(context, context.use("day"), context.use("position"))),
     )
 
 
-@function("rfc2822_parse_month", [("input", TEXT), ("pos", "i64")], PARSED_INT, fallible=True, calls=PARSE_CALLS)
+@function("rfc2822_parse_month", [("input", TEXT), ("position", "i64")], PARSED_INT, fallible=True, calls=PARSE_CALLS)
 def rfc2822_parse_month(context):
     """`parse_month`: a month abbreviation (any case), then whitespace."""
-    letters, names = _lowered(context, "l", 3)
+    letters, names = _lowered(context, "letter_", 3)
     month = context.block(
         "month",
         *[
@@ -354,7 +376,9 @@ def rfc2822_parse_month(context):
     )
     return context.sequence(
         *_start(context),
-        context.if_(context.equal(context.use("pos"), context.use("len")), context.fail("rfc2822_end_of_input_month")),
+        context.if_(
+            context.equal(context.use("position"), context.use("length")), context.fail("rfc2822_end_of_input_month")
+        ),
         context.if_(
             context.less(_left(context), context.constant_i64(3)),
             context.fail("rfc2822_too_short_month", context.wrap(_left(context), "i8")),
@@ -363,13 +387,13 @@ def rfc2822_parse_month(context):
         context.let("month", month),
         _bump(context, 3),
         *_whitespace_after(context, "after", "rfc2822_whitespace_after_month"),
-        context.return_(_parsed_int(context, context.use("month"), context.use("pos"))),
+        context.return_(_parsed_int(context, context.use("month"), context.use("position"))),
     )
 
 
 @function(
     "rfc2822_parse_year",
-    [("input", TEXT), ("pos", "i64")],
+    [("input", TEXT), ("position", "i64")],
     PARSED_INT,
     fallible=True,
     calls=PARSE_CALLS + ["fmt_digits"],
@@ -377,8 +401,8 @@ def rfc2822_parse_month(context):
 def rfc2822_parse_year(context):
     """`parse_year`: two to four digits (two below 50 are 20xx, two or three otherwise 19xx), then whitespace."""
     at_digit = context.if_(
-        context.less(context.add(context.use("pos"), context.use("digits")), context.use("len")),
-        _is_digit(context, lambda: _at(context, context.add(context.use("pos"), context.use("digits")))),
+        context.less(context.add(context.use("position"), context.use("digits")), context.use("length")),
+        _is_digit(context, lambda: _at(context, context.add(context.use("position"), context.use("digits")))),
         _no(context),
     )
     two, three = context.equal(context.use("digits"), context.constant_i64(2)), context.equal(
@@ -402,7 +426,7 @@ def rfc2822_parse_year(context):
         *_digits(
             context,
             "year",
-            lambda: context.use("pos"),
+            lambda: context.use("position"),
             lambda: context.use("digits"),
             lambda builder: context.fail("rfc2822_parse_year", builder),
         ),
@@ -414,9 +438,9 @@ def rfc2822_parse_year(context):
                 context.set(context.use("year"), context.add(context.use("year"), context.constant_i64(1900))),
             ),
         ),
-        context.set(context.use("pos"), context.add(context.use("pos"), context.use("digits"))),
+        context.set(context.use("position"), context.add(context.use("position"), context.use("digits"))),
         *_whitespace_after(context, "after", "rfc2822_whitespace_after_year"),
-        context.return_(_parsed_int(context, context.use("year"), context.use("pos"))),
+        context.return_(_parsed_int(context, context.use("year"), context.use("position"))),
     )
 
 
@@ -425,19 +449,21 @@ def _two_digits(name, hi, end_variant, parse_variant):
 
     @function(
         name,
-        [("input", TEXT), ("pos", "i64")],
+        [("input", TEXT), ("position", "i64")],
         PARSED_INT,
         fallible=True,
-        calls=["text_len", "fmt_digits"],
+        calls=["text_length", "fmt_digits"],
     )
     def gen(context):
         return context.sequence(
             *_start(context),
             context.if_(context.less(_left(context), context.constant_i64(2)), context.fail(end_variant)),
             context.let("value", context.constant_i64(0)),
-            *_field(context, "value", lambda: context.use("pos"), 2, hi, parse_variant),
+            *_field(context, "value", lambda: context.use("position"), 2, hi, parse_variant),
             context.return_(
-                _parsed_int(context, context.use("value"), context.add(context.use("pos"), context.constant_i64(2)))
+                _parsed_int(
+                    context, context.use("value"), context.add(context.use("position"), context.constant_i64(2))
+                )
             ),
         )
 
@@ -450,24 +476,25 @@ _two_digits("rfc2822_parse_second", 60, "rfc2822_end_of_input_second", "rfc2822_
 
 @function(
     "rfc2822_parse_time_separator",
-    [("input", TEXT), ("pos", "i64")],
+    [("input", TEXT), ("position", "i64")],
     "i64",
     fallible=True,
-    calls=["text_len", "text_byte"],
+    calls=["text_length", "text_byte"],
 )
 def rfc2822_parse_time_separator(context):
     """`parse_time_separator`: a `:`, the position after it."""
     return context.sequence(
         *_start(context),
         context.if_(
-            context.equal(context.use("pos"), context.use("len")), context.fail("rfc2822_end_of_input_time_separator")
+            context.equal(context.use("position"), context.use("length")),
+            context.fail("rfc2822_end_of_input_time_separator"),
         ),
-        context.let("b", _at(context, context.use("pos"))),
+        context.let("byte", _at(context, context.use("position"))),
         context.if_(
-            context.not_equal(context.use("b"), byte(context, ":")),
-            context.fail("rfc2822_unexpected_byte_time_separator", context.use("b")),
+            context.not_equal(context.use("byte"), byte(context, ":")),
+            context.fail("rfc2822_unexpected_byte_time_separator", context.use("byte")),
         ),
-        context.return_(context.add(context.use("pos"), context.constant_i64(1))),
+        context.return_(context.add(context.use("position"), context.constant_i64(1))),
     )
 
 
@@ -497,7 +524,7 @@ def rfc2822_parse_datetime(context):
     use = context.use
 
     def position_of(name):
-        return context.get(use(name), "pos")
+        return context.get(use(name), "position")
 
     def value(name):
         return context.get(use(name), "value")
@@ -509,23 +536,25 @@ def rfc2822_parse_datetime(context):
         return context.call(name, context.parameter("input"), position)
 
     at_colon = context.if_(
-        context.less(use("pos"), use("len")), context.equal(_at(context, use("pos")), byte(context, ":")), _no(context)
+        context.less(use("position"), use("length")),
+        context.equal(_at(context, use("position")), byte(context, ":")),
+        _no(context),
     )
     seconds = context.sequence(
-        context.let("s", step("rfc2822_parse_second", _skip(context, separator(use("pos"))))),
-        context.set(use("second"), value("s")),
-        context.set(use("pos"), position_of("s")),
+        context.let("parsed_second", step("rfc2822_parse_second", _skip(context, separator(use("position"))))),
+        context.set(use("second"), value("parsed_second")),
+        context.set(use("position"), position_of("parsed_second")),
         *_whitespace_after(context, "after", "rfc2822_whitespace_after_time"),
     )
 
     def monday_zero(weekday):
         return context.call("weekday_to_monday_zero", weekday)
 
-    pair = context.new(WEEKDAY_PAIR, parsed=use("w"), from_date=context.call("date_weekday", use("date")))
+    pair = context.new(WEEKDAY_PAIR, parsed=use("weekday"), from_date=context.call("date_weekday", use("date")))
     check = context.if_(
         context.and_(
             context.not_(context.get(context.parameter("parser"), "relaxed_weekday")),
-            context.not_equal(monday_zero(use("w")), monday_zero(context.call("date_weekday", use("date")))),
+            context.not_equal(monday_zero(use("weekday")), monday_zero(context.call("date_weekday", use("date")))),
         ),
         context.fail("rfc2822_inconsistent_weekday", pair),
     )
@@ -537,25 +566,25 @@ def rfc2822_parse_datetime(context):
         subsec_nanosecond=context.constant_i32(0),
     )
     return context.sequence(
-        context.let("len", context.call("text_len", context.parameter("input"))),
-        context.if_(context.equal(use("len"), context.constant_i64(0)), context.fail("rfc2822_empty")),
-        context.let("pos", _skip(context, context.constant_i64(0))),
-        context.if_(context.equal(use("pos"), use("len")), context.fail("rfc2822_empty_after_whitespace")),
-        context.let("wd", step("rfc2822_parse_weekday", use("pos"))),
-        context.let("day", step("rfc2822_parse_day", position_of("wd"))),
+        context.let("length", context.call("text_length", context.parameter("input"))),
+        context.if_(context.equal(use("length"), context.constant_i64(0)), context.fail("rfc2822_empty")),
+        context.let("position", _skip(context, context.constant_i64(0))),
+        context.if_(context.equal(use("position"), use("length")), context.fail("rfc2822_empty_after_whitespace")),
+        context.let("parsed_weekday", step("rfc2822_parse_weekday", use("position"))),
+        context.let("day", step("rfc2822_parse_day", position_of("parsed_weekday"))),
         context.let("month", step("rfc2822_parse_month", position_of("day"))),
         context.let("year", step("rfc2822_parse_year", position_of("month"))),
         context.let("hour", step("rfc2822_parse_hour", position_of("year"))),
         context.let(
             "minute", step("rfc2822_parse_minute", _skip(context, separator(_skip(context, position_of("hour")))))
         ),
-        context.set(use("pos"), _skip(context, position_of("minute"))),
+        context.set(use("position"), _skip(context, position_of("minute"))),
         context.let("second", context.constant_i64(0)),
         context.if_(
             at_colon,
             seconds,
             context.if_(
-                context.equal(use("pos"), position_of("minute")), context.fail("rfc2822_whitespace_after_time")
+                context.equal(use("position"), position_of("minute")), context.fail("rfc2822_whitespace_after_time")
             ),
         ),
         context.if_(
@@ -570,83 +599,92 @@ def rfc2822_parse_datetime(context):
                 context.wrap(value("day"), "i8"),
             ),
         ),
-        context.match(context.get(use("wd"), "weekday"), [("some", check), ("none", context.sequence())], bind="w"),
+        context.match(
+            context.get(use("parsed_weekday"), "weekday"),
+            [("some", check), ("none", context.sequence())],
+            bind="weekday",
+        ),
         context.return_(
-            context.new(PARSED_DATETIME, datetime=context.new(DATETIME, date=use("date"), time=time), pos=use("pos"))
+            context.new(
+                PARSED_DATETIME, datetime=context.new(DATETIME, date=use("date"), time=time), position=use("position")
+            )
         ),
     )
 
 
 def _offset_of(context, seconds):
-    return context.new(PARSED_OFFSET, offset=context.new(OFFSET, seconds=seconds), pos=context.use("pos"))
+    return context.new(PARSED_OFFSET, offset=context.new(OFFSET, seconds=seconds), position=context.use("position"))
 
 
 @function(
     "rfc2822_parse_offset_obsolete",
-    [("input", TEXT), ("pos", "i64")],
+    [("input", TEXT), ("position", "i64")],
     PARSED_OFFSET,
     fallible=True,
-    calls=["text_len", "text_byte"],
+    calls=["text_length", "text_byte"],
 )
 def rfc2822_parse_offset_obsolete(context):
     """`parse_offset_obsolete` (the position holds a byte that isn't whitespace): up to five bytes before
     whitespace, a zone name jiff knows, a military letter (all but `j`: UTC) or three or more letters (UTC)."""
     use = context.use
-    names = ["l" + str(i) for i in range(5)]
+    names = ["letter_" + str(i) for i in range(5)]
     lowered = []
     for i, name in enumerate(names):
         lowered.append(context.let(name, context.constant_i32(0)))
 
         def byte_at(i=i):
-            return _at(context, context.add(use("pos"), context.constant_i64(i)))
+            return _at(context, context.add(use("position"), context.constant_i64(i)))
 
         lowered.append(
             context.if_(
-                context.greater(use("n"), context.constant_i64(i)), context.set(use(name), _lower(context, byte_at))
+                context.greater(use("name_length"), context.constant_i64(i)),
+                context.set(use(name), _lower(context, byte_at)),
             )
         )
     at_name = context.if_(
-        context.less(context.add(use("pos"), use("n")), use("len")),
-        context.not_(_is_whitespace(context, lambda: _at(context, context.add(use("pos"), use("n"))))),
+        context.less(context.add(use("position"), use("name_length")), use("length")),
+        context.not_(_is_whitespace(context, lambda: _at(context, context.add(use("position"), use("name_length"))))),
         _no(context),
     )
     known = [
         context.if_(
-            context.and_(context.equal(use("n"), context.constant_i64(len(word))), _letters_are(context, names, word)),
+            context.and_(
+                context.equal(use("name_length"), context.constant_i64(len(word))), _letters_are(context, names, word)
+            ),
             context.return_(_offset_of(context, context.constant_i32(hours * 3600))),
         )
         for word, hours in OBSOLETE
     ]
     military = context.and_(
-        context.equal(use("n"), context.constant_i64(1)),
-        context.or_(_in(context, lambda: use("l0"), "a", "i"), _in(context, lambda: use("l0"), "k", "z")),
+        context.equal(use("name_length"), context.constant_i64(1)),
+        context.or_(_in(context, lambda: use("letter_0"), "a", "i"), _in(context, lambda: use("letter_0"), "k", "z")),
     )
     letters = []
     for i, name in enumerate(names):
         letter = _in(context, lambda name=name: use(name), "a", "z")
         letters.append(
             context.if_(
-                context.and_(context.greater(use("n"), context.constant_i64(i)), context.not_(letter)),
-                context.set(use("alpha"), _no(context)),
+                context.and_(context.greater(use("name_length"), context.constant_i64(i)), context.not_(letter)),
+                context.set(use("all_letters"), _no(context)),
             )
         )
     return context.sequence(
         *_start(context),
-        context.let("n", context.constant_i64(0)),
+        context.let("name_length", context.constant_i64(0)),
         context.loop(
             "name",
-            context.if_(context.greater(use("n"), context.constant_i64(4)), context.break_("name")),
+            context.if_(context.greater(use("name_length"), context.constant_i64(4)), context.break_("name")),
             context.if_(context.not_(at_name), context.break_("name")),
-            context.set(use("n"), context.add(use("n"), context.constant_i64(1))),
+            context.set(use("name_length"), context.add(use("name_length"), context.constant_i64(1))),
         ),
         *lowered,
-        context.set(use("pos"), context.add(use("pos"), use("n"))),
+        context.set(use("position"), context.add(use("position"), use("name_length"))),
         *known,
         context.if_(military, context.return_(_offset_of(context, context.constant_i32(0)))),
-        context.let("alpha", _yes(context)),
+        context.let("all_letters", _yes(context)),
         *letters,
         context.if_(
-            context.and_(context.greater_or_equal(use("n"), context.constant_i64(3)), use("alpha")),
+            context.and_(context.greater_or_equal(use("name_length"), context.constant_i64(3)), use("all_letters")),
             context.return_(_offset_of(context, context.constant_i32(0))),
         ),
         context.fail("rfc2822_invalid_obsolete_offset"),
@@ -655,39 +693,42 @@ def rfc2822_parse_offset_obsolete(context):
 
 @function(
     "rfc2822_parse_offset",
-    [("input", TEXT), ("pos", "i64")],
+    [("input", TEXT), ("position", "i64")],
     PARSED_OFFSET,
     fallible=True,
-    calls=["text_len", "text_byte", "fmt_digits", "rfc2822_parse_offset_obsolete"],
+    calls=["text_length", "text_byte", "fmt_digits", "rfc2822_parse_offset_obsolete"],
 )
 def rfc2822_parse_offset(context):
     """`parse_offset`: a sign and four digits (hours within 25, minutes within 59), or an obsolete zone name."""
     use = context.use
     seconds = context.add(
-        context.multiply(use("hh"), context.constant_i64(3600)), context.multiply(use("mm"), context.constant_i64(60))
+        context.multiply(use("hours"), context.constant_i64(3600)),
+        context.multiply(use("minutes"), context.constant_i64(60)),
     )
     return context.sequence(
         *_start(context),
-        context.if_(context.equal(use("pos"), use("len")), context.fail("rfc2822_end_of_input_offset")),
-        context.let("b", _at(context, use("pos"))),
+        context.if_(context.equal(use("position"), use("length")), context.fail("rfc2822_end_of_input_offset")),
+        context.let("byte", _at(context, use("position"))),
         context.let("sign", context.constant_i64(1)),
         context.if_(
-            context.equal(use("b"), byte(context, "-")),
+            context.equal(use("byte"), byte(context, "-")),
             context.set(use("sign"), context.constant_i64(-1)),
             context.if_(
-                context.not_equal(use("b"), byte(context, "+")),
-                context.return_(context.call("rfc2822_parse_offset_obsolete", context.parameter("input"), use("pos"))),
+                context.not_equal(use("byte"), byte(context, "+")),
+                context.return_(
+                    context.call("rfc2822_parse_offset_obsolete", context.parameter("input"), use("position"))
+                ),
             ),
         ),
         _bump(context),
         context.if_(context.less(_left(context), context.constant_i64(4)), context.fail("rfc2822_too_short_offset")),
-        context.let("hh", context.constant_i64(0)),
-        *_field(context, "hh", lambda: use("pos"), 2, 25, "rfc2822_parse_offset_hour"),
-        context.let("mm", context.constant_i64(0)),
+        context.let("hours", context.constant_i64(0)),
+        *_field(context, "hours", lambda: use("position"), 2, 25, "rfc2822_parse_offset_hour"),
+        context.let("minutes", context.constant_i64(0)),
         *_field(
             context,
-            "mm",
-            lambda: context.add(use("pos"), context.constant_i64(2)),
+            "minutes",
+            lambda: context.add(use("position"), context.constant_i64(2)),
             2,
             59,
             "rfc2822_parse_offset_minute",
@@ -697,28 +738,30 @@ def rfc2822_parse_offset(context):
     )
 
 
-@function("rfc2822_skip_comment", [("input", TEXT), ("pos", "i64")], "i64", fallible=True, calls=PARSE_CALLS)
+@function("rfc2822_skip_comment", [("input", TEXT), ("position", "i64")], "i64", fallible=True, calls=PARSE_CALLS)
 def rfc2822_skip_comment(context):
     """`skip_comment`: a parenthesized comment (nested, `\\` escaping the next byte) and the whitespace after it,
     if one starts at the position."""
     use = context.use
     opens = context.if_(
-        context.less(use("pos"), use("len")), context.equal(_at(context, use("pos")), byte(context, "(")), _no(context)
+        context.less(use("position"), use("length")),
+        context.equal(_at(context, use("position")), byte(context, "(")),
+        _no(context),
     )
     step = context.if_(
         use("escape"),
         context.set(use("escape"), _no(context)),
         context.if_(
-            context.equal(use("b"), byte(context, "\\")),
+            context.equal(use("byte"), byte(context, "\\")),
             context.set(use("escape"), _yes(context)),
             context.if_(
-                context.equal(use("b"), byte(context, ")")),
+                context.equal(use("byte"), byte(context, ")")),
                 context.sequence(
                     context.set(use("depth"), context.subtract(use("depth"), context.constant_i64(1))),
                     context.if_(context.equal(use("depth"), context.constant_i64(0)), context.break_("comment")),
                 ),
                 context.if_(
-                    context.equal(use("b"), byte(context, "(")),
+                    context.equal(use("byte"), byte(context, "(")),
                     context.sequence(
                         context.if_(
                             context.equal(use("depth"), context.constant_i64(DEPTH_MAX)),
@@ -732,14 +775,14 @@ def rfc2822_skip_comment(context):
     )
     return context.sequence(
         *_start(context),
-        context.if_(context.not_(opens), context.return_(use("pos"))),
+        context.if_(context.not_(opens), context.return_(use("position"))),
         _bump(context),
         context.let("depth", context.constant_i64(1)),
         context.let("escape", _no(context)),
         context.loop(
             "comment",
-            context.if_(context.greater_or_equal(use("pos"), use("len")), context.break_("comment")),
-            context.let("b", _at(context, use("pos"))),
+            context.if_(context.greater_or_equal(use("position"), use("length")), context.break_("comment")),
+            context.let("byte", _at(context, use("position"))),
             _bump(context),
             step,
         ),
@@ -747,7 +790,7 @@ def rfc2822_skip_comment(context):
             context.greater(use("depth"), context.constant_i64(0)),
             context.fail("rfc2822_comment_opening_paren_without_close"),
         ),
-        context.return_(_skip(context, use("pos"))),
+        context.return_(_skip(context, use("position"))),
     )
 
 
@@ -757,7 +800,7 @@ def rfc2822_skip_comment(context):
     PARSED_DATETIME_OFFSET,
     fallible=True,
     calls=[
-        "text_len",
+        "text_length",
         "rfc2822_skip_whitespace",
         "rfc2822_parse_datetime",
         "rfc2822_parse_offset",
@@ -768,24 +811,30 @@ def rfc2822_parse_datetime_offset(context):
     """`parse_datetime_offset`: the datetime, the offset, whitespace and a comment."""
     use = context.use
     return context.sequence(
-        context.let("len", context.call("text_len", context.parameter("input"))),
+        context.let("length", context.call("text_length", context.parameter("input"))),
         context.let(
-            "dt", context.call("rfc2822_parse_datetime", context.parameter("parser"), context.parameter("input"))
+            "parsed_datetime",
+            context.call("rfc2822_parse_datetime", context.parameter("parser"), context.parameter("input")),
         ),
         context.let(
-            "off", context.call("rfc2822_parse_offset", context.parameter("input"), context.get(use("dt"), "pos"))
+            "parsed_offset",
+            context.call(
+                "rfc2822_parse_offset", context.parameter("input"), context.get(use("parsed_datetime"), "position")
+            ),
         ),
-        context.let("pos", _skip(context, context.get(use("off"), "pos"))),
+        context.let("position", _skip(context, context.get(use("parsed_offset"), "position"))),
         context.if_(
-            context.less(use("pos"), use("len")),
-            context.set(use("pos"), context.call("rfc2822_skip_comment", context.parameter("input"), use("pos"))),
+            context.less(use("position"), use("length")),
+            context.set(
+                use("position"), context.call("rfc2822_skip_comment", context.parameter("input"), use("position"))
+            ),
         ),
         context.return_(
             context.new(
                 PARSED_DATETIME_OFFSET,
-                datetime=context.get(use("dt"), "datetime"),
-                offset=context.get(use("off"), "offset"),
-                pos=use("pos"),
+                datetime=context.get(use("parsed_datetime"), "datetime"),
+                offset=context.get(use("parsed_offset"), "offset"),
+                position=use("position"),
             )
         ),
     )
@@ -807,7 +856,9 @@ def rfc2822_parser_relaxed_weekday(context):
 
 def _into_full(context):
     """The unparsed input after the parsed value is an error (`Parsed::into_full`)."""
-    left = context.subtract(context.call("text_len", context.parameter("input")), context.get(context.use("r"), "pos"))
+    left = context.subtract(
+        context.call("text_length", context.parameter("input")), context.get(context.use("parsed"), "position")
+    )
     return context.if_(context.not_equal(left, context.constant_i64(0)), context.fail("fmt_into_full", left))
 
 
@@ -816,27 +867,34 @@ def _into_full(context):
     [("parser", PARSER), ("input", TEXT)],
     ZONED,
     fallible=True,
-    calls=["text_len", "rfc2822_parse_datetime_offset", "offset_to_timestamp", "timestamp_to_zoned", "time_zone_fixed"],
+    calls=[
+        "text_length",
+        "rfc2822_parse_datetime_offset",
+        "offset_to_timestamp",
+        "timestamp_to_zoned",
+        "time_zone_fixed",
+    ],
 )
 def rfc2822_parser_parse_zoned(context):
     """`DateTimeParser::parse_zoned`: the zoned datetime in the fixed zone of the parsed offset."""
 
     def parsed_field(field):
-        return context.get(context.use("r"), field)
+        return context.get(context.use("parsed"), field)
 
     return context.sequence(
         context.let(
-            "r", context.call("rfc2822_parse_datetime_offset", context.parameter("parser"), context.parameter("input"))
+            "parsed",
+            context.call("rfc2822_parse_datetime_offset", context.parameter("parser"), context.parameter("input")),
         ),
-        context.let("ts", context.call("offset_to_timestamp", parsed_field("offset"), parsed_field("datetime"))),
+        context.let("timestamp", context.call("offset_to_timestamp", parsed_field("offset"), parsed_field("datetime"))),
         context.let(
-            "zdt",
+            "zoned",
             context.call(
-                "timestamp_to_zoned", context.use("ts"), context.call("time_zone_fixed", parsed_field("offset"))
+                "timestamp_to_zoned", context.use("timestamp"), context.call("time_zone_fixed", parsed_field("offset"))
             ),
         ),
         _into_full(context),
-        context.return_(context.use("zdt")),
+        context.return_(context.use("zoned")),
     )
 
 
@@ -845,21 +903,22 @@ def rfc2822_parser_parse_zoned(context):
     [("parser", PARSER), ("input", TEXT)],
     TIMESTAMP,
     fallible=True,
-    calls=["text_len", "rfc2822_parse_datetime_offset", "offset_to_timestamp"],
+    calls=["text_length", "rfc2822_parse_datetime_offset", "offset_to_timestamp"],
 )
 def rfc2822_parser_parse_timestamp(context):
     """`DateTimeParser::parse_timestamp`."""
 
     def parsed_field(field):
-        return context.get(context.use("r"), field)
+        return context.get(context.use("parsed"), field)
 
     return context.sequence(
         context.let(
-            "r", context.call("rfc2822_parse_datetime_offset", context.parameter("parser"), context.parameter("input"))
+            "parsed",
+            context.call("rfc2822_parse_datetime_offset", context.parameter("parser"), context.parameter("input")),
         ),
-        context.let("ts", context.call("offset_to_timestamp", parsed_field("offset"), parsed_field("datetime"))),
+        context.let("timestamp", context.call("offset_to_timestamp", parsed_field("offset"), parsed_field("datetime"))),
         _into_full(context),
-        context.return_(context.use("ts")),
+        context.return_(context.use("timestamp")),
     )
 
 
@@ -875,19 +934,21 @@ def rfc2822_parse(context):
 
 # --- the printer (jiff's `DateTimePrinter`) ---
 
-PRINT_CALLS = ["sink_push", "sink_len", "text_print_int", "date_weekday"]
+PRINT_CALLS = ["sink_push", "sink_length", "text_print_int", "date_weekday"]
 
 
 def _print_int(context, value, width):
     """The statement printing the int `value` zero-padded to `width` digits."""
     return context.sequence(
-        context.call("text_print_int", context.wrap(value, "i64"), context.constant_i8(width), context.parameter("w")),
+        context.call(
+            "text_print_int", context.wrap(value, "i64"), context.constant_i8(width), context.parameter("sink")
+        ),
         context.sequence(),
     )
 
 
 def _print_str(context, text):
-    return context.sequence(*[push(context, "w", character) for character in text])
+    return context.sequence(*[push(context, "sink", character) for character in text])
 
 
 def _print_civil(context, day_width):
@@ -916,23 +977,23 @@ def _print_civil(context, day_width):
         weekday,
         _print_str(context, ", "),
         _print_int(context, datetime_field("date", "day"), day_width),
-        push(context, "w", " "),
+        push(context, "sink", " "),
         *month,
-        push(context, "w", " "),
+        push(context, "sink", " "),
         _print_int(context, datetime_field("date", "year"), 4),
-        push(context, "w", " "),
+        push(context, "sink", " "),
         _print_int(context, datetime_field("time", "hour"), 2),
-        push(context, "w", ":"),
+        push(context, "sink", ":"),
         _print_int(context, datetime_field("time", "minute"), 2),
-        push(context, "w", ":"),
+        push(context, "sink", ":"),
         _print_int(context, datetime_field("time", "second"), 2),
-        push(context, "w", " "),
+        push(context, "sink", " "),
     ]
 
 
 @function(
     "rfc2822_print_civil_with_offset",
-    [("datetime", DATETIME), ("offset", OPTION_OFFSET), ("w", SINK)],
+    [("datetime", DATETIME), ("offset", OPTION_OFFSET), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=PRINT_CALLS + ["offset_round_to_nearest_minute"],
@@ -942,38 +1003,40 @@ def rfc2822_print_civil_with_offset(context):
     nearest minute (`Offset::round_to_nearest_minute`, fmt_util.py's), or `-0000` without one."""
 
     def hours_minutes(field):
-        return context.get(context.use("hm"), field)
+        return context.get(context.use("rounded"), field)
 
     with_offset = context.sequence(
         context.if_(
-            context.less(context.get(context.use("o"), "seconds"), context.constant_i32(0)),
-            push(context, "w", "-"),
-            push(context, "w", "+"),
+            context.less(context.get(context.use("given_offset"), "seconds"), context.constant_i32(0)),
+            push(context, "sink", "-"),
+            push(context, "sink", "+"),
         ),
-        context.let("hm", context.call("offset_round_to_nearest_minute", context.use("o"))),
+        context.let("rounded", context.call("offset_round_to_nearest_minute", context.use("given_offset"))),
         _print_int(context, hours_minutes("hours"), 2),
         _print_int(context, hours_minutes("minutes"), 2),
     )
     return context.sequence(
         *_print_civil(context, 1),
         context.match(
-            context.parameter("offset"), [("some", with_offset), ("none", _print_str(context, "-0000"))], bind="o"
+            context.parameter("offset"),
+            [("some", with_offset), ("none", _print_str(context, "-0000"))],
+            bind="given_offset",
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
-    "rfc2822_print_civil_always_utc", [("datetime", DATETIME), ("w", SINK)], "i64", fallible=True, calls=PRINT_CALLS
+    "rfc2822_print_civil_always_utc", [("datetime", DATETIME), ("sink", SINK)], "i64", fallible=True, calls=PRINT_CALLS
 )
 def rfc2822_print_civil_always_utc(context):
     """`print_civil_always_utc` (RFC 9110): the datetime (the day two digits), then `GMT`."""
-    return context.sequence(*_print_civil(context, 2), _print_str(context, "GMT"), done(context, "w"))
+    return context.sequence(*_print_civil(context, 2), _print_str(context, "GMT"), done(context, "sink"))
 
 
 @function(
     "rfc2822_printer_print_zoned",
-    [("zoned", ZONED_REF), ("w", SINK)],
+    [("zoned", ZONED_REF), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=["rfc2822_print_civil_with_offset"],
@@ -989,14 +1052,14 @@ def rfc2822_printer_print_zoned(context):
             "rfc2822_print_civil_with_offset",
             zoned_field("datetime"),
             context.some(OPTION_OFFSET, zoned_field("offset")),
-            context.parameter("w"),
+            context.parameter("sink"),
         )
     )
 
 
 @function(
     "rfc2822_printer_print_timestamp",
-    [("timestamp", TIMESTAMP), ("w", SINK)],
+    [("timestamp", TIMESTAMP), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=["rfc2822_print_civil_with_offset", "offset_to_datetime", "offset_utc"],
@@ -1006,13 +1069,15 @@ def rfc2822_printer_print_timestamp(context):
     offset is known)."""
     datetime = context.call("offset_to_datetime", context.call("offset_utc"), context.parameter("timestamp"))
     return context.return_(
-        context.call("rfc2822_print_civil_with_offset", datetime, context.none(OPTION_OFFSET), context.parameter("w"))
+        context.call(
+            "rfc2822_print_civil_with_offset", datetime, context.none(OPTION_OFFSET), context.parameter("sink")
+        )
     )
 
 
 @function(
     "rfc2822_printer_print_timestamp_rfc9110",
-    [("timestamp", TIMESTAMP), ("w", SINK)],
+    [("timestamp", TIMESTAMP), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=["rfc2822_print_civil_always_utc", "offset_to_datetime", "offset_utc"],
@@ -1020,12 +1085,12 @@ def rfc2822_printer_print_timestamp(context):
 def rfc2822_printer_print_timestamp_rfc9110(context):
     """`DateTimePrinter::print_timestamp_rfc9110` (and `timestamp_to_rfc9110_string`): RFC 9110's form."""
     datetime = context.call("offset_to_datetime", context.call("offset_utc"), context.parameter("timestamp"))
-    return context.return_(context.call("rfc2822_print_civil_always_utc", datetime, context.parameter("w")))
+    return context.return_(context.call("rfc2822_print_civil_always_utc", datetime, context.parameter("sink")))
 
 
 @function(
     "rfc2822_to_string",
-    [("zoned", ZONED_REF), ("w", SINK)],
+    [("zoned", ZONED_REF), ("sink", SINK)],
     "i64",
     fallible=True,
     calls=["rfc2822_printer_print_zoned"],
@@ -1033,7 +1098,7 @@ def rfc2822_printer_print_timestamp_rfc9110(context):
 def rfc2822_to_string(context):
     """The module's `to_string`: the default printer's `print_zoned`."""
     return context.return_(
-        context.call("rfc2822_printer_print_zoned", context.parameter("zoned"), context.parameter("w"))
+        context.call("rfc2822_printer_print_zoned", context.parameter("zoned"), context.parameter("sink"))
     )
 
 
@@ -1436,7 +1501,7 @@ def oracle_error(text):
         first, rest = text[len(_WEEKDAY_START) :].split("`, is not a digit, but ", 1)
         if rest.startswith("given string is too short (length is "):
             length = int(rest[len("given string is too short (length is ") : -1])
-            return ["rfc2822_too_short_weekday", {"got_non_digit": byte_of(first), "len": length}]
+            return ["rfc2822_too_short_weekday", {"got_non_digit": byte_of(first), "length": length}]
         assert rest == "did not recognize a valid weekday abbreviation", rest
         return ["rfc2822_invalid_weekday", byte_of(first)]
     found = _fixed_payload(text)

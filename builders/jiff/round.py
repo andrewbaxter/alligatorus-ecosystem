@@ -91,15 +91,15 @@ UNIT_DURATIONS = {
 }
 
 # the int128.py functions of the nanosecond conversions (`sd_nanos`, `sd_from_nanos`)
-I128_CALLS = ["i128_from_i64", "i128_to_i64", "i128_add", "i128_mul", "i128_div", "i128_rem"]
+I128_CALLS = ["i128_from_i64", "i128_to_i64", "i128_add", "i128_multiply", "i128_divide", "i128_remainder"]
 
 
 def call_result(context, name, *args):
-    """The call of the fallible function `name` (one of `f.calls`) as its result union, unmatched (Ctx.call returns
-    an error at once; this lets the caller give it jiff's context)."""
+    """The call of the fallible function `name` (one of `context.function.calls`) as its result union, unmatched
+    (`Context.call` returns an error at once; this lets the caller give it jiff's context)."""
     assert name in context.function.calls and function_named(name).fallible, (context.function.name, name)
     return context.builder.call(
-        context.operation("f_" + name), args[0] if len(args) == 1 else context.builder.tuple(*args)
+        context.operation("function_" + name), args[0] if len(args) == 1 else context.builder.tuple(*args)
     )
 
 
@@ -108,8 +108,8 @@ def rank(context, unit):
 
 
 def unit_max(context, left, right):
-    """The larger of the units `a()` and `b()` (thunks; `unit_rank` in the calls): the first arm cast to the unit
-    (`a()` may be read through a borrow)."""
+    """The larger of the units `left()` and `right()` (thunks; `unit_rank` in the calls): the first arm cast to the
+    unit (`left()` may be read through a borrow)."""
     return context.if_(
         context.greater_or_equal(rank(context, left()), rank(context, right())),
         context.builder.module_builder.as_(left(), context.type_(UNIT)),
@@ -122,9 +122,9 @@ def constant_i128(context, value):
 
 
 def signed_duration_as_nanos(context, duration):
-    """The i128 nanoseconds of the signed duration `sd()` (a thunk): `SignedDuration::as_nanos`."""
+    """The i128 nanoseconds of the signed duration `duration()` (a thunk): `SignedDuration::as_nanos`."""
     secs = context.call(
-        "i128_mul",
+        "i128_multiply",
         context.call("i128_from_i64", context.get(duration(), "secs")),
         constant_i128(context, NANOSECONDS_PER_SECOND),
     )
@@ -134,34 +134,37 @@ def signed_duration_as_nanos(context, duration):
 
 
 def signed_duration_from_nanos(context, nanos, out_of_range, done):
-    """`SignedDuration::try_from_nanos_i128` of `nanos()` (a thunk): `done(sd)`, or `out_of_range()` when its seconds
-    overflow an i64 (the remainder always fits: its `none` arm is the same exit, never taken)."""
+    """`SignedDuration::try_from_nanos_i128` of `nanos()` (a thunk): `done(duration)`, or `out_of_range()` when its
+    seconds overflow an i64 (the remainder always fits: its `none` arm is the same exit, never taken)."""
     return context.match(
-        context.call("i128_to_i64", context.call("i128_div", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND))),
+        context.call(
+            "i128_to_i64", context.call("i128_divide", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND))
+        ),
         [
             (
                 "some",
                 context.match(
                     context.call(
-                        "i128_to_i64", context.call("i128_rem", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND))
+                        "i128_to_i64",
+                        context.call("i128_remainder", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND)),
                     ),
                     [
                         (
                             "some",
                             done(
                                 duration_area.signed_duration_value(
-                                    context, context.use("__secs"), context.wrap(context.use("__sub"), "i32")
+                                    context, context.use("__seconds"), context.wrap(context.use("__subsecond"), "i32")
                                 )
                             ),
                         ),
                         ("none", out_of_range()),
                     ],
-                    bind="__sub",
+                    bind="__subsecond",
                 ),
             ),
             ("none", out_of_range()),
         ],
-        bind="__secs",
+        bind="__seconds",
     )
 
 
@@ -199,19 +202,34 @@ def unit_duration(context):
     "round_mode_round_by_i128",
     [("mode", ROUND_MODE), ("quantity", "i128"), ("increment", "i128")],
     "i128",
-    calls=["i128_from_i64", "i128_add", "i128_mul", "i128_div", "i128_rem", "i128_neg", "i128_eq", "i128_lt"],
+    calls=[
+        "i128_from_i64",
+        "i128_add",
+        "i128_multiply",
+        "i128_divide",
+        "i128_remainder",
+        "i128_negate",
+        "i128_equal",
+        "i128_less",
+    ],
 )
 def round_mode_round_by_i128(context):
     """jiff's `RoundMode::round_by_i128` (`increment` >= 1)."""
     quantity, increment = (lambda: context.parameter("quantity")), (lambda: context.parameter("increment"))
-    remainder, quotient = (lambda: context.use("rem")), (lambda: context.use("quot"))
-    negative, tie, nearer = (lambda: context.use("neg")), (lambda: context.use("tie")), (lambda: context.use("nearer"))
+    remainder, quotient = (lambda: context.use("remainder")), (lambda: context.use("quotient"))
+    negative, tie, nearer = (
+        (lambda: context.use("negative")),
+        (lambda: context.use("tie")),
+        (lambda: context.use("nearer")),
+    )
     yes = lambda: context.constant(True, "bool")  # noqa: E731
 
     def odd():
         return context.not_(
             context.call(
-                "i128_eq", context.call("i128_rem", quotient(), constant_i128(context, 2)), constant_i128(context, 0)
+                "i128_equal",
+                context.call("i128_remainder", quotient(), constant_i128(context, 2)),
+                constant_i128(context, 0),
             )
         )
 
@@ -227,16 +245,17 @@ def round_mode_round_by_i128(context):
         "half_even": lambda: context.or_(nearer(), context.and_(tie(), odd())),
     }
     return context.sequence(
-        context.let("quot", context.call("i128_div", quantity(), increment())),
-        context.let("rem", context.call("i128_rem", quantity(), increment())),
-        context.if_(context.call("i128_eq", remainder(), constant_i128(context, 0)), context.return_(quantity())),
-        context.let("neg", context.call("i128_lt", remainder(), constant_i128(context, 0))),
+        context.let("quotient", context.call("i128_divide", quantity(), increment())),
+        context.let("remainder", context.call("i128_remainder", quantity(), increment())),
+        context.if_(context.call("i128_equal", remainder(), constant_i128(context, 0)), context.return_(quantity())),
+        context.let("negative", context.call("i128_less", remainder(), constant_i128(context, 0))),
         context.let("twice", context.call("i128_add", remainder(), remainder())),
         context.let(
-            "tb", context.if_(negative(), context.call("i128_neg", context.use("twice")), context.use("twice"))
+            "twice_magnitude",
+            context.if_(negative(), context.call("i128_negate", context.use("twice")), context.use("twice")),
         ),
-        context.let("tie", context.call("i128_eq", context.use("tb"), increment())),
-        context.let("nearer", context.call("i128_lt", increment(), context.use("tb"))),
+        context.let("tie", context.call("i128_equal", context.use("twice_magnitude"), increment())),
+        context.let("nearer", context.call("i128_less", increment(), context.use("twice_magnitude"))),
         context.if_(
             context.match(context.parameter("mode"), [(mode, bump[mode]()) for mode in MODES]),
             context.set(
@@ -248,7 +267,7 @@ def round_mode_round_by_i128(context):
                 ),
             ),
         ),
-        context.return_(context.call("i128_mul", quotient(), increment())),
+        context.return_(context.call("i128_multiply", quotient(), increment())),
     )
 
 
@@ -289,24 +308,28 @@ def round_increment_round(context):
     """jiff's `Increment::round`: the quantity rounded to `value * unit.duration()`."""
     constant = lambda value: context.constant(value, "i64")  # noqa: E731
     return context.sequence(
-        context.let("dur", context.call("unit_duration", context.get(context.parameter("increment"), "unit"))),
+        context.let(
+            "unit_duration", context.call("unit_duration", context.get(context.parameter("increment"), "unit"))
+        ),
         context.let("value", context.wrap(context.get(context.parameter("increment"), "value"), "i64")),
         context.let(
             "total",
-            context.multiply(context.wrap(context.get(context.use("dur"), "nanos"), "i64"), context.use("value")),
+            context.multiply(
+                context.wrap(context.get(context.use("unit_duration"), "nanos"), "i64"), context.use("value")
+            ),
         ),
         context.let(
-            "secs",
+            "seconds",
             context.add(
-                context.multiply(context.get(context.use("dur"), "secs"), context.use("value")),
+                context.multiply(context.get(context.use("unit_duration"), "secs"), context.use("value")),
                 context.divide(context.use("total"), constant(NANOSECONDS_PER_SECOND)),
             ),
         ),
         context.let(
-            "inc",
+            "increment_duration",
             duration_area.signed_duration_value(
                 context,
-                context.use("secs"),
+                context.use("seconds"),
                 context.wrap(context.remainder(context.use("total"), constant(NANOSECONDS_PER_SECOND)), "i32"),
             ),
         ),
@@ -315,7 +338,7 @@ def round_increment_round(context):
                 "round_mode_round_by_duration",
                 context.parameter("mode"),
                 context.parameter("quantity"),
-                context.use("inc"),
+                context.use("increment_duration"),
             )
         ),
     )
@@ -472,12 +495,15 @@ def _options(context):
 
 def _increment(context, target):
     options = _options(context)
-    return context.let("inc", context.call("round_increment_for_" + target, options("smallest"), options("increment")))
+    return context.let(
+        "validated_increment", context.call("round_increment_for_" + target, options("smallest"), options("increment"))
+    )
 
 
 def _rounded(context, quantity):
     return context.let(
-        "rounded", context.call("round_increment_round", context.use("inc"), _options(context)("mode"), quantity)
+        "rounded",
+        context.call("round_increment_round", context.use("validated_increment"), _options(context)("mode"), quantity),
     )
 
 
@@ -491,17 +517,21 @@ def _rounded(context, quantity):
 def signed_duration_round(context):
     options = _options(context)
     result = call_result(
-        context, "round_increment_round", context.use("inc"), options("mode"), context.parameter("duration")
+        context,
+        "round_increment_round",
+        context.use("validated_increment"),
+        options("mode"),
+        context.parameter("duration"),
     )
     return context.sequence(
         _increment(context, "signed_duration"),
         context.match(
             result,
             [
-                ("ok", context.return_(context.use("r"))),
+                ("ok", context.return_(context.use("rounded"))),
                 ("err", context.fail("round_signed_duration_overflowed", options("smallest"))),
             ],
-            "r",
+            "rounded",
         ),
     )
 
@@ -527,7 +557,7 @@ def timestamp_round(context):
 
 
 def _time_nanos(context, duration):
-    """The i64 nanoseconds of the signed duration `sd()` (a thunk) within a civil day."""
+    """The i64 nanoseconds of the signed duration `duration()` (a thunk) within a civil day."""
     return context.add(
         context.multiply(context.get(duration(), "secs"), context.constant_i64(NANOSECONDS_PER_SECOND)),
         context.wrap(context.get(duration(), "nanos"), "i64"),
@@ -595,7 +625,7 @@ def datetime_round(context):
         context,
         "date_checked_add_days",
         context.call("date_first_of_month", datetime_field("date")),
-        context.wrap(context.use("days_len"), "i32"),
+        context.wrap(context.use("days_from_first"), "i32"),
     )
     return context.sequence(
         context.if_(
@@ -614,16 +644,18 @@ def datetime_round(context):
             context.multiply(sign, context.divide(context.get(rounded(), "secs"), constant(SECONDS_PER_CIVIL_DAY))),
         ),
         context.let(
-            "rem",
+            "time_remainder",
             duration_area.signed_duration_value(
                 context,
                 context.remainder(context.get(rounded(), "secs"), constant(SECONDS_PER_CIVIL_DAY)),
                 context.get(rounded(), "nanos"),
             ),
         ),
-        context.let("time", context.call("time_nanosecond_to_time", _time_nanos(context, lambda: context.use("rem")))),
         context.let(
-            "days_len",
+            "time", context.call("time_nanosecond_to_time", _time_nanos(context, lambda: context.use("time_remainder")))
+        ),
+        context.let(
+            "days_from_first",
             context.add(
                 context.subtract(context.wrap(datetime_field("date", "day"), "i64"), constant(1)), context.use("days")
             ),

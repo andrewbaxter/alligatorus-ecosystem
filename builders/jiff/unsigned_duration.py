@@ -5,8 +5,8 @@ tz/offset.rs, fmt/util.rs, fmt/temporal, fmt/friendly).
 - `unsigned_duration{secs, nanos}`: the u64 seconds as the i64 of their bits (fmt_util.py's convention for a u64,
   `fmt_u64_prefix`) and the nanoseconds (0 to 999,999,999). There is no u64 prim: the bit pattern is the u64's one
   representation (every u64 value, those past `i64::MAX` too) in the prims every target has. The u64 operations
-  (`u64_lt`, `u64_add`, `u64_checked_add`, `u64_checked_sub`, `u64_div`, `u64_rem`, `u64_mul`) are written so no
-  intermediate leaves the i64 range: exact on js's unbounded bigints and on the native targets alike.
+  (`u64_less`, `u64_add`, `u64_checked_add`, `u64_checked_sub`, `u64_divide`, `u64_remainder`, `u64_multiply`) are
+  written so no intermediate leaves the i64 range: exact on js's unbounded bigints and on the native targets alike.
 - Its own API, the part jiff's API builds with: `unsigned_duration_new` (its nanoseconds a u32's bits; the panic on
   overflow is `unsigned_duration_overflow`), `_zero`, `_max`, `_from_secs/_millis/_micros/_nanos` (u64 bits),
   `_as_secs`, `_subsec_millis/_micros/_nanos`, `_as_millis/_micros/_nanos` (u128 values as i128), `_is_zero`,
@@ -94,67 +94,73 @@ NANOS = str(NANOSECONDS_PER_SECOND)
 
 # --- u64 arithmetic over the i64 bit patterns ---
 
-zicc_function("u64_lt(a: i64, b: i64) -> bool", f"// the u64 comparison `a < b`\nreturn (a ^ {MIN}) < (b ^ {MIN});")
+zicc_function(
+    "u64_less(left: i64, right: i64) -> bool",
+    f"// the u64 comparison `left < right`\nreturn (left ^ {MIN}) < (right ^ {MIN});",
+)
 
 zicc_function(
-    "u64_add(a: i64, b: i64) -> i64",
+    "u64_add(left: i64, right: i64) -> i64",
     f"""
-    // the u64 sum `a + b` (which doesn't overflow a u64): past i64::MAX, the sum less 2^64 as two halves
-    if (a >= 0 && b >= 0 && a > {MAX} - b) {{ return (a + {MIN}) + (b + {MIN}); }}
-    return a + b;
+    // the u64 sum `left + right` (which doesn't overflow a u64): past i64::MAX, the sum less 2^64 as two halves
+    if (left >= 0 && right >= 0 && left > {MAX} - right) {{ return (left + {MIN}) + (right + {MIN}); }}
+    return left + right;
     """,
 )
 
 zicc_function(
-    "u64_checked_add(a: i64, b: i64) -> option_i64",
+    "u64_checked_add(left: i64, right: i64) -> option_i64",
     """
-    // `u64::checked_add`: none past u64::MAX (`a > !b`)
-    if (u64_lt(-1 - b, a)) { return none(option_i64); }
-    return some(option_i64, u64_add(a, b));
+    // `u64::checked_add`: none past u64::MAX (`left > !right`)
+    if (u64_less(-1 - right, left)) { return none(option_i64); }
+    return some(option_i64, u64_add(left, right));
     """,
 )
 
 zicc_function(
-    "u64_checked_sub(a: i64, b: i64) -> option_i64",
+    "u64_checked_sub(left: i64, right: i64) -> option_i64",
     f"""
-    // `u64::checked_sub`: none below zero; a past i64::MAX less one that isn't goes through `a - 2^63`
-    if (u64_lt(a, b)) {{ return none(option_i64); }}
-    if (a < 0 && b >= 0) {{
-        let r0 = (a + {MAX}) + 1;
-        if (b <= r0) {{ return some(option_i64, (r0 - b) + {MIN}); }}
-        return some(option_i64, (r0 + ({MAX} - b)) + 1);
+    // `u64::checked_sub`: none below zero; a left past i64::MAX less a right that isn't goes through the excess
+    // `left - 2^63`
+    if (u64_less(left, right)) {{ return none(option_i64); }}
+    if (left < 0 && right >= 0) {{
+        let excess = (left + {MAX}) + 1;
+        if (right <= excess) {{ return some(option_i64, (excess - right) + {MIN}); }}
+        return some(option_i64, (excess + ({MAX} - right)) + 1);
     }}
-    return some(option_i64, a - b);
+    return some(option_i64, left - right);
     """,
 )
 
 zicc_function(
-    "u64_div(x: i64, k: i64) -> i64",
+    "u64_divide(dividend: i64, divisor: i64) -> i64",
     f"""
-    // the u64 quotient `x / k` (2 <= k <= 2^62): past i64::MAX, x is 2^63 + r0 and 2^63 is (MAX / k) * k + MAX % k + 1
-    if (x >= 0) {{ return x / k; }}
-    let r0 = (x + {MAX}) + 1;
-    let t = ({MAX} % k + 1) + r0 % k;
-    return ({MAX} / k + r0 / k) + t / k;
+    // the u64 quotient `dividend / divisor` (2 <= divisor <= 2^62): past i64::MAX, the dividend is 2^63 + excess and
+    // 2^63 is (MAX / divisor) * divisor + MAX % divisor + 1
+    if (dividend >= 0) {{ return dividend / divisor; }}
+    let excess = (dividend + {MAX}) + 1;
+    let remainder_sum = ({MAX} % divisor + 1) + excess % divisor;
+    return ({MAX} / divisor + excess / divisor) + remainder_sum / divisor;
     """,
 )
 
 zicc_function(
-    "u64_rem(x: i64, k: i64) -> i64",
+    "u64_remainder(dividend: i64, divisor: i64) -> i64",
     f"""
-    // the u64 remainder `x % k` (2 <= k <= 2^62), as `u64_div`'s
-    if (x >= 0) {{ return x % k; }}
-    let r0 = (x + {MAX}) + 1;
-    return (({MAX} % k + 1) + r0 % k) % k;
+    // the u64 remainder `dividend % divisor` (2 <= divisor <= 2^62), as `u64_divide`'s
+    if (dividend >= 0) {{ return dividend % divisor; }}
+    let excess = (dividend + {MAX}) + 1;
+    return (({MAX} % divisor + 1) + excess % divisor) % divisor;
     """,
 )
 
 zicc_function(
-    "u64_mul(x: i64, k: i64) -> i64",
+    "u64_multiply(value: i64, factor: i64) -> i64",
     """
-    // the u64 product `x * k` of a non-negative i64 and a positive one (which doesn't overflow a u64): two halves
-    let half = (x / 2) * k;
-    return u64_add(u64_add(half, half), (x % 2) * k);
+    // the u64 product `value * factor` of a non-negative i64 and a positive one (which doesn't overflow a u64): two
+    // halves
+    let half = (value / 2) * factor;
+    return u64_add(u64_add(half, half), (value % 2) * factor);
     """,
 )
 
@@ -164,16 +170,16 @@ zicc_function(
     "unsigned_duration_new(secs: i64, nanos: i32) -> unsigned_duration !",
     f"""
     // `Duration::new`: the nanoseconds (a u32) past a second carried into the seconds (Rust panics on overflow)
-    let n = wrap(nanos, i64);
-    if (n < 0) {{ n = n + 4294967296; }}
-    let s = secs;
-    if (n >= {NANOS}) {{
-        match u64_checked_add(secs, n / {NANOS}) as v {{
-            some => {{ s = v; }},
+    let nanoseconds = wrap(nanos, i64);
+    if (nanoseconds < 0) {{ nanoseconds = nanoseconds + 4294967296; }}
+    let seconds = secs;
+    if (nanoseconds >= {NANOS}) {{
+        match u64_checked_add(secs, nanoseconds / {NANOS}) as carried_seconds {{
+            some => {{ seconds = carried_seconds; }},
             none => {{ fail unsigned_duration_overflow; }},
         }}
     }}
-    return unsigned_duration{{secs: s, nanos: wrap(n % {NANOS}, i32)}};
+    return unsigned_duration{{secs: seconds, nanos: wrap(nanoseconds % {NANOS}, i32)}};
     """,
 )
 
@@ -188,8 +194,8 @@ for _unit, _per in [("millis", 1000), ("micros", 10**6), ("nanos", 10**9)]:
     zicc_function(
         f"unsigned_duration_from_{_unit}({_unit}: i64) -> unsigned_duration",
         f"// `Duration::from_{_unit}` of a u64\n"
-        f"return unsigned_duration{{secs: u64_div({_unit}, {_per}), "
-        f"nanos: wrap(u64_rem({_unit}, {_per}) * {NANOSECONDS_PER_SECOND // _per}, i32)}};",
+        f"return unsigned_duration{{secs: u64_divide({_unit}, {_per}), "
+        f"nanos: wrap(u64_remainder({_unit}, {_per}) * {NANOSECONDS_PER_SECOND // _per}, i32)}};",
     )
 zicc_function("unsigned_duration_as_secs(duration: unsigned_duration) -> i64", "return duration.secs;")
 zicc_function("unsigned_duration_subsec_nanos(duration: unsigned_duration) -> i32", "return duration.nanos;")
@@ -201,8 +207,9 @@ for _unit, _per in [("millis", 1000), ("micros", 10**6), ("nanos", 10**9)]:
     zicc_function(
         f"unsigned_duration_as_{_unit}(duration: unsigned_duration) -> i128",
         f"// `Duration::as_{_unit}` (a u128): the u64 seconds (an unsigned lower limb) scaled, plus the nanoseconds'\n"
-        f"let secs = i128_mul(i128_from_parts(0, duration.secs), i128_from_i64({_per}));\n"
-        f"return i128_add(secs, i128_from_i64(wrap(duration.nanos, i64) / {NANOSECONDS_PER_SECOND // _per}));",
+        f"let scaled_seconds = i128_multiply(i128_from_parts(0, duration.secs), i128_from_i64({_per}));\n"
+        f"return i128_add(scaled_seconds, "
+        f"i128_from_i64(wrap(duration.nanos, i64) / {NANOSECONDS_PER_SECOND // _per}));",
     )
 zicc_function(
     "unsigned_duration_is_zero(duration: unsigned_duration) -> bool",
@@ -212,14 +219,14 @@ zicc_function(
     "unsigned_duration_checked_add(duration: unsigned_duration, rhs: unsigned_duration) -> option_unsigned_duration",
     f"""
     // `Duration::checked_add`
-    match u64_checked_add(duration.secs, rhs.secs) as s {{
+    match u64_checked_add(duration.secs, rhs.secs) as seconds_sum {{
         some => {{
-            let secs = s;
+            let secs = seconds_sum;
             let nanos = duration.nanos + rhs.nanos;
             if (nanos >= {NANOS}i32) {{
                 nanos = nanos - {NANOS}i32;
-                match u64_checked_add(secs, 1) as t {{
-                    some => {{ secs = t; }},
+                match u64_checked_add(secs, 1) as new_secs {{
+                    some => {{ secs = new_secs; }},
                     none => {{ return none(option_unsigned_duration); }},
                 }}
             }}
@@ -233,14 +240,14 @@ zicc_function(
     "unsigned_duration_checked_sub(duration: unsigned_duration, rhs: unsigned_duration) -> option_unsigned_duration",
     f"""
     // `Duration::checked_sub`
-    match u64_checked_sub(duration.secs, rhs.secs) as s {{
+    match u64_checked_sub(duration.secs, rhs.secs) as seconds_difference {{
         some => {{
-            let secs = s;
+            let secs = seconds_difference;
             let nanos = duration.nanos - rhs.nanos;
             if (nanos < 0i32) {{
                 nanos = nanos + {NANOS}i32;
-                match u64_checked_sub(secs, 1) as t {{
-                    some => {{ secs = t; }},
+                match u64_checked_sub(secs, 1) as sub_secs {{
+                    some => {{ secs = sub_secs; }},
                     none => {{ return none(option_unsigned_duration); }},
                 }}
             }}
@@ -357,10 +364,15 @@ def _arithmetic(type_name, type_, parameter_type, checked_add, saturating_add, s
         def saturating(context, conversion=conversion, make=make):
             converted = rounding.call_result(context, conversion, context.parameter("duration"))
             arms = [
-                ("ok", context.return_(context.call(saturating_add, context.parameter(type_name), context.use("__u")))),
+                (
+                    "ok",
+                    context.return_(
+                        context.call(saturating_add, context.parameter(type_name), context.use("__signed_duration"))
+                    ),
+                ),
                 ("err", context.return_(make(context))),
             ]
-            return context.match(converted, arms, bind="__u")
+            return context.match(converted, arms, bind="__signed_duration")
 
 
 _arithmetic(
@@ -399,17 +411,19 @@ zicc_function(
     // `Time::wrapping_add_unsigned_duration`: (the time's nanoseconds + the duration's) modulo a civil day, the
     // seconds reduced modulo a day first
     let start = time_to_nanosecond(time);
-    let secs = u64_rem(duration.secs, 86400);
-    return time_nanosecond_to_time((start + secs * {NANOS} + wrap(duration.nanos, i64)) % {NANOSECONDS_PER_CIVIL_DAY});
+    let day_seconds = u64_remainder(duration.secs, 86400);
+    return time_nanosecond_to_time(
+        (start + day_seconds * {NANOS} + wrap(duration.nanos, i64)) % {NANOSECONDS_PER_CIVIL_DAY}
+    );
     """,
 )
 zicc_function(
     "time_wrapping_sub_unsigned_duration(time: time, duration: unsigned_duration) -> time",
     f"""
     // `Time::wrapping_sub_unsigned_duration`: the duration modulo a civil day subtracted, then `rem_euclid`
-    let secs = u64_rem(duration.secs, 86400);
-    let d = (secs * {NANOS} + wrap(duration.nanos, i64)) % {NANOSECONDS_PER_CIVIL_DAY};
-    let end = time_to_nanosecond(time) - d;
+    let day_seconds = u64_remainder(duration.secs, 86400);
+    let day_nanoseconds = (day_seconds * {NANOS} + wrap(duration.nanos, i64)) % {NANOSECONDS_PER_CIVIL_DAY};
+    let end = time_to_nanosecond(time) - day_nanoseconds;
     if (end < 0) {{ end = end + {NANOSECONDS_PER_CIVIL_DAY}; }}
     return time_nanosecond_to_time(end);
     """,
@@ -438,12 +452,12 @@ _MAX_HOUR, _MAX_MINUTE = (2**64 - 1) // 3600, (2**64 - 1) // 60
 
 
 def _unsigned_duration_unit(unit, make):
-    """`to_unsigned_duration_general`'s step for the unit `unit`: its duration (`make(value)`) added to `d`."""
-    made = make.replace("@", f"units.v_{unit}")
+    """`to_unsigned_duration_general`'s step for the unit `unit`: its duration (`make(value)`) added to `total`."""
+    made = make.replace("@", f"units.value_{unit}")
     return f"""
-    if (units.v_{unit} != 0) {{
-        match unsigned_duration_checked_add({made}, d) as z_{unit} {{
-            some => {{ d = z_{unit}; }},
+    if (units.value_{unit} != 0) {{
+        match unsigned_duration_checked_add({made}, total) as total_{unit} {{
+            some => {{ total = total_{unit}; }},
             none => {{ fail fmt_overflow_for_unit(unit::{unit}); }},
         }}
     }}"""
@@ -451,12 +465,11 @@ def _unsigned_duration_unit(unit, make):
 
 def _unsigned_duration_scaled(unit, limit, per):
     """The step of the hour or minute: past `limit` (u64::MAX over the unit's seconds) an overflow, else its seconds."""
-    step = _unsigned_duration_unit(unit, f"unsigned_duration_from_secs(u64_mul(@, {per}))")
-    return (
-        f"""
-    if (units.v_{unit} != 0 && u64_lt({limit}, units.v_{unit})) {{ fail fmt_overflow_for_unit(unit::{unit}); }}"""
-        + step
-    )
+    step = _unsigned_duration_unit(unit, f"unsigned_duration_from_secs(u64_multiply(@, {per}))")
+    return f"""
+    if (units.value_{unit} != 0 && u64_less({limit}, units.value_{unit})) {{
+        fail fmt_overflow_for_unit(unit::{unit});
+    }}""" + step
 
 
 zicc_function(
@@ -467,24 +480,24 @@ zicc_function(
     if (units.sign < 0i8) {{ fail fmt_not_allowed_negative; }}
     let range = fmt_duration_units_min_max(units);
     if (unit_rank(range.largest) > {_rank("hour")}) {{ fail fmt_not_allowed_calendar_unit(range.largest); }}
-    let d = unsigned_duration_zero();
+    let total = unsigned_duration_zero();
     {_unsigned_duration_scaled("hour", _MAX_HOUR, 3600)}
     {_unsigned_duration_scaled("minute", _MAX_MINUTE, 60)}
     {_unsigned_duration_unit("second", "unsigned_duration_from_secs(@)")}
     {_unsigned_duration_unit("millisecond", "unsigned_duration_from_millis(@)")}
     {_unsigned_duration_unit("microsecond", "unsigned_duration_from_micros(@)")}
     {_unsigned_duration_unit("nanosecond", "unsigned_duration_from_nanos(@)")}
-    match fmt_duration_units_get_fraction(units) as f {{
+    match fmt_duration_units_get_fraction(units) as fraction {{
         some => {{
-            let fd = signed_duration_unsigned_abs(fmt_fractional_duration(range.smallest, f));
-            match unsigned_duration_checked_add(d, fd) as sum {{
-                some => {{ d = sum; }},
+            let fraction_duration = signed_duration_unsigned_abs(fmt_fractional_duration(range.smallest, fraction));
+            match unsigned_duration_checked_add(total, fraction_duration) as sum {{
+                some => {{ total = sum; }},
                 none => {{ fail fmt_overflow_for_unit_fractional(unit::hour); }},
             }}
         }},
         none => {{ }},
     }}
-    return d;
+    return total;
     """,
 )
 
@@ -492,16 +505,17 @@ zicc_function(
     "fmt_duration_units_to_unsigned_duration(units: fmt_duration_units) -> unsigned_duration !",
     "// `DurationUnits::to_unsigned_duration`: units of an hour or smaller, each at most 999 (no fraction, not\n"
     "// negative), summed; else the general\n"
-    "let has_fraction = match units.fraction as f { some => true, none => false };\n"
-    + f"let big_max = match units.max as m {{ some => unit_rank(m) > {_rank('hour')}, none => true }};\n"
-    + "let general = has_fraction || big_max || units.sign < 0i8\n"
-    + "".join("    || " + _big("v_" + unit, 999) + "\n" for unit in _TIME_UNITS)
+    "let has_fraction = match units.fraction as fraction { some => true, none => false };\n"
+    + f"let max_above_hour = match units.max as max_unit {{ some => unit_rank(max_unit) > {_rank('hour')}, "
+    + "none => true };\n"
+    + "let general = has_fraction || max_above_hour || units.sign < 0i8\n"
+    + "".join("    || " + _big("value_" + unit, 999) + "\n" for unit in _TIME_UNITS)
     + ";\n"
     + """
     if (general) { return fmt_duration_units_to_unsigned_duration_general(units); }
-    let secs = units.v_hour * 3600 + units.v_minute * 60 + units.v_second;
-    let nanos = units.v_millisecond * 1000000 + units.v_microsecond * 1000 + units.v_nanosecond;
-    return unsigned_duration{secs: secs, nanos: wrap(nanos, i32)};
+    let seconds = units.value_hour * 3600 + units.value_minute * 60 + units.value_second;
+    let nanoseconds = units.value_millisecond * 1000000 + units.value_microsecond * 1000 + units.value_nanosecond;
+    return unsigned_duration{secs: seconds, nanos: wrap(nanoseconds, i32)};
     """,
 )
 
@@ -515,15 +529,17 @@ zicc_function(
         // the unsigned duration, then the unparsed input
         @LEN@
         let start = temporal_parse_duration_start(input);
-        let p = start.pos;
-        if (p >= len || (text_byte(input, p) != 'T' && text_byte(input, p) != 't')) {
+        let position = start.position;
+        if (position >= length || (text_byte(input, position) != 'T' && text_byte(input, position) != 't')) {
             fail temporal_expected_time_designator;
         }
-        let tu = temporal_parse_time_units(input, p + 1, fmt_duration_units_new());
+        let time_units = temporal_parse_time_units(input, position + 1, fmt_duration_units_new());
         @TIME_UNITS@
-        let d = fmt_duration_units_to_unsigned_duration(fmt_duration_units_set_sign(tu.units, wrap(start.value, i8)));
-        if (tu.pos != len) { fail fmt_into_full(len - tu.pos); }
-        return d;
+        let duration = fmt_duration_units_to_unsigned_duration(
+            fmt_duration_units_set_sign(time_units.units, wrap(start.value, i8))
+        );
+        if (time_units.position != length) { fail fmt_into_full(length - time_units.position); }
+        return duration;
         """,
         LEN=LENGTH_LET,
         TIME_UNITS=_TIME_UNITS_SEEN,
@@ -534,10 +550,10 @@ zicc_function(
     "friendly_span_parser_parse_unsigned_duration(input: text) -> unsigned_duration !",
     """
     // friendly `SpanParser::parse_unsigned_duration`: the parse, the unsigned duration, then the unparsed input
-    let r = friendly_parse(input);
-    let d = fmt_duration_units_to_unsigned_duration(r.units);
-    if (r.pos != text_len(input)) { fail fmt_into_full(text_len(input) - r.pos); }
-    return d;
+    let parsed = friendly_parse(input);
+    let duration = fmt_duration_units_to_unsigned_duration(parsed.units);
+    if (parsed.position != text_length(input)) { fail fmt_into_full(text_length(input) - parsed.position); }
+    return duration;
     """,
 )
 
@@ -545,36 +561,41 @@ zicc_function(
 
 
 def _magnitude(context):
-    """Statements binding fmt_friendly.py's magnitude locals (`ns`, `h`, `mi`, `s`, `ns64`) of the u64 seconds."""
+    """Statements binding fmt_friendly.py's magnitude locals (`nanoseconds`, `hours`, `minutes`, `seconds`,
+    `nanoseconds_i64`) of the u64 seconds."""
     use = context.use
     return [
-        context.let("ns", context.get(context.parameter("duration"), "nanos")),
+        context.let("nanoseconds", context.get(context.parameter("duration"), "nanos")),
         context.let(
-            "h", context.call("u64_div", context.get(context.parameter("duration"), "secs"), context.constant_i64(3600))
+            "hours",
+            context.call("u64_divide", context.get(context.parameter("duration"), "secs"), context.constant_i64(3600)),
         ),
         context.let(
-            "r", context.call("u64_rem", context.get(context.parameter("duration"), "secs"), context.constant_i64(3600))
+            "seconds_within_hour",
+            context.call(
+                "u64_remainder", context.get(context.parameter("duration"), "secs"), context.constant_i64(3600)
+            ),
         ),
-        context.let("mi", context.divide(use("r"), context.constant_i64(60))),
-        context.let("s", context.remainder(use("r"), context.constant_i64(60))),
-        context.let("ns64", context.wrap(use("ns"), "i64")),
+        context.let("minutes", context.divide(use("seconds_within_hour"), context.constant_i64(60))),
+        context.let("seconds", context.remainder(use("seconds_within_hour"), context.constant_i64(60))),
+        context.let("nanoseconds_i64", context.wrap(use("nanoseconds"), "i64")),
     ]
 
 
 @function(
     "friendly_print_unsigned_duration_designators",
-    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=[
-        "u64_div",
-        "u64_rem",
+        "u64_divide",
+        "u64_remainder",
         "friendly_direction_get_sign",
         "friendly_write_unit",
         "friendly_write_zero",
         "friendly_write_fractional",
         "friendly_fraction_must_write",
         "sink_push",
-        "sink_len",
+        "sink_length",
     ],
 )
 def friendly_print_unsigned_duration_designators(context):
@@ -590,25 +611,26 @@ def friendly_print_unsigned_duration_designators(context):
                 (
                     "some",
                     context.match(
-                        context.use("fu"), [(unit, _duration_arm(context, unit)) for unit in FRACTIONAL_UNITS]
+                        context.use("fractional_unit"),
+                        [(unit, _duration_arm(context, unit)) for unit in FRACTIONAL_UNITS],
                     ),
                 ),
                 ("none", _duration_arm(context, None)),
             ],
-            bind="fu",
+            bind="fractional_unit",
         ),
         context.if_(
             context.not_(context.use("wrote")), _print(context, "friendly_write_zero", context.parameter("printer"))
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_print_unsigned_duration_hms",
-    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("sink", SINK)],
     "i64",
-    calls=["u64_div", "u64_rem", "text_print_int", "friendly_fraction_print", "sink_push", "sink_len"],
+    calls=["u64_divide", "u64_remainder", "text_print_int", "friendly_fraction_print", "sink_push", "sink_length"],
 )
 def friendly_print_unsigned_duration_hms(context):
     """jiff's `print_unsigned_duration_hms`: `+` with `force_sign`, then `HH:MM:SS` and the fraction."""
@@ -616,32 +638,39 @@ def friendly_print_unsigned_duration_hms(context):
     force = context.match(
         _printer(context, "direction"),
         [
-            (direction, push(context, "w", "+") if direction == "force_sign" else context.sequence())
+            (direction, push(context, "sink", "+") if direction == "force_sign" else context.sequence())
             for direction in DIRECTIONS
         ],
     )
     return context.sequence(
         *_magnitude(context),
         force,
-        context.let("pad", _pad(context, 2)),
-        _print(context, "text_print_int", use("h"), use("pad")),
-        push(context, "w", ":"),
-        _print(context, "text_print_int", use("mi"), use("pad")),
-        push(context, "w", ":"),
-        _print(context, "friendly_fraction_print", use("pad"), _printer(context, "precision"), use("s"), use("ns")),
-        done(context, "w"),
+        context.let("padding", _pad(context, 2)),
+        _print(context, "text_print_int", use("hours"), use("padding")),
+        push(context, "sink", ":"),
+        _print(context, "text_print_int", use("minutes"), use("padding")),
+        push(context, "sink", ":"),
+        _print(
+            context,
+            "friendly_fraction_print",
+            use("padding"),
+            _printer(context, "precision"),
+            use("seconds"),
+            use("nanoseconds"),
+        ),
+        done(context, "sink"),
     )
 
 
 @function(
     "friendly_span_printer_unsigned_duration_to_string",
-    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("w", SINK)],
+    [("printer", PRINTER), ("duration", UNSIGNED_DURATION), ("sink", SINK)],
     "i64",
     calls=["friendly_print_unsigned_duration_hms", "friendly_print_unsigned_duration_designators"],
 )
 def friendly_span_printer_unsigned_duration_to_string(context):
     def arguments():
-        return (context.parameter("printer"), context.parameter("duration"), context.parameter("w"))
+        return (context.parameter("printer"), context.parameter("duration"), context.parameter("sink"))
 
     return context.if_(
         _printer(context, "hms"),
@@ -652,9 +681,9 @@ def friendly_span_printer_unsigned_duration_to_string(context):
 
 @function(
     "span_printer_unsigned_duration_to_string",
-    [("printer", SPAN_PRINTER), ("duration", UNSIGNED_DURATION), ("w", SINK)],
+    [("printer", SPAN_PRINTER), ("duration", UNSIGNED_DURATION), ("sink", SINK)],
     "i64",
-    calls=["u64_div", "u64_rem", "text_print_int", "fraction_print", "sink_push", "sink_len"],
+    calls=["u64_divide", "u64_remainder", "text_print_int", "fraction_print", "sink_push", "sink_length"],
 )
 def span_printer_unsigned_duration_to_string(context):
     """jiff's temporal `print_unsigned_duration`: `PT`, the hours and minutes (when the duration is a minute or more,
@@ -668,53 +697,56 @@ def span_printer_unsigned_duration_to_string(context):
         return _printer_lower(context)
 
     big = context.sequence(
-        context.let("h", context.call("u64_div", duration_seconds(), context.constant_i64(3600))),
-        context.let("r", context.call("u64_rem", duration_seconds(), context.constant_i64(3600))),
-        context.let("mi", context.divide(use("r"), context.constant_i64(60))),
-        context.set(use("s"), context.remainder(use("r"), context.constant_i64(60))),
+        context.let("hours", context.call("u64_divide", duration_seconds(), context.constant_i64(3600))),
+        context.let(
+            "seconds_within_hour", context.call("u64_remainder", duration_seconds(), context.constant_i64(3600))
+        ),
+        context.let("minutes", context.divide(use("seconds_within_hour"), context.constant_i64(60))),
+        context.set(use("seconds"), context.remainder(use("seconds_within_hour"), context.constant_i64(60))),
         context.if_(
-            context.not_equal(use("h"), context.constant_i64(0)),
-            context.sequence(_int(context, use("h"), 1), _lower(context, lower, "H")),
+            context.not_equal(use("hours"), context.constant_i64(0)),
+            context.sequence(_int(context, use("hours"), 1), _lower(context, lower, "H")),
         ),
         context.if_(
-            context.not_equal(use("mi"), context.constant_i64(0)),
-            context.sequence(_int(context, use("mi"), 1), _lower(context, lower, "M")),
+            context.not_equal(use("minutes"), context.constant_i64(0)),
+            context.sequence(_int(context, use("minutes"), 1), _lower(context, lower, "M")),
         ),
     )
     seconds = context.sequence(
-        _int(context, use("s"), 1),
+        _int(context, use("seconds"), 1),
         context.if_(
-            context.not_equal(use("ns"), context.constant(0, "i32")),
+            context.not_equal(use("nanoseconds"), context.constant(0, "i32")),
             context.sequence(
-                push(context, "w", "."), _print(context, "fraction_print", context.none(OPTION_PRECISION), use("ns"))
+                push(context, "sink", "."),
+                _print(context, "fraction_print", context.none(OPTION_PRECISION), use("nanoseconds")),
             ),
         ),
         _lower(context, lower, "S"),
     )
     return context.sequence(
-        context.let("ns", context.get(context.parameter("duration"), "nanos")),
-        push(context, "w", "P"),
-        push(context, "w", "T"),
-        context.let("s", duration_seconds()),
+        context.let("nanoseconds", context.get(context.parameter("duration"), "nanos")),
+        push(context, "sink", "P"),
+        push(context, "sink", "T"),
+        context.let("seconds", duration_seconds()),
         context.let(
-            "big",
+            "minute_or_more",
             context.or_(
                 context.less(duration_seconds(), context.constant_i64(0)),
                 context.greater_or_equal(duration_seconds(), context.constant_i64(60)),
             ),
         ),
-        context.if_(use("big"), big),
+        context.if_(use("minute_or_more"), big),
         context.if_(
             context.or_(
-                context.not_(use("big")),
+                context.not_(use("minute_or_more")),
                 context.or_(
-                    context.not_equal(use("s"), context.constant_i64(0)),
-                    context.not_equal(use("ns"), context.constant(0, "i32")),
+                    context.not_equal(use("seconds"), context.constant_i64(0)),
+                    context.not_equal(use("nanoseconds"), context.constant(0, "i32")),
                 ),
             ),
             seconds,
         ),
-        done(context, "w"),
+        done(context, "sink"),
     )
 
 
@@ -773,14 +805,14 @@ U64_VALUES = [
 # the u64 helpers (Rust's u64 operations)
 for _left in U64_VALUES:
     for _right in [0, 1, I64_MAX, 2**63, U64_MAX]:
-        case("u64_lt", u64(_left), u64(_right))
+        case("u64_less", u64(_left), u64(_right))
         case("u64_checked_add", u64(_left), u64(_right))
         case("u64_checked_sub", u64(_left), u64(_right))
         if _left + _right < 2**64:
             case("u64_add", u64(_left), u64(_right))
     for _divisor in [2, 60, 3600, 86400, 10**9, 2**62]:
-        case("u64_div", u64(_left), _divisor)
-        case("u64_rem", u64(_left), _divisor)
+        case("u64_divide", u64(_left), _divisor)
+        case("u64_remainder", u64(_left), _divisor)
 for _amount, _divisor in [
     (0, 3600),
     (5, 3600),
@@ -789,7 +821,7 @@ for _amount, _divisor in [
     (U64_MAX // 60, 60),
     (I64_MAX // 2 + 1, 2),
 ]:
-    case("u64_mul", _amount, _divisor)
+    case("u64_multiply", _amount, _divisor)
 
 # std::time::Duration
 for _seconds, _nanoseconds in [
@@ -1071,13 +1103,13 @@ def _rust_u64(index):
 
 
 ORACLE = {
-    "u64_lt": "{U64_0} < {U64_1}".replace("{U64_0}", _rust_u64(0)).replace("{U64_1}", _rust_u64(1)),
+    "u64_less": "{U64_0} < {U64_1}".replace("{U64_0}", _rust_u64(0)).replace("{U64_1}", _rust_u64(1)),
     "u64_add": "{X}.wrapping_add({Y}) as i64",
     "u64_checked_add": "{X}.checked_add({Y}).map(|v| v as i64)",
     "u64_checked_sub": "{X}.checked_sub({Y}).map(|v| v as i64)",
-    "u64_div": "({X} / {a1}u64) as i64",
-    "u64_rem": "({X} % {a1}u64) as i64",
-    "u64_mul": "({X} * {a1}u64) as i64",
+    "u64_divide": "({X} / {a1}u64) as i64",
+    "u64_remainder": "({X} % {a1}u64) as i64",
+    "u64_multiply": "({X} * {a1}u64) as i64",
     "unsigned_duration_new": "ud_catch(|| " + RUST_UNSIGNED_DURATION + "::new({X}, ({a1}i32) as u32))",
     "unsigned_duration_zero": RUST_UNSIGNED_DURATION + "::ZERO",
     "unsigned_duration_max": RUST_UNSIGNED_DURATION + "::MAX",

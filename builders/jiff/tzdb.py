@@ -5,7 +5,7 @@ compiles (tzdb_compile.py, tzdb_module.py), embedded into every kit as constant 
 A database is the enum `time_zone_database`: `none` (jiff's `TimeZoneDatabase::none()`, where every lookup fails)
 or `bundled(tzdb)`, the embedded database, a kit type (spec.KIT_TYPES): its names in jiff's order (ASCII
 case-insensitive, as jiff-tzdb's table) and each name's TZif data (identical data stored once, so a link shares its
-target's), read by the kit functions `tzdb_len`, `tzdb_name` and `tzdb_tzif` (the data itself, never copied: a
+target's), read by the kit functions `tzdb_length`, `tzdb_name` and `tzdb_tzif` (the data itself, never copied: a
 view on llvm and js; on dynamic a copy of the one name or data read). The kit function `tzdb_bundled()` makes
 the bundled database (the dynamic kit: a fieldless record, the kit functions reading the module's constant lists in
 place; the other kits: the record of views on the kit's data); `tz_db()` (jiff's `tz::db()`)
@@ -16,7 +16,7 @@ is the default database, `bundled` of it, which `time_zone_get` (`TimeZone::get`
 `Etc/Unknown` (any ASCII case) are jiff's special zones (`TimeZone::UTC`, `TimeZone::unknown()`), any other name is
 looked up ASCII case-insensitively (jiff-tzdb's binary search) and is the TZif zone of the database's own spelling of
 the name (its `iana_name`), or the error `tz_db_failed_time_zone`. `available` (jiff's iterator, in its order) is
-`time_zone_database_available_len` and `time_zone_database_available_get` (the `i`th name, none past the end);
+`time_zone_database_available_length` and `time_zone_database_available_get` (the `index`th name, none past the end);
 `is_definitively_empty` is true for `none` alone. jiff's `reset` clears a cache of parsed zones (an optimization
 with no observable effect): not ported. `time_zone_database_to_offset` is `db.get(name)?.to_offset(timestamp)`.
 
@@ -49,29 +49,29 @@ error("tz_db_failed_time_zone")
 # a lookup in `time_zone_database_none()`
 error("tz_db_no_database_configured")
 
-kit_function("tzdb_len", [("db", TZDB)], "i64")
-kit_function("tzdb_name", [("db", TZDB), ("i", "i64")], TEXT)
-kit_function("tzdb_tzif", [("db", TZDB), ("i", "i64")], BYTES)
+kit_function("tzdb_length", [("database", TZDB)], "i64")
+kit_function("tzdb_name", [("database", TZDB), ("index", "i64")], TEXT)
+kit_function("tzdb_tzif", [("database", TZDB), ("index", "i64")], BYTES)
 # the bundled database (the kit's data: jiff-tzdb.atz's)
 kit_function("tzdb_bundled", [], TZDB)
 
 
 zicc_function(
-    "tzdb_cmp_ignore_ascii_case(a: text, b: text) -> i8",
+    "tzdb_cmp_ignore_ascii_case(left: text, right: text) -> i8",
     r"""
     // jiff's `utf8::cmp_ignore_ascii_case`: the bytes ASCII-lowercased, compared lexicographically (-1, 0, 1)
-    let na = text_len(a);
-    let nb = text_len(b);
-    for bytes (let i = 0; i < na && i < nb; i = i + 1) {
-        let x = wrap(text_byte(a, i), i64);
-        let y = wrap(text_byte(b, i), i64);
-        if (x >= 65 && x <= 90) { x = x + 32; }
-        if (y >= 65 && y <= 90) { y = y + 32; }
-        if (x < y) { return -1i8; }
-        if (x > y) { return 1i8; }
+    let left_length = text_length(left);
+    let right_length = text_length(right);
+    for bytes (let i = 0; i < left_length && i < right_length; i = i + 1) {
+        let left_byte = wrap(text_byte(left, i), i64);
+        let right_byte = wrap(text_byte(right, i), i64);
+        if (left_byte >= 65 && left_byte <= 90) { left_byte = left_byte + 32; }
+        if (right_byte >= 65 && right_byte <= 90) { right_byte = right_byte + 32; }
+        if (left_byte < right_byte) { return -1i8; }
+        if (left_byte > right_byte) { return 1i8; }
     }
-    if (na < nb) { return -1i8; }
-    if (na > nb) { return 1i8; }
+    if (left_length < right_length) { return -1i8; }
+    if (left_length > right_length) { return 1i8; }
     return 0i8;
     """,
 )
@@ -81,13 +81,13 @@ zicc_function(
     r"""
     // jiff-tzdb's `binary_search_by(cmp_ignore_ascii_case(entry, query))` (the names are distinct ignoring ASCII
     // case, so a found index is the one name matching)
-    let lo = 0;
-    let hi = tzdb_len(db);
-    while search (lo < hi) {
-        let mid = lo + (hi - lo) / 2;
-        let o = tzdb_cmp_ignore_ascii_case(tzdb_name(db, mid), name);
-        if (o == 0i8) { return some(option_i64, mid); }
-        if (o < 0i8) { lo = mid + 1; } else { hi = mid; }
+    let low = 0;
+    let high = tzdb_length(db);
+    while search (low < high) {
+        let middle = low + (high - low) / 2;
+        let ordering = tzdb_cmp_ignore_ascii_case(tzdb_name(db, middle), name);
+        if (ordering == 0i8) { return some(option_i64, middle); }
+        if (ordering < 0i8) { low = middle + 1; } else { high = middle; }
     }
     return none(option_i64);
     """,
@@ -119,10 +119,10 @@ def time_zone_database_get(context):
 
     def found(index):
         zone = context.builder.call(
-            context.operation("f_time_zone_tzif"),
+            context.operation("function_time_zone_tzif"),
             context.builder.tuple(
-                context.call("tzdb_name", context.use("db"), index()),
-                context.call("tzdb_tzif", context.use("db"), index()),
+                context.call("tzdb_name", context.use("bundled"), index()),
+                context.call("tzdb_tzif", context.use("bundled"), index()),
             ),
         )
         return context.match(
@@ -135,53 +135,55 @@ def time_zone_database_get(context):
         context.if_(special("utc"), context.return_(context.enum(TIME_ZONE, "utc"))),
         context.if_(special("etc/unknown"), context.return_(context.enum(TIME_ZONE, "unknown"))),
         context.match(
-            context.call("tzdb_find", context.use("db"), context.parameter("name")),
-            [("some", found(lambda: context.use("i"))), ("none", context.fail("tz_db_failed_time_zone"))],
-            bind="i",
+            context.call("tzdb_find", context.use("bundled"), context.parameter("name")),
+            [("some", found(lambda: context.use("index"))), ("none", context.fail("tz_db_failed_time_zone"))],
+            bind="index",
         ),
     )
     return context.match(
         context.parameter("db"),
         [("none", context.fail("tz_db_no_database_configured")), ("bundled", bundled)],
-        bind="db",
+        bind="bundled",
     )
 
 
-@function("time_zone_database_available_len", [("db", DATABASE)], "i64", calls=["tzdb_len"])
-def time_zone_database_available_len(context):
+@function("time_zone_database_available_length", [("db", DATABASE)], "i64", calls=["tzdb_length"])
+def time_zone_database_available_length(context):
     """The number of names `available()` yields."""
     return context.return_(
         context.match(
             context.parameter("db"),
-            [("none", context.constant_i64(0)), ("bundled", context.call("tzdb_len", context.use("db")))],
-            bind="db",
+            [("none", context.constant_i64(0)), ("bundled", context.call("tzdb_length", context.use("bundled")))],
+            bind="bundled",
         )
     )
 
 
 @function(
     "time_zone_database_available_get",
-    [("db", DATABASE), ("i", "i64")],
+    [("db", DATABASE), ("index", "i64")],
     OPTION_TEXT,
-    calls=["tzdb_len", "tzdb_name"],
+    calls=["tzdb_length", "tzdb_name"],
 )
 def time_zone_database_available_get(context):
-    """The `i`th name `available()` yields (none outside them)."""
+    """The `index`th name `available()` yields (none outside them)."""
 
     def index():
-        return context.parameter("i")
+        return context.parameter("index")
 
     within = context.and_(
         context.greater_or_equal(index(), context.constant_i64(0)),
-        context.less(index(), context.call("tzdb_len", context.use("db"))),
+        context.less(index(), context.call("tzdb_length", context.use("bundled"))),
     )
     bundled = context.if_(
         within,
-        context.some(OPTION_TEXT, context.call("tzdb_name", context.use("db"), index())),
+        context.some(OPTION_TEXT, context.call("tzdb_name", context.use("bundled"), index())),
         context.none(OPTION_TEXT),
     )
     return context.return_(
-        context.match(context.parameter("db"), [("none", context.none(OPTION_TEXT)), ("bundled", bundled)], bind="db")
+        context.match(
+            context.parameter("db"), [("none", context.none(OPTION_TEXT)), ("bundled", bundled)], bind="bundled"
+        )
     )
 
 
@@ -192,7 +194,7 @@ def time_zone_database_is_definitively_empty(context):
         context.match(
             context.parameter("db"),
             [("none", context.constant(True, "bool")), ("bundled", context.constant(False, "bool"))],
-            bind="db",
+            bind="bundled",
         )
     )
 
@@ -354,7 +356,7 @@ case("time_zone_database_to_offset", NONE, "UTC", case_timestamp(0))
 
 for _database in [BUNDLED, NONE]:
     case("time_zone_database_is_definitively_empty", _database)
-    case("time_zone_database_available_len", _database)
+    case("time_zone_database_available_length", _database)
     for _index in [-1, 0, 1]:
         case("time_zone_database_available_get", _database, _index)
 # every name, in order, and past the end
@@ -435,7 +437,7 @@ ORACLE = {
     "time_zone_database_none": "DbOut(jiff::tz::TimeZoneDatabase::none())",
     "time_zone_database_get": "tzdb_get(&{DB0}, {a1})",
     "time_zone_database_to_offset": "{DB0}.get({a1}).map(|tz| tz.to_offset({T2}))",
-    "time_zone_database_available_len": "({DB0}.available().count() as i64)",
+    "time_zone_database_available_length": "({DB0}.available().count() as i64)",
     "time_zone_database_available_get": "tzdb_nth(&{DB0}, {a1})",
     "time_zone_database_is_definitively_empty": "{DB0}.is_definitively_empty()",
     "tzdb_cmp_ignore_ascii_case": "tzdb_cmp({a0}, {a1})",

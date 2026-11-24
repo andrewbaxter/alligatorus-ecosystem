@@ -1,7 +1,7 @@
 """A small C-like statement language for zic_compiler.py's bodies, compiled to `Context` calls (core.py): zic.c's
-functions read close to their C source this way. A function is `zfn(signature, body)`:
+functions read close to their C source this way. A function is `zicc_function(signature, body)`:
 
-    zfn("name(a: text, n: i64) -> i64 !", "...")     # `!`: fallible
+    zicc_function("name(text: text, count: i64) -> i64 !", "...")     # `!`: fallible
 
 Its callees (the `calls` of spec.function) are the names called in the body that aren't builtins. Each generation
 compiles the parsed tree afresh, so no expression node is placed twice.
@@ -18,7 +18,7 @@ new `list(i8)`), `true`/`false`, locals, parameters, `x.field`, `xs[i]` (list ge
 `Enum::variant` / `Enum::variant(e)`, `block L {..}` and `match e as x { variant => e, .. }` as values, and the
 builtins `len(xs)` (an i64), `newlist(ty)`, `wrap(e, prim)`, `some(option_ty, e)`, `none(option_ty)`, `catch(f(..))`
 (the call of the fallible `f` as its result union, unmatched: `match catch(f(x)) as r { ok => {..}, err => {..} }`)
-and `ctx(variant, f(..))` / `ctx(variant(e), f(..))` (the value of the fallible call, or failing with the error
+and `context(variant, f(..))` / `context(variant(e), f(..))` (the value of the fallible call, or failing with the error
 `variant` when it fails: jiff's `.context(..)` where the cause isn't kept)."""
 
 import re
@@ -331,15 +331,15 @@ class _Parser:
                 (call,) = self.arguments()
                 assert call[0] == "call", ("zicc_lang: catch of a non-call", call)
                 return ("catch", call[1], call[2])
-            if name == "ctx":
+            if name == "context":
                 self.take("(")
                 variant = self.name()
                 payload = self.arguments()[0] if self.at("(") else None
                 self.take(",")
                 call = self.expression()
                 self.take(")")
-                assert call[0] == "call", ("zicc_lang: ctx of a non-call", call)
-                return ("ctx", variant, payload, call[1], call[2])
+                assert call[0] == "call", ("zicc_lang: context of a non-call", call)
+                return ("context", variant, payload, call[1], call[2])
             if name in ("newlist", "none"):
                 self.take("(")
                 type_ = self.name()
@@ -401,7 +401,7 @@ class _Generator:
             _, label, initial, condition, step, body = statement
             inner = [
                 context.if_(context.not_(self.expression(condition)), context.break_(label)),
-                context.block(label + "__c", *[self.statement(child) for child in body]),
+                context.block(label + "__continue", *[self.statement(child) for child in body]),
             ]
             if step is not None:
                 inner.append(self.statement(step))
@@ -410,7 +410,7 @@ class _Generator:
         if kind == "break":
             return context.break_(statement[1])
         if kind == "continue":
-            return context.break_(statement[1] + "__c")
+            return context.break_(statement[1] + "__continue")
         if kind == "block":
             return context.block(statement[1], *[self.statement(child) for child in statement[2]])
         if kind == "yield":
@@ -422,7 +422,7 @@ class _Generator:
         if kind == "match_stmt":
             return self.match(statement[1], statement[2], statement[3])
         if kind == "expr":
-            return context.let(context.fresh("x"), self.expression(statement[1]))
+            return context.let(context.fresh("dropped"), self.expression(statement[1]))
         raise AssertionError(statement)
 
     def match(self, value, bind, arms):
@@ -439,7 +439,7 @@ class _Generator:
         if kind == "bool":
             return context.constant(node[1], "bool")
         if kind == "str":
-            label, name = context.fresh("s"), context.fresh("s")
+            label, name = context.fresh("string_block"), context.fresh("string")
             pushes = [
                 context.list_push(
                     context.use(name), context.constant(byte_value if byte_value < 128 else byte_value - 256, "i8")
@@ -498,16 +498,16 @@ class _Generator:
             return operator_function(self.expression(left), self.expression(right))
         if kind == "call":
             return context.call(node[1], *[self.expression(argument) for argument in node[2]])
-        if kind in ("catch", "ctx"):
+        if kind in ("catch", "context"):
             name, arguments = node[-2], node[-1]
             assert name in context.function.calls and spec.function_named(name).fallible, (context.function.name, name)
             values = [self.expression(argument) for argument in arguments]
             call = context.builder.call(
-                context.operation("f_" + name), values[0] if len(values) == 1 else context.builder.tuple(*values)
+                context.operation("function_" + name), values[0] if len(values) == 1 else context.builder.tuple(*values)
             )
             if kind == "catch":
                 return call
-            bound = context.fresh("ctx")
+            bound = context.fresh("result")
             failed = context.fail(node[1], None if node[2] is None else self.expression(node[2]))
             return context.match(
                 call,
