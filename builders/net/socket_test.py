@@ -131,6 +131,6 @@ def module(builder, mode=APP):
         ),
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

@@ -179,7 +179,7 @@ def module(builder, mode=APP):
     error_step = mode[4:] if mode.startswith("err_") else None
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "usize", "void"]:
@@ -1605,7 +1605,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry(
@@ -1616,6 +1616,8 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        root_mode_finish(IR if error_step is not None else mode, builder, builder.use("platform"), builder.use("ll"))
+        root_mode_finish(
+            IR if error_step is not None else mode, builder, builder.use("platform"), builder.use("llvm_module")
+        )
     )
     return top

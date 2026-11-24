@@ -85,7 +85,7 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
@@ -93,5 +93,5 @@ def module(builder, mode):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

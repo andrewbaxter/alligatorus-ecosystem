@@ -397,7 +397,7 @@ def _objects(builder, statements):
                         builder.module_builder.operator_lt(builder.use("integer_index"), builder.int_of(0)),
                         builder.not_(
                             builder.module_builder.operator_lt(
-                                builder.use("integer_index"), builder.field(builder.use("name_count"), "v")
+                                builder.use("integer_index"), builder.field(builder.use("name_count"), "value")
                             )
                         ),
                     ),
@@ -640,7 +640,7 @@ def module(builder):
                     "enumeration_of_index",
                     entry("enumeration_type", builder.use("type_value")),
                     entry("i32", builder.lower(builder.use("i32"))),
-                    entry("count", builder.field(builder.use("name_count"), "v")),
+                    entry("count", builder.field(builder.use("name_count"), "value")),
                     entry("some", builder.field(builder.use("option_types"), "some")),
                     entry("none", builder.field(builder.use("option_types"), "none")),
                     entry("adopt", builder.use("adopt_wrapper")),
@@ -651,7 +651,7 @@ def module(builder):
         builder.let(
             "make", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.types_lower_empty())
         ),
-        builder.let("make_index", builder.record(entry("v", builder.int_of(0)))),
+        builder.let("make_index", builder.record(entry("value", builder.int_of(0)))),
         builder.foreach(
             builder.use("names"),
             "make_name",
@@ -668,14 +668,14 @@ def module(builder):
                                 construct(
                                     builder,
                                     "enumeration_constant",
-                                    entry("index", builder.field(builder.use("make_index"), "v")),
+                                    entry("index", builder.field(builder.use("make_index"), "value")),
                                     entry("enumeration_type", builder.use("type_value")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("make_index"), "v")),
+                builder.increment(builder.field(builder.use("make_index"), "value")),
             ),
         ),
         const_result(

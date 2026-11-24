@@ -655,7 +655,7 @@ def module(builder):
     # `view_aspect`: the value read as a plain value of its own type without taking it: an owned binding's reference
     # reads as its owner-typed value (nothing moves), a composite as its parts viewed. What a borrow of a value carries:
     # no later materialization of it can move a part out of its owner. Invariant: a view's owner-typed parts are not
-    # owners (nothing destroys them, nothing may move them); only a borrow (`lborrow`) hands them out, as references
+    # owners (nothing destroys them, nothing may move them); only a borrow (`borrow_type`) hands them out, as references
     # derived from its root.
     define_interface(
         builder,

@@ -121,8 +121,12 @@ def module(builder):
     llvm_setup(builder, top)
     fn_types(builder, top, "llvm", [("main_fn_t", [], "t_i32")])
     top.extend(_host(builder))
-    top.append(builder.let("string_text", builder.call_method(builder.use("ll"), "cstr", builder.use("message"))))
-    top.append(builder.let("string_format", builder.call_method(builder.use("ll"), "cstr", builder.string("%s"))))
+    top.append(
+        builder.let("string_text", builder.call_method(builder.use("llvm_module"), "cstr", builder.use("message")))
+    )
+    top.append(
+        builder.let("string_format", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("%s")))
+    )
     body = builder.sequence(
         builder.let(
             "written",
@@ -135,6 +139,6 @@ def module(builder):
             builder.module_builder.as_(builder.lower(builder.use("status")), builder.lower(builder.use("t_i32")))
         ),
     )
-    top.append(main_func(builder, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

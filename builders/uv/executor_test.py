@@ -24,7 +24,7 @@ def module(builder, mode=APP):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libs(builder, kit, top)
     top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
     top.append(builder.let("ticker_function_type", kit.fn_t(["t_event", "t_i32"], "t_void")))
@@ -248,7 +248,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("ll")),
+                    entry("mod", use("llvm_module")),
                     entry("params", builder.tuple()),
                     entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(body)),
@@ -256,5 +256,5 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), use("llvm_module")))
     return top

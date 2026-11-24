@@ -40,7 +40,9 @@ def module(builder, mode=APP):
     top.append(builder.let("sqlite", builder.import_local("sqlite", FILE)))
     top.append(builder.let("rarray", builder.import_local("sqlite", RARRAY_FILE)))
     top.append(
-        builder.let("rarray_module", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("ll")))
+        builder.let(
+            "rarray_module", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("llvm_module"))
+        )
     )
     top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
@@ -337,6 +339,6 @@ def module(builder, mode=APP):
         ),
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

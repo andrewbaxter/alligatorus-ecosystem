@@ -1033,7 +1033,7 @@ def functions(builder):
         "chunk_size_of_check",
         [entry("inputs", ulong), entry("context", library.option_type(bytes_type))],
         None,
-        builder.module_builder.labeled("m", builder.module_builder.return_label("m")),
+        builder.module_builder.labeled("method", builder.module_builder.return_label("method")),
     )
     functions.function(
         "chunk_size_of_compute",

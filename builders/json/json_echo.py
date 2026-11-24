@@ -130,10 +130,10 @@ def module(builder, mode=APP):
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
-    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
     setup.append(builder.let("main_fn_t", target_mb.library_function_type(builder, "llvm", [], "t_i32")))
-    setup.append(builder.let("null", builder.call_method(builder.use("ll"), "null", builder.tuple())))
+    setup.append(builder.let("null", builder.call_method(builder.use("llvm_module"), "null", builder.tuple())))
     setup.append(builder.let("read_type", builder.field(builder.use("json"), "read_type")))
     setup.append(builder.let("write_type", builder.field(builder.use("json"), "write_type")))
     library_function_dependency(
@@ -197,7 +197,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
@@ -205,5 +205,5 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

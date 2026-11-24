@@ -232,14 +232,16 @@ def _body(builder, docs, write_byte, i32_type, error_step=None):
 def module(builder, mode=APP):
     setup = []
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
         setup.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
     setup.append(builder.let("main_fn_t", function_const_type(builder, "llvm", [], "t_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
-        top.append(builder.let(f"document_{i}", builder.call_method(builder.use("ll"), "cstr", builder.string(doc))))
+        top.append(
+            builder.let(f"document_{i}", builder.call_method(builder.use("llvm_module"), "cstr", builder.string(doc)))
+        )
     _json_bindings(builder, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
 
     def write_byte(byte):
@@ -259,7 +261,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
@@ -267,5 +269,5 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

@@ -281,9 +281,15 @@ class Suite:
         self.late = {}
         top = self.top
         top.append(
-            builder.let("string_fail", builder.call_method(builder.use("ll"), "cstr", builder.string("fail %d\n")))
+            builder.let(
+                "string_fail", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("fail %d\n"))
+            )
         )
-        top.append(builder.let("string_error", builder.call_method(builder.use("ll"), "cstr", builder.string("error"))))
+        top.append(
+            builder.let(
+                "string_error", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("error"))
+            )
+        )
         top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
         top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
         top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
@@ -383,7 +389,9 @@ class Suite:
             text_part = "".join(character if character.isalnum() else "_" for character in text)
             name = f"string_{len(self.c_strings)}_{text_part}"
             self.c_strings[self.current, text] = name
-            self.late_let(name, self.builder.call_method(self.builder.use("ll"), "cstr", self.builder.string(text)))
+            self.late_let(
+                name, self.builder.call_method(self.builder.use("llvm_module"), "cstr", self.builder.string(text))
+            )
         return self.lower_use(self.c_strings[self.current, text])
 
     def check(self, condition, index):

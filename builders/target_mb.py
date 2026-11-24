@@ -85,11 +85,14 @@ def sys_forget(builder, value, key):
 
 
 def sys_unchecked(builder, lifetimes, borrow_type):
-    """Host expression: the unchecked type over the borrow type `borrow_type` (lifetimes-sys.atz's `lbun`, `lifetimes`
-    an expression for the imported lifetimes-sys module): casting a plain value of the borrow's under type (one that
-    does not drop) to it yields the borrow as a fresh root. Sys layers only: a pointer a foreign library hands out."""
+    """Host expression: the unchecked type over the borrow type `borrow_type` (lifetimes-sys.atz's `unchecked_borrow`,
+    `lifetimes` an expression for the imported lifetimes-sys module): casting a plain value of the borrow's under type
+    (one that does not drop) to it yields the borrow as a fresh root. Sys layers only: a pointer a foreign library hands
+    out."""
     return builder.module_builder.as_(
-        builder.call(builder.field(lifetimes, "lbun_new"), builder.record(entry("lb", borrow_type))),
+        builder.call(
+            builder.field(lifetimes, "unchecked_borrow_new"), builder.record(entry("borrow_type", borrow_type))
+        ),
         builder.module_builder.eval_type(),
     )
 
@@ -124,10 +127,10 @@ def member_index(builder, keys, key):
                     builder.if_only(
                         builder.equal(builder.use("__member_index_key"), key),
                         builder.module_builder.return_to(
-                            "__member_index", builder.field(builder.use("__member_index_counter"), "v")
+                            "__member_index", builder.field(builder.use("__member_index_counter"), "value")
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("__member_index_counter"), "v")),
+                    builder.increment(builder.field(builder.use("__member_index_counter"), "value")),
                 ),
             ),
             builder.module_builder.return_to("__member_index", builder.int_of(-1)),
@@ -188,12 +191,12 @@ def member_types(builder, keys, elements):
 
 
 def member_find_type(builder, element_type):
-    """The result type of `member_find` over members of `element_type`: the position `at` and the member `m`."""
-    return builder.record(entry("at", int_type(builder)), entry("m", element_type))
+    """The result type of `member_find` over members of `element_type`: the position `at` and the member `member`."""
+    return builder.record(entry("at", int_type(builder)), entry("member", element_type))
 
 
 def member_find(builder, members, element_type, key_of, key):
-    """Host expression: an option of `{at, m}`, the position and the member of `members` (a list of `element_type`)
+    """Host expression: an option of `{at, member}`, the position and the member of `members` (a list of `element_type`)
     whose key `key_of(member)` (a constkey) is `key`."""
     found_type = member_find_type(builder, element_type)
     return builder.module_builder.labeled(
@@ -211,13 +214,13 @@ def member_find(builder, members, element_type, key_of, key):
                             builder.option_some(
                                 found_type,
                                 builder.record(
-                                    entry("at", builder.field(builder.use("__member_find_counter"), "v")),
-                                    entry("m", builder.use("__member_find_member")),
+                                    entry("at", builder.field(builder.use("__member_find_counter"), "value")),
+                                    entry("member", builder.use("__member_find_member")),
                                 ),
                             ),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("__member_find_counter"), "v")),
+                    builder.increment(builder.field(builder.use("__member_find_counter"), "value")),
                 ),
             ),
             builder.module_builder.return_to("__member_find", builder.option_none(found_type)),
@@ -226,17 +229,17 @@ def member_find(builder, members, element_type, key_of, key):
 
 
 def find_in(builder, list_, type_, bind, var, match):
-    """Statements binding `bind.r` to the element of `list_` (of the type `type_()` builds, bound to `var`) satisfying
-    `match(var)`, an option (the last such element when several do)."""
+    """Statements binding `bind.found` to the element of `list_` (of the type `type_()` builds, bound to `var`)
+    satisfying `match(var)`, an option (the last such element when several do)."""
     return [
-        builder.let(bind, builder.record(entry("r", builder.option_none(type_())))),
+        builder.let(bind, builder.record(entry("found", builder.option_none(type_())))),
         builder.foreach(
             list_,
             var,
             builder.if_only(
                 match(builder.use(var)),
                 builder.module_builder.set(
-                    builder.field(builder.use(bind), "r"), builder.option_some(type_(), builder.use(var))
+                    builder.field(builder.use(bind), "found"), builder.option_some(type_(), builder.use(var))
                 ),
             ),
         ),
@@ -277,8 +280,8 @@ def keys_equal(builder, left, right):
             builder.if_only(
                 builder.not_(
                     builder.equal(
-                        builder.field(builder.use("__keys_equal_left_count"), "v"),
-                        builder.field(builder.use("__keys_equal_right_count"), "v"),
+                        builder.field(builder.use("__keys_equal_left_count"), "value"),
+                        builder.field(builder.use("__keys_equal_right_count"), "value"),
                     )
                 ),
                 builder.module_builder.return_to("__keys_equal", bool_false(builder)),
@@ -465,11 +468,11 @@ def short_circuit_body(builder, which, bit_body):
 
 
 def count_let(builder, counter):
-    return builder.let(counter, builder.record(entry("v", builder.int_of(0))))
+    return builder.let(counter, builder.record(entry("value", builder.int_of(0))))
 
 
 def count_loop(builder, counter, list_):
-    return builder.foreach(list_, "_", builder.increment(builder.field(builder.use(counter), "v")))
+    return builder.foreach(list_, "_", builder.increment(builder.field(builder.use(counter), "value")))
 
 
 def xx_type(builder):
@@ -2229,14 +2232,14 @@ def method(builder, out, object_name, name, argument_type, result_type, body_exp
 
 
 def return_method(builder, value):
-    return builder.module_builder.return_to("m", value)
+    return builder.module_builder.return_to("method", value)
 
 
 def body(builder, *expressions):
     sequence = builder.sequence(*expressions)
-    if not returns_to(sequence, "m"):
+    if not returns_to(sequence, "method"):
         return sequence
-    return builder.module_builder.labeled("m", sequence)
+    return builder.module_builder.labeled("method", sequence)
 
 
 def _body_statements(builder, body_expression):
@@ -4017,8 +4020,8 @@ def method_type(builder, out, object_name, description, fields=(), description_e
 def conversion_method(builder, out, object_name, label, module, operator_name, statements):
     """The bound method type `object_name` of a numeric conversion method `operator_name` on a register target (`label`
     names it in errors): its call takes the target type as the host local `to`, puts the receiver in a register of the
-    module `module` (`ssa`; the host local `v`, of type `st`) and runs `statements`; a source and target kind none of
-    them takes is the error."""
+    module `module` (`ssa`; the host local `value`, of type `source_type`) and runs `statements`; a source and target
+    kind none of them takes is the error."""
     method_type(builder, out, object_name, label + " conversion " + operator_name)
     out.append(
         builder.implement_interface(
@@ -4041,11 +4044,11 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                     part_option(
                         builder,
                         "__conversion_method_errors",
-                        "v",
+                        "value",
                         code_value_type(builder),
                         lambda fail: [
                             builder.let(
-                                "v",
+                                "value",
                                 unwrap_or(
                                     builder,
                                     as_eresult(
@@ -4070,8 +4073,8 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                     ),
                     fail_gathered(builder, "__conversion_method_errors", fail_return(builder)),
                     part_value(builder, "to"),
-                    part_value(builder, "v"),
-                    builder.let("st", code_value_value_type(builder, builder.use("v"))),
+                    part_value(builder, "value"),
+                    builder.let("source_type", code_value_value_type(builder, builder.use("value"))),
                     *statements,
                     builder.return_(
                         error_code_value(
@@ -4079,7 +4082,7 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                             loc(builder),
                             builder.concatenate(
                                 builder.string(label + ": no conversion " + operator_name + " from "),
-                                type_description(builder, builder.use("st")),
+                                type_description(builder, builder.use("source_type")),
                                 builder.string(" to "),
                                 type_description(builder, builder.use("to")),
                             ),
@@ -5593,7 +5596,8 @@ def tuple_parts(builder, xx_, loc_, code_value):
                 "_",
                 builder.sequence(
                     builder.let(
-                        "__tuple_parts_key", index_key(builder, builder.field(builder.use("__tuple_parts_index"), "v"))
+                        "__tuple_parts_key",
+                        index_key(builder, builder.field(builder.use("__tuple_parts_index"), "value")),
                     ),
                     builder.if_only(
                         builder.not_(
@@ -5609,7 +5613,7 @@ def tuple_parts(builder, xx_, loc_, code_value):
                             builder.use("__tuple_parts_fields"), "get", builder.use("__tuple_parts_key")
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("__tuple_parts_index"), "v")),
+                    builder.increment(builder.field(builder.use("__tuple_parts_index"), "value")),
                 ),
             ),
             builder.module_builder.return_to(
@@ -5649,7 +5653,8 @@ def tuple_types(builder, xx_, type_):
                 "_",
                 builder.sequence(
                     builder.let(
-                        "__tuple_types_key", index_key(builder, builder.field(builder.use("__tuple_types_index"), "v"))
+                        "__tuple_types_key",
+                        index_key(builder, builder.field(builder.use("__tuple_types_index"), "value")),
                     ),
                     builder.if_only(
                         builder.not_(
@@ -5665,7 +5670,7 @@ def tuple_types(builder, xx_, type_):
                             builder.use("__tuple_types_field_types"), "get", builder.use("__tuple_types_key")
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("__tuple_types_index"), "v")),
+                    builder.increment(builder.field(builder.use("__tuple_types_index"), "value")),
                 ),
             ),
             builder.module_builder.return_to(
@@ -5681,7 +5686,7 @@ def tuple_elements(builder, label, code_value, bind, count):
         count_let(builder, bind + "_count"),
         count_loop(builder, bind + "_count", builder.use(bind)),
         builder.if_only(
-            builder.not_(builder.equal(builder.field(builder.use(bind + "_count"), "v"), builder.int_of(count))),
+            builder.not_(builder.equal(builder.field(builder.use(bind + "_count"), "value"), builder.int_of(count))),
             return_method(builder, error_code_value(builder, loc(builder), label)),
         ),
     ]
@@ -5765,11 +5770,11 @@ def indexed(builder, list_, element_type, bind):
                     builder.use(bind),
                     "put",
                     builder.tuple(
-                        to_string(builder, builder.field(builder.use(bind + "_count"), "v")),
+                        to_string(builder, builder.field(builder.use(bind + "_count"), "value")),
                         builder.use(bind + "_element"),
                     ),
                 ),
-                builder.increment(builder.field(builder.use(bind + "_count"), "v")),
+                builder.increment(builder.field(builder.use(bind + "_count"), "value")),
             ),
         ),
     ]
@@ -5835,16 +5840,17 @@ def reversed_codes(builder, codes):
         *indexed(builder, codes, code_type(builder), "codes_by_index"),
         builder.let("reversed_codes", builder.list_new(code_type(builder))),
         builder.let(
-            "reverse_index", builder.record(builder.entry("v", builder.field(builder.use("codes_by_index_count"), "v")))
+            "reverse_index",
+            builder.record(builder.entry("value", builder.field(builder.use("codes_by_index_count"), "value"))),
         ),
         builder.foreach(
             codes,
             "_",
             builder.sequence(
                 builder.module_builder.set(
-                    builder.field(builder.use("reverse_index"), "v"),
+                    builder.field(builder.use("reverse_index"), "value"),
                     builder.module_builder.operator_sub(
-                        builder.field(builder.use("reverse_index"), "v"), builder.int_of(1)
+                        builder.field(builder.use("reverse_index"), "value"), builder.int_of(1)
                     ),
                 ),
                 push(
@@ -5853,7 +5859,7 @@ def reversed_codes(builder, codes):
                     builder.call_method(
                         builder.use("codes_by_index"),
                         "get",
-                        to_string(builder, builder.field(builder.use("reverse_index"), "v")),
+                        to_string(builder, builder.field(builder.use("reverse_index"), "value")),
                     ),
                 ),
             ),
@@ -6587,16 +6593,17 @@ def drop_reversed(builder, xx_, loc_, code_values):
         *indexed(builder, code_values, code_value_type(builder), "drops_by_index"),
         gather_let(builder, "drop_error_collector"),
         builder.let(
-            "drop_index", builder.record(builder.entry("v", builder.field(builder.use("drops_by_index_count"), "v")))
+            "drop_index",
+            builder.record(builder.entry("value", builder.field(builder.use("drops_by_index_count"), "value"))),
         ),
         builder.foreach(
             code_values,
             "_",
             builder.sequence(
                 builder.module_builder.set(
-                    builder.field(builder.use("drop_index"), "v"),
+                    builder.field(builder.use("drop_index"), "value"),
                     builder.module_builder.operator_sub(
-                        builder.field(builder.use("drop_index"), "v"), builder.int_of(1)
+                        builder.field(builder.use("drop_index"), "value"), builder.int_of(1)
                     ),
                 ),
                 builder.let(
@@ -6604,7 +6611,7 @@ def drop_reversed(builder, xx_, loc_, code_values):
                     builder.call_method(
                         builder.use("drops_by_index"),
                         "get",
-                        to_string(builder, builder.field(builder.use("drop_index"), "v")),
+                        to_string(builder, builder.field(builder.use("drop_index"), "value")),
                     ),
                 ),
                 builder.if_only(
@@ -6752,18 +6759,19 @@ def match_hook(builder, arms_body):
         builder.let("else_body", builder.map_new(string_type(builder), builder.module_builder.types_code_value())),
         count_let(builder, "case_count"),
         count_loop(builder, "case_count", argument(builder, "cases")),
-        builder.let("case_index", builder.record(builder.entry("v", builder.int_of(0)))),
+        builder.let("case_index", builder.record(builder.entry("value", builder.int_of(0)))),
         builder.foreach(
             argument(builder, "cases"),
             "match_case",
             builder.sequence(
-                builder.increment(builder.field(builder.use("case_index"), "v")),
+                builder.increment(builder.field(builder.use("case_index"), "value")),
                 builder.if_only(
                     and_bool(
                         builder,
                         builder.not_(fallback_is_some),
                         builder.equal(
-                            builder.field(builder.use("case_index"), "v"), builder.field(builder.use("case_count"), "v")
+                            builder.field(builder.use("case_index"), "value"),
+                            builder.field(builder.use("case_count"), "value"),
                         ),
                     ),
                     builder.call_method(
@@ -7222,11 +7230,11 @@ def needs_gather(builder, out, needs_object, function_object, target):
 
 
 def render_gather(builder, needs_object, function_object, result_type):
-    """Statements opening a builder's `render` (an `eresult(result_type)` method): `seen`, `bs` (every needs met) and
-    `units` (the functions to render) gathered from this builder's needs; the gather's errors are the render's."""
+    """Statements opening a builder's `render` (an `eresult(result_type)` method): `seen`, `needs_met` (every needs met)
+    and `units` (the functions to render) gathered from this builder's needs; the gather's errors are the render's."""
     return [
         builder.let("seen", builder.list_new(unique_type(builder))),
-        builder.let("bs", builder.list_new(lowered_object_type(builder, needs_object))),
+        builder.let("needs_met", builder.list_new(lowered_object_type(builder, needs_object))),
         builder.let("units", builder.list_new(lowered_object_type(builder, function_object))),
         builder.match_eresult(
             builder.call_method(
@@ -7234,7 +7242,7 @@ def render_gather(builder, needs_object, function_object, result_type):
                 "gather",
                 builder.record(
                     entry("seen", builder.use("seen")),
-                    entry("needs_met", builder.use("bs")),
+                    entry("needs_met", builder.use("needs_met")),
                     entry("units", builder.use("units")),
                 ),
             ),
@@ -7855,11 +7863,11 @@ def composite_shape_implementations(builder, out, tuple_name, target):
                                 builder.call_method(
                                     builder.use("elements_by_index"),
                                     "get",
-                                    to_string(builder, builder.field(builder.use("element_index"), "v")),
+                                    to_string(builder, builder.field(builder.use("element_index"), "value")),
                                 ),
                             ),
                         ),
-                        builder.increment(builder.field(builder.use("element_index"), "v")),
+                        builder.increment(builder.field(builder.use("element_index"), "value")),
                     ),
                 ),
             ),
@@ -7932,7 +7940,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
             builder.if_only(
                 builder.not_(
                     builder.equal(
-                        builder.field(builder.use("count_a"), "v"), builder.field(builder.use("count_b"), "v")
+                        builder.field(builder.use("count_a"), "value"), builder.field(builder.use("count_b"), "value")
                     )
                 ),
                 return_method(builder, bool_false(builder)),
@@ -8034,7 +8042,8 @@ def composite_shape_implementations(builder, out, tuple_name, target):
             builder.if_only(
                 builder.not_(
                     builder.equal(
-                        builder.field(builder.use("own_count"), "v"), builder.field(builder.use("source_count"), "v")
+                        builder.field(builder.use("own_count"), "value"),
+                        builder.field(builder.use("source_count"), "value"),
                     )
                 ),
                 return_method(builder, bool_false(builder)),
@@ -8815,7 +8824,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                                     setter,
                                                     entry("setter", argument(builder, "setter")),
                                                     entry("ty", inner_field(builder, "ty")),
-                                                    entry("index", builder.field(builder.use("use_index"), "v")),
+                                                    entry("index", builder.field(builder.use("use_index"), "value")),
                                                 ),
                                             ),
                                             entry("code", code_none(builder, loc(builder))),
@@ -8824,7 +8833,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                     code_value_type(builder),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("use_index"), "v")),
+                            builder.increment(builder.field(builder.use("use_index"), "value")),
                         ),
                     ),
                     builder.return_(
@@ -8911,7 +8920,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                             builder.tuple(),
                                         ),
                                         "get",
-                                        builder.field(builder.use("merge_index"), "v"),
+                                        builder.field(builder.use("merge_index"), "value"),
                                     ),
                                 ),
                             ),
@@ -8929,7 +8938,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                     binding_type,
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("merge_index"), "v")),
+                            builder.increment(builder.field(builder.use("merge_index"), "value")),
                         ),
                     ),
                     builder.return_(
@@ -9002,14 +9011,14 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                             builder.use("replaced"),
                                             builder.if_else(
                                                 builder.equal(
-                                                    builder.field(builder.use("part_index"), "v"),
+                                                    builder.field(builder.use("part_index"), "value"),
                                                     inner_field(builder, "index"),
                                                 ),
                                                 argument(builder, "new_binding"),
                                                 builder.use("part_binding"),
                                             ),
                                         ),
-                                        builder.increment(builder.field(builder.use("part_index"), "v")),
+                                        builder.increment(builder.field(builder.use("part_index"), "value")),
                                     ),
                                 ),
                                 builder.module_builder.return_to(
@@ -9233,7 +9242,7 @@ def settle_body(builder, is_target, value_of, type_of_value, components_of, part
                                         builder.call_method(
                                             builder.use("settle_elements"),
                                             "get",
-                                            builder.field(builder.use("settle_index"), "v"),
+                                            builder.field(builder.use("settle_index"), "value"),
                                         ),
                                         builder.use("settle_part"),
                                     ),
@@ -9249,7 +9258,7 @@ def settle_body(builder, is_target, value_of, type_of_value, components_of, part
                                     entry("cv", builder.use("settle_cast")),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("settle_index"), "v")),
+                            builder.increment(builder.field(builder.use("settle_index"), "value")),
                         ),
                     ),
                     return_method(

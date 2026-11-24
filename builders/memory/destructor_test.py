@@ -230,7 +230,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("platform"), "main_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("main_function_type")),
                         builder.entry("body", builder.stage(body)),
@@ -238,7 +238,7 @@ def module(builder, mode):
                 ),
             )
         )
-        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     elif mode == ERR:
         body = builder.sequence(
             builder.let(
@@ -257,7 +257,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("condition")),
                         builder.entry("params", builder.tuple(builder.string("value"))),
                         builder.entry("ty", builder.use("condition_function_type")),
@@ -270,7 +270,10 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )
@@ -303,7 +306,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("void_function_type")),
@@ -316,7 +319,10 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )
@@ -358,7 +364,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("void_function_type")),
@@ -378,7 +384,10 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )
@@ -402,7 +411,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("void_function_type")),
@@ -415,7 +424,10 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )

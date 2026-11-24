@@ -98,10 +98,10 @@ def module(builder, mode=APP):
     top.append(
         main_func(
             builder,
-            "ll",
+            "llvm_module",
             "main_function_type",
             llvm_fails_body(builder, statements, lambda name: _lower_use(builder, name)),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

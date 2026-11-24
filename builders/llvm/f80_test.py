@@ -100,7 +100,7 @@ def module(builder, mode=APP):
         return builder.call(printf, builder.tuple(_lower_use(builder, format_binding), *arguments))
 
     def c_string(binding, text):
-        top.append(builder.let(binding, builder.call_method(builder.use("ll"), "cstr", builder.string(text))))
+        top.append(builder.let(binding, builder.call_method(builder.use("llvm_module"), "cstr", builder.string(text))))
 
     def declare(binding, kind, *fields):
         top.append(builder.let(binding, builder.call(builder.field(llvm, kind), builder.record(*fields))))
@@ -113,7 +113,7 @@ def module(builder, mode=APP):
             name,
             kind,
             *target_mb.function_definition_fields(
-                builder, builder.use("ll"), name, params, builder.use(function_type), body_
+                builder, builder.use("llvm_module"), name, params, builder.use(function_type), body_
             ),
         )
 
@@ -133,7 +133,7 @@ def module(builder, mode=APP):
         declare(
             name,
             "global_def",
-            builder.entry("mod", builder.use("ll")),
+            builder.entry("mod", builder.use("llvm_module")),
             builder.entry("name", builder.string(name)),
             builder.entry("ty", builder.use(type_name)),
             builder.entry("init", initializer_value),
@@ -159,7 +159,7 @@ def module(builder, mode=APP):
             builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
             "func_fn",
         )
-        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
         return top
 
     # Scratch globals: the f80 being printed, an f32 result, the control word fldcw loads and the one fnstcw stores.
@@ -172,7 +172,7 @@ def module(builder, mode=APP):
     declare(
         "table",
         "const_list",
-        builder.entry("mod", builder.use("ll")),
+        builder.entry("mod", builder.use("llvm_module")),
         builder.entry("name", builder.string("table")),
         builder.entry("elem", builder.use("t_f80")),
         builder.entry(
@@ -482,8 +482,10 @@ def module(builder, mode=APP):
     )
     show("i64+f80", call("integer_mix", big, f80(builder.number(0.5))))
     body.append(builder.return_(builder.number(0)))
-    top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*body)))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", builder.sequence(*body)))
     top.append(
-        root_mode_finish(APP if mode == ERROR_CORE else mode, builder, builder.use("platform"), builder.use("ll"))
+        root_mode_finish(
+            APP if mode == ERROR_CORE else mode, builder, builder.use("platform"), builder.use("llvm_module")
+        )
     )
     return top

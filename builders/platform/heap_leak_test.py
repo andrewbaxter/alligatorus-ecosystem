@@ -30,7 +30,7 @@ def module(builder, route):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
     use = builder.use
@@ -153,7 +153,7 @@ def module(builder, route):
             builder.call(
                 builder.field(use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("ll")),
+                    entry("mod", use("llvm_module")),
                     entry("params", builder.tuple()),
                     entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(builder.sequence(*body))),
@@ -161,5 +161,5 @@ def module(builder, route):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, use("platform"), use("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("llvm_module")))
     return top

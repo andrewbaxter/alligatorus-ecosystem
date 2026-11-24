@@ -15,7 +15,7 @@ def module(builder):
     top = []
     kit = Kit(builder)
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("iovec_type", kit.struct_t("iovec", [("buf", "t_pu8"), ("buf_len", "t_usize")])))
     top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
@@ -60,7 +60,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
@@ -68,5 +68,5 @@ def module(builder):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

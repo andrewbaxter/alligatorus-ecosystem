@@ -67,7 +67,7 @@ def module(builder, mode=APP):
     top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -83,7 +83,7 @@ def module(builder, mode=APP):
         )
     )
     for field in ["type", "own", "mut"]:
-        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
+        top.append(builder.let("block_" + field, builder.field(builder.use("block"), field)))
     top.append(
         builder.let(
             "record_type",
@@ -114,7 +114,7 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        builder.let("make_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("blk_type")))
+        builder.let("make_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("block_type")))
     )
     top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
 
@@ -125,7 +125,7 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
     def plain(name, parameters, function_type, *statements):
-        top.append(func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements)))
+        top.append(func(builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)))
 
     def plain_call(name, *arguments):
         return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -220,7 +220,7 @@ def module(builder, mode=APP):
                         yielded(
                             "yielding",
                             local("inner", i32(4)),
-                            builder.module_builder.as_(builder.use("owned"), lower_use("blk_mut")),
+                            builder.module_builder.as_(builder.use("owned"), lower_use("block_mut")),
                         ),
                     ),
                     builder.module_builder.set(marker(builder.use("result")), i32(5)),
@@ -333,7 +333,7 @@ def module(builder, mode=APP):
             ],
             "block_owned": [
                 *block("inner", builder.use("value")),
-                builder.module_builder.as_(builder.use("inner"), lower_use("blk_mut")),
+                builder.module_builder.as_(builder.use("inner"), lower_use("block_mut")),
             ],
             "block_field": [
                 rec_local("inner"),
@@ -356,6 +356,6 @@ def module(builder, mode=APP):
             builder.return_(builder.use("value")),
         )
         checks = [builder.return_(plain_call("bad", i32(1)))]
-    top.append(main_func(builder, "ll", "main_function_type", builder.sequence(*checks)))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

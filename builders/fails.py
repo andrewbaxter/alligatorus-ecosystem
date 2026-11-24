@@ -108,7 +108,7 @@ class Resolver:
             return self._errors(target, self.walk(payload, target))
         if kind == FAILING_FUNCTION:
             return self._function_body(
-                payload["body"], _Target("m", payload["result_type"], True, payload["value_type"])
+                payload["body"], _Target("method", payload["result_type"], True, payload["value_type"])
             )
         if kind == BOUNDARY:
             return self._boundary(payload["expr"], payload["result_type"], target)
@@ -116,7 +116,7 @@ class Resolver:
             return {"id": expression["id"], "variant": {"stage": self.walk(payload, None)}}
         if kind == "return" and target is not None and target.function:
             label = payload["label"]
-            to_function = label == {"some": "m"} or (label == {"none": None} and top)
+            to_function = label == {"some": "method"} or (label == {"none": None} and top)
             if to_function and "some" in payload["value"]:
                 returned = self.walk(payload["value"]["some"], target)
                 if target.value_type is not None:
@@ -145,7 +145,7 @@ class Resolver:
         from .target_mb import returns_to
 
         kind, payload = _kind(body_)
-        if kind == "labeled" and payload["label"] == "m" and _kind(payload["inner"])[0] == "seq":
+        if kind == "labeled" and payload["label"] == "method" and _kind(payload["inner"])[0] == "seq":
             seq_node = payload["inner"]
         elif kind == "seq":
             seq_node = body_
@@ -153,8 +153,8 @@ class Resolver:
             raise AssertionError("builders: a failing host function's body is a sequence")
         statements = [self.walk(statement, target, top=True) for statement in _kind(seq_node)[1]]
         resolved = {"id": seq_node["id"], "variant": {"seq": statements}}
-        if returns_to(resolved, "m"):
-            return self.builder.module_builder.labeled("m", resolved)
+        if returns_to(resolved, "method"):
+            return self.builder.module_builder.labeled("method", resolved)
         return resolved
 
     def _boundary(self, expr, result_type, target):

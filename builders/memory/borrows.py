@@ -1,21 +1,21 @@
 """Builders of lifetimes.atz's borrow checking (built into that module by `lifetimes.py`): the borrow types and
 the tracked values reached through them.
 
-A borrow type (`lborrow`: `lifetimes.ref(T)` / `lifetimes.mut(T)`, kind `ref` or `mut`, values.atz's `borrow_kind_type`)
-is a reference to a value of type `under`; when `T` is an owner type (`owner_interface`: a type over an `under` it owns,
-destructor.atz's owned types) the reference reads as the under and `owned` names the owner type (assigning through the
-reference is the owner type's assignment). Every binding of a borrow is a root in the tracker (the module's `tracker`
-set); a reference loaded from a root, and everything reached from it through fields (`delegate_field`), element
-accessors and methods (`borrow_method`, kinds from values.atz's `method_kind_aspect`) and `match` (`lunion`), carries
-the root (an `root_reference_type`: its id and the handle leading to the binding, through which the tracker resolves the
-root's own state in the context of each check) and the path down from it, and holds a reservation of its place while it
-is a value (`h_wrap`, `h_use`). Passed to a call, it is held as a borrow at its parameter's kind until the call has all
-its arguments (values.atz's `argument_aspect`): a call's argument borrows coexist, so two overlapping ones of which one
-is mutable are refused. A reference to an owned thing refuses to convert to its plain under (the plain value could
-outlive the borrow); only a host import's argument gets it, through values.atz's `plain_aspect`, and the sys surface's
-`raw` field (`braw`, named by destructor-sys.atz's `raw_key` alone: a plain `.raw()` call is refused). The hooks
-`h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to them are shared with destructor.atz, which binds the
-same names from this module's exports for its owned root references."""
+A borrow type (`borrow_type`: `lifetimes.ref(T)` / `lifetimes.mut(T)`, kind `ref` or `mut`, values.atz's
+`borrow_kind_type`) is a reference to a value of type `under`; when `T` is an owner type (`owner_interface`: a type over
+an `under` it owns, destructor.atz's owned types) the reference reads as the under and `owned` names the owner type
+(assigning through the reference is the owner type's assignment). Every binding of a borrow is a root in the tracker
+(the module's `tracker` set); a reference loaded from a root, and everything reached from it through fields
+(`delegate_field`), element accessors and methods (`borrow_method`, kinds from values.atz's `method_kind_aspect`) and
+`match` (`lunion`), carries the root (an `root_reference_type`: its id and the handle leading to the binding, through
+which the tracker resolves the root's own state in the context of each check) and the path down from it, and holds a
+reservation of its place while it is a value (`h_wrap`, `h_use`). Passed to a call, it is held as a borrow at its
+parameter's kind until the call has all its arguments (values.atz's `argument_aspect`): a call's argument borrows
+coexist, so two overlapping ones of which one is mutable are refused. A reference to an owned thing refuses to convert
+to its plain under (the plain value could outlive the borrow); only a host import's argument gets it, through
+values.atz's `plain_aspect`, and the sys surface's `raw` field (`braw`, named by destructor-sys.atz's `raw_key` alone: a
+plain `.raw()` call is refused). The hooks `h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to them are
+shared with destructor.atz, which binds the same names from this module's exports for its owned root references."""
 
 from .. import target_mb
 
@@ -472,15 +472,15 @@ def method_result_is_borrow(builder, method_result):
     )
 
 
-def lb(builder, kind, under, owned, declared, origin, path, held, level=None, loans=None, payload=None):
-    """A borrow type (`lborrow`); `level` its declared level (a `lifetimes.func` input or output, else none), `loans`
-    the loans it holds besides its origin's (a function's result: none else); `payload` marks a `match` payload read
-    in place (`_payload_in_place`), whose binding is no root (`borrow_binding`'s `alias`): what derives from it, the
-    bound reference's provenance, is the matched place's (false for every other borrow, derived ones included)."""
+def borrow_type(builder, kind, under, owned, declared, origin, path, held, level=None, loans=None, payload=None):
+    """A borrow type (`borrow_type`); `level` its declared level (a `lifetimes.func` input or output, else none),
+    `loans` the loans it holds besides its origin's (a function's result: none else); `payload` marks a `match` payload
+    read in place (`_payload_in_place`), whose binding is no root (`borrow_binding`'s `alias`): what derives from it,
+    the bound reference's provenance, is the matched place's (false for every other borrow, derived ones included)."""
     return builder.module_builder.as_(
         construct(
             builder,
-            "lborrow",
+            "borrow_type",
             entry("kind", kind),
             entry("under", under),
             entry("owned", owned),
@@ -533,7 +533,7 @@ def state_copy(builder, state):
 
 def states_merge(builder, self_state, others, object_, name):
     """Statements binding `name` to the merged root state of a binding (`self_state` this branch's) and its `others`
-    (`object_` bindings, their `st` read): the union of the branches' stakes (tracker `state_merge`)."""
+    (`object_` bindings, their `state` read): the union of the branches' stakes (tracker `state_merge`)."""
     return [
         builder.let(name + "_o", builder.list_new(rstate_t(builder))),
         builder.foreach(
@@ -541,7 +541,7 @@ def states_merge(builder, self_state, others, object_, name):
             "o2",
             builder.push(
                 builder.use(name + "_o"),
-                builder.call_method(reinterpret(builder, builder.use("o2"), object_), "st", builder.tuple()),
+                builder.call_method(reinterpret(builder, builder.use("o2"), object_), "state", builder.tuple()),
             ),
         ),
         builder.let(
@@ -819,7 +819,7 @@ def level_view(builder, under, owned, root, result_inner_type):
     binding, destructor.atz's owned binding): a shared borrow of `under` (`owned`: the root's owned type when `under`
     is its under, an option) rooted at `root` (a `root_reference_type`), holding the cast's reservation (the method,
     yielding an eresult of `result_inner_type`, leaves on an error)."""
-    return lb(
+    return borrow_type(
         builder,
         bk(builder, False),
         under,
@@ -834,7 +834,7 @@ def level_view(builder, under, owned, root, result_inner_type):
 def reservation_end(builder, type_):
     """Statement: the reservation the borrow type `type_` holds ends (nothing when it holds none): its value is consumed
     by host code deriving another borrow from its provenance (which registers its own when bound)."""
-    return _unreserve(builder, lb_acc(builder, type_, "origin"), lb_acc(builder, type_, "held"))
+    return _unreserve(builder, borrow_type_field(builder, type_, "origin"), borrow_type_field(builder, type_, "held"))
 
 
 def is_output(builder, input_output_level):
@@ -875,8 +875,8 @@ def carried_level(builder, origin, input_output_level):
     )
 
 
-def lb_acc(builder, type_, field):
-    return aspect_call(builder, xx(builder), type_, "lb_interface", field)
+def borrow_type_field(builder, type_, field):
+    return aspect_call(builder, xx(builder), type_, "borrow_type_interface", field)
 
 
 def _view_interface(builder):
@@ -944,13 +944,15 @@ def is_lb_over(builder, under_, destination):
             builder,
             or_bool(
                 builder,
-                is_equal(builder, xx(builder), under_, lb_acc(builder, destination, "under")),
-                type_can_convert(builder, xx(builder), loc(builder), under_, lb_acc(builder, destination, "under")),
+                is_equal(builder, xx(builder), under_, borrow_type_field(builder, destination, "under")),
+                type_can_convert(
+                    builder, xx(builder), loc(builder), under_, borrow_type_field(builder, destination, "under")
+                ),
             ),
             or_bool(
                 builder,
-                is_owner_over(builder, under_, lb_acc(builder, destination, "under")),
-                is_view_of(builder, under_, lb_acc(builder, destination, "under")),
+                is_owner_over(builder, under_, borrow_type_field(builder, destination, "under")),
+                is_view_of(builder, under_, borrow_type_field(builder, destination, "under")),
             ),
         ),
     )
@@ -1410,7 +1412,7 @@ def field_statements(builder, label, name, read):
 
 
 def fail_result(builder, result_inner_type):
-    """The `fail` of a method body (label `m`) returning an eresult of `result_inner_type`: its error result."""
+    """The `fail` of a method body (label `method`) returning an eresult of `result_inner_type`: its error result."""
     return target_mb.Fail(
         lambda message: return_method(
             builder,
@@ -1565,26 +1567,29 @@ def _borrow_raw(builder, out):
 
 
 def _borrow_unchecked(builder, out):
-    """`lbun`: the sys-only unchecked borrow type over the borrow type `lb` (lifetimes-sys.atz's `unchecked(B)`):
-    casting a plain value of `lb`'s under type (one that does not drop: nothing would destroy it) to it yields the
-    borrow, a fresh root nothing checks against (a pointer a foreign library hands out, a raw handle a sys layer
-    keeps). Nothing else converts a plain value into a borrow, so above the sys layers every borrow is checked."""
+    """`unchecked_borrow`: the sys-only unchecked borrow type over the borrow type `borrow_type` (lifetimes-sys.atz's
+    `unchecked(B)`): casting a plain value of `borrow_type`'s under type (one that does not drop: nothing would destroy
+    it) to it yields the borrow, a fresh root nothing checks against (a pointer a foreign library hands out, a raw
+    handle a sys layer keeps). Nothing else converts a plain value into a borrow, so above the sys layers every borrow
+    is checked."""
     out.append(
         builder.implement_interface(
-            builder.use("lbun"),
+            builder.use("unchecked_borrow"),
             object_type(builder, "unchecked_borrow_interface"),
-            entry("lb", inner_field(builder, "lb")),
+            entry("borrow_type", inner_field(builder, "borrow_type")),
         )
     )
 
     def under():
-        return lb_acc(builder, inner_field(builder, "lb"), "under")
+        return borrow_type_field(builder, inner_field(builder, "borrow_type"), "under")
 
     self_type(
         builder,
         out,
-        "lbun",
-        builder.concatenate(builder.string("unchecked "), type_description(builder, inner_field(builder, "lb"))),
+        "unchecked_borrow",
+        builder.concatenate(
+            builder.string("unchecked "), type_description(builder, inner_field(builder, "borrow_type"))
+        ),
         dispatch(
             builder,
             [builder.lower(builder.use("unchecked_borrow_interface_id"))],
@@ -1611,8 +1616,8 @@ def _borrow_unchecked(builder, out):
                         builder,
                         under(),
                         argument(builder, "cv"),
-                        lb_acc(builder, inner_field(builder, "lb"), "kind"),
-                        inner_field(builder, "lb"),
+                        borrow_type_field(builder, inner_field(builder, "borrow_type"), "kind"),
+                        inner_field(builder, "borrow_type"),
                         code_value_type(builder),
                     ),
                 )
@@ -1629,9 +1634,13 @@ def _borrow_unchecked(builder, out):
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "lb"),
+                        inner_field(builder, "borrow_type"),
                         aspect_call(
-                            builder, xx(builder), argument(builder, "other"), "unchecked_borrow_interface", "lb"
+                            builder,
+                            xx(builder),
+                            argument(builder, "other"),
+                            "unchecked_borrow_interface",
+                            "borrow_type",
                         ),
                     ),
                 )
@@ -1754,34 +1763,37 @@ def borrow_union_dispatch(builder, under, capability, origin, path, held, loans,
 
 def _payload_in_place(builder, wrapped):
     """The payload reference `wrapped` (h_wrap's result, a variable) of a `match` on a reference, read in place: a
-    borrow is marked a payload (`lb`'s `payload`), so the case binds it as a reborrow of the matched place (Rust's
-    `match &slot { Some(h) => .. }` binding `h: &P`, `&mut P` through a mutable place: no root of its own,
+    borrow is marked a payload (`borrow_type`'s `payload`), so the case binds it as a reborrow of the matched place
+    (Rust's `match &slot { Some(h) => .. }` binding `h: &P`, `&mut P` through a mutable place: no root of its own,
     `borrow_binding`'s `alias`), which the arm can yield; a reference to an element view (elem-view.atz: a payload whose
     parts drop, read in place in the matched union's storage) is declared too, so the case binds it as the borrow it is:
     a view is never copied out. Any other payload is `wrapped` as it is."""
     wrapped_type = code_value_value_type(builder, wrapped)
     return builder.if_else(
-        has_aspect(builder, xx(builder), wrapped_type, "lb_interface"),
+        has_aspect(builder, xx(builder), wrapped_type, "borrow_type_interface"),
         retag(
             builder,
             wrapped,
-            lb(
+            borrow_type(
                 builder,
-                lb_acc(builder, wrapped_type, "kind"),
-                lb_acc(builder, wrapped_type, "under"),
-                lb_acc(builder, wrapped_type, "owned"),
+                borrow_type_field(builder, wrapped_type, "kind"),
+                borrow_type_field(builder, wrapped_type, "under"),
+                borrow_type_field(builder, wrapped_type, "owned"),
                 or_bool(
                     builder,
-                    lb_acc(builder, wrapped_type, "declared"),
+                    borrow_type_field(builder, wrapped_type, "declared"),
                     has_aspect_type(
-                        builder, xx(builder), lb_acc(builder, wrapped_type, "under"), _view_interface(builder)
+                        builder,
+                        xx(builder),
+                        borrow_type_field(builder, wrapped_type, "under"),
+                        _view_interface(builder),
                     ),
                 ),
-                lb_acc(builder, wrapped_type, "origin"),
-                lb_acc(builder, wrapped_type, "path"),
-                lb_acc(builder, wrapped_type, "held"),
-                level=lb_acc(builder, wrapped_type, "level"),
-                loans=lb_acc(builder, wrapped_type, "loans"),
+                borrow_type_field(builder, wrapped_type, "origin"),
+                borrow_type_field(builder, wrapped_type, "path"),
+                borrow_type_field(builder, wrapped_type, "held"),
+                level=borrow_type_field(builder, wrapped_type, "level"),
+                loans=borrow_type_field(builder, wrapped_type, "loans"),
                 payload=builder.boolean(True),
             ),
         ),
@@ -2179,9 +2191,9 @@ def _host_functions(builder, out):
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), builder.use("result_type"), "lb_interface"),
+                has_aspect(builder, xx(builder), builder.use("result_type"), "borrow_type_interface"),
                 builder.sequence(
-                    builder.let("result_kind", lb_acc(builder, builder.use("result_type"), "kind")),
+                    builder.let("result_kind", borrow_type_field(builder, builder.use("result_type"), "kind")),
                     builder.let(
                         "access_kind", kind_min(builder, argument(builder, "capability"), builder.use("result_kind"))
                     ),
@@ -2190,8 +2202,8 @@ def _host_functions(builder, out):
                         hold(
                             or_bool(
                                 builder,
-                                lb_acc(builder, builder.use("result_type"), "declared"),
-                                has_owned(builder, lb_acc(builder, builder.use("result_type"), "owned")),
+                                borrow_type_field(builder, builder.use("result_type"), "declared"),
+                                has_owned(builder, borrow_type_field(builder, builder.use("result_type"), "owned")),
                             ),
                             builder.use("access_path"),
                         ),
@@ -2201,11 +2213,11 @@ def _host_functions(builder, out):
                         retag(
                             builder,
                             argument(builder, "access_result"),
-                            lb(
+                            borrow_type(
                                 builder,
                                 builder.use("access_kind"),
-                                lb_acc(builder, builder.use("result_type"), "under"),
-                                lb_acc(builder, builder.use("result_type"), "owned"),
+                                borrow_type_field(builder, builder.use("result_type"), "under"),
+                                borrow_type_field(builder, builder.use("result_type"), "owned"),
                                 builder.boolean(False),
                                 argument(builder, "origin"),
                                 builder.use("access_path"),
@@ -2245,7 +2257,7 @@ def _host_functions(builder, out):
                                     argument(builder, "capability"),
                                 ),
                             ),
-                            lb(
+                            borrow_type(
                                 builder,
                                 argument(builder, "capability"),
                                 aspect_call(
@@ -2297,7 +2309,7 @@ def _host_functions(builder, out):
                                     argument(builder, "capability"),
                                 ),
                             ),
-                            lb(
+                            borrow_type(
                                 builder,
                                 argument(builder, "capability"),
                                 aspect_call(
@@ -2355,7 +2367,7 @@ def _host_functions(builder, out):
                         retag(
                             builder,
                             builder.field(builder.use("__reference_place"), "value"),
-                            lb(
+                            borrow_type(
                                 builder,
                                 argument(builder, "capability"),
                                 builder.use("result_type"),
@@ -2419,9 +2431,9 @@ def same_set(builder, first_set, second_set):
 
 
 def is_borrow_type(builder, type_):
-    """Whether `type_` is a borrow type (`lborrow`) itself, by its identity: a type delegating its aspects to a borrow
-    type (a target's slot type over a returned reference) answers `lb_interface` but is not one, and casts to it must
-    store.
+    """Whether `type_` is a borrow type (`borrow_type`) itself, by its identity: a type delegating its aspects to a
+    borrow type (a target's slot type over a returned reference) answers `borrow_type_interface` but is not one, and
+    casts to it must store.
     """
     identity_interface = builder.lower(builder.field(builder.use("values"), "identity_aspect"))
     return and_bool(
@@ -2431,37 +2443,37 @@ def is_borrow_type(builder, type_):
             interface_call_no_argument(
                 builder, identity_interface, "identity", aspect_of_type(builder, xx(builder), type_, identity_interface)
             ),
-            lower_use(builder, "lborrow_identity_id"),
+            lower_use(builder, "borrow_type_identity_id"),
         ),
     )
 
 
 def is_borrow_type_of(builder, destination, under):
-    """Whether `destination` is a borrow type (`lborrow`) over `under`."""
+    """Whether `destination` is a borrow type (`borrow_type`) over `under`."""
     return and_bool(
         builder,
         is_borrow_type(builder, destination),
-        is_equal(builder, xx(builder), under, lb_acc(builder, destination, "under")),
+        is_equal(builder, xx(builder), under, borrow_type_field(builder, destination, "under")),
     )
 
 
 def _borrow_type_implementation(builder, out):
-    """`lborrow`: a reference of a kind (0 shared, 1 mutable) to a value of type `under` (`owned` its owned type when it
-    has one: assigning through the reference then destroys the old value), with its provenance when it has one
-    (`origin`: the root binding's reference and the `path` down from it). `declared` marks a type
-    written as such (`destructor.ref/mut`, a cast, a container's pointee type), which binds as a tracked borrow; a
-    reference derived from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no
-    owned type), which binds a copy. A plain value of the under type never converts to one (borrows come only from owned
-    values; the sys layers' `lbun` makes a raw pointer or host handle a borrow). Its value is the pointer to the place
-    (`ref_type`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its
-    place (shared for one a load makes, of the cast's kind for one a cast makes) that refuses conflicting uses and
-    borrows by others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of
-    accesses and casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a
-    cast), bound (the binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation
-    covers: a block landing's covers every arrival's root (`land`), while its type names one root (the landing's
-    join, its `merge` below: the first rooted arrival's provenance under a fresh reservation at the lesser
-    kind, which every arrival's cast to it joins). Its own uses are checked against the other borrows: a mutable use
-    through the reference is allowed while only its reservation stands (two-phase).
+    """`borrow_type`: a reference of a kind (0 shared, 1 mutable) to a value of type `under` (`owned` its owned type
+    when it has one: assigning through the reference then destroys the old value), with its provenance when it has one
+    (`origin`: the root binding's reference and the `path` down from it). `declared` marks a type written as such
+    (`destructor.ref/mut`, a cast, a container's pointee type), which binds as a tracked borrow; a reference derived
+    from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no owned type), which
+    binds a copy. A plain value of the under type never converts to one (borrows come only from owned values; the sys
+    layers' `unchecked_borrow` makes a raw pointer or host handle a borrow). Its value is the pointer to the place
+    (`ref_type`). `held` is the reservation the reference holds while it is a value (an option): a borrow of its place
+    (shared for one a load makes, of the cast's kind for one a cast makes) that refuses conflicting uses and borrows by
+    others, made where the reference is (h_wrap, loading a borrow binding, a cast), derived down a chain of accesses and
+    casts (tracker `derive`), and ended when the value is consumed (`consume_dynamic`), converted (a cast), bound (the
+    binding borrows at its kind under its own id) or dropped. The tracker owns what a reservation covers: a block
+    landing's covers every arrival's root (`land`), while its type names one root (the landing's join, its `merge`
+    below: the first rooted arrival's provenance under a fresh reservation at the lesser kind, which every arrival's
+    cast to it joins). Its own uses are checked against the other borrows: a mutable use through the reference is
+    allowed while only its reservation stands (two-phase).
     """
     bind_result_type = builder.module_builder.types_bind_result()
     fields = [
@@ -2478,8 +2490,8 @@ def _borrow_type_implementation(builder, out):
     ]
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
-            object_type(builder, "lb_interface"),
+            builder.use("borrow_type"),
+            object_type(builder, "borrow_type_interface"),
             *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in fields],
         )
     )
@@ -2512,7 +2524,7 @@ def _borrow_type_implementation(builder, out):
                 and_bool(
                     builder,
                     is_borrow_type(builder, destination),
-                    is_output(builder, lb_acc(builder, destination, "level")),
+                    is_output(builder, borrow_type_field(builder, destination, "level")),
                 ),
                 loans_release(builder, inner_field(builder, "loans")),
             ),
@@ -2530,14 +2542,14 @@ def _borrow_type_implementation(builder, out):
             is_borrow_type(builder, other),
             and_bool(
                 builder,
-                kind_equal(builder, inner_field(builder, "kind"), lb_acc(builder, other, "kind")),
+                kind_equal(builder, inner_field(builder, "kind"), borrow_type_field(builder, other, "kind")),
                 and_bool(
                     builder,
                     builder.equal(
                         has_owned(builder, inner_field(builder, "owned")),
-                        has_owned(builder, lb_acc(builder, other, "owned")),
+                        has_owned(builder, borrow_type_field(builder, other, "owned")),
                     ),
-                    is_equal(builder, xx(builder), under(), lb_acc(builder, other, "under")),
+                    is_equal(builder, xx(builder), under(), borrow_type_field(builder, other, "under")),
                 ),
             ),
         )
@@ -2579,7 +2591,7 @@ def _borrow_type_implementation(builder, out):
         )
 
     def reborrow(kind, declared):
-        return lb(
+        return borrow_type(
             builder,
             kind,
             under(),
@@ -2597,7 +2609,7 @@ def _borrow_type_implementation(builder, out):
         return and_bool(
             builder,
             is_borrow_type(builder, argument(builder, "dest_type")),
-            builder.field(lb_acc(builder, argument(builder, "dest_type"), "held"), "is_some"),
+            builder.field(borrow_type_field(builder, argument(builder, "dest_type"), "held"), "is_some"),
         )
 
     def destination_holds():
@@ -2611,13 +2623,13 @@ def _borrow_type_implementation(builder, out):
             destination_names(),
             and_bool(
                 builder,
-                has_origin(builder, lb_acc(builder, argument(builder, "dest_type"), "origin")),
+                has_origin(builder, borrow_type_field(builder, argument(builder, "dest_type"), "origin")),
                 builder.not_(
                     builder.field(
                         carried_level(
                             builder,
-                            lb_acc(builder, argument(builder, "dest_type"), "origin"),
-                            lb_acc(builder, argument(builder, "dest_type"), "level"),
+                            borrow_type_field(builder, argument(builder, "dest_type"), "origin"),
+                            borrow_type_field(builder, argument(builder, "dest_type"), "level"),
                         ),
                         "is_some",
                     )
@@ -2634,9 +2646,11 @@ def _borrow_type_implementation(builder, out):
             is_borrow_type(builder, destination),
             and_bool(
                 builder,
-                builder.not_(builder.field(lb_acc(builder, destination, "held"), "is_some")),
+                builder.not_(builder.field(borrow_type_field(builder, destination, "held"), "is_some")),
                 builder.not_(
-                    builder.equal(builder.field(lb_acc(builder, destination, "loans"), "len"), builder.int_of(0))
+                    builder.equal(
+                        builder.field(borrow_type_field(builder, destination, "loans"), "len"), builder.int_of(0)
+                    )
                 ),
             ),
         )
@@ -2664,7 +2678,7 @@ def _borrow_type_implementation(builder, out):
                     builder.field(inner_field(builder, "held"), "is_some"),
                     builder.equal(
                         builder.field(inner_field(builder, "held"), "value"),
-                        builder.field(lb_acc(builder, destination, "held"), "value"),
+                        builder.field(borrow_type_field(builder, destination, "held"), "value"),
                     ),
                 ),
             ),
@@ -2684,7 +2698,9 @@ def _borrow_type_implementation(builder, out):
                                 builder.call_method(inner_field(builder, "loans"), "get", builder.int_of(0)), "id"
                             ),
                             builder.field(
-                                builder.call_method(lb_acc(builder, destination, "loans"), "get", builder.int_of(0)),
+                                builder.call_method(
+                                    borrow_type_field(builder, destination, "loans"), "get", builder.int_of(0)
+                                ),
                                 "id",
                             ),
                         ),
@@ -2701,22 +2717,24 @@ def _borrow_type_implementation(builder, out):
         return [
             builder.let("__landing_root", origin_root(builder, inner_field(builder, "origin"))),
             builder.let("__landing_id", builder.record(entry("value", builder.int_of(0)))),
-            builder.let("__landing_kind", builder.record(entry("value", lb_acc(builder, destination, "kind")))),
+            builder.let(
+                "__landing_kind", builder.record(entry("value", borrow_type_field(builder, destination, "kind")))
+            ),
             builder.if_else(
                 and_bool(
                     builder,
                     destination_holds(),
                     builder.equal(
                         builder.field(builder.use("__landing_root"), "id"),
-                        builder.field(origin_root(builder, lb_acc(builder, destination, "origin")), "id"),
+                        builder.field(origin_root(builder, borrow_type_field(builder, destination, "origin")), "id"),
                     ),
                 ),
                 builder.module_builder.set(
                     builder.field(builder.use("__landing_id"), "value"),
-                    builder.field(lb_acc(builder, destination, "held"), "value"),
+                    builder.field(borrow_type_field(builder, destination, "held"), "value"),
                 ),
                 builder.foreach(
-                    lb_acc(builder, destination, "loans"),
+                    borrow_type_field(builder, destination, "loans"),
                     "__ll",
                     builder.if_only(
                         builder.equal(
@@ -2754,7 +2772,7 @@ def _borrow_type_implementation(builder, out):
             builder.if_else(
                 and_bool(
                     builder,
-                    builder.not_(is_output(builder, lb_acc(builder, destination, "level"))),
+                    builder.not_(is_output(builder, borrow_type_field(builder, destination, "level"))),
                     and_bool(
                         builder,
                         or_bool(builder, destination_holds(), destination_lends()),
@@ -2813,7 +2831,7 @@ def _borrow_type_implementation(builder, out):
                 and_bool(
                     builder,
                     is_borrow_type(builder, argument(builder, "dest_type")),
-                    is_output(builder, lb_acc(builder, argument(builder, "dest_type"), "level")),
+                    is_output(builder, borrow_type_field(builder, argument(builder, "dest_type"), "level")),
                 ),
                 or_bool(builder, destination_names(), destination_lends()),
             ),
@@ -2867,15 +2885,15 @@ def _borrow_type_implementation(builder, out):
 
     def upcast_borrow(destination):
         """The borrow type `destination` (over a type this under converts to) with this reference's provenance."""
-        return lb(
+        return borrow_type(
             builder,
-            lb_acc(builder, destination, "kind"),
-            lb_acc(builder, destination, "under"),
-            lb_acc(builder, destination, "owned"),
+            borrow_type_field(builder, destination, "kind"),
+            borrow_type_field(builder, destination, "under"),
+            borrow_type_field(builder, destination, "owned"),
             builder.boolean(True),
             inner_field(builder, "origin"),
             inner_field(builder, "path"),
-            derived_held(lb_acc(builder, destination, "kind")),
+            derived_held(borrow_type_field(builder, destination, "kind")),
             loans=inner_field(builder, "loans"),
         )
 
@@ -2909,10 +2927,10 @@ def _borrow_type_implementation(builder, out):
             is_borrow_type(builder, type_),
             and_bool(
                 builder,
-                is_equal(builder, xx(builder), under(), lb_acc(builder, type_, "under")),
+                is_equal(builder, xx(builder), under(), borrow_type_field(builder, type_, "under")),
                 builder.equal(
                     has_owned(builder, inner_field(builder, "owned")),
-                    has_owned(builder, lb_acc(builder, type_, "owned")),
+                    has_owned(builder, borrow_type_field(builder, type_, "owned")),
                 ),
             ),
         )
@@ -2920,8 +2938,10 @@ def _borrow_type_implementation(builder, out):
     def _borrows_something(type_):
         return or_bool(
             builder,
-            has_origin(builder, lb_acc(builder, type_, "origin")),
-            builder.not_(builder.equal(builder.field(lb_acc(builder, type_, "loans"), "len"), builder.int_of(0))),
+            has_origin(builder, borrow_type_field(builder, type_, "origin")),
+            builder.not_(
+                builder.equal(builder.field(borrow_type_field(builder, type_, "loans"), "len"), builder.int_of(0))
+            ),
         )
 
     def _first_index(list_, variable_name, condition, label, index_name):
@@ -2981,7 +3001,9 @@ def _borrow_type_implementation(builder, out):
                         builder,
                         builder.use("__arrivals"),
                         "__kind_arrival",
-                        builder.not_(is_mutable(builder, lb_acc(builder, builder.use("__kind_arrival"), "kind"))),
+                        builder.not_(
+                            is_mutable(builder, borrow_type_field(builder, builder.use("__kind_arrival"), "kind"))
+                        ),
                         "__kind_arrival_label",
                     ),
                     builder.module_builder.as_(bk(builder, False), builder.lower(borrow_kind_type(builder))),
@@ -3008,7 +3030,7 @@ def _borrow_type_implementation(builder, out):
                             "__kind_arrival_match",
                             kind_equal(
                                 builder,
-                                lb_acc(builder, builder.use("__kind_arrival_match"), "kind"),
+                                borrow_type_field(builder, builder.use("__kind_arrival_match"), "kind"),
                                 builder.use("__join_kind"),
                             ),
                             "__kind_label",
@@ -3032,13 +3054,13 @@ def _borrow_type_implementation(builder, out):
                 "__join_holds",
                 and_bool(
                     builder,
-                    has_origin(builder, lb_acc(builder, builder.use("__join_type"), "origin")),
+                    has_origin(builder, borrow_type_field(builder, builder.use("__join_type"), "origin")),
                     builder.not_(
                         builder.field(
                             carried_level(
                                 builder,
-                                lb_acc(builder, builder.use("__join_type"), "origin"),
-                                lb_acc(builder, builder.use("__join_type"), "level"),
+                                borrow_type_field(builder, builder.use("__join_type"), "origin"),
+                                borrow_type_field(builder, builder.use("__join_type"), "level"),
                             ),
                             "is_some",
                         )
@@ -3052,12 +3074,12 @@ def _borrow_type_implementation(builder, out):
                 builder.not_(
                     and_bool(
                         builder,
-                        has_origin(builder, lb_acc(builder, builder.use("__join_type"), "origin")),
+                        has_origin(builder, borrow_type_field(builder, builder.use("__join_type"), "origin")),
                         builder.field(
                             carried_level(
                                 builder,
-                                lb_acc(builder, builder.use("__join_type"), "origin"),
-                                lb_acc(builder, builder.use("__join_type"), "level"),
+                                borrow_type_field(builder, builder.use("__join_type"), "origin"),
+                                borrow_type_field(builder, builder.use("__join_type"), "level"),
                             ),
                             "is_some",
                         ),
@@ -3072,7 +3094,7 @@ def _borrow_type_implementation(builder, out):
                     loans_add(
                         builder,
                         builder.field(builder.use("__join_loans"), "loans"),
-                        lb_acc(builder, builder.use("__arrival"), "loans"),
+                        borrow_type_field(builder, builder.use("__arrival"), "loans"),
                         "__arrival_loan",
                     ),
                     builder.if_only(
@@ -3081,24 +3103,33 @@ def _borrow_type_implementation(builder, out):
                             builder.use("__join_takes"),
                             and_bool(
                                 builder,
-                                has_origin(builder, lb_acc(builder, builder.use("__arrival"), "origin")),
+                                has_origin(builder, borrow_type_field(builder, builder.use("__arrival"), "origin")),
                                 and_bool(
                                     builder,
-                                    builder.field(lb_acc(builder, builder.use("__arrival"), "held"), "is_some"),
+                                    builder.field(
+                                        borrow_type_field(builder, builder.use("__arrival"), "held"), "is_some"
+                                    ),
                                     builder.not_(
                                         and_bool(
                                             builder,
-                                            has_origin(builder, lb_acc(builder, builder.use("__join_type"), "origin")),
+                                            has_origin(
+                                                builder,
+                                                borrow_type_field(builder, builder.use("__join_type"), "origin"),
+                                            ),
                                             builder.equal(
                                                 builder.field(
                                                     origin_root(
-                                                        builder, lb_acc(builder, builder.use("__arrival"), "origin")
+                                                        builder,
+                                                        borrow_type_field(builder, builder.use("__arrival"), "origin"),
                                                     ),
                                                     "id",
                                                 ),
                                                 builder.field(
                                                     origin_root(
-                                                        builder, lb_acc(builder, builder.use("__join_type"), "origin")
+                                                        builder,
+                                                        borrow_type_field(
+                                                            builder, builder.use("__join_type"), "origin"
+                                                        ),
                                                     ),
                                                     "id",
                                                 ),
@@ -3111,7 +3142,7 @@ def _borrow_type_implementation(builder, out):
                         builder.sequence(
                             builder.let(
                                 "__arrival_root",
-                                origin_root(builder, lb_acc(builder, builder.use("__arrival"), "origin")),
+                                origin_root(builder, borrow_type_field(builder, builder.use("__arrival"), "origin")),
                             ),
                             builder.let("__new_loans", builder.list_new(loan_type(builder))),
                             builder.let(
@@ -3148,7 +3179,9 @@ def _borrow_type_implementation(builder, out):
                                                         ),
                                                         entry(
                                                             "second_path",
-                                                            lb_acc(builder, builder.use("__arrival"), "path"),
+                                                            borrow_type_field(
+                                                                builder, builder.use("__arrival"), "path"
+                                                            ),
                                                         ),
                                                     ),
                                                 ),
@@ -3167,12 +3200,14 @@ def _borrow_type_implementation(builder, out):
                                     builder.use("__new_loans"),
                                     builder.record(
                                         entry("root", builder.use("__arrival_root")),
-                                        entry("path", lb_acc(builder, builder.use("__arrival"), "path")),
+                                        entry("path", borrow_type_field(builder, builder.use("__arrival"), "path")),
                                         entry("kind", builder.use("__join_kind")),
                                         entry("id", builder.call_method(tr(builder), "next_id", builder.tuple())),
                                         entry(
                                             "via",
-                                            origin_via(builder, lb_acc(builder, builder.use("__arrival"), "origin")),
+                                            origin_via(
+                                                builder, borrow_type_field(builder, builder.use("__arrival"), "origin")
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -3187,24 +3222,24 @@ def _borrow_type_implementation(builder, out):
             builder.return_(
                 builder.eresult_ok(
                     eval_type(builder),
-                    lb(
+                    borrow_type(
                         builder,
                         builder.use("__join_kind"),
                         under(),
                         inner_field(builder, "owned"),
-                        lb_acc(builder, builder.use("__join_type"), "declared"),
-                        lb_acc(builder, builder.use("__join_type"), "origin"),
-                        lb_acc(builder, builder.use("__join_type"), "path"),
+                        borrow_type_field(builder, builder.use("__join_type"), "declared"),
+                        borrow_type_field(builder, builder.use("__join_type"), "origin"),
+                        borrow_type_field(builder, builder.use("__join_type"), "path"),
                         builder.if_else(
                             builder.use("__join_holds"),
                             builder.option_some(
                                 int_type(builder), builder.call_method(tr(builder), "next_id", builder.tuple())
                             ),
-                            lb_acc(builder, builder.use("__join_type"), "held"),
+                            borrow_type_field(builder, builder.use("__join_type"), "held"),
                         ),
-                        level=lb_acc(builder, builder.use("__join_type"), "level"),
+                        level=borrow_type_field(builder, builder.use("__join_type"), "level"),
                         loans=builder.field(builder.use("__join_loans"), "loans"),
-                        payload=lb_acc(builder, builder.use("__join_type"), "payload"),
+                        payload=borrow_type_field(builder, builder.use("__join_type"), "payload"),
                     ),
                 )
             ),
@@ -3213,7 +3248,7 @@ def _borrow_type_implementation(builder, out):
     self_type(
         builder,
         out,
-        "lborrow",
+        "borrow_type",
         builder.concatenate(
             builder.if_else(
                 is_mutable(builder, inner_field(builder, "kind")),
@@ -3245,7 +3280,7 @@ def _borrow_type_implementation(builder, out):
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "lb_interface_id")),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "borrow_type_interface_id")),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
@@ -3429,7 +3464,7 @@ def _borrow_type_implementation(builder, out):
         # derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
         # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values
         # (make the value owned first: destructor.local), and a raw pointer or host handle re-enters as a borrow only
-        # through the sys layers' `lbun`.
+        # through the sys layers' `unchecked_borrow`.
         body(
             builder,
             # an output (a `lifetimes.func` result) is made only from a reference (its cast checks the level)
@@ -3499,11 +3534,11 @@ def _borrow_type_implementation(builder, out):
                 ),
                 or_bool(
                     builder,
-                    is_output(builder, lb_acc(builder, argument(builder, "dest_type"), "level")),
+                    is_output(builder, borrow_type_field(builder, argument(builder, "dest_type"), "level")),
                     builder.not_(
                         kind_above(
                             builder,
-                            lb_acc(builder, argument(builder, "dest_type"), "kind"),
+                            borrow_type_field(builder, argument(builder, "dest_type"), "kind"),
                             inner_field(builder, "kind"),
                         )
                     ),
@@ -3528,11 +3563,13 @@ def _borrow_type_implementation(builder, out):
                         same_borrow_type(argument(builder, "dest_type")),
                         and_bool(
                             builder,
-                            is_output(builder, lb_acc(builder, argument(builder, "dest_type"), "level")),
+                            is_output(builder, borrow_type_field(builder, argument(builder, "dest_type"), "level")),
                             builder.equal(
                                 builder.field(inner_field(builder, "level"), "value", "level"),
                                 builder.field(
-                                    lb_acc(builder, argument(builder, "dest_type"), "level"), "value", "level"
+                                    borrow_type_field(builder, argument(builder, "dest_type"), "level"),
+                                    "value",
+                                    "level",
                                 ),
                             ),
                         ),
@@ -3546,14 +3583,14 @@ def _borrow_type_implementation(builder, out):
                 and_bool(
                     builder,
                     is_borrow_type(builder, argument(builder, "dest_type")),
-                    is_output(builder, lb_acc(builder, argument(builder, "dest_type"), "level")),
+                    is_output(builder, borrow_type_field(builder, argument(builder, "dest_type"), "level")),
                 ),
                 builder.if_only(
                     builder.not_(
                         level_within(
                             builder,
                             carried_level(builder, inner_field(builder, "origin"), inner_field(builder, "level")),
-                            builder.field(lb_acc(builder, argument(builder, "dest_type"), "level"), "value"),
+                            builder.field(borrow_type_field(builder, argument(builder, "dest_type"), "level"), "value"),
                         )
                     ),
                     return_method(
@@ -3578,10 +3615,10 @@ def _borrow_type_implementation(builder, out):
                     is_borrow_type(builder, argument(builder, "dest_type")),
                     and_bool(
                         builder,
-                        is_output(builder, lb_acc(builder, argument(builder, "dest_type"), "level")),
+                        is_output(builder, borrow_type_field(builder, argument(builder, "dest_type"), "level")),
                         kind_above(
                             builder,
-                            lb_acc(builder, argument(builder, "dest_type"), "kind"),
+                            borrow_type_field(builder, argument(builder, "dest_type"), "kind"),
                             inner_field(builder, "kind"),
                         ),
                     ),
@@ -3604,7 +3641,7 @@ def _borrow_type_implementation(builder, out):
             builder.if_only(
                 is_borrow_type_of(builder, argument(builder, "dest_type"), under()),
                 builder.sequence(
-                    builder.let("bk", lb_acc(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("bk", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.if_only(
                         kind_above(builder, builder.use("bk"), inner_field(builder, "kind")),
                         return_method(
@@ -3635,7 +3672,7 @@ def _borrow_type_implementation(builder, out):
             builder.if_only(
                 is_borrow_type_over_convertible(argument(builder, "dest_type")),
                 builder.sequence(
-                    builder.let("bk", lb_acc(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("bk", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.if_only(
                         kind_above(builder, builder.use("bk"), inner_field(builder, "kind")),
                         return_method(
@@ -3657,9 +3694,15 @@ def _borrow_type_implementation(builder, out):
                         builder.if_else(
                             or_bool(
                                 builder,
-                                is_view_of(builder, under(), lb_acc(builder, argument(builder, "dest_type"), "under")),
+                                is_view_of(
+                                    builder,
+                                    under(),
+                                    borrow_type_field(builder, argument(builder, "dest_type"), "under"),
+                                ),
                                 is_owner_over(
-                                    builder, under(), lb_acc(builder, argument(builder, "dest_type"), "under")
+                                    builder,
+                                    under(),
+                                    borrow_type_field(builder, argument(builder, "dest_type"), "under"),
                                 ),
                             ),
                             argument(builder, "cv"),
@@ -3667,14 +3710,14 @@ def _borrow_type_implementation(builder, out):
                                 builder,
                                 ref_make_er(
                                     builder,
-                                    lb_acc(builder, argument(builder, "dest_type"), "under"),
+                                    borrow_type_field(builder, argument(builder, "dest_type"), "under"),
                                     unwrap_code_value_method(
                                         builder,
                                         cast_value(
                                             builder,
                                             xx(builder),
                                             loc(builder),
-                                            lb_acc(builder, argument(builder, "dest_type"), "under"),
+                                            borrow_type_field(builder, argument(builder, "dest_type"), "under"),
                                             reference_read_in_method(
                                                 builder,
                                                 under(),
@@ -3697,7 +3740,7 @@ def _borrow_type_implementation(builder, out):
                             builder,
                             reference_materialize_in_method(
                                 builder,
-                                lb_acc(builder, argument(builder, "dest_type"), "under"),
+                                borrow_type_field(builder, argument(builder, "dest_type"), "under"),
                                 builder.use("under_converted"),
                                 builder.use("bk"),
                                 to_output(upcast_borrow(argument(builder, "dest_type"))),
@@ -3727,7 +3770,7 @@ def _borrow_type_implementation(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "leaves_aspect"),
             entry(
                 "leaves",
@@ -3752,7 +3795,7 @@ def _borrow_type_implementation(builder, out):
     # bounds how long its root would stay borrowed. Awaiting the coroutine in place lends it for the await instead.
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "escape_aspect"),
             entry("escape", escape_refused(builder, outer(builder))),
         )
@@ -3766,7 +3809,7 @@ def _borrow_type_implementation(builder, out):
     # goes on holding it (the cast's `land`) until it is consumed.
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "carry_aspect"),
             entry(
                 "carry",
@@ -3793,7 +3836,7 @@ def _borrow_type_implementation(builder, out):
                                 under(),
                                 argument(builder, "cv"),
                                 inner_field(builder, "kind"),
-                                lb(
+                                borrow_type(
                                     builder,
                                     inner_field(builder, "kind"),
                                     under(),
@@ -3821,7 +3864,7 @@ def _borrow_type_implementation(builder, out):
     # arguments.
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "argument_aspect"),
             entry(
                 "argument_hold",
@@ -3878,7 +3921,7 @@ def _borrow_type_implementation(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "plain_aspect"),
             entry(
                 "plain",
@@ -3898,7 +3941,7 @@ def _borrow_type_implementation(builder, out):
     # place
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())
+            builder.use("borrow_type"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())
         )
     )
 
@@ -3909,7 +3952,7 @@ def _borrow_type_implementation(builder, out):
         interface = builder.lower(builder.field(builder.use("values"), interface_name))
         out.append(
             builder.implement_interface(
-                builder.use("lborrow"),
+                builder.use("borrow_type"),
                 builder.field(builder.use("values"), interface_name),
                 entry(
                     method,
@@ -3963,7 +4006,7 @@ def _borrow_type_implementation(builder, out):
     delegate_field(
         builder,
         out,
-        "lborrow",
+        "borrow_type",
         under,
         "the value has no fields",
         wrap=wrap_part,
@@ -4097,7 +4140,7 @@ def _borrow_type_implementation(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.module_builder.eval_aspect_set(),
             entry(
                 "set",
@@ -4225,8 +4268,8 @@ def _borrow_type_implementation(builder, out):
             builder,
             "borrow_binding",
             entry("inner", inner),
-            entry("lb", outer(builder)),
-            entry("st", builder.call_method(tr(builder), "state_new", builder.tuple())),
+            entry("borrow_type", outer(builder)),
+            entry("state", builder.call_method(tr(builder), "state_new", builder.tuple())),
             entry("id", id_),
             entry(
                 "binding_loans", binding_loans if binding_loans is not None else builder.list_new(loan_type(builder))
@@ -4277,7 +4320,7 @@ def _borrow_type_implementation(builder, out):
     )
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.module_builder.eval_aspect_bind(),
             entry(
                 "bind",
@@ -4403,7 +4446,7 @@ def _borrow_type_implementation(builder, out):
     # A parameter slot: the pointer type's binding over it, a root (no borrow of the caller's values is known).
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.module_builder.eval_aspect_initial_bind(),
             entry(
                 "initial_bind",
@@ -4431,7 +4474,7 @@ def _borrow_type_implementation(builder, out):
     # Passed to a call: the loans end once the call has its arguments (target_mb's `fn_call_impl`).
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.field(builder.use("values"), "loans_aspect"),
             entry(
                 "loans_end",
@@ -4447,7 +4490,7 @@ def _borrow_type_implementation(builder, out):
     # roots' handles in the drop's context: the live scope).
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             builder.use("drop_aspect"),
             entry(
                 "drop",
@@ -4464,7 +4507,7 @@ def _borrow_type_implementation(builder, out):
     consume_interface = aspect_interface(builder, "consume_dynamic")
     out.append(
         builder.implement_interface(
-            builder.use("lborrow"),
+            builder.use("borrow_type"),
             consume_interface,
             # A dynamic operand (the dynamic target's register for an argument, a result, a stored value): the
             # reference is kept past its expression (`materialize`: the value model keeps an object reference, refuses
@@ -4515,21 +4558,21 @@ def _borrow_binding_implementation(builder, out):
     result, as Rust's `&mut t.data` through `t: &mut T` lives as long as the borrow of the place, not the local), never
     the place. Only a binding without an origin (a borrow parameter: the callee sees nothing past it) is itself a root:
     loading it yields the reference rooted at it, holding a reservation of the binding. An `alias` (a `match` payload
-    read in place: `lb`'s `payload`) is read in place, not materialized. Dropping the binding ends its borrow (refused
-    while something derived from a root binding is borrowed) and nothing else: the referent belongs to its owner, so the
-    under's binding (a composite's parts bound through their own types) drops nothing.
+    read in place: `borrow_type`'s `payload`) is read in place, not materialized. Dropping the binding ends its borrow
+    (refused while something derived from a root binding is borrowed) and nothing else: the referent belongs to its
+    owner, so the under's binding (a composite's parts bound through their own types) drops nothing.
     """
 
     def inner_borrow_field(field_name):
-        return lb_acc(builder, inner_field(builder, "lb"), field_name)
+        return borrow_type_field(builder, inner_field(builder, "borrow_type"), field_name)
 
     def borrow_binding(inner, state, binding_loans=None):
         return construct(
             builder,
             "borrow_binding",
             entry("inner", inner),
-            entry("lb", inner_field(builder, "lb")),
-            entry("st", state),
+            entry("borrow_type", inner_field(builder, "borrow_type")),
+            entry("state", state),
             entry("id", inner_field(builder, "id")),
             entry(
                 "binding_loans", binding_loans if binding_loans is not None else inner_field(builder, "binding_loans")
@@ -4553,7 +4596,7 @@ def _borrow_binding_implementation(builder, out):
         builder.implement_interface(
             builder.use("borrow_binding"),
             object_type(builder, "root_interface"),
-            entry("tracked", inner_field(builder, "st")),
+            entry("tracked", inner_field(builder, "state")),
         )
     )
     out.append(
@@ -4613,7 +4656,7 @@ def _borrow_binding_implementation(builder, out):
                                 builder,
                                 "lbs",
                                 entry("setter", argument(builder, "setter")),
-                                entry("lb", inner_field(builder, "lb")),
+                                entry("borrow_type", inner_field(builder, "borrow_type")),
                                 entry("id", inner_field(builder, "id")),
                                 entry("binding_loans", inner_field(builder, "binding_loans")),
                                 entry("alias", inner_field(builder, "alias")),
@@ -4639,7 +4682,7 @@ def _borrow_binding_implementation(builder, out):
                                     code_value_type(builder),
                                 ),
                             ),
-                            lb(
+                            borrow_type(
                                 builder,
                                 inner_borrow_field("kind"),
                                 inner_borrow_field("under"),
@@ -4670,7 +4713,7 @@ def _borrow_binding_implementation(builder, out):
                         "__rd",
                         root_drop_m(
                             builder,
-                            inner_field(builder, "st"),
+                            inner_field(builder, "state"),
                             builder.concatenate(
                                 builder.string("dropped (borrow of "),
                                 type_description(builder, inner_borrow_field("under")),
@@ -4697,7 +4740,7 @@ def _borrow_binding_implementation(builder, out):
                 "fork",
                 borrow_binding(
                     target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
-                    state_copy(builder, inner_field(builder, "st")),
+                    state_copy(builder, inner_field(builder, "state")),
                 ),
             ),
             entry(
@@ -4717,7 +4760,7 @@ def _borrow_binding_implementation(builder, out):
                     ),
                     *states_merge(
                         builder,
-                        inner_field(builder, "st"),
+                        inner_field(builder, "state"),
                         argument(builder, "others"),
                         "borrow_binding",
                         "merged_state",
@@ -4784,8 +4827,8 @@ def _borrow_binding_implementation(builder, out):
                         builder,
                         "borrow_binding",
                         entry("inner", argument(builder, "new_binding")),
-                        entry("lb", inner_field(builder, "lb")),
-                        entry("st", builder.call_method(current, "st", builder.tuple())),
+                        entry("borrow_type", inner_field(builder, "borrow_type")),
+                        entry("state", builder.call_method(current, "state", builder.tuple())),
                         entry("id", inner_field(builder, "id")),
                         entry("binding_loans", inner_field(builder, "binding_loans")),
                         entry("alias", inner_field(builder, "alias")),
@@ -4805,7 +4848,7 @@ def _payload_borrow_binding(builder, inner, state, ids):
         entry("inner", inner),
         entry("ty", inner_field(builder, "ty")),
         entry("elem", inner_field(builder, "elem")),
-        entry("st", state),
+        entry("state", state),
         entry("id", inner_field(builder, "id")),
         entry("ids", ids),
     )
@@ -4818,11 +4861,11 @@ def _payload_borrow_binding_implementation(builder, out):
     binding is no root: what is read through it carries the payload's origin."""
 
     def element_origin():
-        return lb_acc(builder, inner_field(builder, "elem"), "origin")
+        return borrow_type_field(builder, inner_field(builder, "elem"), "origin")
 
     out.append(
         builder.implement_interface(
-            builder.use("lpb"), object_type(builder, "root_interface"), entry("tracked", inner_field(builder, "st"))
+            builder.use("lpb"), object_type(builder, "root_interface"), entry("tracked", inner_field(builder, "state"))
         )
     )
     out.append(
@@ -4862,7 +4905,7 @@ def _payload_borrow_binding_implementation(builder, out):
                         "__rd",
                         root_drop_m(
                             builder,
-                            inner_field(builder, "st"),
+                            inner_field(builder, "state"),
                             builder.concatenate(
                                 builder.string("dropped ("),
                                 type_description(builder, inner_field(builder, "ty")),
@@ -4886,7 +4929,7 @@ def _payload_borrow_binding_implementation(builder, out):
                 _payload_borrow_binding(
                     builder,
                     target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
-                    state_copy(builder, inner_field(builder, "st")),
+                    state_copy(builder, inner_field(builder, "state")),
                     inner_field(builder, "ids"),
                 ),
             ),
@@ -4906,7 +4949,7 @@ def _payload_borrow_binding_implementation(builder, out):
                         ),
                     ),
                     *states_merge(
-                        builder, inner_field(builder, "st"), argument(builder, "others"), "lpb", "merged_state"
+                        builder, inner_field(builder, "state"), argument(builder, "others"), "lpb", "merged_state"
                     ),
                     builder.let(
                         "merged",
@@ -4949,7 +4992,7 @@ def _payload_borrow_binding_implementation(builder, out):
                     lambda current: _payload_borrow_binding(
                         builder,
                         argument(builder, "new_binding"),
-                        builder.call_method(current, "st", builder.tuple()),
+                        builder.call_method(current, "state", builder.tuple()),
                         inner_field(builder, "ids"),
                     ),
                     argument(builder, "drop_modified"),
@@ -4976,7 +5019,7 @@ def payload_borrow_bind(builder, out, object_name, under, element):
             entry("inner", inner),
             entry("ty", outer(builder)),
             entry("elem", element),
-            entry("st", builder.call_method(tr(builder), "state_new", builder.tuple())),
+            entry("state", builder.call_method(tr(builder), "state_new", builder.tuple())),
             entry("id", builder.use("id")),
             entry("ids", ids),
         )
@@ -4998,7 +5041,7 @@ def payload_borrow_bind(builder, out, object_name, under, element):
                     *under_bind(builder, "payload borrow", under, bind_result_type),
                     *fresh(),
                     builder.if_only(
-                        has_origin(builder, lb_acc(builder, element, "origin")),
+                        has_origin(builder, borrow_type_field(builder, element, "origin")),
                         builder.sequence(
                             builder.let(
                                 "__b",
@@ -5010,11 +5053,17 @@ def payload_borrow_bind(builder, out, object_name, under, element):
                                         builder.record(
                                             entry("xx", xx(builder)),
                                             entry("loc", loc(builder)),
-                                            entry("root", origin_root(builder, lb_acc(builder, element, "origin"))),
-                                            entry("path", lb_acc(builder, element, "path")),
-                                            entry("kind", lb_acc(builder, element, "kind")),
+                                            entry(
+                                                "root",
+                                                origin_root(builder, borrow_type_field(builder, element, "origin")),
+                                            ),
+                                            entry("path", borrow_type_field(builder, element, "path")),
+                                            entry("kind", borrow_type_field(builder, element, "kind")),
                                             entry("id", builder.use("id")),
-                                            entry("via", origin_via(builder, lb_acc(builder, element, "origin"))),
+                                            entry(
+                                                "via",
+                                                origin_via(builder, borrow_type_field(builder, element, "origin")),
+                                            ),
                                         ),
                                     ),
                                     bind_result_type,
@@ -5336,7 +5385,7 @@ def _derive_functions(builder, out):
                     ),
                 ),
                 builder.return_(
-                    lb(
+                    borrow_type(
                         builder,
                         bk(builder, mutable),
                         builder.field(builder.use("__under"), "value"),
@@ -5400,7 +5449,7 @@ def _derive_functions(builder, out):
 
 def definitions(builder, out):
     """The borrow objects and interfaces (`definer` is the module's define set)."""
-    root_id = [entry("st", rstate_t(builder, module=True)), entry("id", int_type(builder))]
+    root_id = [entry("state", rstate_t(builder, module=True)), entry("id", int_type(builder))]
     define_interface(builder, out, "owner_interface", entry("under", eval_type(builder)))
     # A reference to an owned binding (destructor's `oref`): the owner type it refers to. Reached from a root (a part
     # of an owned record through a reference to it, the payload of a borrowed union), `h_wrap` makes it a borrow of
@@ -5419,7 +5468,7 @@ def definitions(builder, out):
     # A handle of a wrapper's own: a cell holding the inner binding, for a use that consumes it inside the wrapper
     # (its drop: what the destroy moves out of the inner is recorded in the cell, so the inner dropped after is the
     # inner as the destroy left it).
-    define_object(builder, out, "bcell", "binding cell", builder.record(entry("v", binding_t(builder))))
+    define_object(builder, out, "bcell", "binding cell", builder.record(entry("value", binding_t(builder))))
     define_object(
         builder, out, "cellsetter", "binding cell setter", builder.record(entry("cell", object_type(builder, "bcell")))
     )
@@ -5435,8 +5484,8 @@ def definitions(builder, out):
         entry("loans", builder.list_type(loan_type(builder, module=True))),
         entry("payload", bool_type(builder)),
     ]
-    define_interface(builder, out, "lb_interface", *borrow_fields)
-    define_object(builder, out, "lborrow", "borrow type", builder.record(*borrow_fields))
+    define_interface(builder, out, "borrow_type_interface", *borrow_fields)
+    define_object(builder, out, "borrow_type", "borrow type", builder.record(*borrow_fields))
     define_object(
         builder,
         out,
@@ -5444,7 +5493,7 @@ def definitions(builder, out):
         "borrow binding",
         builder.record(
             entry("inner", binding_t(builder)),
-            entry("lb", eval_type(builder)),
+            entry("borrow_type", eval_type(builder)),
             *root_id,
             entry("binding_loans", builder.list_type(loan_type(builder, module=True))),
             entry("alias", bool_type(builder)),
@@ -5459,7 +5508,7 @@ def definitions(builder, out):
         "borrow binding setter",
         builder.record(
             entry("setter", setter_type(builder)),
-            entry("lb", eval_type(builder)),
+            entry("borrow_type", eval_type(builder)),
             entry("id", int_type(builder)),
             entry("binding_loans", builder.list_type(loan_type(builder, module=True))),
             entry("alias", bool_type(builder)),
@@ -5467,7 +5516,7 @@ def definitions(builder, out):
     )
     for field_name, field_type in [
         ("inner", binding_t(builder)),
-        ("st", rstate_t(builder, module=True)),
+        ("state", rstate_t(builder, module=True)),
         ("binding_loans", builder.list_type(loan_type(builder, module=True))),
     ]:
         out.append(
@@ -5503,7 +5552,7 @@ def definitions(builder, out):
         "payload borrow binding setter",
         builder.record(entry("setter", setter_type(builder)), *payload_borrow_fields),
     )
-    for field_name, field_type in [("inner", binding_t(builder)), ("st", rstate_t(builder, module=True))]:
+    for field_name, field_type in [("inner", binding_t(builder)), ("state", rstate_t(builder, module=True))]:
         out.append(
             builder.method_implementation(
                 builder.use("lpb"),
@@ -5539,8 +5588,10 @@ def definitions(builder, out):
         "tracked method",
         builder.record(entry("method_code_value", code_value_type(builder)), *provenance),
     )
-    define_interface(builder, out, "unchecked_borrow_interface", entry("lb", eval_type(builder)))
-    define_object(builder, out, "lbun", "unchecked borrow", builder.record(entry("lb", eval_type(builder))))
+    define_interface(builder, out, "unchecked_borrow_interface", entry("borrow_type", eval_type(builder)))
+    define_object(
+        builder, out, "unchecked_borrow", "unchecked borrow", builder.record(entry("borrow_type", eval_type(builder)))
+    )
     define_object(
         builder,
         out,
@@ -5559,7 +5610,7 @@ def definitions(builder, out):
 def build(builder, out):
     """The hooks, the borrow types' aspects and `ref`/`mut` (`host_reference`/`host_mutable`); after `definitions` and
     the `tracker` let."""
-    target_mb.method(builder, out, "bcell", "get", builder.tuple(), binding_t(builder), inner_field(builder, "v"))
+    target_mb.method(builder, out, "bcell", "get", builder.tuple(), binding_t(builder), inner_field(builder, "value"))
     target_mb.method(
         builder,
         out,
@@ -5568,7 +5619,8 @@ def build(builder, out):
         binding_t(builder),
         builder.tuple(),
         builder.sequence(
-            builder.module_builder.set(inner_field(builder, "v"), builder.use("arg")), builder.return_(builder.tuple())
+            builder.module_builder.set(inner_field(builder, "value"), builder.use("arg")),
+            builder.return_(builder.tuple()),
         ),
     )
     out.append(
@@ -5607,22 +5659,22 @@ VALUE_EXPORTS = [
     "h_cat",
     "h_use",
     "h_wrap",
-    "lborrow_identity_id",
+    "borrow_type_identity_id",
     "owner_interface_id",
     "owner_reference_interface_id",
     "loans_interface_id",
 ]
-TYPE_EXPORTS = ["lb_interface", "owner_interface", "owner_reference_interface", "loans_interface"]
+TYPE_EXPORTS = ["borrow_type_interface", "owner_interface", "owner_reference_interface", "loans_interface"]
 # The tracker's interfaces of a root binding (`root_interface`: its own state) and a level holder (`holder_interface`):
 # the sets' module defines them (lifetimes.py); the sys layers' root bindings (destructor's, a bound union's) implement
 # them.
 SYS_TYPE_EXPORTS = ["root_interface", "holder_interface"]
-NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun", "lpb"]
+NEW_EXPORTS = ["borrow_type", "lunion", "braw", "bcell", "cellsetter", "unchecked_borrow", "lpb"]
 # What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
 # owner types; the tracker, the hooks, the object constructors, the tracker interfaces and the `raw` key are the sys
 # surface's alone.
 PUBLIC_EXPORTS = [
-    "lborrow_identity_id",
+    "borrow_type_identity_id",
     "owner_interface_id",
     "owner_reference_interface_id",
     "loans_interface_id",
@@ -5731,8 +5783,8 @@ def function_builder(builder, out):
             is_borrow_type(builder, type_),
             and_bool(
                 builder,
-                builder.field(lb_acc(builder, type_, "level"), "is_some"),
-                builder.not_(is_output(builder, lb_acc(builder, type_, "level"))),
+                builder.field(borrow_type_field(builder, type_, "level"), "is_some"),
+                builder.not_(is_output(builder, borrow_type_field(builder, type_, "level"))),
             ),
         )
 
@@ -5843,25 +5895,29 @@ def function_builder(builder, out):
                                 ),
                                 builder.sequence(
                                     builder.if_only(
-                                        has_origin(builder, lb_acc(builder, builder.use("at"), "origin")),
+                                        has_origin(builder, borrow_type_field(builder, builder.use("at"), "origin")),
                                         builder.push(
                                             builder.use("loans"),
                                             builder.record(
                                                 entry(
                                                     "root",
-                                                    origin_root(builder, lb_acc(builder, builder.use("at"), "origin")),
+                                                    origin_root(
+                                                        builder, borrow_type_field(builder, builder.use("at"), "origin")
+                                                    ),
                                                 ),
-                                                entry("path", lb_acc(builder, builder.use("at"), "path")),
-                                                entry("kind", lb_acc(builder, builder.use("pt"), "kind")),
+                                                entry("path", borrow_type_field(builder, builder.use("at"), "path")),
+                                                entry("kind", borrow_type_field(builder, builder.use("pt"), "kind")),
                                                 entry(
                                                     "via",
-                                                    origin_via(builder, lb_acc(builder, builder.use("at"), "origin")),
+                                                    origin_via(
+                                                        builder, borrow_type_field(builder, builder.use("at"), "origin")
+                                                    ),
                                                 ),
                                             ),
                                         ),
                                     ),
                                     builder.foreach(
-                                        lb_acc(builder, builder.use("at"), "loans"),
+                                        borrow_type_field(builder, builder.use("at"), "loans"),
                                         "__loan",
                                         builder.push(
                                             builder.use("loans"),
@@ -5884,8 +5940,8 @@ def function_builder(builder, out):
                                             is_borrow_type(builder, builder.use("at")),
                                             carried_level(
                                                 builder,
-                                                lb_acc(builder, builder.use("at"), "origin"),
-                                                lb_acc(builder, builder.use("at"), "level"),
+                                                borrow_type_field(builder, builder.use("at"), "origin"),
+                                                borrow_type_field(builder, builder.use("at"), "level"),
                                             ),
                                             builder.option_none(int_type(builder)),
                                         ),
@@ -5981,7 +6037,7 @@ def function_builder(builder, out):
                             and_bool(
                                 builder,
                                 is_borrow_type(builder, inner_field(builder, "ret")),
-                                is_output(builder, lb_acc(builder, inner_field(builder, "ret"), "level")),
+                                is_output(builder, borrow_type_field(builder, inner_field(builder, "ret"), "level")),
                             ),
                         ),
                         builder.sequence(
@@ -6060,7 +6116,7 @@ def function_builder(builder, out):
                             and_bool(
                                 builder,
                                 is_borrow_type(builder, inner_field(builder, "ret")),
-                                is_output(builder, lb_acc(builder, inner_field(builder, "ret"), "level")),
+                                is_output(builder, borrow_type_field(builder, inner_field(builder, "ret"), "level")),
                             )
                         ),
                         return_method(builder, ok_code_value(builder, builder.use("result"))),
@@ -6071,11 +6127,11 @@ def function_builder(builder, out):
                             retag_in_method(
                                 builder,
                                 builder.use("result"),
-                                lb(
+                                borrow_type(
                                     builder,
-                                    lb_acc(builder, inner_field(builder, "ret"), "kind"),
-                                    lb_acc(builder, inner_field(builder, "ret"), "under"),
-                                    lb_acc(builder, inner_field(builder, "ret"), "owned"),
+                                    borrow_type_field(builder, inner_field(builder, "ret"), "kind"),
+                                    borrow_type_field(builder, inner_field(builder, "ret"), "under"),
+                                    borrow_type_field(builder, inner_field(builder, "ret"), "owned"),
                                     builder.boolean(True),
                                     no_origin(builder),
                                     empty_path(builder),
@@ -6147,11 +6203,11 @@ def function_builder(builder, out):
                 ),
                 builder.let(
                     "leveled_type",
-                    lb(
+                    borrow_type(
                         builder,
-                        lb_acc(builder, builder.use("argument_type"), "kind"),
-                        lb_acc(builder, builder.use("argument_type"), "under"),
-                        lb_acc(builder, builder.use("argument_type"), "owned"),
+                        borrow_type_field(builder, builder.use("argument_type"), "kind"),
+                        borrow_type_field(builder, builder.use("argument_type"), "under"),
+                        borrow_type_field(builder, builder.use("argument_type"), "owned"),
                         builder.boolean(True),
                         no_origin(builder),
                         empty_path(builder),

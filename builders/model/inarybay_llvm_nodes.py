@@ -546,7 +546,7 @@ def literal_function(builder, top):
                     ),
                     "__string_byte",
                     builder.push(
-                        builder.field(builder.use("literal"), "v"),
+                        builder.field(builder.use("literal"), "value"),
                         builder.call_method(builder.use("__string_byte"), "wrap", ubyte_type),
                     ),
                 ),
@@ -554,7 +554,7 @@ def literal_function(builder, top):
             entry(
                 "bytes",
                 builder.module_builder.set(
-                    builder.field(builder.use("literal"), "v"),
+                    builder.field(builder.use("literal"), "value"),
                     builder.field(builder.use("__literal_constant"), "value"),
                 ),
             ),
@@ -574,7 +574,7 @@ def literal_function(builder, top):
         builder.sequence(
             builder.let("codec", builder.module_builder.field(builder.use("arg"), builder.number(0))),
             builder.let("node", builder.module_builder.field(builder.use("arg"), builder.number(1))),
-            builder.let("literal", builder.record(entry("v", builder.list_new(ubyte_type)))),
+            builder.let("literal", builder.record(entry("value", builder.list_new(ubyte_type)))),
             builder.let("literal_width", builder.module_builder.field(builder.use("arg"), builder.number(2))),
             builder.if_else(
                 builder.module_builder.operator_lt(builder.use("literal_width"), builder.int_of(0)),
@@ -585,14 +585,14 @@ def literal_function(builder, top):
                     entry(
                         "delimited_bytes",
                         builder.module_builder.set(
-                            builder.field(builder.use("literal"), "v"),
+                            builder.field(builder.use("literal"), "value"),
                             builder.field(builder.use("__literal_kind"), "delimiter"),
                         ),
                     ),
                     entry(
                         "scan_back",
                         builder.module_builder.set(
-                            builder.field(builder.use("literal"), "v"),
+                            builder.field(builder.use("literal"), "value"),
                             builder.field(builder.use("__literal_kind"), "signature"),
                         ),
                     ),
@@ -607,7 +607,7 @@ def literal_function(builder, top):
                     )
                 ),
             ),
-            builder.let("literal_length", builder.field(builder.field(builder.use("literal"), "v"), "len")),
+            builder.let("literal_length", builder.field(builder.field(builder.use("literal"), "value"), "len")),
             builder.let(
                 "literal_key",
                 key(
@@ -625,7 +625,7 @@ def literal_function(builder, top):
                 builder.sequence(
                     builder.let("literal_values", builder.list_new(builder.module_builder.types_int())),
                     builder.foreach(
-                        builder.field(builder.use("literal"), "v"),
+                        builder.field(builder.use("literal"), "value"),
                         "__literal_byte",
                         builder.push(
                             builder.use("literal_values"),

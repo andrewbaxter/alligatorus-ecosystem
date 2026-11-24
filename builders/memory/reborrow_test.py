@@ -95,7 +95,7 @@ def module(builder, mode=APP):
     top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -111,7 +111,7 @@ def module(builder, mode=APP):
         )
     )
     for field in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
+        top.append(builder.let("block_" + field, builder.field(builder.use("block"), field)))
     top.append(
         builder.let(
             "record_type",
@@ -143,25 +143,25 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "block_mixed_function_type",
-            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_ref")], builder.use("t_i32")),
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_ref")], builder.use("t_i32")),
         )
     )
     top.append(
         builder.let(
             "block_move_function_type",
-            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_type")], builder.use("t_i32")),
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_type")], builder.use("t_i32")),
         )
     )
     top.append(
         builder.let(
             "block_mutable_use_function_type",
-            _function_type(builder, [builder.use("blk_mut"), builder.use("t_i32")], builder.use("t_i32")),
+            _function_type(builder, [builder.use("block_mut"), builder.use("t_i32")], builder.use("t_i32")),
         )
     )
     top.append(
         builder.let(
             "block_share_function_type",
-            _function_type(builder, [builder.use("blk_ref"), builder.use("blk_ref")], builder.use("t_i32")),
+            _function_type(builder, [builder.use("block_ref"), builder.use("block_ref")], builder.use("t_i32")),
         )
     )
     top.append(
@@ -176,12 +176,12 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        builder.let("block_function_type", _function_type(builder, [builder.use("blk_mut")], builder.use("t_i32")))
+        builder.let("block_function_type", _function_type(builder, [builder.use("block_mut")], builder.use("t_i32")))
     )
     top.append(
         builder.let(
             "block_pair_function_type",
-            _function_type(builder, [builder.use("blk_mut"), builder.use("blk_mut")], builder.use("t_i32")),
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_mut")], builder.use("t_i32")),
         )
     )
     top.append(builder.let("i32_function_type", _function_type(builder, [builder.use("t_i32")], builder.use("t_i32"))))
@@ -211,11 +211,20 @@ def module(builder, mode=APP):
 
     def coroutine(name, parameters, function_type, *statements):
         top.append(
-            func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements), kind="coro_fn")
+            func(
+                builder,
+                "llvm",
+                "llvm_module",
+                name,
+                parameters,
+                function_type,
+                builder.sequence(*statements),
+                kind="coro_fn",
+            )
         )
 
     def plain(name, parameters, function_type, *statements):
-        top.append(func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements)))
+        top.append(func(builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)))
 
     def plain_call(name, *arguments):
         return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -434,8 +443,8 @@ def module(builder, mode=APP):
             builder.return_(
                 plain_call(
                     "block_share",
-                    builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_ref")),
-                    builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_ref")),
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
                 )
             ),
         )
@@ -446,8 +455,8 @@ def module(builder, mode=APP):
             builder.return_(
                 plain_call(
                     "block_share",
-                    builder.module_builder.as_(builder.use("borrow"), lower_use("blk_ref")),
-                    builder.module_builder.as_(builder.use("borrow"), lower_use("blk_ref")),
+                    builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
+                    builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
                 )
             ),
         )
@@ -466,8 +475,8 @@ def module(builder, mode=APP):
             builder.return_(
                 plain_call(
                     "block_share",
-                    land(builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_ref"))),
-                    builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_ref")),
+                    land(builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref"))),
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
                 )
             ),
         )
@@ -550,7 +559,7 @@ def module(builder, mode=APP):
                     "result",
                     plain_call(
                         "block_move",
-                        builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_mut")),
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
                         builder.call(builder.field(builder.use("owned_block"), "move"), builder.tuple()),
                     ),
                 ),
@@ -561,7 +570,7 @@ def module(builder, mode=APP):
                     "result",
                     plain_call(
                         "block_mutable_use",
-                        builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_mut")),
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
                         marker(builder.use("owned_block")),
                     ),
                 ),
@@ -572,8 +581,8 @@ def module(builder, mode=APP):
                     "result",
                     plain_call(
                         "block_mixed",
-                        builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_mut")),
-                        builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_ref")),
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
                     ),
                 ),
             ],
@@ -585,7 +594,7 @@ def module(builder, mode=APP):
                     "result",
                     plain_call(
                         "block_mutable_use",
-                        land(builder.module_builder.as_(builder.use("owned_block"), lower_use("blk_mut"))),
+                        land(builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut"))),
                         marker(builder.use("owned_block")),
                     ),
                 ),
@@ -616,7 +625,7 @@ def module(builder, mode=APP):
                 builder.return_(
                     plain_call(
                         "block_mutable_use",
-                        builder.module_builder.as_(builder.use("borrow"), lower_use("blk_mut")),
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_mut")),
                         marker(builder.use("borrow")),
                     )
                 ),
@@ -629,8 +638,8 @@ def module(builder, mode=APP):
                 builder.return_(
                     plain_call(
                         "block_mixed",
-                        builder.module_builder.as_(builder.use("borrow"), lower_use("blk_mut")),
-                        builder.module_builder.as_(builder.use("borrow"), lower_use("blk_ref")),
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_mut")),
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
                     )
                 ),
             )
@@ -666,6 +675,6 @@ def module(builder, mode=APP):
             builder.call(lower_field("bad", "init"), builder.tuple(builder.use("frame"), i32(1))),
             builder.return_(i32(0)),
         ]
-    top.append(main_func(builder, "ll", "main_function_type", builder.sequence(*checks)))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

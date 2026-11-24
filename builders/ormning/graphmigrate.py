@@ -446,7 +446,7 @@ def declare(library, ordering=False):
                                     "recreate",
                                     builder.sequence(
                                         builder.module_builder.set(
-                                            builder.field(builder.use("create_it"), "v"), library.true()
+                                            builder.field(builder.use("create_it"), "value"), library.true()
                                         ),
                                         library.push(builder.use("recreated_old"), builder.use("old_index")),
                                         library.push(builder.use("recreated_new"), builder.use("current")),
@@ -454,10 +454,10 @@ def declare(library, ordering=False):
                                 ),
                             ),
                         ],
-                        [builder.module_builder.set(builder.field(builder.use("create_it"), "v"), library.true())],
+                        [builder.module_builder.set(builder.field(builder.use("create_it"), "value"), library.true())],
                     ),
                     library.if_(
-                        builder.field(builder.use("create_it"), "v"),
+                        builder.field(builder.use("create_it"), "value"),
                         builder.call_method(
                             builder.use("created"),
                             "put",

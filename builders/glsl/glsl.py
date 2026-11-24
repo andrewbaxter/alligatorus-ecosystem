@@ -462,7 +462,7 @@ def _define_arithmetic(builder, out):
             builder.let("right_count", builder.field(builder.use("right_description"), "n")),
             builder.let("left_matrix", builder.field(builder.use("left_description"), "mat")),
             builder.let("right_matrix", builder.field(builder.use("right_description"), "mat")),
-            builder.let("result_type_cell", builder.record(builder.entry("v", builder.option_type_lowered_none()))),
+            builder.let("result_type_cell", builder.record(builder.entry("value", builder.option_type_lowered_none()))),
             builder.if_only(
                 or_bool(
                     builder,
@@ -484,14 +484,14 @@ def _define_arithmetic(builder, out):
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.field(builder.use("result_type_cell"), "v"),
+                    builder.field(builder.use("result_type_cell"), "value"),
                     builder.option_type_lowered_some(argument(builder, "self")),
                 ),
             ),
             builder.if_only(
                 and_bool(
                     builder,
-                    builder.not_(builder.field(builder.use("result_type_cell"), "v", "is_some")),
+                    builder.not_(builder.field(builder.use("result_type_cell"), "value", "is_some")),
                     or_bool(
                         builder,
                         builder.equal(builder.use("left_count"), number(builder, 1)),
@@ -509,12 +509,12 @@ def _define_arithmetic(builder, out):
                     ),
                 ),
                 builder.module_builder.set(
-                    builder.field(builder.use("result_type_cell"), "v"),
+                    builder.field(builder.use("result_type_cell"), "value"),
                     builder.option_type_lowered_some(builder.use("right_type")),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("result_type_cell"), "v", "is_some")),
+                builder.not_(builder.field(builder.use("result_type_cell"), "value", "is_some")),
                 fail_error(
                     builder,
                     loc(builder),
@@ -528,7 +528,7 @@ def _define_arithmetic(builder, out):
                     ),
                 ),
             ),
-            builder.let("result_type", builder.field(builder.use("result_type_cell"), "v", "value")),
+            builder.let("result_type", builder.field(builder.use("result_type_cell"), "value", "value")),
             builder.return_(
                 host_call_record(
                     builder,
@@ -789,7 +789,7 @@ def _define_arithmetic(builder, out):
             builder.let("__error_collector", builder.call(errors_function(builder, "collector"), builder.tuple())),
             builder.let("__converted_results", builder.map_new(string_type(builder), eresult_code_value_type(builder))),
             builder.let("__converted_types", builder.map_new(string_type(builder), eval_type(builder))),
-            builder.let("convert_index", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("convert_index", builder.record(builder.entry("value", builder.int_of(0)))),
             # Every argument checked and converted first; its errors, and the others', thrown together.
             builder.foreach(
                 builder.use("elems"),
@@ -886,7 +886,7 @@ def _define_arithmetic(builder, out):
                                 builder.use("__converted_results"),
                                 "put",
                                 builder.tuple(
-                                    to_string(builder, builder.field(builder.use("convert_index"), "v")),
+                                    to_string(builder, builder.field(builder.use("convert_index"), "value")),
                                     builder.use("converted"),
                                 ),
                             ),
@@ -894,22 +894,22 @@ def _define_arithmetic(builder, out):
                                 builder.use("__converted_types"),
                                 "put",
                                 builder.tuple(
-                                    to_string(builder, builder.field(builder.use("convert_index"), "v")),
+                                    to_string(builder, builder.field(builder.use("convert_index"), "value")),
                                     builder.use("element_type"),
                                 ),
                             ),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("convert_index"), "v")),
+                    builder.increment(builder.field(builder.use("convert_index"), "value")),
                 ),
             ),
             fail_if_any(builder, builder.use("__error_collector")),
-            builder.let("gather_index", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("gather_index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
                 builder.use("elems"),
                 "_",
                 builder.sequence(
-                    builder.let("index_key", to_string(builder, builder.field(builder.use("gather_index"), "v"))),
+                    builder.let("index_key", to_string(builder, builder.field(builder.use("gather_index"), "value"))),
                     builder.let(
                         "element_value",
                         must_ok(
@@ -949,7 +949,7 @@ def _define_arithmetic(builder, out):
                         ),
                     ),
                     builder.increment(builder.field(builder.use("state"), "count")),
-                    builder.increment(builder.field(builder.use("gather_index"), "v")),
+                    builder.increment(builder.field(builder.use("gather_index"), "value")),
                 ),
             ),
             builder.let(
@@ -1372,12 +1372,12 @@ def _swizzle_statements(builder, fail):
             "swizzle_letter",
             builder.sequence(
                 builder.increment(builder.field(builder.use("state"), "length")),
-                builder.let("found", builder.record(builder.entry("v", builder.int_of(0)))),
+                builder.let("found", builder.record(builder.entry("value", builder.int_of(0)))),
                 builder.foreach(
                     builder.use("letter_sets"),
                     "letter_set",
                     builder.sequence(
-                        builder.let("index", builder.record(builder.entry("v", builder.int_of(0)))),
+                        builder.let("index", builder.record(builder.entry("value", builder.int_of(0)))),
                         builder.foreach(
                             builder.call(builder.module_builder.eval_str_utf8(), builder.use("letter_set")),
                             "set_letter",
@@ -1387,21 +1387,21 @@ def _swizzle_statements(builder, fail):
                                         builder,
                                         builder.equal(builder.use("set_letter"), builder.use("swizzle_letter")),
                                         builder.module_builder.operator_lt(
-                                            builder.field(builder.use("index"), "v"),
+                                            builder.field(builder.use("index"), "value"),
                                             inner_field(builder, "n"),
                                         ),
                                     ),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("found"), "v"), number(builder, 1)
+                                        builder.field(builder.use("found"), "value"), number(builder, 1)
                                     ),
                                 ),
-                                builder.increment(builder.field(builder.use("index"), "v")),
+                                builder.increment(builder.field(builder.use("index"), "value")),
                             ),
                         ),
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.field(builder.use("found"), "v"), number(builder, 0)),
+                    builder.equal(builder.field(builder.use("found"), "value"), number(builder, 0)),
                     builder.module_builder.set(builder.field(builder.use("state"), "invalid"), builder.int_of(1)),
                 ),
             ),
@@ -2219,7 +2219,7 @@ def _define_struct(builder, out):
                 ),
                 "entry",
                 builder.sequence(
-                    builder.increment(builder.field(builder.use("record_count"), "v")),
+                    builder.increment(builder.field(builder.use("record_count"), "value")),
                     builder.if_only(
                         builder.not_(
                             builder.field(
@@ -2240,7 +2240,8 @@ def _define_struct(builder, out):
             count_loop(builder, "key_count", inner_field(builder, "keys")),
             builder.return_(
                 builder.equal(
-                    builder.field(builder.use("record_count"), "v"), builder.field(builder.use("key_count"), "v")
+                    builder.field(builder.use("record_count"), "value"),
+                    builder.field(builder.use("key_count"), "value"),
                 )
             ),
         ),
@@ -2493,10 +2494,11 @@ def _define_references(builder, out):
                         builder.use("other_parameters"),
                         "put",
                         builder.tuple(
-                            to_string(builder, builder.field(builder.use("other_count"), "v")), builder.use("parameter")
+                            to_string(builder, builder.field(builder.use("other_count"), "value")),
+                            builder.use("parameter"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("other_count"), "v")),
+                    builder.increment(builder.field(builder.use("other_count"), "value")),
                 ),
             ),
             builder.let(
@@ -2509,7 +2511,8 @@ def _define_references(builder, out):
                 builder.sequence(
                     builder.if_only(
                         builder.module_builder.operator_lt(
-                            builder.field(builder.use("state"), "index"), builder.field(builder.use("other_count"), "v")
+                            builder.field(builder.use("state"), "index"),
+                            builder.field(builder.use("other_count"), "value"),
                         ),
                         builder.if_only(
                             builder.not_(
@@ -2534,7 +2537,7 @@ def _define_references(builder, out):
                 and_bool(
                     builder,
                     builder.equal(
-                        builder.field(builder.use("state"), "index"), builder.field(builder.use("other_count"), "v")
+                        builder.field(builder.use("state"), "index"), builder.field(builder.use("other_count"), "value")
                     ),
                     builder.equal(builder.field(builder.use("state"), "same"), number(builder, 1)),
                 )
@@ -2597,7 +2600,7 @@ def _define_references(builder, out):
                                 "elems",
                                 builder.if_else(
                                     builder.equal(
-                                        builder.field(builder.use("parameter_count"), "v"), number(builder, 1)
+                                        builder.field(builder.use("parameter_count"), "value"), number(builder, 1)
                                     ),
                                     builder.list_new(
                                         builder.module_builder.types_code_value(), argument(builder, "argument")
@@ -2623,7 +2626,7 @@ def _define_references(builder, out):
                             builder.if_only(
                                 builder.not_(
                                     builder.equal(
-                                        builder.field(builder.use("parameter_count"), "v"), number(builder, 1)
+                                        builder.field(builder.use("parameter_count"), "value"), number(builder, 1)
                                     )
                                 ),
                                 _append_code(
@@ -2635,8 +2638,8 @@ def _define_references(builder, out):
                             builder.if_only(
                                 builder.not_(
                                     builder.equal(
-                                        builder.field(builder.use("element_count"), "v"),
-                                        builder.field(builder.use("parameter_count"), "v"),
+                                        builder.field(builder.use("element_count"), "value"),
+                                        builder.field(builder.use("parameter_count"), "value"),
                                     )
                                 ),
                                 target_mb.fail_collect(
@@ -2644,14 +2647,14 @@ def _define_references(builder, out):
                                 )(
                                     builder.concatenate(
                                         builder.string("glsl: call has "),
-                                        to_string(builder, builder.field(builder.use("element_count"), "v")),
+                                        to_string(builder, builder.field(builder.use("element_count"), "value")),
                                         builder.string(" arguments but the function takes "),
-                                        to_string(builder, builder.field(builder.use("parameter_count"), "v")),
+                                        to_string(builder, builder.field(builder.use("parameter_count"), "value")),
                                     ),
                                 ),
                             ),
                             builder.let("parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
-                            builder.let("parameter_index", builder.record(builder.entry("v", builder.int_of(0)))),
+                            builder.let("parameter_index", builder.record(builder.entry("value", builder.int_of(0)))),
                             builder.foreach(
                                 inner_field(builder, "params"),
                                 "parameter",
@@ -2660,14 +2663,14 @@ def _define_references(builder, out):
                                         builder.use("parameter_types"),
                                         "put",
                                         builder.tuple(
-                                            to_string(builder, builder.field(builder.use("parameter_index"), "v")),
+                                            to_string(builder, builder.field(builder.use("parameter_index"), "value")),
                                             builder.use("parameter"),
                                         ),
                                     ),
-                                    builder.increment(builder.field(builder.use("parameter_index"), "v")),
+                                    builder.increment(builder.field(builder.use("parameter_index"), "value")),
                                 ),
                             ),
-                            builder.let("index", builder.record(builder.entry("v", builder.int_of(0)))),
+                            builder.let("index", builder.record(builder.entry("value", builder.int_of(0)))),
                             builder.foreach(
                                 builder.use("elems"),
                                 "element",
@@ -2685,7 +2688,7 @@ def _define_references(builder, out):
                                                             builder.use("parameter_types"),
                                                             "get",
                                                             to_string(
-                                                                builder, builder.field(builder.use("index"), "v")
+                                                                builder, builder.field(builder.use("index"), "value")
                                                             ),
                                                         ),
                                                         builder.use("element"),
@@ -2709,7 +2712,7 @@ def _define_references(builder, out):
                                             ),
                                         ),
                                     ),
-                                    builder.increment(builder.field(builder.use("index"), "v")),
+                                    builder.increment(builder.field(builder.use("index"), "value")),
                                 ),
                             ),
                         ),
@@ -3101,7 +3104,7 @@ def _define_references(builder, out):
                                     _glsl_value_new(
                                         builder,
                                         builder.call_method(
-                                            builder.field(builder.use("found_field"), "value", "m"),
+                                            builder.field(builder.use("found_field"), "value", "member"),
                                             "ty",
                                             builder.tuple(),
                                         ),
@@ -3400,11 +3403,11 @@ def _define_module(builder, out):
                                 builder.call_method(builder.use("field"), "ty", builder.tuple()),
                             ),
                             builder.string(" f"),
-                            to_string(builder, builder.field(builder.use("field_index"), "v")),
+                            to_string(builder, builder.field(builder.use("field_index"), "value")),
                             builder.string(";"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("field_index"), "v")),
+                    builder.increment(builder.field(builder.use("field_index"), "value")),
                 ),
             ),
             push(
@@ -4043,7 +4046,7 @@ def _define_target(builder, out):
                     target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
                     count_let(builder, "condition_count"),
                     count_loop(builder, "condition_count", argument(builder, "conditions")),
-                    builder.let("condition_index", builder.record(builder.entry("v", builder.int_of(0)))),
+                    builder.let("condition_index", builder.record(builder.entry("value", builder.int_of(0)))),
                     # every arm's value is converted before any failure leaves: the errors of all of them are the
                     # if's (a condition arrives converted to `bool` by the `condition` hook, as it was evaluated)
                     target_mb.gather_let(builder, "__if_collector"),
@@ -4072,13 +4075,13 @@ def _define_target(builder, out):
                             builder.let("branch_body", builder.field(builder.use("branch"), "body")),
                             _if_branch_statements(builder, "branch_body", "__if_collector", "__if_branch_label"),
                             _push_all(builder, builder.use("branch_out")),
-                            builder.increment(builder.field(builder.use("condition_index"), "v")),
+                            builder.increment(builder.field(builder.use("condition_index"), "value")),
                             builder.if_else(
                                 or_bool(
                                     builder,
                                     builder.module_builder.operator_lt(
-                                        builder.field(builder.use("condition_index"), "v"),
-                                        builder.field(builder.use("condition_count"), "v"),
+                                        builder.field(builder.use("condition_index"), "value"),
+                                        builder.field(builder.use("condition_count"), "value"),
                                     ),
                                     builder.field(argument(builder, "else"), "is_some"),
                                 ),
@@ -4106,9 +4109,9 @@ def _define_target(builder, out):
                         "depth",
                         builder.record(
                             builder.entry(
-                                "v",
+                                "value",
                                 builder.module_builder.operator_sub(
-                                    builder.field(builder.use("condition_count"), "v"), number(builder, 2)
+                                    builder.field(builder.use("condition_count"), "value"), number(builder, 2)
                                 ),
                             )
                         ),
@@ -4118,14 +4121,14 @@ def _define_target(builder, out):
                         "_",
                         builder.if_only(
                             builder.module_builder.operator_ge(
-                                builder.field(builder.use("depth"), "v"), number(builder, 0)
+                                builder.field(builder.use("depth"), "value"), number(builder, 0)
                             ),
                             builder.sequence(
                                 push(builder, builder.use("out"), control_instruction(builder, "close", "}")),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("depth"), "v"),
+                                    builder.field(builder.use("depth"), "value"),
                                     builder.module_builder.operator_sub(
-                                        builder.field(builder.use("depth"), "v"), number(builder, 1)
+                                        builder.field(builder.use("depth"), "value"), number(builder, 1)
                                     ),
                                 ),
                             ),
@@ -4325,15 +4328,15 @@ def _define_hooks(builder, out):
                         count_loop(builder, "pair_count", builder.use("pair")),
                         builder.if_only(
                             builder.not_(
-                                builder.equal(builder.field(builder.use("pair_count"), "v"), number(builder, 2))
+                                builder.equal(builder.field(builder.use("pair_count"), "value"), number(builder, 2))
                             ),
                             _field_fail(builder, "__fields_label")("glsl: a block field is a (key, type) tuple"),
                         ),
-                        builder.let("i", builder.record(builder.entry("v", builder.int_of(0)))),
+                        builder.let("i", builder.record(builder.entry("value", builder.int_of(0)))),
                         builder.let(
                             "field_key",
                             builder.record(
-                                builder.entry("v", builder.option_none(builder.module_builder.types_constkey()))
+                                builder.entry("value", builder.option_none(builder.module_builder.types_constkey()))
                             ),
                         ),
                         builder.foreach(
@@ -4341,12 +4344,12 @@ def _define_hooks(builder, out):
                             "pair_element",
                             builder.sequence(
                                 builder.if_only(
-                                    builder.equal(builder.field(builder.use("i"), "v"), number(builder, 0)),
+                                    builder.equal(builder.field(builder.use("i"), "value"), number(builder, 0)),
                                     builder.module_builder.labeled(
                                         "__field_key_label",
                                         builder.sequence(
                                             builder.module_builder.set(
-                                                builder.field(builder.use("field_key"), "v"),
+                                                builder.field(builder.use("field_key"), "value"),
                                                 builder.call(
                                                     builder.eval_builtin("constkey_extract"),
                                                     builder.record(
@@ -4361,7 +4364,7 @@ def _define_hooks(builder, out):
                                             builder.if_only(
                                                 builder.not_(
                                                     builder.field(
-                                                        builder.field(builder.use("field_key"), "v"), "is_some"
+                                                        builder.field(builder.use("field_key"), "value"), "is_some"
                                                     )
                                                 ),
                                                 _field_fail(builder, "__field_key_label")(
@@ -4372,7 +4375,7 @@ def _define_hooks(builder, out):
                                     ),
                                 ),
                                 builder.if_only(
-                                    builder.equal(builder.field(builder.use("i"), "v"), number(builder, 1)),
+                                    builder.equal(builder.field(builder.use("i"), "value"), number(builder, 1)),
                                     builder.module_builder.labeled(
                                         "__field_type_label",
                                         builder.sequence(
@@ -4438,7 +4441,9 @@ def _define_hooks(builder, out):
                                             ),
                                             # a field whose key failed is left out (its errors leave the function)
                                             builder.if_only(
-                                                builder.field(builder.field(builder.use("field_key"), "v"), "is_some"),
+                                                builder.field(
+                                                    builder.field(builder.use("field_key"), "value"), "is_some"
+                                                ),
                                                 push(
                                                     builder,
                                                     builder.use("fields"),
@@ -4448,7 +4453,8 @@ def _define_hooks(builder, out):
                                                         builder.entry(
                                                             "key",
                                                             builder.field(
-                                                                builder.field(builder.use("field_key"), "v"), "value"
+                                                                builder.field(builder.use("field_key"), "value"),
+                                                                "value",
                                                             ),
                                                         ),
                                                         builder.entry("ty", builder.use("field_type")),
@@ -4458,7 +4464,7 @@ def _define_hooks(builder, out):
                                         ),
                                     ),
                                 ),
-                                builder.increment(builder.field(builder.use("i"), "v")),
+                                builder.increment(builder.field(builder.use("i"), "value")),
                             ),
                         ),
                     ),
@@ -4734,15 +4740,16 @@ def _definition_functions(builder, out):
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            builder.field(builder.use("name_count"), "v"), builder.field(builder.use("type_count"), "v")
+                            builder.field(builder.use("name_count"), "value"),
+                            builder.field(builder.use("type_count"), "value"),
                         )
                     ),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("glsl function has "),
-                            to_string(builder, builder.field(builder.use("name_count"), "v")),
+                            to_string(builder, builder.field(builder.use("name_count"), "value")),
                             builder.string(" parameter names but its type has "),
-                            to_string(builder, builder.field(builder.use("type_count"), "v")),
+                            to_string(builder, builder.field(builder.use("type_count"), "value")),
                             builder.string(" parameters"),
                         )
                     ),
@@ -5171,7 +5178,7 @@ def _define_builtins(builder, out):
                     count_let(builder, "descriptor_count"),
                     count_loop(builder, "descriptor_count", builder.use("descriptors")),
                     builder.let(
-                        "chosen", builder.record(builder.entry("v", builder.option_none(string_type(builder))))
+                        "chosen", builder.record(builder.entry("value", builder.option_none(string_type(builder))))
                     ),
                     builder.foreach(
                         builder.use("signatures"),
@@ -5182,21 +5189,21 @@ def _define_builtins(builder, out):
                             count_loop(builder, "part_count", builder.use("parts")),
                             builder.if_only(
                                 builder.equal(
-                                    builder.field(builder.use("part_count"), "v"),
+                                    builder.field(builder.use("part_count"), "value"),
                                     builder.module_builder.operator_add(
-                                        builder.field(builder.use("descriptor_count"), "v"), number(builder, 1)
+                                        builder.field(builder.use("descriptor_count"), "value"), number(builder, 1)
                                     ),
                                 ),
                                 builder.sequence(
-                                    builder.let("ok", builder.record(builder.entry("v", bool_true(builder)))),
-                                    builder.let("i", builder.record(builder.entry("v", builder.int_of(0)))),
+                                    builder.let("ok", builder.record(builder.entry("value", bool_true(builder)))),
+                                    builder.let("i", builder.record(builder.entry("value", builder.int_of(0)))),
                                     builder.foreach(
                                         builder.use("parts"),
                                         "part_descriptor",
                                         builder.sequence(
                                             builder.if_only(
                                                 builder.module_builder.operator_gt(
-                                                    builder.field(builder.use("i"), "v"), number(builder, 0)
+                                                    builder.field(builder.use("i"), "value"), number(builder, 0)
                                                 ),
                                                 builder.sequence(
                                                     builder.let(
@@ -5209,7 +5216,7 @@ def _define_builtins(builder, out):
                                                     ),
                                                     builder.let(
                                                         "j",
-                                                        builder.record(builder.entry("v", builder.int_of(1))),
+                                                        builder.record(builder.entry("value", builder.int_of(1))),
                                                     ),
                                                     builder.foreach(
                                                         builder.use("descriptors"),
@@ -5221,11 +5228,11 @@ def _define_builtins(builder, out):
                                                                     builder.equal(
                                                                         builder.field(
                                                                             builder.use("j"),
-                                                                            "v",
+                                                                            "value",
                                                                         ),
                                                                         builder.field(
                                                                             builder.use("i"),
-                                                                            "v",
+                                                                            "value",
                                                                         ),
                                                                     ),
                                                                     builder.not_(
@@ -5244,26 +5251,26 @@ def _define_builtins(builder, out):
                                                                     ),
                                                                 ),
                                                                 builder.module_builder.set(
-                                                                    builder.field(builder.use("ok"), "v"),
+                                                                    builder.field(builder.use("ok"), "value"),
                                                                     bool_false(builder),
                                                                 ),
                                                             ),
-                                                            builder.increment(builder.field(builder.use("j"), "v")),
+                                                            builder.increment(builder.field(builder.use("j"), "value")),
                                                         ),
                                                     ),
                                                 ),
                                             ),
-                                            builder.increment(builder.field(builder.use("i"), "v")),
+                                            builder.increment(builder.field(builder.use("i"), "value")),
                                         ),
                                     ),
                                     builder.if_only(
                                         and_bool(
                                             builder,
-                                            builder.field(builder.use("ok"), "v"),
-                                            builder.not_(builder.field(builder.use("chosen"), "v", "is_some")),
+                                            builder.field(builder.use("ok"), "value"),
+                                            builder.not_(builder.field(builder.use("chosen"), "value", "is_some")),
                                         ),
                                         builder.module_builder.set(
-                                            builder.field(builder.use("chosen"), "v"),
+                                            builder.field(builder.use("chosen"), "value"),
                                             builder.option_some(string_type(builder), builder.use("signature")),
                                         ),
                                     ),
@@ -5272,7 +5279,7 @@ def _define_builtins(builder, out):
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(builder.use("chosen"), "v", "is_some")),
+                        builder.not_(builder.field(builder.use("chosen"), "value", "is_some")),
                         return_method(
                             builder,
                             error_code_value(
@@ -5289,15 +5296,18 @@ def _define_builtins(builder, out):
                         ),
                     ),
                     builder.let(
-                        "parts", host_call(builder, "host_split", builder.field(builder.use("chosen"), "v", "value"))
+                        "parts",
+                        host_call(builder, "host_split", builder.field(builder.use("chosen"), "value", "value")),
                     ),
                     builder.let("out", instructions_new(builder)),
                     # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the
                     # literal's)
                     _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
                     builder.let("expressions", builder.list_new(string_type(builder))),
-                    builder.let("i", builder.record(builder.entry("v", builder.int_of(0)))),
-                    builder.let("return_type", builder.record(builder.entry("v", builder.option_type_lowered_none()))),
+                    builder.let("i", builder.record(builder.entry("value", builder.int_of(0)))),
+                    builder.let(
+                        "return_type", builder.record(builder.entry("value", builder.option_type_lowered_none()))
+                    ),
                     # every argument is converted before any failure leaves: the errors of all of them are the call's
                     *target_mb.parts_each(
                         builder,
@@ -5315,26 +5325,26 @@ def _define_builtins(builder, out):
                                     ),
                                 ),
                                 builder.if_only(
-                                    builder.equal(builder.field(builder.use("i"), "v"), number(builder, 0)),
+                                    builder.equal(builder.field(builder.use("i"), "value"), number(builder, 0)),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("return_type"), "v"),
+                                        builder.field(builder.use("return_type"), "value"),
                                         builder.option_type_lowered_some(builder.use("parameter_type")),
                                     ),
                                 ),
                                 builder.if_only(
                                     builder.module_builder.operator_gt(
-                                        builder.field(builder.use("i"), "v"), number(builder, 0)
+                                        builder.field(builder.use("i"), "value"), number(builder, 0)
                                     ),
                                     builder.sequence(
-                                        builder.let("j", builder.record(builder.entry("v", builder.int_of(1)))),
+                                        builder.let("j", builder.record(builder.entry("value", builder.int_of(1)))),
                                         builder.foreach(
                                             builder.use("elems"),
                                             "element",
                                             builder.sequence(
                                                 builder.if_only(
                                                     builder.equal(
-                                                        builder.field(builder.use("j"), "v"),
-                                                        builder.field(builder.use("i"), "v"),
+                                                        builder.field(builder.use("j"), "value"),
+                                                        builder.field(builder.use("i"), "value"),
                                                     ),
                                                     part.block(
                                                         builder.let(
@@ -5363,12 +5373,12 @@ def _define_builtins(builder, out):
                                                         ),
                                                     ),
                                                 ),
-                                                builder.increment(builder.field(builder.use("j"), "v")),
+                                                builder.increment(builder.field(builder.use("j"), "value")),
                                             ),
                                         ),
                                     ),
                                 ),
-                                builder.increment(builder.field(builder.use("i"), "v")),
+                                builder.increment(builder.field(builder.use("i"), "value")),
                             ),
                         ),
                     ),
@@ -5380,7 +5390,7 @@ def _define_builtins(builder, out):
                                 "host_statement",
                                 builder.entry("mod", builder.use("mod")),
                                 builder.entry("out", builder.use("out")),
-                                builder.entry("ty", builder.field(builder.use("return_type"), "v", "value")),
+                                builder.entry("ty", builder.field(builder.use("return_type"), "value", "value")),
                                 builder.entry(
                                     "expr",
                                     builder.concatenate(

@@ -778,7 +778,7 @@ def module(builder):
             count_loop(builder, "child_count", _children_of(builder, builder.use("expected"))),
             builder.let("ok_nodes", builder.list_new(lowered_object_type(builder, "s_expression"))),
             builder.if_only(
-                builder.equal(builder.field(builder.use("child_count"), "v"), number(builder, 3)),
+                builder.equal(builder.field(builder.use("child_count"), "value"), number(builder, 3)),
                 builder.sequence(
                     builder.let("ok_node", _child(builder, builder.use("expected"), 1)),
                     builder.if_else(
@@ -820,7 +820,7 @@ def module(builder):
                         builder,
                         builder.use("expected"),
                         builder.module_builder.operator_sub(
-                            builder.field(builder.use("child_count"), "v"), builder.int_of(1)
+                            builder.field(builder.use("child_count"), "value"), builder.int_of(1)
                         ),
                     ),
                     1,

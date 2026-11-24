@@ -13,7 +13,7 @@ def module(builder):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    kit.text(top, "nl", "\n")
+    kit.text(top, "newline", "\n")
     kit.text(top, "ok_text", "ok")
     kit.text(top, "bad_text", "bad")
     use = builder.use

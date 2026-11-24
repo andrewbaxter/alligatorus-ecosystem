@@ -211,9 +211,9 @@ def host_definitions(builder, statements):
                     push(
                         builder,
                         builder.use("keys"),
-                        target_mb.index_key(builder, builder.field(builder.use("key_index"), "v")),
+                        target_mb.index_key(builder, builder.field(builder.use("key_index"), "value")),
                     ),
-                    builder.increment(builder.field(builder.use("key_index"), "v")),
+                    builder.increment(builder.field(builder.use("key_index"), "value")),
                 ),
             ),
             builder.return_(

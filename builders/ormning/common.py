@@ -11,7 +11,7 @@ object `O_x`, an interface `I_x`, a function `F_x` (its value `F_x.func`). Type 
 primitive (`str`, `int`, `long`, `bool`, `double`, `float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the
 empty tuple, a declared name, or tuples `("list", s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
 
-Bodies are labeled `m`: a value leaves a body only by `library.ret(value)` (a bare `return` leaves the innermost
+Bodies are labeled `method`: a value leaves a body only by `library.ret(value)` (a bare `return` leaves the innermost
 sequence).
 """
 
@@ -257,13 +257,13 @@ class Lib:
     # ---- body helpers
 
     def body(self, *statements):
-        return self.module_builder.labeled("m", self.builder.sequence(*statements))
+        return self.module_builder.labeled("method", self.builder.sequence(*statements))
 
     def ret(self, value):
-        return self.module_builder.return_to("m", value)
+        return self.module_builder.return_to("method", value)
 
     def ret0(self):
-        return self.module_builder.return_label("m")
+        return self.module_builder.return_label("method")
 
     def label(self, stem):
         self.label_count += 1
@@ -350,10 +350,10 @@ class Lib:
 
     def cell(self, name, initial):
         """A mutable local: read `library.cv(name)`, write `library.cset(name, value)`."""
-        return self.builder.let(name, self.builder.record(entry("v", initial)))
+        return self.builder.let(name, self.builder.record(entry("value", initial)))
 
     def cv(self, name):
-        return self.builder.field(self.builder.use(name), "v")
+        return self.builder.field(self.builder.use(name), "value")
 
     def cset(self, name, value):
         return self.module_builder.set(self.cv(name), value)

@@ -936,7 +936,7 @@ def functions(builder, library, top):
             "__apply",
             builder.sequence(
                 builder.let("__out", written_bytes),
-                builder.let("__tail", builder.record(entry("v", builder.int_of(0)))),
+                builder.let("__tail", builder.record(entry("value", builder.int_of(0)))),
                 builder.foreach(
                     argument_element(1),
                     "__fixup",
@@ -945,10 +945,10 @@ def functions(builder, library, top):
                         builder.if_only(
                             builder.module_builder.operator_gt(
                                 builder.field(builder.use("__fixup"), "position"),
-                                builder.field(builder.use("__tail"), "v"),
+                                builder.field(builder.use("__tail"), "value"),
                             ),
                             builder.module_builder.set(
-                                builder.field(builder.use("__tail"), "v"),
+                                builder.field(builder.use("__tail"), "value"),
                                 builder.field(builder.use("__fixup"), "position"),
                             ),
                         ),
@@ -959,13 +959,13 @@ def functions(builder, library, top):
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.field(builder.use("__tail"), "v"), builder.int_of(0)),
+                    builder.equal(builder.field(builder.use("__tail"), "value"), builder.int_of(0)),
                     builder.module_builder.return_label("__apply"),
                 ),
                 builder.let(
                     "__extended_length",
                     builder.module_builder.operator_add(
-                        library.length(builder.use("__out")), builder.field(builder.use("__tail"), "v")
+                        library.length(builder.use("__out")), builder.field(builder.use("__tail"), "value")
                     ),
                 ),
                 library.while_(

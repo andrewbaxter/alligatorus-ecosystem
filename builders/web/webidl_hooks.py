@@ -1045,16 +1045,16 @@ def _cast_ref_types(builder, out):
                     ),
                     builder.let(
                         "element",
-                        borrows.lb(
+                        borrows.borrow_type(
                             builder,
-                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "kind"),
+                            borrows.borrow_type_field(builder, builder.use("argument_borrow_type"), "kind"),
                             inner_field(builder, "under"),
                             builder.option_some(eval_type(builder), inner_field(builder, "owned")),
                             builder.boolean(True),
-                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "origin"),
-                            borrows.lb_acc(builder, builder.use("argument_borrow_type"), "path"),
+                            borrows.borrow_type_field(builder, builder.use("argument_borrow_type"), "origin"),
+                            borrows.borrow_type_field(builder, builder.use("argument_borrow_type"), "path"),
                             builder.option_none(int_type(builder)),
-                            loans=borrows.lb_acc(builder, builder.use("argument_borrow_type"), "loans"),
+                            loans=borrows.borrow_type_field(builder, builder.use("argument_borrow_type"), "loans"),
                         ),
                     ),
                     # the converted argument is consumed: the payload borrow takes its provenance
@@ -1833,7 +1833,7 @@ def module(builder):
                             ),
                             builder.if_only(
                                 builder.equal(
-                                    builder.field(builder.use("callback_parameter_count"), "v"), builder.int_of(1)
+                                    builder.field(builder.use("callback_parameter_count"), "value"), builder.int_of(1)
                                 ),
                                 push(
                                     builder,
@@ -1843,7 +1843,7 @@ def module(builder):
                             ),
                             builder.if_only(
                                 builder.module_builder.operator_gt(
-                                    builder.field(builder.use("callback_parameter_count"), "v"), builder.int_of(1)
+                                    builder.field(builder.use("callback_parameter_count"), "value"), builder.int_of(1)
                                 ),
                                 push(
                                     builder,

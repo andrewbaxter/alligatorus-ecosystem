@@ -486,7 +486,7 @@ def module(builder):
                     builder.if_only(
                         builder.field(builder.use("found_field"), "is_some"),
                         builder.sequence(
-                            builder.let("member", builder.field(builder.use("found_field"), "value", "m")),
+                            builder.let("member", builder.field(builder.use("found_field"), "value", "member")),
                             builder.if_only(
                                 and_bool(
                                     builder,
@@ -735,7 +735,7 @@ def module(builder):
                     count_let(builder, "element_count"),
                     count_loop(builder, "element_count", builder.use("elements")),
                     builder.if_only(
-                        builder.not_(builder.equal(builder.field(builder.use("element_count"), "v"), count)),
+                        builder.not_(builder.equal(builder.field(builder.use("element_count"), "value"), count)),
                         return_method(
                             builder,
                             error_code_value(

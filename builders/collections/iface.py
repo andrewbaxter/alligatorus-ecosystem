@@ -152,11 +152,11 @@ def _interface_type(builder, statements):
                     entry(
                         "self",
                         builder.call_method(
-                            builder.field(builder.use("found_method"), "value", "m"), "self", builder.tuple()
+                            builder.field(builder.use("found_method"), "value", "member"), "self", builder.tuple()
                         ),
                     ),
                     entry("index", builder.field(builder.use("found_method"), "value", "at")),
-                    entry("method", builder.field(builder.use("found_method"), "value", "m")),
+                    entry("method", builder.field(builder.use("found_method"), "value", "member")),
                     entry(
                         "receiver",
                         code_value_of(
@@ -526,9 +526,11 @@ def _declare(builder, statements):
         "__methods",
         lambda part: builder.foreach(builder.use("method_fields"), "method_entry", method_part(part)),
     )
-    parts.append(builder.let("method_count", builder.record(entry("v", builder.int_of(0)))))
+    parts.append(builder.let("method_count", builder.record(entry("value", builder.int_of(0)))))
     parts.append(
-        builder.foreach(builder.use("methods"), "_", builder.increment(builder.field(builder.use("method_count"), "v")))
+        builder.foreach(
+            builder.use("methods"), "_", builder.increment(builder.field(builder.use("method_count"), "value"))
+        )
     )
     parts.append(builder.let("pointer_void", builder.lower(builder.use("pointer_void"))))
     parts.append(builder.let("pvt", builder.lower(builder.use("pvt"))))
@@ -552,7 +554,7 @@ def _declare(builder, statements):
             ),
         )
     )
-    parts.append(builder.let("destroy_index", builder.field(builder.use("method_count"), "v")))
+    parts.append(builder.let("destroy_index", builder.field(builder.use("method_count"), "value")))
     # destroy(v): the vtable's entry after the methods, called with the object pointer
     parts.append(
         builder.let(

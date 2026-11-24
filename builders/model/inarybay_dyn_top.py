@@ -630,7 +630,7 @@ def build(builder, library, top):
                                 builder.let(
                                     "result_fields", builder.map_new(constkey_type, builder.module_builder.eval_type())
                                 ),
-                                builder.let("input_index", builder.record(entry("v", builder.int_of(0)))),
+                                builder.let("input_index", builder.record(entry("value", builder.int_of(0)))),
                                 builder.foreach(
                                     inarybay_call(builder, "inputs_of", builder.use("scope_node")),
                                     "input_port",
@@ -642,7 +642,7 @@ def build(builder, library, top):
                                                 builder.call(
                                                     builder.eval_builtin("constkey_int"),
                                                     builder.call_method(
-                                                        builder.field(builder.use("input_index"), "v"),
+                                                        builder.field(builder.use("input_index"), "value"),
                                                         "wrap",
                                                         library.long_type(),
                                                     ),
@@ -654,7 +654,7 @@ def build(builder, library, top):
                                                 ),
                                             ),
                                         ),
-                                        builder.increment(builder.field(builder.use("input_index"), "v")),
+                                        builder.increment(builder.field(builder.use("input_index"), "value")),
                                     ),
                                 ),
                                 builder.push(

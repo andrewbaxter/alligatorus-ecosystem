@@ -284,7 +284,7 @@ def _app(builder):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "outer",
             ["limit"],
             "outer_fn_t",
@@ -310,7 +310,7 @@ def _app(builder):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "pair_sum",
             ["pair"],
             "pair_fn_t",
@@ -434,8 +434,8 @@ def _app(builder):
         ),
         builder.return_(builder.use("fails")),
     ]
-    top.append(main_func(builder, "ll", "main_fn_t", builder.sequence(*checks)))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", builder.sequence(*checks)))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 
 

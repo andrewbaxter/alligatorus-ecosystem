@@ -166,8 +166,8 @@ from .borrows import (
     is_owner_over,
     is_raw_key,
     kind_equal,
-    lb,
-    lb_acc,
+    borrow_type,
+    borrow_type_field,
     level_view,
     loan_type,
     loans_add,
@@ -218,7 +218,7 @@ PUBLIC_EXPORTS = [
     "owner_interface_id",
     "owned_reference_interface",
     "leveled",
-    "lb_interface",
+    "borrow_type_interface",
     "level_type_interface",
     "levels_interface",
     "levels_interface_id",
@@ -832,7 +832,7 @@ def _owned_binding(builder, inner, owned, moved, state, id_, levels):
         entry("inner", inner),
         entry("owned", owned),
         entry("moved", moved),
-        entry("st", state),
+        entry("state", state),
         entry("id", id_),
         entry("level_records", levels),
     )
@@ -889,7 +889,7 @@ def _loans_functions(builder, out):
     no = builder.module_builder.as_(builder.boolean(False), bool_type(builder))
 
     def same(first_loan, second_loan):
-        """Statements: `__same.v` is whether the loans `first_loan` and `second_loan` are the same loan."""
+        """Statements: `__same.value` is whether the loans `first_loan` and `second_loan` are the same loan."""
         return [
             builder.module_builder.set(
                 builder.field(builder.use("__same"), "value"),
@@ -1157,7 +1157,7 @@ def _levels_release(builder, levels, state, fail):
 
 
 def _level_find(builder, levels, set_, bind):
-    """Statements binding `bind.r` to the record (an option) of `levels` in exactly `set_`."""
+    """Statements binding `bind.found` to the record (an option) of `levels` in exactly `set_`."""
     return target_mb.find_in(
         builder,
         levels,
@@ -1196,7 +1196,7 @@ def _levels_merge(builder, levels, others, fail):
                         "__merge_found",
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(builder.use("__merge_found"), "r", "is_some")),
+                        builder.not_(builder.field(builder.use("__merge_found"), "found", "is_some")),
                         builder.push(builder.use("__merge_all"), builder.use("__other_record")),
                     ),
                 ),
@@ -1245,19 +1245,19 @@ def _levels_merge_candidate(builder, tag, fail):
     counts as missing; a different level than `__ma`'s leaves by `fail`."""
     return [
         builder.if_else(
-            builder.field(builder.use(tag), "r", "is_some"),
+            builder.field(builder.use(tag), "found", "is_some"),
             builder.sequence(
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            builder.field(builder.use(tag), "r", "value", "level"),
+                            builder.field(builder.use(tag), "found", "value", "level"),
                             builder.field(builder.use("__merge_level"), "level"),
                         )
                     ),
                     fail("lifetime level assigned differently across branches"),
                 ),
                 builder.foreach(
-                    builder.field(builder.use(tag), "r", "value", "held"),
+                    builder.field(builder.use(tag), "found", "value", "held"),
                     "__candidate_held",
                     builder.if_only(
                         builder.not_(
@@ -1285,7 +1285,7 @@ def _levels_merge_candidate(builder, tag, fail):
 
 def _owned_binding_implementation(builder, out):
     def state():
-        return inner_field(builder, "st")
+        return inner_field(builder, "state")
 
     # the binding is a root (`root_interface`: its own tracker state) and a level holder (`holder_interface`: its
     # levels)
@@ -1341,7 +1341,7 @@ def _owned_binding_implementation(builder, out):
                                     entry("setter", argument(builder, "setter")),
                                     entry("owned", inner_field(builder, "owned")),
                                     entry("moved", inner_field(builder, "moved")),
-                                    entry("st", state()),
+                                    entry("state", state()),
                                     entry("id", inner_field(builder, "id")),
                                     entry("level_records", inner_field(builder, "level_records")),
                                 ),
@@ -1354,7 +1354,7 @@ def _owned_binding_implementation(builder, out):
                                 entry("inner", inner_field(builder, "inner")),
                                 entry("setter", argument(builder, "setter")),
                                 entry("moved", inner_field(builder, "moved")),
-                                entry("st", state()),
+                                entry("state", state()),
                                 entry("id", inner_field(builder, "id")),
                                 entry("level_records", inner_field(builder, "level_records")),
                             ),
@@ -1417,7 +1417,7 @@ def _owned_binding_implementation(builder, out):
                     ),
                     # the inner is consumed by the destroy through a handle of this drop's own: what the destroy
                     # moves out of it (an owned part into the destroy body) is dropped as moved after
-                    builder.let("hold", construct(builder, "bcell", entry("v", inner_field(builder, "inner")))),
+                    builder.let("hold", construct(builder, "bcell", entry("value", inner_field(builder, "inner")))),
                     target_mb.part_option(
                         builder,
                         "__drop_errors",
@@ -1615,7 +1615,7 @@ def _owned_binding_implementation(builder, out):
                         argument(builder, "new_binding"),
                         builder.call_method(current, "owned", builder.tuple()),
                         builder.call_method(current, "moved", builder.tuple()),
-                        builder.call_method(current, "st", builder.tuple()),
+                        builder.call_method(current, "state", builder.tuple()),
                         inner_field(builder, "id"),
                         builder.call_method(current, "level_records", builder.tuple()),
                     ),
@@ -2149,7 +2149,7 @@ def _owned_reference(builder, out):
             entry("inner", inner_field(builder, "inner")),
             entry("setter", inner_field(builder, "setter")),
             entry("moved", inner_field(builder, "moved")),
-            entry("st", inner_field(builder, "st")),
+            entry("state", inner_field(builder, "state")),
             entry("id", inner_field(builder, "id")),
             entry("level_records", inner_field(builder, "level_records")),
         )
@@ -2332,9 +2332,11 @@ def _owned_reference(builder, out):
             builder.if_only(
                 _borrow_destination(builder, argument(builder, "dest_type")),
                 builder.sequence(
-                    builder.let("borrow_kind", lb_acc(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.let("__use", use_(builder.use("borrow_kind"), code_value_type(builder))),
-                    builder.let("destination_under", lb_acc(builder, argument(builder, "dest_type"), "under")),
+                    builder.let(
+                        "destination_under", borrow_type_field(builder, argument(builder, "dest_type"), "under")
+                    ),
                     # the borrow is the address of the binding's place: over the under itself or what it reads as
                     # (an owner's under: the same place), or over a type it converts to (an upcast: the converted
                     # value's place), the binding as the root
@@ -2393,11 +2395,11 @@ def _owned_reference(builder, out):
                             retag_in_method(
                                 builder,
                                 builder.use("borrow_value"),
-                                lb(
+                                borrow_type(
                                     builder,
                                     builder.use("borrow_kind"),
                                     builder.use("destination_under"),
-                                    lb_acc(builder, argument(builder, "dest_type"), "owned"),
+                                    borrow_type_field(builder, argument(builder, "dest_type"), "owned"),
                                     builder.boolean(True),
                                     origin_of(
                                         builder,
@@ -2444,11 +2446,11 @@ def _owned_reference(builder, out):
                         builder, inner_field(builder, "level_records"), builder.use("level_set"), "__level_found"
                     ),
                     builder.if_else(
-                        builder.field(builder.use("__level_found"), "r", "is_some"),
+                        builder.field(builder.use("__level_found"), "found", "is_some"),
                         builder.if_only(
                             builder.not_(
                                 builder.equal(
-                                    builder.field(builder.use("__level_found"), "r", "value", "level"),
+                                    builder.field(builder.use("__level_found"), "found", "value", "level"),
                                     builder.use("level_number"),
                                 )
                             ),
@@ -2460,7 +2462,8 @@ def _owned_reference(builder, out):
                                     builder.concatenate(
                                         builder.string("lifetime: this owner already has level "),
                                         to_string(
-                                            builder, builder.field(builder.use("__level_found"), "r", "value", "level")
+                                            builder,
+                                            builder.field(builder.use("__level_found"), "found", "value", "level"),
                                         ),
                                         builder.string(", it cannot also be level "),
                                         to_string(builder, builder.use("level_number")),
@@ -2522,7 +2525,7 @@ def _owned_reference(builder, out):
                                         inner_field(builder, "inner"),
                                         inner_field(builder, "owned"),
                                         inner_field(builder, "moved"),
-                                        inner_field(builder, "st"),
+                                        inner_field(builder, "state"),
                                         inner_field(builder, "id"),
                                         builder.use("__levels_new"),
                                     ),
@@ -2797,7 +2800,7 @@ def _owned_reference(builder, out):
                         "__moved", builder.call_method(builder.use("__current_binding"), "moved", builder.tuple())
                     ),
                     builder.let(
-                        "__state", builder.call_method(builder.use("__current_binding"), "st", builder.tuple())
+                        "__state", builder.call_method(builder.use("__current_binding"), "state", builder.tuple())
                     ),
                     builder.let("__id", builder.call_method(builder.use("__current_binding"), "id", builder.tuple())),
                     builder.if_only(
@@ -2960,7 +2963,7 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
     return [
         builder.if_only(field("moved"), fail("owned value already moved")),
         builder.let("owned", field("owned")),
-        builder.let("moving_state", field("st")),
+        builder.let("moving_state", field("state")),
         builder.let("id", field("id")),
         builder.let("level_records", field("level_records")),
         *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
@@ -3171,7 +3174,10 @@ def refuse_borrow_part(builder, label, what, type_, fail):
     `fail(msg)` leaves with the error."""
     return builder.if_only(
         has_aspect_type(
-            builder, xx(builder), type_, builder.lower(builder.field(builder.use("destructor"), "lb_interface"))
+            builder,
+            xx(builder),
+            type_,
+            builder.lower(builder.field(builder.use("destructor"), "borrow_type_interface")),
         ),
         fail(
             builder.concatenate(
@@ -3793,7 +3799,7 @@ def _constructor_functions(builder, out):
                         *[
                             entry(
                                 key_name,
-                                lb(
+                                borrow_type(
                                     builder,
                                     bk(builder, kind == "mut"),
                                     under,
@@ -4009,7 +4015,7 @@ def module(builder, variant="public"):
     )
     define_interface(builder, out, "levels_interface", entry("floor", builder.use("floor_type")))
     tracking_fields = [
-        entry("st", rstate_t(builder, module=True)),
+        entry("state", rstate_t(builder, module=True)),
         entry("id", int_type(builder)),
         entry("level_records", builder.use("level_records_type")),
     ]
@@ -4107,7 +4113,7 @@ def module(builder, variant="public"):
     for field_name, field_type in [
         ("inner", binding_t(builder)),
         ("moved", bool_type(builder)),
-        ("st", rstate_t(builder, module=True)),
+        ("state", rstate_t(builder, module=True)),
         ("id", int_type(builder)),
         ("level_records", builder.use("level_records_type")),
         ("owned", eval_type(builder)),
@@ -4158,7 +4164,7 @@ def module(builder, variant="public"):
                 entry("owner_interface_id", builder.use("owner_interface_id")),
                 entry("owned_reference_interface", object_type(builder, "owned_reference_interface")),
                 entry("leveled", builder.field(builder.use("leveled_definition"), "func")),
-                entry("lb_interface", object_type(builder, "lb_interface")),
+                entry("borrow_type_interface", object_type(builder, "borrow_type_interface")),
                 entry("level_type_interface", object_type(builder, "level_type_interface")),
                 entry("levels_interface", object_type(builder, "levels_interface")),
                 entry("levels_interface_id", builder.use("levels_interface_id")),

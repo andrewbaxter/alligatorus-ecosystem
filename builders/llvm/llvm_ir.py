@@ -785,12 +785,12 @@ def _data_definitions(builder, out):
                                             builder.call_method(
                                                 builder.use("initializer_items"),
                                                 "get",
-                                                to_string(builder, builder.field(builder.use("field_index"), "v")),
+                                                to_string(builder, builder.field(builder.use("field_index"), "value")),
                                             ),
                                         ),
                                     ),
                                 ),
-                                builder.increment(builder.field(builder.use("field_index"), "v")),
+                                builder.increment(builder.field(builder.use("field_index"), "value")),
                             ),
                         ),
                     ),
@@ -1094,8 +1094,8 @@ def _conversion_methods(builder, out):
     `to_float(T)` rounds an integer or a float to the float type `T`. One bound method type each (`conversion_wrap`,
     `conversion_trunc`, `conversion_to_float`)."""
     target_type = builder.use("to")
-    value = builder.use("v")
-    source_type = builder.use("st")
+    value = builder.use("value")
+    source_type = builder.use("source_type")
 
     def when(condition, result):
         return builder.if_only(condition, return_method(builder, result))
@@ -1450,11 +1450,11 @@ def _component_code_values(builder, loc_, module_, type_, element_types, value):
                             module_,
                             type_,
                             value,
-                            builder.field(builder.use("component_index"), "v"),
+                            builder.field(builder.use("component_index"), "value"),
                             builder.call_method(
                                 builder.use("element_types_by_index"),
                                 "get",
-                                to_string(builder, builder.field(builder.use("component_index"), "v")),
+                                to_string(builder, builder.field(builder.use("component_index"), "value")),
                             ),
                         ),
                         push(
@@ -1462,7 +1462,7 @@ def _component_code_values(builder, loc_, module_, type_, element_types, value):
                             builder.use("component_code_values"),
                             code_value_of(builder, _code_of(builder, builder.use("out")), builder.use("component")),
                         ),
-                        builder.increment(builder.field(builder.use("component_index"), "v")),
+                        builder.increment(builder.field(builder.use("component_index"), "value")),
                     ),
                 ),
             ),
@@ -1683,7 +1683,7 @@ def _emit_at(builder, line):
         line,
         builder.if_else(
             builder.field(loc_option, "is_some"),
-            builder.field(builder.use("instruction_index"), "v"),
+            builder.field(builder.use("instruction_index"), "value"),
             builder.int_of(-1),
         ),
         loc_option,
@@ -2041,21 +2041,21 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
         *prologue,
         count_let(builder, "branch_count"),
         count_loop(builder, "branch_count", branches),
-        builder.let("branch_index", builder.record(builder.entry("v", builder.int_of(0)))),
+        builder.let("branch_index", builder.record(builder.entry("value", builder.int_of(0)))),
         target_mb.gather_let(builder, "__arm_errors"),
         builder.foreach(
             branches,
             "branch",
             builder.sequence(
-                builder.increment(builder.field(builder.use("branch_index"), "v")),
+                builder.increment(builder.field(builder.use("branch_index"), "value")),
                 builder.if_only(
                     builder.not_(
                         and_bool(
                             builder,
                             skip_last,
                             builder.equal(
-                                builder.field(builder.use("branch_index"), "v"),
-                                builder.field(builder.use("branch_count"), "v"),
+                                builder.field(builder.use("branch_index"), "value"),
+                                builder.field(builder.use("branch_count"), "value"),
                             ),
                         )
                     ),
@@ -2208,7 +2208,8 @@ def _composite_type(builder, elems, keys, held, named=None, implemented=None):
 
 
 def _field_find(builder, fields, key):
-    """Host expression: an option of `{at, m}`, the position and the field of `fields` (`llvm_field`s) keyed `key`."""
+    """Host expression: an option of `{at, member}`, the position and the field of `fields` (`llvm_field`s) keyed
+    `key`."""
     return target_mb.member_find(
         builder,
         fields,
@@ -2613,7 +2614,7 @@ def _insert_chain(builder, loc_, module_, type_, part_values):
     llvm_values) by an `insertvalue` chain pushed on `out`; an empty list leaves `aggregate` empty."""
     return [
         builder.let("aggregate", builder.list_new(lowered_object_type(builder, "llvm_value"))),
-        builder.let("aggregate_index", builder.record(builder.entry("v", builder.int_of(0)))),
+        builder.let("aggregate_index", builder.record(builder.entry("value", builder.int_of(0)))),
         builder.foreach(
             part_values,
             "part_value",
@@ -2641,7 +2642,7 @@ def _insert_chain(builder, loc_, module_, type_, part_values):
                         builder.entry("ty", type_),
                         builder.entry("aggregate", builder.use("previous")),
                         builder.entry("value", builder.use("part_value")),
-                        builder.entry("index", builder.field(builder.use("aggregate_index"), "v")),
+                        builder.entry("index", builder.field(builder.use("aggregate_index"), "value")),
                     ),
                 ),
                 builder.module_builder.set(
@@ -2651,7 +2652,7 @@ def _insert_chain(builder, loc_, module_, type_, part_values):
                         _llvm_value_new(builder, type_, builder.use("register")),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("aggregate_index"), "v")),
+                builder.increment(builder.field(builder.use("aggregate_index"), "value")),
             ),
         ),
     ]
@@ -2671,12 +2672,13 @@ def _field_of_components(builder):
                 append_code(builder, builder.use("out"), code_value_code(builder, builder.use("component_value"))),
                 builder.if_else(
                     builder.equal(
-                        builder.field(builder.use("component_index"), "v"), builder.field(builder.use("rank"), "v")
+                        builder.field(builder.use("component_index"), "value"),
+                        builder.field(builder.use("rank"), "value"),
                     ),
                     push(builder, builder.use("kept"), builder.use("component_value")),
                     push(builder, builder.use("others"), builder.use("component_value")),
                 ),
-                builder.increment(builder.field(builder.use("component_index"), "v")),
+                builder.increment(builder.field(builder.use("component_index"), "value")),
             ),
         ),
         *drop_reversed(builder, argument(builder, "xx"), argument(builder, "loc"), builder.use("others")),
@@ -2856,7 +2858,7 @@ def _composite_implementations(builder, out):
             builder.let(
                 "__all_kept",
                 builder.record(
-                    builder.entry("v", builder.module_builder.as_(builder.boolean(True), bool_type(builder)))
+                    builder.entry("value", builder.module_builder.as_(builder.boolean(True), bool_type(builder)))
                 ),
             ),
             # the parts' code gathered apart from `out` while the parts are checked: a part failing the check sends
@@ -2880,14 +2882,14 @@ def _composite_implementations(builder, out):
                         builder.entry(
                             "errs",
                             builder.module_builder.set(
-                                builder.field(builder.use("__all_kept"), "v"),
+                                builder.field(builder.use("__all_kept"), "value"),
                                 builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
                             ),
                         ),
                         builder.entry(
                             "mixed",
                             builder.module_builder.set(
-                                builder.field(builder.use("__all_kept"), "v"),
+                                builder.field(builder.use("__all_kept"), "value"),
                                 builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
                             ),
                         ),
@@ -2939,7 +2941,7 @@ def _composite_implementations(builder, out):
                                     ),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("__all_kept"), "v"),
+                                    builder.field(builder.use("__all_kept"), "value"),
                                     builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
                                 ),
                             ),
@@ -2948,7 +2950,7 @@ def _composite_implementations(builder, out):
                 ),
             ),
             builder.if_only(
-                builder.field(builder.use("__all_kept"), "v"),
+                builder.field(builder.use("__all_kept"), "value"),
                 builder.sequence(
                     builder.foreach(
                         builder.use("__literal_code"),
@@ -3079,12 +3081,12 @@ def _composite_implementations(builder, out):
                                     builder.call_method(
                                         builder.use("component_map"),
                                         "get",
-                                        to_string(builder, builder.field(builder.use("rank"), "v")),
+                                        to_string(builder, builder.field(builder.use("rank"), "value")),
                                     ),
                                 ),
                             ),
                         ),
-                        builder.increment(builder.field(builder.use("rank"), "v")),
+                        builder.increment(builder.field(builder.use("rank"), "value")),
                     ),
                 ),
             ),
@@ -3111,7 +3113,7 @@ def _composite_implementations(builder, out):
             builder.let(
                 "rank",
                 builder.record(
-                    builder.entry("v", builder.int_of(0)),
+                    builder.entry("value", builder.int_of(0)),
                     builder.entry("found", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
                 ),
             ),
@@ -3130,7 +3132,7 @@ def _composite_implementations(builder, out):
                             builder.not_(
                                 builder.call_method(argument(builder, "held"), "has", builder.use("part_key"))
                             ),
-                            builder.increment(builder.field(builder.use("rank"), "v")),
+                            builder.increment(builder.field(builder.use("rank"), "value")),
                         ),
                     ),
                 ),
@@ -3160,11 +3162,11 @@ def _composite_implementations(builder, out):
                         argument(builder, "mod"),
                         argument(builder, "ty"),
                         builder.use("composite_value"),
-                        builder.field(builder.use("rank"), "v"),
+                        builder.field(builder.use("rank"), "value"),
                         builder.call_method(
                             builder.use("component_types"),
                             "get",
-                            to_string(builder, builder.field(builder.use("rank"), "v")),
+                            to_string(builder, builder.field(builder.use("rank"), "value")),
                         ),
                     ),
                     push(
@@ -3185,8 +3187,8 @@ def _composite_implementations(builder, out):
                                     builder.if_only(
                                         builder.not_(
                                             builder.equal(
-                                                builder.field(builder.use("other_index"), "v"),
-                                                builder.field(builder.use("rank"), "v"),
+                                                builder.field(builder.use("other_index"), "value"),
+                                                builder.field(builder.use("rank"), "value"),
                                             )
                                         ),
                                         builder.sequence(
@@ -3196,7 +3198,7 @@ def _composite_implementations(builder, out):
                                                 argument(builder, "mod"),
                                                 argument(builder, "ty"),
                                                 builder.use("composite_value"),
-                                                builder.field(builder.use("other_index"), "v"),
+                                                builder.field(builder.use("other_index"), "value"),
                                                 builder.use("other_element_type"),
                                             ),
                                             push(
@@ -3210,7 +3212,7 @@ def _composite_implementations(builder, out):
                                             ),
                                         ),
                                     ),
-                                    builder.increment(builder.field(builder.use("other_index"), "v")),
+                                    builder.increment(builder.field(builder.use("other_index"), "value")),
                                 ),
                             ),
                             *drop_reversed(
@@ -3309,7 +3311,7 @@ def _composite_implementations(builder, out):
                                     ),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("llvm_part_count"), "v")),
+                            builder.increment(builder.field(builder.use("llvm_part_count"), "value")),
                         ),
                         builder.sequence(
                             append_code(
@@ -3327,7 +3329,7 @@ def _composite_implementations(builder, out):
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.field(builder.use("llvm_part_count"), "v"), builder.int_of(0)),
+                builder.equal(builder.field(builder.use("llvm_part_count"), "value"), builder.int_of(0)),
                 return_method(builder, builder.option_none(code_value_type(builder))),
             ),
             builder.let(
@@ -3821,7 +3823,9 @@ def _composite_type_object(builder, out):
                             builder.let(
                                 "part_type",
                                 builder.call_method(
-                                    inner_field(builder, "elems"), "get", builder.field(builder.use("part_index"), "v")
+                                    inner_field(builder, "elems"),
+                                    "get",
+                                    builder.field(builder.use("part_index"), "value"),
                                 ),
                             ),
                             push(
@@ -3851,7 +3855,7 @@ def _composite_type_object(builder, out):
                                     builder.module_builder.eval_binding(),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("part_index"), "v")),
+                            builder.increment(builder.field(builder.use("part_index"), "value")),
                         ),
                     ),
                     builder.return_(
@@ -4023,7 +4027,7 @@ def _composite_type_object(builder, out):
                                     _components_parts(builder, builder.use("target_source")),
                                     "target_part",
                                     builder.sequence(
-                                        builder.let("part_key", builder.field(builder.use("part_index"), "v")),
+                                        builder.let("part_key", builder.field(builder.use("part_index"), "value")),
                                         builder.let(
                                             "part_value",
                                             unwrap_method(
@@ -4076,7 +4080,7 @@ def _composite_type_object(builder, out):
                                             builder.use("set_codes"),
                                             code_value_code(builder, builder.use("set_result")),
                                         ),
-                                        builder.increment(builder.field(builder.use("part_index"), "v")),
+                                        builder.increment(builder.field(builder.use("part_index"), "value")),
                                     ),
                                 ),
                                 return_method(
@@ -4215,7 +4219,7 @@ def _composite_type_object(builder, out):
                             code_value_value(builder, builder.use("materialized")),
                         ),
                     ),
-                    builder.let("element_index", builder.record(builder.entry("v", builder.int_of(0)))),
+                    builder.let("element_index", builder.record(builder.entry("value", builder.int_of(0)))),
                     # every element's drop is taken before any failure leaves
                     target_mb.gather_let(builder, "__tuple_drop_failures"),
                     builder.foreach(
@@ -4230,11 +4234,11 @@ def _composite_type_object(builder, out):
                                         target_mb.unwrap_or(
                                             builder,
                                             builder.module_builder.labeled(
-                                                "m",
+                                                "method",
                                                 builder.sequence(
                                                     component(
                                                         builder.use("materialized_value"),
-                                                        builder.field(builder.use("element_index"), "v"),
+                                                        builder.field(builder.use("element_index"), "value"),
                                                         builder.use("element_type"),
                                                     )
                                                 ),
@@ -4260,7 +4264,7 @@ def _composite_type_object(builder, out):
                                     ),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("element_index"), "v")),
+                            builder.increment(builder.field(builder.use("element_index"), "value")),
                         ),
                     ),
                     builder.if_only(
@@ -4367,14 +4371,14 @@ def _array_parts(builder, out):
         out,
         "type_array",
         [
-            builder.let("__index", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("__index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.module_builder.labeled(
                 "__array_parts",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
                             builder.module_builder.operator_ge(
-                                builder.field(builder.use("__index"), "v"), inner_field(builder, "count")
+                                builder.field(builder.use("__index"), "value"), inner_field(builder, "count")
                             ),
                             builder.module_builder.return_label("__array_parts"),
                         ),
@@ -4382,11 +4386,11 @@ def _array_parts(builder, out):
                             builder.use("__part_types"),
                             "put",
                             builder.tuple(
-                                index_key(builder, builder.field(builder.use("__index"), "v")),
+                                index_key(builder, builder.field(builder.use("__index"), "value")),
                                 inner_field(builder, "elem"),
                             ),
                         ),
-                        builder.increment(builder.field(builder.use("__index"), "v")),
+                        builder.increment(builder.field(builder.use("__index"), "value")),
                     )
                 ),
             ),
@@ -4761,9 +4765,9 @@ def _float_literal_function(builder, statements):
 
     def times(count, label, *statements):
         """`stmts` run `n` times (the count cell `<label>_i`)."""
-        counter = builder.field(builder.use(label + "_index"), "v")
+        counter = builder.field(builder.use(label + "_index"), "value")
         return builder.sequence(
-            builder.let(label + "_index", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let(label + "_index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.module_builder.labeled(
                 label,
                 builder.module_builder.loop(
@@ -4773,7 +4777,7 @@ def _float_literal_function(builder, statements):
                             builder.module_builder.return_label(label),
                         ),
                         *statements,
-                        builder.increment(builder.field(builder.use(label + "_index"), "v")),
+                        builder.increment(builder.field(builder.use(label + "_index"), "value")),
                     )
                 ),
             ),
@@ -4783,7 +4787,8 @@ def _float_literal_function(builder, statements):
         """The layout's exponent field holding `value`, most significant bit first."""
         return builder.sequence(
             builder.let(
-                "exponent_state", builder.record(builder.entry("v", value), builder.entry("power", builder.int_of(1)))
+                "exponent_state",
+                builder.record(builder.entry("value", value), builder.entry("power", builder.int_of(1))),
             ),
             times(
                 builder.module_builder.operator_sub(builder.field(layout, "exponent"), builder.int_of(1)),
@@ -4800,15 +4805,15 @@ def _float_literal_function(builder, statements):
                 "exponent_bit",
                 builder.if_else(
                     builder.module_builder.operator_ge(
-                        builder.field(builder.use("exponent_state"), "v"),
+                        builder.field(builder.use("exponent_state"), "value"),
                         builder.field(builder.use("exponent_state"), "power"),
                     ),
                     builder.sequence(
                         bit(1),
                         builder.module_builder.set(
-                            builder.field(builder.use("exponent_state"), "v"),
+                            builder.field(builder.use("exponent_state"), "value"),
                             builder.module_builder.operator_sub(
-                                builder.field(builder.use("exponent_state"), "v"),
+                                builder.field(builder.use("exponent_state"), "value"),
                                 builder.field(builder.use("exponent_state"), "power"),
                             ),
                         ),
@@ -4909,19 +4914,19 @@ def _float_literal_function(builder, statements):
             builder.module_builder.operator_sub(builder.field(state, "magnitude"), double_constant(1.0)),
         ),
         # the bias: 2^(exponent - 1) - 1
-        builder.let("bias", builder.record(builder.entry("v", builder.int_of(1)))),
+        builder.let("bias", builder.record(builder.entry("value", builder.int_of(1)))),
         times(
             builder.module_builder.operator_sub(builder.field(layout, "exponent"), builder.int_of(1)),
             "bias_power",
             builder.module_builder.set(
-                builder.field(builder.use("bias"), "v"),
-                builder.module_builder.operator_mul(builder.field(builder.use("bias"), "v"), builder.int_of(2)),
+                builder.field(builder.use("bias"), "value"),
+                builder.module_builder.operator_mul(builder.field(builder.use("bias"), "value"), builder.int_of(2)),
             ),
         ),
         exponent_bits(
             builder.module_builder.operator_add(
                 builder.field(state, "exponent"),
-                builder.module_builder.operator_sub(builder.field(builder.use("bias"), "v"), builder.int_of(1)),
+                builder.module_builder.operator_sub(builder.field(builder.use("bias"), "value"), builder.int_of(1)),
             )
         ),
         builder.if_only(builder.field(layout, "explicit"), bit(1)),
@@ -4956,17 +4961,18 @@ def _float_literal_function(builder, statements):
         ),
         builder.let("digits", builder.list_new(string_type(builder))),
         builder.let(
-            "nibble", builder.record(builder.entry("v", builder.int_of(0)), builder.entry("count", builder.int_of(0)))
+            "nibble",
+            builder.record(builder.entry("value", builder.int_of(0)), builder.entry("count", builder.int_of(0))),
         ),
         builder.foreach(
             builder.use("bits"),
             "bit",
             builder.sequence(
                 builder.module_builder.set(
-                    builder.field(builder.use("nibble"), "v"),
+                    builder.field(builder.use("nibble"), "value"),
                     builder.module_builder.operator_add(
                         builder.module_builder.operator_mul(
-                            builder.field(builder.use("nibble"), "v"), builder.int_of(2)
+                            builder.field(builder.use("nibble"), "value"), builder.int_of(2)
                         ),
                         builder.use("bit"),
                     ),
@@ -4981,10 +4987,10 @@ def _float_literal_function(builder, statements):
                             builder.call_method(
                                 builder.use("hex_digits"),
                                 "get",
-                                to_string(builder, builder.field(builder.use("nibble"), "v")),
+                                to_string(builder, builder.field(builder.use("nibble"), "value")),
                             ),
                         ),
-                        builder.module_builder.set(builder.field(builder.use("nibble"), "v"), builder.int_of(0)),
+                        builder.module_builder.set(builder.field(builder.use("nibble"), "value"), builder.int_of(0)),
                         builder.module_builder.set(builder.field(builder.use("nibble"), "count"), builder.int_of(0)),
                     ),
                 ),
@@ -5252,11 +5258,11 @@ def _define_asm_type(builder, statements):
                     builder.use("asm_parameter_types"),
                     "put",
                     builder.tuple(
-                        to_string(builder, builder.field(builder.use("asm_parameter_count"), "v")),
+                        to_string(builder, builder.field(builder.use("asm_parameter_count"), "value")),
                         builder.use("asm_parameter"),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("asm_parameter_count"), "v")),
+                builder.increment(builder.field(builder.use("asm_parameter_count"), "value")),
             ),
         ),
         builder.foreach(
@@ -5268,7 +5274,8 @@ def _define_asm_type(builder, statements):
                         builder,
                         builder.module_builder.operator_lt(builder.use("asm_indirect_index"), number(builder, 0)),
                         builder.module_builder.operator_ge(
-                            builder.use("asm_indirect_index"), builder.field(builder.use("asm_parameter_count"), "v")
+                            builder.use("asm_indirect_index"),
+                            builder.field(builder.use("asm_parameter_count"), "value"),
                         ),
                     ),
                     return_method(
@@ -5414,19 +5421,19 @@ def _llvm_module_metadata_method(builder):
                                 ),
                             ),
                         ),
-                        builder.let("duplicate", builder.record(builder.entry("v", builder.int_of(0)))),
+                        builder.let("duplicate", builder.record(builder.entry("value", builder.int_of(0)))),
                         builder.foreach(
                             inner_field(builder, "dependency_keys"),
                             "dependency_key",
                             builder.if_only(
                                 builder.equal(builder.use("dependency_key"), builder.use("key")),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("duplicate"), "v"), number(builder, 1)
+                                    builder.field(builder.use("duplicate"), "value"), number(builder, 1)
                                 ),
                             ),
                         ),
                         builder.if_only(
-                            builder.equal(builder.field(builder.use("duplicate"), "v"), number(builder, 0)),
+                            builder.equal(builder.field(builder.use("duplicate"), "value"), number(builder, 0)),
                             builder.sequence(
                                 push(builder, inner_field(builder, "dependency_keys"), builder.use("key")),
                                 push(builder, inner_field(builder, "meta"), builder.use("arg")),
@@ -5465,7 +5472,7 @@ def _llvm_module_render(builder, statements):
             builder.let("gathered_constants", builder.list_new(lowered_object_type(builder, "global_definition"))),
             builder.let("global_names", builder.list_new(string_type(builder))),
             builder.foreach(
-                builder.use("bs"),
+                builder.use("needs_met"),
                 "gathered",
                 builder.sequence(
                     builder.foreach(
@@ -5482,19 +5489,19 @@ def _llvm_module_render(builder, statements):
                                     "global_name",
                                     builder.call_method(builder.use("global_item"), "name", builder.tuple()),
                                 ),
-                                builder.let("duplicate", builder.record(builder.entry("v", bool_false(builder)))),
+                                builder.let("duplicate", builder.record(builder.entry("value", bool_false(builder)))),
                                 builder.foreach(
                                     builder.use("global_names"),
                                     "seen_name",
                                     builder.if_only(
                                         builder.equal(builder.use("seen_name"), builder.use("global_name")),
                                         builder.module_builder.set(
-                                            builder.field(builder.use("duplicate"), "v"), builder.boolean(True)
+                                            builder.field(builder.use("duplicate"), "value"), builder.boolean(True)
                                         ),
                                     ),
                                 ),
                                 builder.if_only(
-                                    builder.not_(builder.field(builder.use("duplicate"), "v")),
+                                    builder.not_(builder.field(builder.use("duplicate"), "value")),
                                     builder.sequence(
                                         push(builder, builder.use("global_names"), builder.use("global_name")),
                                         push(builder, builder.use(dest), builder.use("global_item")),
@@ -5741,7 +5748,7 @@ def _llvm_module_render(builder, statements):
             ),
             push(builder, builder.use("out"), builder.string("!llvm.dbg.cu = !{!0}")),
             push(builder, builder.use("out"), builder.string("!llvm.module.flags = !{!1, !2}")),
-            builder.let("debug_index", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("debug_index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
                 inner_field(builder, "debug_nodes"),
                 "node",
@@ -5751,12 +5758,12 @@ def _llvm_module_render(builder, statements):
                         builder.use("out"),
                         builder.concatenate(
                             builder.string("!"),
-                            to_string(builder, builder.field(builder.use("debug_index"), "v")),
+                            to_string(builder, builder.field(builder.use("debug_index"), "value")),
                             builder.string(" = "),
                             builder.use("node"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("debug_index"), "v")),
+                    builder.increment(builder.field(builder.use("debug_index"), "value")),
                 ),
             ),
             # no `target datalayout` nor `target triple`: both are the triple's, named by the platform layer's build
@@ -6364,7 +6371,7 @@ def _plain_tail(builder):
             builder.sequence(
                 builder.if_only(
                     builder.module_builder.operator_ge(
-                        builder.field(builder.use("slot_index"), "index"), builder.field(builder.use("sstart"), "v")
+                        builder.field(builder.use("slot_index"), "index"), builder.field(builder.use("sstart"), "value")
                     ),
                     push(builder, builder.use("allocas"), builder.use("slot")),
                 ),
@@ -7227,7 +7234,7 @@ def _function_pointer_dependency_functions(builder, statements):
                                 builder,
                                 "type_array",
                                 builder.entry("elem", argument(builder, "elem")),
-                                builder.entry("count", builder.field(builder.use("key_count"), "v")),
+                                builder.entry("count", builder.field(builder.use("key_count"), "value")),
                             ),
                         ),
                         builder.entry(
@@ -8840,13 +8847,13 @@ def module(builder):
                 builder.not_(builder.field(builder.use("tuple_types"), "is_some")),
                 return_method(builder, bool_false(builder)),
             ),
-            builder.let("count", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("count", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
                 builder.field(builder.use("tuple_types"), "value"),
                 "_",
-                builder.increment(builder.field(builder.use("count"), "v")),
+                builder.increment(builder.field(builder.use("count"), "value")),
             ),
-            builder.return_(builder.equal(builder.field(builder.use("count"), "v"), number(builder, 0))),
+            builder.return_(builder.equal(builder.field(builder.use("count"), "value"), number(builder, 0))),
         ),
     )
     function_implementation(
@@ -9000,7 +9007,7 @@ def module(builder):
                                             _llvm_value_new(
                                                 builder,
                                                 _integer_type(builder, "i32"),
-                                                to_string(builder, builder.field(builder.use("part_index"), "v")),
+                                                to_string(builder, builder.field(builder.use("part_index"), "value")),
                                             ),
                                         ),
                                     ),
@@ -9020,7 +9027,7 @@ def module(builder):
                                     builder.entry("out", argument(builder, "out")),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("part_index"), "v")),
+                            builder.increment(builder.field(builder.use("part_index"), "value")),
                         ),
                     ),
                 ),
@@ -9544,7 +9551,7 @@ def module(builder):
                                     _llvm_value_new(
                                         builder,
                                         _integer_type(builder, "i32"),
-                                        to_string(builder, builder.field(builder.use("part_index"), "v")),
+                                        to_string(builder, builder.field(builder.use("part_index"), "value")),
                                     ),
                                 ),
                             ),
@@ -9565,7 +9572,7 @@ def module(builder):
                                         builder.call_method(
                                             builder.use("components"),
                                             "get",
-                                            builder.field(builder.use("part_index"), "v"),
+                                            builder.field(builder.use("part_index"), "value"),
                                         ),
                                     ),
                                 ),
@@ -9644,7 +9651,7 @@ def module(builder):
                     ),
                     append_code(builder, builder.use("out"), builder.field(builder.use("bind_result"), "code")),
                     push(builder, builder.use("part_bindings"), builder.field(builder.use("bind_result"), "binding")),
-                    builder.increment(builder.field(builder.use("part_index"), "v")),
+                    builder.increment(builder.field(builder.use("part_index"), "value")),
                 ),
             ),
             builder.return_(
@@ -9992,7 +9999,7 @@ def module(builder):
                     _llvm_value_memory(
                         builder,
                         builder.call_method(
-                            builder.field(builder.use("field_found"), "value", "m"), "ty", builder.tuple()
+                            builder.field(builder.use("field_found"), "value", "member"), "ty", builder.tuple()
                         ),
                         builder.use("register"),
                     ),
@@ -10054,7 +10061,7 @@ def module(builder):
                     builder,
                     builder.option_type_lowered_some(
                         builder.call_method(
-                            builder.field(builder.use("view_found"), "value", "m"), "ty", builder.tuple()
+                            builder.field(builder.use("view_found"), "value", "member"), "ty", builder.tuple()
                         )
                     ),
                 ),
@@ -10181,7 +10188,9 @@ def module(builder):
             ),
             builder.let(
                 "after_type",
-                builder.call_method(builder.field(builder.use("field_found"), "value", "m"), "ty", builder.tuple()),
+                builder.call_method(
+                    builder.field(builder.use("field_found"), "value", "member"), "ty", builder.tuple()
+                ),
             ),
             builder.let("i32", _integer_type(builder, "i32")),
             builder.let("after_address", _fresh(builder, argument(builder, "mod"))),
@@ -10577,9 +10586,11 @@ def module(builder):
                 "_",
                 builder.sequence(
                     push(
-                        builder, builder.use("keys"), index_key(builder, builder.field(builder.use("key_index"), "v"))
+                        builder,
+                        builder.use("keys"),
+                        index_key(builder, builder.field(builder.use("key_index"), "value")),
                     ),
-                    builder.increment(builder.field(builder.use("key_index"), "v")),
+                    builder.increment(builder.field(builder.use("key_index"), "value")),
                 ),
             ),
             builder.return_(_composite_type(builder, builder.use("arg"), builder.use("keys"), _held_new(builder))),
@@ -11175,7 +11186,7 @@ def module(builder):
                                 builder,
                                 "type_array",
                                 builder.entry("elem", argument(builder, "elem")),
-                                builder.entry("count", builder.field(builder.use("count"), "v")),
+                                builder.entry("count", builder.field(builder.use("count"), "value")),
                             ),
                         ),
                         builder.entry(
@@ -11264,7 +11275,7 @@ def module(builder):
                                 builder.entry(
                                     "count",
                                     builder.module_builder.operator_add(
-                                        builder.field(builder.use("count"), "v"), builder.int_of(1)
+                                        builder.field(builder.use("count"), "value"), builder.int_of(1)
                                     ),
                                 ),
                             ),
@@ -11300,7 +11311,7 @@ def module(builder):
                         builder.stage(
                             builder.tuple(
                                 graft(builder, builder.use("pointer")),
-                                builder.lower(builder.field(builder.use("count"), "v")),
+                                builder.lower(builder.field(builder.use("count"), "value")),
                             )
                         ),
                     ),
@@ -12646,7 +12657,7 @@ def module(builder):
                             ),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("instruction_index"), "v")),
+                    builder.increment(builder.field(builder.use("instruction_index"), "value")),
                 ),
             ),
             _flush_pending(builder),
@@ -13953,7 +13964,7 @@ def module(builder):
             builder.entry(
                 "at_place",
                 builder.module_builder.labeled(
-                    "m",
+                    "method",
                     builder.sequence(
                         # the pointee check, the pointer and the key are all taken before any failure leaves
                         *target_mb.deferred_method(
@@ -14677,7 +14688,7 @@ def module(builder):
                 ),
             ),
             builder.let("parts", builder.list_new(string_type(builder))),
-            builder.let("not_constant", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("not_constant", builder.record(builder.entry("value", builder.int_of(0)))),
             # every field is taken and converted before any failure leaves
             target_mb.gather_let(builder, "__struct_failures"),
             builder.foreach(
@@ -14721,7 +14732,7 @@ def module(builder):
                         builder.if_only(
                             is_target_code(builder, code_value_code(builder, builder.use("operand"))),
                             builder.module_builder.set(
-                                builder.field(builder.use("not_constant"), "v"), number(builder, 1)
+                                builder.field(builder.use("not_constant"), "value"), number(builder, 1)
                             ),
                         ),
                         push(
@@ -14735,7 +14746,7 @@ def module(builder):
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.field(builder.use("not_constant"), "v"), number(builder, 1)),
+                builder.equal(builder.field(builder.use("not_constant"), "value"), number(builder, 1)),
                 target_mb.fail_collect(builder, "__struct_failures", builder.sequence())(
                     "struct initializer field is not a constant"
                 ),
@@ -14953,7 +14964,7 @@ def module(builder):
                 ),
             ),
             builder.let("other_parameters", builder.map_new(string_type(builder), eval_type(builder))),
-            builder.let("other_count", builder.record(builder.entry("v", builder.int_of(0)))),
+            builder.let("other_count", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
                 lowered_interface_call_no_argument(
                     builder,
@@ -14967,10 +14978,11 @@ def module(builder):
                         builder.use("other_parameters"),
                         "put",
                         builder.tuple(
-                            to_string(builder, builder.field(builder.use("other_count"), "v")), builder.use("parameter")
+                            to_string(builder, builder.field(builder.use("other_count"), "value")),
+                            builder.use("parameter"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("other_count"), "v")),
+                    builder.increment(builder.field(builder.use("other_count"), "value")),
                 ),
             ),
             builder.let(
@@ -14982,7 +14994,7 @@ def module(builder):
                 builder.sequence(
                     builder.if_only(
                         builder.module_builder.operator_lt(
-                            builder.field(builder.use("state"), "i"), builder.field(builder.use("other_count"), "v")
+                            builder.field(builder.use("state"), "i"), builder.field(builder.use("other_count"), "value")
                         ),
                         builder.if_only(
                             builder.not_(
@@ -15007,7 +15019,7 @@ def module(builder):
                 and_bool(
                     builder,
                     builder.equal(
-                        builder.field(builder.use("state"), "i"), builder.field(builder.use("other_count"), "v")
+                        builder.field(builder.use("state"), "i"), builder.field(builder.use("other_count"), "value")
                     ),
                     builder.equal(builder.field(builder.use("state"), "same"), number(builder, 1)),
                 )

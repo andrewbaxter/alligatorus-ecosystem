@@ -19,7 +19,7 @@ REFUSALS = {
 
 def bind_libs(builder, kit, top):
     """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
-    slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
+    slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `llvm_module`)."""
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
@@ -39,15 +39,15 @@ def bind_text(builder, top):
 
 
 def coro(builder, kit, top, name, parameters, function_type, body, spawned=True):
-    """The coroutine `name` (module `ll`) over its parameter names, its type binding `function_type` and its body; when
-    `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
+    """The coroutine `name` (module `llvm_module`) over its parameter names, its type binding `function_type` and its
+    body; when `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
     top.append(
         builder.let(
             name,
             builder.call(
                 kit.llvm("coro_fn"),
                 builder.record(
-                    entry("mod", builder.use("ll")),
+                    entry("mod", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
                     entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
                     entry("ty", builder.use(function_type)),

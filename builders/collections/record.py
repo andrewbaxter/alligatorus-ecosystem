@@ -248,14 +248,14 @@ def record_handle(builder, statements, description):
                     builder,
                     "__place",
                     argument(builder, "value"),
-                    builder.field(builder.use("found_field"), "value", "m"),
+                    builder.field(builder.use("found_field"), "value", "member"),
                     inner_field(builder, "layout_pointer"),
                     "stored_type",
                     fail_return(builder),
                 ),
                 builder.if_only(
                     builder.not_(
-                        _field_access(builder, builder.field(builder.use("found_field"), "value", "m"), "drops")
+                        _field_access(builder, builder.field(builder.use("found_field"), "value", "member"), "drops")
                     ),
                     return_method(builder, ok_code_value(builder, builder.use("__place"))),
                 ),
@@ -361,7 +361,7 @@ def store_parts(builder, label):
                         )
                     ),
                 ),
-                builder.let("field_object", builder.field(builder.use("found_field"), "value", "m")),
+                builder.let("field_object", builder.field(builder.use("found_field"), "value", "member")),
                 builder.let(
                     "value_code_value",
                     unwrap_or(
@@ -648,7 +648,7 @@ def _field_of_key(builder, label):
                 ),
             ),
         ),
-        builder.let("field_object", builder.field(builder.use("found_field"), "value", "m")),
+        builder.let("field_object", builder.field(builder.use("found_field"), "value", "member")),
     ]
 
 
@@ -736,7 +736,7 @@ def take_parts(builder):
         # the field is taken into a binding before the rest drops and the record is freed; a field that drops leaves
         # the block by its move
         return builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 builder.let("__handle", graft(builder, builder.use("handle_code_value"))),
                 builder.let(
@@ -750,7 +750,7 @@ def take_parts(builder):
                     builder.lower(builder.use("rest")),
                     builder.tuple(builder.use("__handle"), graft(builder, builder.use("key_code_value"))),
                 ),
-                builder.module_builder.return_to("m", result),
+                builder.module_builder.return_to("method", result),
             ),
         )
 
@@ -909,7 +909,7 @@ def record_constructors(builder, statements, target):
                 staged_in(
                     builder,
                     builder.module_builder.labeled(
-                        "m",
+                        "method",
                         builder.sequence(
                             # the allocation as the struct's pointer: the handle's representation
                             builder.let(
@@ -934,7 +934,7 @@ def record_constructors(builder, statements, target):
                                 builder.tuple(builder.use("__pointer"), graft(builder, argument(builder, "argument"))),
                             ),
                             builder.module_builder.return_to(
-                                "m",
+                                "method",
                                 builder.module_builder.as_(
                                     builder.use("__pointer"), builder.lower(inner_field(builder, "record_handle"))
                                 ),

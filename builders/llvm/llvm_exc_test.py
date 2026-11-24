@@ -74,7 +74,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "check",
             ["value"],
             "check_function_type",
@@ -273,7 +273,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "take_record",
             ["labels_record", "value"],
             "take_record_function_type",
@@ -385,7 +385,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "take_vector",
             ["vector", "value"],
             "take_vector_function_type",
@@ -437,7 +437,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "take_token",
             ["token", "value"],
             "take_token_function_type",
@@ -453,7 +453,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "held",
             ["value"],
             "check_function_type",
@@ -476,7 +476,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "middle",
             ["value"],
             "check_function_type",
@@ -493,7 +493,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "wide",
             ["value"],
             "wide_function_type",
@@ -507,7 +507,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "void_check",
             ["value"],
             "void_check_function_type",
@@ -519,7 +519,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "rethrow",
             ["value"],
             "check_function_type",
@@ -542,7 +542,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "owned_throw",
             ["value"],
             "owned_throw_function_type",
@@ -564,7 +564,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "owned_pass",
             ["value"],
             "owned_throw_function_type",
@@ -582,7 +582,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "owned_rethrow",
             ["value"],
             "owned_throw_function_type",
@@ -606,7 +606,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "union_throw",
             ["value"],
             "union_throw_function_type",
@@ -629,7 +629,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "union_pass",
             ["value"],
             "union_throw_function_type",
@@ -648,7 +648,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "union_finally",
             ["value"],
             "union_throw_function_type",
@@ -673,7 +673,7 @@ def module(builder, mode=APP):
         func(
             builder,
             "llvm",
-            "ll",
+            "llvm_module",
             "union_rethrow",
             ["value"],
             "union_throw_function_type",
@@ -1061,7 +1061,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
@@ -1069,5 +1069,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP if error_mode else mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(
+        root_mode_finish(APP if error_mode else mode, builder, builder.use("platform"), builder.use("llvm_module"))
+    )
     return top

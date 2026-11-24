@@ -16,7 +16,7 @@ def module(builder, imports, checks):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    kit.text(top, "nl", "\n")
+    kit.text(top, "newline", "\n")
     count = [0]
     use = builder.use
 

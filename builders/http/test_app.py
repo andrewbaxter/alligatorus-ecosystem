@@ -170,7 +170,7 @@ def module(builder, mode=APP, instrumented=False):
     kit = Kit(builder)
     top = []
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libs(builder, kit, top)
     # the sink buffer's raw storage (the sink check alone reads vec's `data_key`)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
@@ -1073,7 +1073,7 @@ def module(builder, mode=APP, instrumented=False):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("ll")),
+                    entry("mod", use("llvm_module")),
                     entry("params", builder.tuple()),
                     entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(body)),
@@ -1081,5 +1081,5 @@ def module(builder, mode=APP, instrumented=False):
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

@@ -164,11 +164,11 @@ def _list_set(builder, list_, index, value):
 
 
 def _cell(builder, name, initial):
-    return builder.let(name, builder.record(builder.entry("v", initial)))
+    return builder.let(name, builder.record(builder.entry("value", initial)))
 
 
 def _cell_value(builder, name):
-    return builder.field(builder.use(name), "v")
+    return builder.field(builder.use(name), "value")
 
 
 def _cell_set(builder, name, value):

@@ -89,7 +89,7 @@ def module(builder, mode):
             )
         )
 
-    top.append(builder.let("text_ok", builder.call_method(builder.use("ll"), "cstr", builder.string("ok"))))
+    top.append(builder.let("text_ok", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("ok"))))
     # A function taking a `level_1` reference: the parameter is live at level 1 inside it and released when it returns.
     top.append(
         builder.let(
@@ -245,7 +245,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("platform"), "main_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("main_function_type")),
                         builder.entry("body", builder.stage(body)),
@@ -253,7 +253,7 @@ def module(builder, mode):
                 ),
             )
         )
-        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     elif mode in (ERR, ERR_REASSIGN, ERR_RETURN):
         function_type = builder.use("void_function_type")
         if mode == ERR:
@@ -300,7 +300,7 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", function_type),
@@ -313,7 +313,10 @@ def module(builder, mode):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )

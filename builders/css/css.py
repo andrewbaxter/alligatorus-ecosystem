@@ -4368,7 +4368,7 @@ def _match_functions(builder, statements):
                         builder, "starts", entry("text", builder.use("name")), entry("prefix", builder.string("--"))
                     ),
                 ),
-                builder.module_builder.return_label("m"),
+                builder.module_builder.return_label("method"),
             ),
             builder.let(
                 "key",
@@ -4446,11 +4446,11 @@ def _match_functions(builder, statements):
                         CSS_WIDE_KEYWORDS,
                     ),
                 ),
-                builder.module_builder.return_label("m"),
+                builder.module_builder.return_label("method"),
             ),
             builder.if_only(
                 _call(builder, "substituted", builder.use("declaration_values")),
-                builder.module_builder.return_label("m"),
+                builder.module_builder.return_label("method"),
             ),
             builder.let(
                 "match",

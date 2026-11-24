@@ -3034,7 +3034,7 @@ def module(builder):
             ),
             count_let(builder, "hit_count"),
             count_loop(builder, "hit_count", builder.use("hits")),
-            builder.let("count", builder.field(builder.use("hit_count"), "v")),
+            builder.let("count", builder.field(builder.use("hit_count"), "value")),
             builder.if_only(
                 builder.equal(builder.use("count"), number(builder, 0)),
                 builder.sequence(

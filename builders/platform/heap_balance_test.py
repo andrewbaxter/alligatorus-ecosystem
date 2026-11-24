@@ -22,7 +22,7 @@ def module(builder, variant):
     top = []
     kit.bind(top)
     use = builder.use
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
 
@@ -59,7 +59,7 @@ def module(builder, variant):
             builder.call(
                 builder.field(use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", use("ll")),
+                    builder.entry("mod", use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", use("main_fn_t")),
                     builder.entry("body", builder.stage(builder.sequence(*body))),
@@ -67,5 +67,5 @@ def module(builder, variant):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, use("platform"), use("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("llvm_module")))
     return top

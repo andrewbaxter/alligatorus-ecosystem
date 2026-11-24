@@ -53,19 +53,18 @@ Borrows come only from owned values: a plain `under` value (a plain local, param
 does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
 value lent by reference is made owned first (destructor.atz's `local(T)`, an owned type with a destroy that does
 nothing); one that is only read is passed by value. A raw pointer or a host handle re-enters as a borrow only in the
-sys layers (registry.py `SYS_IMPORTERS`), through lifetimes-sys.atz's `unchecked(B)` (borrows.py's `lbun`): a fresh
-root nothing checks against. The other direction is refused: a borrow of an owned binding never
-becomes a plain `under` value (as one it could be stored and outlive the borrow), so a parameter, field or element
-that wants the value takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the
-plain value: a host import's argument (values.atz's `plain_aspect`, asked by the targets' import and extern calls:
-tracking ends at the foreign boundary) and the sys surface's `raw` field of the reference (borrows.py's `braw`, named
-by destructor-sys.atz's `raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture
-or global typed as the raw pointer whose holder keeps the owner alive while it is used; the word `raw` finds every
-such place. A borrow type is refused as a field or element type: a reference kept in an
-aggregate is a level reference `L<i>` of a set, and the aggregate is bound as a leveled owned type above i
-(destructor.leveled: its bindings are live at their level from the moment they bind, and the owner at level i
-cannot drop, move or reassign while they live). An owned binding takes a level when a reference to it converts to
-`L<i>` (once), or at bind when its type is leveled.
+sys layers (registry.py `SYS_IMPORTERS`), through lifetimes-sys.atz's `unchecked(B)` (borrows.py's `unchecked_borrow`):
+a fresh root nothing checks against. The other direction is refused: a borrow of an owned binding never becomes a plain
+`under` value (as one it could be stored and outlive the borrow), so a parameter, field or element that wants the value
+takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the plain value: a host
+import's argument (values.atz's `plain_aspect`, asked by the targets' import and extern calls: tracking ends at the
+foreign boundary) and the sys surface's `raw` field of the reference (borrows.py's `braw`, named by destructor-sys.atz's
+`raw_key`: sys layers only, a plain `.raw()` call is refused), for a field, closure capture or global typed as the raw
+pointer whose holder keeps the owner alive while it is used; the word `raw` finds every such place. A borrow type is
+refused as a field or element type: a reference kept in an aggregate is a level reference `L<i>` of a set, and the
+aggregate is bound as a leveled owned type above i (destructor.leveled: its bindings are live at their level from the
+moment they bind, and the owner at level i cannot drop, move or reassign while they live). An owned binding takes a
+level when a reference to it converts to `L<i>` (once), or at bind when its type is leveled.
 """
 
 import functools
@@ -236,12 +235,12 @@ def _error_add(builder, errors, location, message):
 
 
 def _errors_leave(builder, errors):
-    """Statement: a lifetime set method (label `m`, an eresult of an int) leaves with the errors gathered in `errors`,
-    if any."""
+    """Statement: a lifetime set method (label `method`, an eresult of an int) leaves with the errors gathered in
+    `errors`, if any."""
     return builder.if_only(
         builder.not_(builder.equal(builder.field(builder.use(errors), "len"), builder.int_of(0))),
         builder.module_builder.return_to(
-            "m", builder.eresult_errors(builder.module_builder.types_int_box(), builder.use(errors))
+            "method", builder.eresult_errors(builder.module_builder.types_int_box(), builder.use(errors))
         ),
     )
 
@@ -262,7 +261,7 @@ def _owner_binding(builder, inner, owner_type, level, set_, state, tracker_id):
         entry("owner_type", owner_type),
         entry("level", level),
         entry("set", set_),
-        entry("st", state),
+        entry("state", state),
         entry("tracker_id", tracker_id),
     )
 
@@ -349,15 +348,16 @@ def _borrow_functions(builder, out):
             builder,
             count_let(builder, "second_count"),
             count_loop(builder, "second_count", argument(builder, "second_path")),
-            builder.let("index", builder.record(entry("v", builder.int_of(0)))),
-            builder.let("related", builder.record(entry("v", builder.int_of(1)))),
+            builder.let("index", builder.record(entry("value", builder.int_of(0)))),
+            builder.let("related", builder.record(entry("value", builder.int_of(1)))),
             builder.foreach(
                 argument(builder, "first_path"),
                 "first_key",
                 builder.sequence(
                     builder.if_only(
                         builder.module_builder.operator_lt(
-                            builder.field(builder.use("index"), "v"), builder.field(builder.use("second_count"), "v")
+                            builder.field(builder.use("index"), "value"),
+                            builder.field(builder.use("second_count"), "value"),
                         ),
                         builder.if_only(
                             builder.not_(
@@ -366,17 +366,19 @@ def _borrow_functions(builder, out):
                                     builder.call_method(
                                         argument(builder, "second_path"),
                                         "get",
-                                        builder.field(builder.use("index"), "v"),
+                                        builder.field(builder.use("index"), "value"),
                                     ),
                                 )
                             ),
-                            builder.module_builder.set(builder.field(builder.use("related"), "v"), builder.int_of(0)),
+                            builder.module_builder.set(
+                                builder.field(builder.use("related"), "value"), builder.int_of(0)
+                            ),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("index"), "v")),
+                    builder.increment(builder.field(builder.use("index"), "value")),
                 ),
             ),
-            builder.return_(builder.equal(builder.field(builder.use("related"), "v"), builder.int_of(1))),
+            builder.return_(builder.equal(builder.field(builder.use("related"), "value"), builder.int_of(1))),
         ),
     )
     function_definition(
@@ -395,8 +397,8 @@ def _borrow_functions(builder, out):
             builder,
             count_let(builder, "second_count"),
             count_loop(builder, "second_count", argument(builder, "second_path")),
-            builder.let("index", builder.record(entry("v", builder.int_of(0)))),
-            builder.let("same", builder.record(entry("v", builder.int_of(1)))),
+            builder.let("index", builder.record(entry("value", builder.int_of(0)))),
+            builder.let("same", builder.record(entry("value", builder.int_of(1)))),
             builder.let("common_prefix", builder.list_new(builder.module_builder.types_constkey())),
             builder.foreach(
                 argument(builder, "first_path"),
@@ -405,24 +407,26 @@ def _borrow_functions(builder, out):
                     builder.if_only(
                         and_bool(
                             builder,
-                            builder.equal(builder.field(builder.use("same"), "v"), builder.int_of(1)),
+                            builder.equal(builder.field(builder.use("same"), "value"), builder.int_of(1)),
                             builder.module_builder.operator_lt(
-                                builder.field(builder.use("index"), "v"),
-                                builder.field(builder.use("second_count"), "v"),
+                                builder.field(builder.use("index"), "value"),
+                                builder.field(builder.use("second_count"), "value"),
                             ),
                         ),
                         builder.if_else(
                             builder.equal(
                                 builder.use("first_key"),
                                 builder.call_method(
-                                    argument(builder, "second_path"), "get", builder.field(builder.use("index"), "v")
+                                    argument(builder, "second_path"),
+                                    "get",
+                                    builder.field(builder.use("index"), "value"),
                                 ),
                             ),
                             builder.push(builder.use("common_prefix"), builder.use("first_key")),
-                            builder.module_builder.set(builder.field(builder.use("same"), "v"), builder.int_of(0)),
+                            builder.module_builder.set(builder.field(builder.use("same"), "value"), builder.int_of(0)),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("index"), "v")),
+                    builder.increment(builder.field(builder.use("index"), "value")),
                 ),
             ),
             builder.return_(builder.use("common_prefix")),
@@ -458,11 +462,13 @@ def _set_borrow_methods(builder, out):
 
     def ok_zero():
         return builder.module_builder.return_to(
-            "m", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
+            "method", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
         )
 
     def ok(value):
-        return builder.module_builder.return_to("m", builder.eresult_ok(builder.module_builder.types_int_box(), value))
+        return builder.module_builder.return_to(
+            "method", builder.eresult_ok(builder.module_builder.types_int_box(), value)
+        )
 
     def resolve(bind):
         """Statements binding `bind` to the state (an option) of the root `arg.root` in the method's context."""
@@ -491,14 +497,14 @@ def _set_borrow_methods(builder, out):
         ]
 
     def resolved(bind):
-        """Statements binding `bind` to the state of `arg.root`, leaving (label `m`) with the error when the root is
-        out of scope."""
+        """Statements binding `bind` to the state of `arg.root`, leaving (label `method`) with the error when the root
+        is out of scope."""
         return [
             *resolve(bind + "_option"),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_option"), "is_some")),
                 builder.module_builder.return_to(
-                    "m",
+                    "method",
                     builder.eresult_error(
                         builder.module_builder.types_int_box(),
                         argument(builder, "loc"),
@@ -513,7 +519,7 @@ def _set_borrow_methods(builder, out):
         return builder.field(builder.use(state), "stakes")
 
     def stake_of(stake_list, id_, bind):
-        """Statements binding `bind.r` to the stake of reservation `id_` in `stake_list`, an option."""
+        """Statements binding `bind.found` to the stake of reservation `id_` in `stake_list`, an option."""
         return target_mb.find_in(
             builder,
             stake_list,
@@ -524,10 +530,10 @@ def _set_borrow_methods(builder, out):
         )
 
     def conflict_check(state, root, path, kind, location, excepts, what, via):
-        """Statements leaving the method (label `m`) with an error for every live stake of the state `state` (of the
-        root with id `root`) other than those in `excepts` (the user's own reservations) and those in `via` (the
-        payload bindings the user reaches the root through: it derives from their borrows) that conflicts with a
-        `kind` use of `path`."""
+        """Statements leaving the method (label `method`) with an error for every live stake of the state `state` (of
+        the root with id `root`) other than those in `excepts` (the user's own reservations) and those in `via` (the
+        payload bindings the user reaches the root through: it derives from their borrows) that conflicts with a `kind`
+        use of `path`."""
         stake_variable = fresh("__stake")
         errors_variable = fresh("__conflicts")
         excepted_variable = fresh("__excepted")
@@ -746,7 +752,7 @@ def _set_borrow_methods(builder, out):
                             "__found",
                         ),
                         builder.if_else(
-                            builder.field(builder.use("__found"), "r", "is_some"),
+                            builder.field(builder.use("__found"), "found", "is_some"),
                             builder.sequence(
                                 builder.let("__joined", builder.list_new(stake_type(builder))),
                                 builder.foreach(
@@ -825,7 +831,7 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 *resolved("root_state"),
                 *conflict_check(
@@ -869,7 +875,7 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 *resolved("root_state"),
                 builder.let("excepted", builder.list_new(int_type(builder))),
@@ -909,7 +915,7 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 *resolved("root_state"),
                 *stake_put(
@@ -947,10 +953,10 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 *resolved("root_state"),
-                builder.let("derived_path", builder.record(entry("v", argument(builder, "path")))),
+                builder.let("derived_path", builder.record(entry("value", argument(builder, "path")))),
                 builder.if_only(
                     builder.field(argument(builder, "from"), "is_some"),
                     builder.sequence(
@@ -958,15 +964,15 @@ def _set_borrow_methods(builder, out):
                             stakes("root_state"), builder.field(argument(builder, "from"), "value"), "__from_stake"
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__from_stake"), "r", "is_some"),
+                            builder.field(builder.use("__from_stake"), "found", "is_some"),
                             builder.sequence(
                                 *path_concatenate(
-                                    builder.field(builder.use("__from_stake"), "r", "value", "path"),
+                                    builder.field(builder.use("__from_stake"), "found", "value", "path"),
                                     argument(builder, "extension"),
                                     "extended_path",
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("derived_path"), "v"),
+                                    builder.field(builder.use("derived_path"), "value"),
                                     host_call_record(
                                         builder,
                                         "host_common_path",
@@ -980,7 +986,7 @@ def _set_borrow_methods(builder, out):
                 ),
                 *stake_put(
                     "root_state",
-                    builder.field(builder.use("derived_path"), "v"),
+                    builder.field(builder.use("derived_path"), "value"),
                     argument(builder, "kind"),
                     argument(builder, "id"),
                     argument(builder, "loc"),
@@ -1013,11 +1019,11 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 *resolved("root_state"),
                 builder.let("excepted", builder.list_new(int_type(builder), argument(builder, "to"))),
-                builder.let("borrow_path", builder.record(entry("v", argument(builder, "path")))),
+                builder.let("borrow_path", builder.record(entry("value", argument(builder, "path")))),
                 builder.if_only(
                     builder.field(argument(builder, "from"), "is_some"),
                     builder.sequence(
@@ -1026,10 +1032,10 @@ def _set_borrow_methods(builder, out):
                             stakes("root_state"), builder.field(argument(builder, "from"), "value"), "__held_stake"
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__held_stake"), "r", "is_some"),
+                            builder.field(builder.use("__held_stake"), "found", "is_some"),
                             builder.module_builder.set(
-                                builder.field(builder.use("borrow_path"), "v"),
-                                builder.field(builder.use("__held_stake"), "r", "value", "path"),
+                                builder.field(builder.use("borrow_path"), "value"),
+                                builder.field(builder.use("__held_stake"), "found", "value", "path"),
                             ),
                         ),
                     ),
@@ -1037,7 +1043,7 @@ def _set_borrow_methods(builder, out):
                 *conflict_check(
                     "root_state",
                     argument(builder, "root", "id"),
-                    builder.field(builder.use("borrow_path"), "v"),
+                    builder.field(builder.use("borrow_path"), "value"),
                     argument(builder, "kind"),
                     argument(builder, "loc"),
                     builder.use("excepted"),
@@ -1046,7 +1052,7 @@ def _set_borrow_methods(builder, out):
                 ),
                 *stake_put(
                     "root_state",
-                    builder.field(builder.use("borrow_path"), "v"),
+                    builder.field(builder.use("borrow_path"), "value"),
                     argument(builder, "kind"),
                     argument(builder, "to"),
                     argument(builder, "loc"),
@@ -1126,7 +1132,7 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 target_mb.gather_let(builder, "__activation_errors"),
                 builder.foreach(
@@ -1240,7 +1246,7 @@ def _set_borrow_methods(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 target_mb.gather_let(builder, "__root_drop_errors"),
                 builder.foreach(
@@ -1337,7 +1343,7 @@ def _set_object(builder, out):
         ),
         eresult_int,
         builder.module_builder.labeled(
-            "m",
+            "method",
             builder.sequence(
                 target_mb.gather_let(builder, "__release_errors"),
                 # the scope's bindings, each composite's parts appended as it is reached (a worklist: parts nest)
@@ -1347,7 +1353,7 @@ def _set_object(builder, out):
                     "__scope_binding",
                     builder.push(builder.use("__worklist"), builder.use("__scope_binding")),
                 ),
-                builder.let("__worklist_index", builder.record(entry("v", builder.int_of(0)))),
+                builder.let("__worklist_index", builder.record(entry("value", builder.int_of(0)))),
                 builder.module_builder.labeled(
                     "__worklist_walk",
                     builder.module_builder.loop(
@@ -1355,7 +1361,7 @@ def _set_object(builder, out):
                             builder.if_only(
                                 builder.not_(
                                     builder.module_builder.operator_lt(
-                                        builder.field(builder.use("__worklist_index"), "v"),
+                                        builder.field(builder.use("__worklist_index"), "value"),
                                         builder.field(builder.use("__worklist"), "len"),
                                     )
                                 ),
@@ -1366,10 +1372,10 @@ def _set_object(builder, out):
                                 builder.call_method(
                                     builder.use("__worklist"),
                                     "get",
-                                    builder.field(builder.use("__worklist_index"), "v"),
+                                    builder.field(builder.use("__worklist_index"), "value"),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("__worklist_index"), "v")),
+                            builder.increment(builder.field(builder.use("__worklist_index"), "value")),
                             builder.let(
                                 "__parts",
                                 target_mb.reinterpret_option(
@@ -1447,7 +1453,7 @@ def _set_object(builder, out):
                 ),
                 _errors_leave(builder, "__release_errors"),
                 builder.module_builder.return_to(
-                    "m", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
+                    "method", builder.eresult_ok(builder.module_builder.types_int_box(), builder.int_of(0))
                 ),
             ),
         ),
@@ -1660,7 +1666,7 @@ def _owner_binding_implementation(builder, out):
         return inner_field(builder, "tracker_id")
 
     def state():
-        return inner_field(builder, "st")
+        return inner_field(builder, "state")
 
     def levels(level):
         """The levels (`holder_interface`) of an owner binding whose level is `level` (an option): one in its set, or
@@ -1706,7 +1712,7 @@ def _owner_binding_implementation(builder, out):
                                     entry("owner_type", inner_field(builder, "owner_type")),
                                     entry("level", inner_field(builder, "level")),
                                     entry("set", inner_field(builder, "set")),
-                                    entry("st", state()),
+                                    entry("state", state()),
                                     entry("tracker_id", tracker_id()),
                                 ),
                                 argument(builder, "code"),
@@ -1719,7 +1725,7 @@ def _owner_binding_implementation(builder, out):
                                 entry("setter", argument(builder, "setter")),
                                 entry("level", inner_field(builder, "level")),
                                 entry("set", inner_field(builder, "set")),
-                                entry("st", state()),
+                                entry("state", state()),
                                 entry("tracker_id", tracker_id()),
                             ),
                         )
@@ -1886,7 +1892,7 @@ def _owner_binding_implementation(builder, out):
                         inner_field(builder, "owner_type"),
                         builder.call_method(current, "level", builder.tuple()),
                         inner_field(builder, "set"),
-                        builder.call_method(current, "st", builder.tuple()),
+                        builder.call_method(current, "state", builder.tuple()),
                         tracker_id(),
                     ),
                     argument(builder, "drop_modified"),
@@ -1922,7 +1928,7 @@ def _owner_reference_object(builder, out):
             entry("setter", inner_field(builder, "setter")),
             entry("level", inner_field(builder, "level")),
             entry("set", inner_field(builder, "set")),
-            entry("st", inner_field(builder, "st")),
+            entry("state", inner_field(builder, "state")),
             entry("tracker_id", inner_field(builder, "tracker_id")),
         )
     )
@@ -2007,7 +2013,7 @@ def _owner_reference_object(builder, out):
                                         inner_field(builder, "owner_type"),
                                         builder.option_some(int_type(builder), builder.use("level")),
                                         inner_field(builder, "set"),
-                                        inner_field(builder, "st"),
+                                        inner_field(builder, "state"),
                                         inner_field(builder, "tracker_id"),
                                     ),
                                     builder.boolean(True),
@@ -2139,7 +2145,7 @@ def _owner_reference_object(builder, out):
                                     builder,
                                     borrows.root_drop_eresult(
                                         builder,
-                                        builder.call_method(builder.use("__current"), "st", builder.tuple()),
+                                        builder.call_method(builder.use("__current"), "state", builder.tuple()),
                                         "reassigned",
                                     ),
                                     target_mb.fail_collect(
@@ -2379,17 +2385,17 @@ def _level_type_object(builder, out):
                     eval_type(builder),
                 ),
             ),
-            builder.let("__join_level", builder.record(entry("v", inner_field(builder, "level")))),
+            builder.let("__join_level", builder.record(entry("value", inner_field(builder, "level")))),
             builder.foreach(
                 argument(builder, "others"),
                 "__join_level_arrival",
                 builder.if_only(
                     builder.module_builder.operator_gt(
                         _at_level(builder, builder.use("__join_level_arrival")),
-                        builder.field(builder.use("__join_level"), "v"),
+                        builder.field(builder.use("__join_level"), "value"),
                     ),
                     builder.module_builder.set(
-                        builder.field(builder.use("__join_level"), "v"),
+                        builder.field(builder.use("__join_level"), "value"),
                         _at_level(builder, builder.use("__join_level_arrival")),
                     ),
                 ),
@@ -2400,7 +2406,7 @@ def _level_type_object(builder, out):
                     _level_type_of(
                         builder,
                         inner_field(builder, "set"),
-                        builder.field(builder.use("__join_level"), "v"),
+                        builder.field(builder.use("__join_level"), "value"),
                         under(),
                         builder.use("__join_view"),
                     ),
@@ -2988,7 +2994,7 @@ def _at_factory(builder, out):
                     argument(builder, "set"),
                     argument(builder, "index"),
                     argument(builder, "under"),
-                    borrows.lb(
+                    borrows.borrow_type(
                         builder,
                         borrows.bk(builder, False),
                         argument(builder, "under"),
@@ -3088,7 +3094,7 @@ def _level_objects(builder, out):
     set_fields = [entry("set", object_type(builder, "lifetime_set"))]
     define_interface(builder, out, "lifetime_owner_interface", *set_fields, entry("under", eval_type(builder)))
     # an owner binding's root in the tracker: its state and id there
-    root_fields = [entry("st", rstate_t(builder, module=True)), entry("tracker_id", int_type(builder))]
+    root_fields = [entry("state", rstate_t(builder, module=True)), entry("tracker_id", int_type(builder))]
     define_interface(
         builder,
         out,
@@ -3188,7 +3194,7 @@ def _level_objects(builder, out):
     for field_name, field_type in [
         ("inner", binding_t(builder)),
         ("level", borrows.optional_int_type(builder)),
-        ("st", rstate_t(builder, module=True)),
+        ("state", rstate_t(builder, module=True)),
         ("tracker_id", int_type(builder)),
     ]:
         out.append(

@@ -748,7 +748,8 @@ def _implementation_parts(builder, fail):
         builder.if_only(
             builder.not_(
                 builder.equal(
-                    builder.field(builder.use("name_count"), "v"), builder.field(builder.use("payload_count"), "v")
+                    builder.field(builder.use("name_count"), "value"),
+                    builder.field(builder.use("payload_count"), "value"),
                 )
             ),
             check_fail(

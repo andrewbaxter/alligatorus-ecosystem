@@ -117,11 +117,11 @@ def fails_check(builder):
 
 
 def llvm_setup(builder, setup):
-    """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module `ll`, libc
-    as `c` and `t_i32`."""
+    """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module
+    `llvm_module`, libc as `c` and `t_i32`."""
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(builder))
-    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
 
@@ -133,8 +133,11 @@ def llvm_top(builder, top, setup):
 
 
 def llvm_fail_text(builder, top):
-    """The `fail N` text (`s_fail`) over the level's `ll` binding; returns the `printf` expression over its `c`."""
-    top.append(builder.let("s_fail", builder.call_method(builder.use("ll"), "cstr", builder.string("fail %d\n"))))
+    """The `fail N` text (`s_fail`) over the level's `llvm_module` binding; returns the `printf` expression over its
+    `c`."""
+    top.append(
+        builder.let("s_fail", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("fail %d\n")))
+    )
     return builder.lower(builder.field(builder.use("c"), "printf"))
 
 
@@ -185,17 +188,17 @@ def llvm_fails_body(builder, checks, lowered):
 
 def llvm_entry(builder, top, body):
     """The app's entry point (its platform's `main_fn`) running `body`, then the app."""
-    top.append(main_func(builder, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
 
 
 def coverage_app(builder, imports, instances):
     """A library coverage app (llvm, one level): the libraries `imports` (`(binding, file)`) imported, `instances`
     (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
     and with one that drops) made, then `llvm.deps_check(())`: a dependency any of them made whose body did not
-    compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`, `ll`,
-    `c` (libc), `t_i32`, `t_void`, `t_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the owned vec of
-    `i32` (an element that drops)."""
+    compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`,
+    `llvm_module`, `c` (libc), `t_i32`, `t_void`, `t_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the
+    owned vec of `i32` (an element that drops)."""
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
@@ -308,15 +311,14 @@ def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_t
 
 
 class AppTest:
-    """An llvm test app, two-level: `setup` binds the target (`llvm`), its module (`ll`), the types and the static
-    blocks (`let`, `fn_type`, `block` export their names to `top`); `lower` lowers it into `top`, where the
-    dependencies, the functions and the entry go, and yields the check (counting failed checks, printed as
-    `fail N`)."""
+    """An llvm test app, two-level: `setup` binds the target (`llvm`), its module (`llvm_module`), the types and the
+    static blocks (`let`, `fn_type`, `block` export their names to `top`); `lower` lowers it into `top`, where the
+    dependencies, the functions and the entry go, and yields the check (counting failed checks, printed as `fail N`)."""
 
     def __init__(self, builder):
         self.builder = builder
         self.lib = "llvm"
-        self.mod = "ll"
+        self.mod = "llvm_module"
         self.setup = []
         self.top = []
         llvm_setup(builder, self.setup)

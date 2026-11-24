@@ -272,7 +272,9 @@ def module(builder, case_name):
     top.append(builder.let("library", builder.import_local("library", sqlite.FILE)))
     top.append(builder.let("rarray", builder.import_local("sqlite", RARRAY_FILE)))
     top.append(
-        builder.let("rarray_module", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("ll")))
+        builder.let(
+            "rarray_module", builder.call(builder.field(builder.use("rarray"), "module"), builder.use("llvm_module"))
+        )
     )
     top.append(builder.let("type_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
@@ -579,7 +581,7 @@ def module(builder, case_name):
             builder.return_(builder.use("fails")),
         )
         function_name = "case_" + name
-        top.append(func(builder, "llvm", "ll", function_name, [], "case_function_type", body))
+        top.append(func(builder, "llvm", "llvm_module", function_name, [], "case_function_type", body))
         case_names.append(function_name)
     main_body = builder.sequence(
         builder.let("fails", i32(0)),
@@ -594,6 +596,6 @@ def module(builder, case_name):
         ],
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "ll", "case_function_type", main_body))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "case_function_type", main_body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

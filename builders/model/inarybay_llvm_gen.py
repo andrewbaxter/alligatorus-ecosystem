@@ -1284,7 +1284,7 @@ def scopes(builder, top):
                             "__segment_node",
                             builder.call_method(builder.use("codec"), "node_by", builder.use("__segment_key")),
                         ),
-                        builder.let("__length_box", builder.record(entry("v", builder.int_of(0)))),
+                        builder.let("__length_box", builder.record(entry("value", builder.int_of(0)))),
                         builder.match_of(
                             builder.field(builder.use("__segment_node"), "kind"),
                             "__node_kind",
@@ -1292,12 +1292,12 @@ def scopes(builder, top):
                             entry(
                                 "fixed_range",
                                 builder.module_builder.set(
-                                    builder.field(builder.use("__length_box"), "v"),
+                                    builder.field(builder.use("__length_box"), "value"),
                                     builder.field(builder.use("__node_kind"), "length"),
                                 ),
                             ),
                         ),
-                        builder.let("length", builder.field(builder.use("__length_box"), "v")),
+                        builder.let("length", builder.field(builder.use("__length_box"), "value")),
                         put(
                             slot_key(builder, "segment", builder.use("__segment_key")),
                             snippet(
@@ -1818,18 +1818,19 @@ def _structural(builder, write):
     parameter (1). Binds `writer` to that producer."""
     arms = [
         entry(
-            "param", builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "v"), builder.int_of(1))
+            "param",
+            builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "value"), builder.int_of(1)),
         )
     ]
     if write:
         arms += [
             entry(
                 "root",
-                builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "v"), builder.int_of(1)),
+                builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "value"), builder.int_of(1)),
             ),
             entry(
                 "object",
-                builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "v"), builder.int_of(2)),
+                builder.module_builder.set(builder.field(builder.use("writer_kind_box"), "value"), builder.int_of(2)),
             ),
         ]
     return [
@@ -1842,7 +1843,7 @@ def _structural(builder, write):
                 builder.module_builder.as_(builder.boolean(write), builder.module_builder.types_bool()),
             ),
         ),
-        builder.let("writer_kind_box", builder.record(entry("v", builder.int_of(0)))),
+        builder.let("writer_kind_box", builder.record(entry("value", builder.int_of(0)))),
         builder.if_only(
             builder.not_(builder.equal(builder.field(builder.use("writers"), "len"), builder.int_of(0))),
             builder.sequence(
@@ -1855,7 +1856,7 @@ def _structural(builder, write):
                 ),
             ),
         ),
-        builder.let("writer_kind", builder.field(builder.use("writer_kind_box"), "v")),
+        builder.let("writer_kind", builder.field(builder.use("writer_kind_box"), "value")),
     ]
 
 
@@ -2177,7 +2178,7 @@ def values(builder, top):
                         "field_name",
                         builder.record(
                             entry(
-                                "v",
+                                "value",
                                 builder.module_builder.as_(builder.string(""), builder.module_builder.types_string()),
                             )
                         ),
@@ -2191,14 +2192,14 @@ def values(builder, top):
                                 builder.field(builder.use("writer"), "uid"),
                             ),
                             builder.module_builder.set(
-                                builder.field(builder.use("field_name"), "v"),
+                                builder.field(builder.use("field_name"), "value"),
                                 builder.call_method_no_argument(
                                     builder.field(builder.use("__object_field"), "field"), "name"
                                 ),
                             ),
                         ),
                     ),
-                    builder.let("field_key", key(builder, builder.field(builder.use("field_name"), "v"))),
+                    builder.let("field_key", key(builder, builder.field(builder.use("field_name"), "value"))),
                     through_box(
                         lambda: builder.module_builder.field(
                             constant_call(

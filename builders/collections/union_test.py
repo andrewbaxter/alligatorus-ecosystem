@@ -198,7 +198,7 @@ def _owned(builder, lower_use, check, mode):
         return builder.call(builder.field(union, "drop"), builder.tuple())
 
     def eat_case(name):
-        return builder.sequence(builder.let(name, builder.call(lower_use("eat_blk"), builder.use("payload"))))
+        return builder.sequence(builder.let(name, builder.call(lower_use("eat_block"), builder.use("payload"))))
 
     def yield_of(binding):
         """`yield_at` the bound union `binding`."""
@@ -523,7 +523,7 @@ def _owned_union_lets(builder, top, library):
         top,
         "owned_union",
         ("empty", "block"),
-        [("empty", builder.field(builder.use(library), "unit")), ("block", builder.use("blk_type"))],
+        [("empty", builder.field(builder.use(library), "unit")), ("block", builder.use("block_type"))],
     )
     eat_lets(builder, top, library, "owned_union_type")
     array_type = builder.call(
@@ -533,7 +533,7 @@ def _owned_union_lets(builder, top, library):
     _union(builder, top, "array_union", ("array",), [("array", array_type)])
     top.append(builder.let("owned_union_ref", builder.field(builder.use("owned_union"), "ref")))
     top.append(builder.let("owned_union_mut", builder.field(builder.use("owned_union"), "mut")))
-    top.append(builder.let("blk_ref", builder.field(builder.use("blk"), "ref")))
+    top.append(builder.let("block_ref", builder.field(builder.use("block"), "ref")))
     # 1 for a block taken by shared borrow (a use of the borrow)
     top.append(
         typed_func_dep(
@@ -541,7 +541,7 @@ def _owned_union_lets(builder, top, library):
             builder.use(library),
             "block_live",
             ["block_borrow"],
-            ["blk_ref"],
+            ["block_ref"],
             "t_i32",
             builder.sequence(
                 builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("t_i32"))))

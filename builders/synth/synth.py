@@ -70,7 +70,10 @@ def _set(builder, base, value):
 
 def _c_string(builder, context, bind, content):
     _define_value(
-        builder, context, bind, builder.call_method(_references_top(builder)("ll"), "cstr", builder.string(content))
+        builder,
+        context,
+        bind,
+        builder.call_method(_references_top(builder)("llvm_module"), "cstr", builder.string(content)),
     )
 
 
@@ -91,7 +94,7 @@ def _global(builder, context, bind, name, type_, initializer):
         builder.call(
             builder.field(top("llvm"), "global_def"),
             builder.record(
-                builder.entry("mod", top("ll")),
+                builder.entry("mod", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
                 builder.entry("ty", _type(builder, top, type_)),
                 builder.entry("init", _initializer(builder, "zero") if initializer is None else initializer),
@@ -128,12 +131,14 @@ def _function(builder, context, name, parameter_names, parameter_types, return_t
     # `main` is the app's C entry point, its platform's; the others are the module's own functions
     defined = (
         builder.call(
-            builder.field(top("platform"), "main_fn"), builder.record(builder.entry("mod", top("ll")), *fields)
+            builder.field(top("platform"), "main_fn"), builder.record(builder.entry("mod", top("llvm_module")), *fields)
         )
         if name == "main"
         else builder.call(
             builder.field(top("llvm"), "func_fn"),
-            builder.record(builder.entry("mod", top("ll")), builder.entry("name", builder.string(name)), *fields),
+            builder.record(
+                builder.entry("mod", top("llvm_module")), builder.entry("name", builder.string(name)), *fields
+            ),
         )
     )
     _define_value(builder, context, name, defined)
@@ -168,7 +173,7 @@ def _events(builder, context, bind, name, process):
         builder.call(
             builder.field(top("llvm"), "const_def"),
             builder.record(
-                builder.entry("mod", top("ll")),
+                builder.entry("mod", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
                 builder.entry("ty", top("t_events")),
                 builder.entry(
@@ -241,10 +246,12 @@ def module(builder, mode):
     top = context.top
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(builder))
-    setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     setup.append(
-        builder.let("pipewire", builder.call(builder.import_local("pipewire", "pipewire-1.6.atz"), builder.use("ll")))
+        builder.let(
+            "pipewire", builder.call(builder.import_local("pipewire", "pipewire-1.6.atz"), builder.use("llvm_module"))
+        )
     )
     setup.append(
         builder.let(
@@ -360,7 +367,10 @@ def module(builder, mode):
         builder.call_method(builder.use("llvm"), "range", builder.field(builder.use("llvm"), "u32")),
     )
     _define_value(
-        builder, context, "null_pointer", builder.call_method(_references_top(builder)("ll"), "null", builder.tuple())
+        builder,
+        context,
+        "null_pointer",
+        builder.call_method(_references_top(builder)("llvm_module"), "null", builder.tuple()),
     )
     _define_value(builder, context, "ptr_cast", builder.field(_references_top(builder)("llvm"), "ptr_cast"))
     _define_value(builder, context, "t_p_control", _references_top(builder)("t_p_control"))
@@ -869,5 +879,7 @@ def module(builder, mode):
         ),
     )
 
-    top.append(root_mode_finish(mode, builder, _references_top(builder)("platform"), _references_top(builder)("ll")))
+    top.append(
+        root_mode_finish(mode, builder, _references_top(builder)("platform"), _references_top(builder)("llvm_module"))
+    )
     return setup + top

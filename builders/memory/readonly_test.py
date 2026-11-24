@@ -38,7 +38,7 @@ def module(builder, mode):
     llvm_top(builder, top, setup)
     puts = builder.lower(builder.field(builder.use("c"), "puts"))
     for name, text in [("text_ok", "ok"), ("text_bad", "bad")]:
-        top.append(builder.let(name, builder.call_method(builder.use("ll"), "cstr", builder.string(text))))
+        top.append(builder.let(name, builder.call_method(builder.use("llvm_module"), "cstr", builder.string(text))))
 
     def i32(value):
         return builder.module_builder.as_(builder.number(value), _lower_use(builder, "t_i32"))
@@ -82,7 +82,7 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
@@ -91,13 +91,16 @@ def module(builder, mode):
         )
     )
     if mode == APP:
-        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+        top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     else:
         top.append(
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )

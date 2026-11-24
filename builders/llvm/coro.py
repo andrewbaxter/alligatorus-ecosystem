@@ -1070,7 +1070,7 @@ def type_definitions(builder, statements):
                         and_bool(
                             builder,
                             builder.module_builder.operator_lt(
-                                builder.field(builder.use("element_index"), "v"),
+                                builder.field(builder.use("element_index"), "value"),
                                 builder.field(builder.use("parameter_types"), "len"),
                             ),
                             and_bool(
@@ -1082,7 +1082,7 @@ def type_definitions(builder, statements):
                                     builder.call_method(
                                         builder.use("parameter_types"),
                                         "get",
-                                        builder.field(builder.use("element_index"), "v"),
+                                        builder.field(builder.use("element_index"), "value"),
                                     ),
                                     values_aspect("under_aspect"),
                                 ),
@@ -1148,7 +1148,7 @@ def type_definitions(builder, statements):
                             ),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("element_index"), "v")),
+                    builder.increment(builder.field(builder.use("element_index"), "value")),
                 ),
             ),
             target_mb.fail_gathered(builder, "__escape_errors", target_mb.fail_return(builder)),
@@ -1461,7 +1461,7 @@ def split_tail(builder, ok_type):
         return map_put(mapping, key, builder.int_of(0))
 
     def counter(name):
-        return builder.field(builder.use(name), "v")
+        return builder.field(builder.use(name), "value")
 
     def list_get(items, index):
         return builder.call_method(items, "get", index)
@@ -1719,7 +1719,7 @@ def split_tail(builder, ok_type):
         builder.let("fall_from", builder.list_new(integer_type(builder))),
         builder.let("suspend_from", builder.list_new(integer_type(builder))),
         count_let(builder, "block"),
-        builder.let("open", builder.record(entry("v", builder.int_of(1)))),
+        builder.let("open", builder.record(entry("value", builder.int_of(1)))),
         builder.let("suspensions", builder.list_new(string_type(builder))),
         builder.foreach(
             out,
@@ -2623,11 +2623,11 @@ def split_tail(builder, ok_type):
                         builder.use("parameter_type"),
                         builder.concatenate(
                             builder.string("%a"),
-                            to_string(builder, builder.field(builder.use("new_argument_index"), "v")),
+                            to_string(builder, builder.field(builder.use("new_argument_index"), "value")),
                         ),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("new_argument_index"), "v")),
+                builder.increment(builder.field(builder.use("new_argument_index"), "value")),
             ),
         ),
         push(

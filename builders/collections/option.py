@@ -485,7 +485,9 @@ def _objects(builder, statements):
             count_let(builder, "tuple_element_count"),
             count_loop(builder, "tuple_element_count", builder.use("tuple_elements")),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("tuple_element_count"), "v"), builder.int_of(2))),
+                builder.not_(
+                    builder.equal(builder.field(builder.use("tuple_element_count"), "value"), builder.int_of(2))
+                ),
                 return_method(
                     builder,
                     error_code_value(builder, loc(builder), "option.of: the argument must be a (tag, value) tuple"),

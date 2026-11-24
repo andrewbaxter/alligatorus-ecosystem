@@ -1050,12 +1050,12 @@ def _read_scan(builder, library, generator, kind_payload, element):
                     builder.module_builder.operator_sub(builder.use("__input_length"), builder.use("__start")),
                 ),
             ),
-            builder.let("__found", builder.record(entry("v", builder.int_of(-1)))),
+            builder.let("__found", builder.record(entry("value", builder.int_of(-1)))),
             builder.let(
                 "__next",
                 builder.record(
                     entry(
-                        "v",
+                        "value",
                         builder.module_builder.operator_add(
                             builder.module_builder.operator_sub(
                                 builder.field(builder.use("__window"), "len"), signature_length
@@ -1069,7 +1069,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
                 "__found_value",
                 builder.record(
                     entry(
-                        "v",
+                        "value",
                         builder.call_method(
                             builder.call(builder.module_builder.types_option(), lower_use(builder, "element_type")),
                             "none",
@@ -1080,7 +1080,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
             ),
             library.while_(
                 "__scan",
-                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "v"), builder.int_of(0)),
+                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "value"), builder.int_of(0)),
                 builder.let(
                     "__index",
                     dynamic_call(
@@ -1088,14 +1088,14 @@ def _read_scan(builder, library, generator, kind_payload, element):
                         "find_back",
                         builder.use("__window"),
                         lower_use(builder, "signature"),
-                        builder.field(builder.use("__next"), "v"),
+                        builder.field(builder.use("__next"), "value"),
                     ),
                 ),
                 builder.if_only(
                     builder.module_builder.operator_lt(builder.use("__index"), builder.int_of(0)),
                     builder.module_builder.return_label("__scan"),
                 ),
-                builder.module_builder.set(builder.field(builder.use("__next"), "v"), builder.use("__index")),
+                builder.module_builder.set(builder.field(builder.use("__next"), "value"), builder.use("__index")),
                 builder.let("__at", builder.module_builder.operator_add(builder.use("__index"), signature_length)),
                 builder.let(
                     "__nested_reader",
@@ -1147,21 +1147,23 @@ def _read_scan(builder, library, generator, kind_payload, element):
                         ),
                         builder.let("__element_value", generator.element_value("element", "root_port")),
                         builder.module_builder.set(
-                            builder.field(builder.use("__found_value"), "v"),
+                            builder.field(builder.use("__found_value"), "value"),
                             builder.call_method(
                                 builder.call(builder.module_builder.types_option(), lower_use(builder, "element_type")),
                                 "some",
                                 builder.use("__element_value"),
                             ),
                         ),
-                        builder.module_builder.set(builder.field(builder.use("__found"), "v"), builder.use("__index")),
+                        builder.module_builder.set(
+                            builder.field(builder.use("__found"), "value"), builder.use("__index")
+                        ),
                     ),
                     ("__error", error_type, builder.sequence()),
                     None,
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "v"), builder.int_of(0)),
+                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "value"), builder.int_of(0)),
                 throw(builder, library, "not_found", (), _offset(builder, state)),
             ),
         ]
@@ -1172,7 +1174,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
                     "tail_at_least",
                     builder.module_builder.operator_sub(
                         builder.module_builder.operator_sub(builder.use("__input_length"), builder.use("__start")),
-                        builder.field(builder.use("__found"), "v"),
+                        builder.field(builder.use("__found"), "value"),
                     ),
                 )
             )
@@ -1181,7 +1183,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
             builder.let(
                 "__yielded",
                 builder.match_of(
-                    builder.field(builder.use("__found_value"), "v"),
+                    builder.field(builder.use("__found_value"), "value"),
                     "__yielded_value",
                     None,
                     entry("some", builder.use("__yielded_value")),

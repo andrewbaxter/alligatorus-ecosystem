@@ -253,7 +253,7 @@ def owned_checks(builder, lower_use, check, make, empty, make_key, empty_key):
                         builder.entry(
                             make_key,
                             builder.sequence(
-                                builder.let("eaten_payload", eat(lower_use("eat_blk"), builder.use("payload")))
+                                builder.let("eaten_payload", eat(lower_use("eat_block"), builder.use("payload")))
                             ),
                         ),
                         builder.entry(empty_key, builder.sequence()),
@@ -354,7 +354,7 @@ def _block_type_lets(builder, top):
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -368,13 +368,13 @@ def _block_type_lets(builder, top):
         )
     )
     for member in ["type", "own"]:
-        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
+        top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
 
 
 def eat_lets(builder, top, library, owned_type):
     """Top-level statements: the functions `eat_blk` and `eat_own` taking an owned block and a value of the owned
     type binding `owned_type` (destroyed at their end); both return 0."""
-    for name, parameter_type in [("eat_blk", "blk_type"), ("eat_own", owned_type)]:
+    for name, parameter_type in [("eat_block", "block_type"), ("eat_own", owned_type)]:
         top.append(
             typed_func_dep(
                 builder,
@@ -394,7 +394,9 @@ def _owned_option_lets(builder, top, library):
     """Top-level statements: the option type of owned blocks (from the lowered block type), its constructors and its
     consumers (`eat_lets`)."""
     top.append(
-        builder.let("block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("blk_type")))
+        builder.let(
+            "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))
+        )
     )
     top.append(builder.let("block_option_type", builder.field(builder.use("block_option"), "type")))
     top.append(builder.let("block_some", builder.field(builder.use("block_option"), "some")))
@@ -479,7 +481,9 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
         return builder.lower(builder.use(name))
 
     check = llvm_check(builder, printf, lower_use)
-    top.append(func(builder, "llvm", "ll", name, [parameter], name + "_function_type", body_of(builder, lower_use)))
+    top.append(
+        func(builder, "llvm", "llvm_module", name, [parameter], name + "_function_type", body_of(builder, lower_use))
+    )
 
     body = llvm_fails_body(
         builder,
@@ -489,8 +493,8 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
         ],
         lower_use,
     )
-    top.append(main_func(builder, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 
 

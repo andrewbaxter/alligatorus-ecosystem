@@ -295,7 +295,9 @@ def _objects(builder, statements):
             ),
             builder.let(
                 "interface_cell",
-                construct(builder, "bcell", entry("v", builder.field(builder.use("interface_bind_result"), "binding"))),
+                construct(
+                    builder, "bcell", entry("value", builder.field(builder.use("interface_bind_result"), "binding"))
+                ),
             ),
             builder.let(
                 "interface_use",
@@ -479,7 +481,7 @@ def _objects(builder, statements):
                         ),
                         builder.module_builder.set(
                             builder.field(builder.use("exact_index"), "value"),
-                            builder.field(builder.use("self_index"), "v"),
+                            builder.field(builder.use("self_index"), "value"),
                         ),
                     ),
                     builder.if_only(
@@ -490,10 +492,10 @@ def _objects(builder, statements):
                         ),
                         builder.module_builder.set(
                             builder.field(builder.use("convertible_index"), "value"),
-                            builder.field(builder.use("self_index"), "v"),
+                            builder.field(builder.use("self_index"), "value"),
                         ),
                     ),
-                    builder.increment(builder.field(builder.use("self_index"), "v")),
+                    builder.increment(builder.field(builder.use("self_index"), "value")),
                 ),
             ),
             builder.let(
@@ -708,8 +710,8 @@ def _declare_parts(builder):
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            builder.field(builder.use("function_count"), "v"),
-                            builder.field(builder.use("method_count"), "v"),
+                            builder.field(builder.use("function_count"), "value"),
+                            builder.field(builder.use("method_count"), "value"),
                         )
                     ),
                     check_fail(
@@ -766,7 +768,7 @@ def _declare_parts(builder):
         count_let(builder, "implementation_count"),
         count_loop(builder, "implementation_count", builder.use("names")),
         builder.if_only(
-            builder.equal(builder.field(builder.use("implementation_count"), "v"), builder.int_of(0)),
+            builder.equal(builder.field(builder.use("implementation_count"), "value"), builder.int_of(0)),
             check_fail("iface.declare: an interface needs an implementation"),
         ),
         target_mb.fail_gathered(builder, "declare_errors", fail),

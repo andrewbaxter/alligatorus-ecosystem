@@ -20,13 +20,14 @@ The module record (no target module argument: these are dependencies, `func_dep`
 - `len(array_view)` (`usize`): the number of elements; `reference_count(array_view)` (`i64`): the number of owners of
   the array (the bindings', one per statement parameter it is bound to, one per cursor reading it; rusqlite's
   `Rc::strong_count`, shared's `count`).
-- `module(ll)` (`ll` the llvm module of the app) defines the virtual table's methods (C functions SQLite calls) and
-  its `sqlite3_module` (a constant struct) in `ll`, and yields `{register, bind_array}`, functions of `ll`:
-  `register(db)` (`db` sqlite-3.51.atz's `db_ref`) registers the eponymous-only module `rarray` on the connection
-  (`sqlite3_create_module_v2`), and `bind_array(statement, index, array_view)` (`statement` a `stmt_mut`, `index` an
-  `i32`, `array_view` an `array_ref`) binds the array to parameter `index` (`sqlite3_bind_pointer` under the pointer
-  type `rarray`: a clone given up to SQLite with destructor-sys.atz's `forget`, its destructor adopting it back and
-  dropping it); both throw the SQLite result code (an `i32`), `bind_array` `result_range` for an index out of range.
+- `module(llvm_module)` (`llvm_module` the llvm module of the app) defines the virtual table's methods (C functions
+  SQLite calls) and its `sqlite3_module` (a constant struct) in `llvm_module`, and yields `{register, bind_array}`,
+  functions of `llvm_module`: `register(db)` (`db` sqlite-3.51.atz's `db_ref`) registers the eponymous-only module
+  `rarray` on the connection (`sqlite3_create_module_v2`), and `bind_array(statement, index, array_view)` (`statement` a
+  `stmt_mut`, `index` an `i32`, `array_view` an `array_ref`) binds the array to parameter `index`
+  (`sqlite3_bind_pointer` under the pointer type `rarray`: a clone given up to SQLite with destructor-sys.atz's
+  `forget`, its destructor adopting it back and dropping it); both throw the SQLite result code (an `i32`), `bind_array`
+  `result_range` for an index out of range.
 
 The table is rusqlite's: `create table x(value, pointer hidden)`, eponymous only (`xCreate` NULL, `xConnect`
 declaring the table). The query planner's `xBestIndex` takes a usable `pointer = ?` constraint as the filter's one
@@ -326,8 +327,8 @@ def _functions(builder):
     return functions
 
 
-# The methods SQLite calls, as C functions of the app's module (`module(ll)`): (binding, parameter names, parameter
-# type bindings, result type binding, body), the bodies two stages below the module.
+# The methods SQLite calls, as C functions of the app's module (`module(llvm_module)`): (binding, parameter names,
+# parameter type bindings, result type binding, body), the bodies two stages below the module.
 _DEPTH = 2
 
 
@@ -733,7 +734,8 @@ def _methods(builder):
 
 
 def _module_function(builder, statements, llvm):
-    """`module(ll)`: the methods and the `sqlite3_module` defined in `ll`, then `{register, bind_array}`."""
+    """`module(llvm_module)`: the methods and the `sqlite3_module` defined in `llvm_module`, then `{register,
+    bind_array}`."""
 
     def lowered_once(name):
         return _lowered_use(builder, name, 1)
@@ -749,7 +751,7 @@ def _module_function(builder, statements, llvm):
         )
 
     def function(name, parameters, types, return_type, throws, function_body):
-        """Statements defining the function `name` in `ll` (`arg`) under its type `<name>_fn_t`."""
+        """Statements defining the function `name` in `llvm_module` (`arg`) under its type `<name>_fn_t`."""
         return [
             builder.let(name + "_function_type", function_type(types, return_type, throws)),
             func_fn(builder, "llvm_library", "arg", name, parameters, name + "_function_type", function_body),

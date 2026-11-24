@@ -62,7 +62,7 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -73,20 +73,25 @@ def module(builder):
         )
     )
     for member in ["type", "ref", "own"]:
-        top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
+        top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
     # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(
-        builder.let("blk_ref_raw", target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("blk_ref")))
+        builder.let(
+            "block_ref_raw", target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref"))
+        )
     )
     top.append(
-        builder.let("block_set_type", builder.call(builder.field(builder.use("set"), "type"), builder.use("blk_type")))
+        builder.let(
+            "block_set_type", builder.call(builder.field(builder.use("set"), "type"), builder.use("block_type"))
+        )
     )
     top.append(
         builder.let(
             "block_map_type",
             builder.call(
-                builder.field(builder.use("map"), "type"), builder.tuple(builder.use("blk_type"), builder.use("t_i32"))
+                builder.field(builder.use("map"), "type"),
+                builder.tuple(builder.use("block_type"), builder.use("t_i32")),
             ),
         )
     )
@@ -103,7 +108,7 @@ def module(builder):
         return adopt_block(builder, lower_use, builder.use(pointer))
 
     def ref(pointer):
-        return builder.module_builder.as_(builder.use(pointer), lower_use("blk_ref_raw"))
+        return builder.module_builder.as_(builder.use(pointer), lower_use("block_ref_raw"))
 
     def got(map_binding, key):
         return opt_ptr_value(builder, lower_use, method(map_binding, "get", key))

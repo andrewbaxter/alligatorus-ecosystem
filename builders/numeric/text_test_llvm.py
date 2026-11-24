@@ -22,13 +22,13 @@ PARSES = [
 
 
 def app_main(builder, kit, top, imports, body, extra=()):
-    """An llvm app's module level: libc, the module `ll`, the libraries `imports` ((binding, file, names) triples,
-    each name bound from the library), `extra` (module statements over all of those: dependencies the body calls)
-    and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves it
-    with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
+    """An llvm app's module level: libc, the module `llvm_module`, the libraries `imports` ((binding, file, names)
+    triples, each name bound from the library), `extra` (module statements over all of those: dependencies the body
+    calls) and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves
+    it with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
     the built app."""
     top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     for binding, file, names in imports:
         top.append(builder.let(binding, builder.import_local(binding, file)))
         for name in names:
@@ -42,7 +42,7 @@ def app_main(builder, kit, top, imports, body, extra=()):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", builder.use("ll")),
+                    entry("mod", builder.use("llvm_module")),
                     entry("params", builder.tuple()),
                     entry("ty", builder.use("main_fn_t")),
                     entry(
@@ -58,7 +58,7 @@ def app_main(builder, kit, top, imports, body, extra=()):
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 
 
@@ -85,9 +85,9 @@ def string_constant(builder, kit, name):
 
 
 def line(builder, kit, text):
-    """A statement writing the `str` `text` and a newline (the text dependency `nl`)."""
+    """A statement writing the `str` `text` and a newline (the text dependency `newline`)."""
     return builder.sequence(
-        print_string(builder, kit, text), print_string(builder, kit, string_constant(builder, kit, "nl"))
+        print_string(builder, kit, text), print_string(builder, kit, string_constant(builder, kit, "newline"))
     )
 
 
@@ -95,7 +95,7 @@ def module(builder):
     top = []
     kit = Kit(builder)
     kit.bind(top)
-    kit.text(top, "nl", "\n")
+    kit.text(top, "newline", "\n")
     kit.text(top, "none_text", "none")
     for name, text in PARSES:
         kit.text(top, name, text)

@@ -27,7 +27,7 @@ def _lower_use(builder, name):
 def module(builder, mode=APP):
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
@@ -274,7 +274,7 @@ def module(builder, mode=APP):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("ll")),
+                        builder.entry("mod", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("params", builder.tuple()),
                         builder.entry("ty", builder.use("main_fn_t")),
@@ -287,7 +287,10 @@ def module(builder, mode=APP):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
                 ),
             )
         )
@@ -299,7 +302,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("ll")),
+                    builder.entry("mod", builder.use("llvm_module")),
                     builder.entry("params", builder.tuple()),
                     builder.entry("ty", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(builder.sequence(body, builder.return_(cell())))),
@@ -307,5 +310,5 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

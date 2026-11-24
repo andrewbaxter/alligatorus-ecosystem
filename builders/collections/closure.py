@@ -99,7 +99,7 @@ def _closure_constructors(builder, statements, target):
             staged_in(
                 builder,
                 builder.module_builder.labeled(
-                    "m",
+                    "method",
                     builder.sequence(
                         builder.let(
                             "__pointer", allocate(builder, target, builder.lower(inner_field(builder, "size")))
@@ -108,7 +108,7 @@ def _closure_constructors(builder, statements, target):
                             builder.lower(inner_field(builder, "store")),
                             builder.tuple(builder.use("__pointer"), graft(builder, argument(builder, "argument"))),
                         ),
-                        builder.module_builder.return_to("m", pair()),
+                        builder.module_builder.return_to("method", pair()),
                     ),
                 ),
             ),
@@ -120,10 +120,10 @@ def _closure_constructors(builder, statements, target):
             staged_in(
                 builder,
                 builder.module_builder.labeled(
-                    "m",
+                    "method",
                     builder.sequence(
                         builder.let("__pointer", target.null(builder, BODY_MODULE)),
-                        builder.module_builder.return_to("m", pair()),
+                        builder.module_builder.return_to("method", pair()),
                     ),
                 ),
             ),
@@ -225,12 +225,12 @@ def _callable_part(builder, label, collector):
                     aspect_of_type(builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface")),
                 ),
             ),
-            builder.let("method_count", builder.record(entry("v", builder.int_of(0)))),
+            builder.let("method_count", builder.record(entry("value", builder.int_of(0)))),
             builder.foreach(
-                builder.use("methods"), "_", builder.increment(builder.field(builder.use("method_count"), "v"))
+                builder.use("methods"), "_", builder.increment(builder.field(builder.use("method_count"), "value"))
             ),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("method_count"), "v"), builder.int_of(1))),
+                builder.not_(builder.equal(builder.field(builder.use("method_count"), "value"), builder.int_of(1))),
                 fail(label + ": callable must have exactly one method, call"),
             ),
             builder.let("method", builder.call_method(builder.use("methods"), "get", builder.int_of(0))),
@@ -978,7 +978,7 @@ def _callback_of(builder, statements):
                                                     builder.module_builder.field(
                                                         builder.use("__forgotten"), builder.number(1)
                                                     ),
-                                                    builder.lower(builder.field(builder.use("method_count"), "v")),
+                                                    builder.lower(builder.field(builder.use("method_count"), "value")),
                                                 ),
                                                 builder.lower(builder.use("destroy_reference_type")),
                                             ),

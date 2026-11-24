@@ -61,7 +61,7 @@ def module(builder):
     use = builder.use
     for name, text in FLOAT_PARSES:
         kit.text(top, name, text)
-    kit.text(top, "nl", "\n")
+    kit.text(top, "newline", "\n")
     kit.text(top, "none_text", "none")
 
     def f64_text(value, out="out"):

@@ -90,7 +90,7 @@ def module(builder, mode=APP):
     top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     top.append(
         builder.let(
-            "blk",
+            "block",
             builder.call(
                 builder.field(builder.use("destructor"), "type"),
                 builder.record(
@@ -106,12 +106,12 @@ def module(builder, mode=APP):
         )
     )
     for field in ["type", "own", "ref", "mut"]:
-        top.append(builder.let("blk_" + field, builder.field(builder.use("blk"), field)))
+        top.append(builder.let("block_" + field, builder.field(builder.use("block"), field)))
     # `first_block`'s raw pointer re-enters as a borrow of no root (lifetimes-sys's `unchecked`: the sys surface)
     top.append(
         builder.let(
             "block_reference_unchecked",
-            target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("blk_ref")),
+            target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("block_ref")),
         )
     )
     top.append(
@@ -144,7 +144,7 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        builder.let("take_function_type", _function_type(builder, [builder.use("blk_type")], builder.use("t_i32")))
+        builder.let("take_function_type", _function_type(builder, [builder.use("block_type")], builder.use("t_i32")))
     )
     top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("t_i32"))))
 
@@ -155,7 +155,7 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(builder.number(value), lower_use("t_i32"))
 
     def plain(name, parameters, function_type, *statements):
-        top.append(func(builder, "llvm", "ll", name, parameters, function_type, builder.sequence(*statements)))
+        top.append(func(builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)))
 
     def plain_call(name, *arguments):
         return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -181,7 +181,7 @@ def module(builder, mode=APP):
         return builder.equal(builder.use("selector"), i32(1))
 
     def block_ref(name):
-        return builder.module_builder.as_(builder.use(name), lower_use("blk_ref"))
+        return builder.module_builder.as_(builder.use(name), lower_use("block_ref"))
 
     def raw_ref(name):
         return builder.module_builder.as_(
@@ -278,7 +278,7 @@ def module(builder, mode=APP):
             builder.if_else(
                 first(),
                 raw_ref("first_block"),
-                builder.module_builder.as_(builder.use("second_block"), lower_use("blk_mut")),
+                builder.module_builder.as_(builder.use("second_block"), lower_use("block_mut")),
             ),
             True,
         ),
@@ -382,6 +382,6 @@ def module(builder, mode=APP):
         ),
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "ll", "main_function_type", body))
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(main_func(builder, "llvm_module", "main_function_type", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
