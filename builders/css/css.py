@@ -776,7 +776,7 @@ def _hand_written(e, x):
 
 def _vmethod(e, x, obj, name, arg_type, body_):
     """A method yielding nothing."""
-    x.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_none(), e.stage(body_)))
+    x.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_none(), e.mb.opt_none_type(), e.stage(body_)))
 
 
 def _objects(e, x):

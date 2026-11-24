@@ -24,8 +24,9 @@ Types:
   (`column_null`, `column_value`) are postgres.atz's.
 
 Coroutines (each throws `error`; postgres.atz's functions, with the same messages, results and failures):
-- `connect(path, user, database, password)` -> owned `conn` (`buf_ref`s): a fresh pipe (`ex.pipe_new()`) connected
-  to the socket file `path` (`ex.pipe_connect`: a NUL byte in it, an empty one or one too long for `sockaddr_un` is
+- `connect(l, path, user, database, password)` -> owned `conn` (`l` a borrowed loop handle, `ex.loop_ref`; texts
+  `buf_ref`s): a fresh pipe of that loop (`ex.pipe_new(l)`) connected to the socket file `path` (`ex.pipe_connect`: a
+  NUL byte in it, an empty one or one too long for `sockaddr_un` is
   `io {code: uv.e_inval}`, a missing file `uv.e_noent`), then the startup and authentication as postgres.atz's
   `connect`.
 - `query(conn, sql)` -> `result`: the simple query protocol (postgres.atz's `query`).
@@ -67,6 +68,7 @@ class Executor:
     LABEL = "postgres_uv.client"
     IMPORTS = ["ex", "uv", "lt", "values"]
     MEMBERS = ["conn_mut"]
+    CONNECT_PARAMS = [("l", "loop_ref")]
 
     def __init__(self, e):
         self.e = e
@@ -89,6 +91,7 @@ class Executor:
         # tasks.Io's awaits name the target `llvm`
         x.append(let("llvm", v("lib")))
         x.append(let("stream", e.fld(v("ex"), "stream")))
+        x.append(let("loop_ref", e.fld(v("ex"), "loop_ref")))
         x.append(let("span", e.fld(v("ex"), "span")))
         x.append(let("t_state", e.call(e.fld(v("lib"), "record"), e.rec(*[p(n, v(t_)) for n, t_ in STATE]))))
         x.append(
@@ -142,8 +145,9 @@ class Executor:
         return self.call("read_into", s, dst, n)
 
     def fns(self, fn):
-        """The layer's own functions: `conn_new(stream)` (the connection over a connected stream), `open(path)` (the
-        connection to the socket file `path`), `read_into(s, dst, n)` (`n` bytes pushed onto the byte vec `dst` from
+        """The layer's own functions: `conn_new(stream)` (the connection over a connected stream), `open(l, path)`
+        (the connection to the socket file `path`, its pipe the loop `l`'s), `read_into(s, dst, n)` (`n` bytes pushed
+        onto the byte vec `dst` from
         the connection's read buffer, refilled from the stream whenever it runs out)."""
         e = self.e
         k = self.k
@@ -177,10 +181,10 @@ class Executor:
         fn(
             "open",
             True,
-            ["path"],
-            ["text"],
+            ["l", "path"],
+            ["loop_ref", "text"],
             "conn",
-            e.let("ps", io.ex("pipe_new", e.tup())),
+            e.let("ps", io.ex("pipe_new", v("l"))),
             e.let("pr", io.pipe_connect(v("ps"), v("path"))),
             self._failed(v("pr")),
             e.ret(client._call(e, "conn_new", client._move(e, v("ps")))),

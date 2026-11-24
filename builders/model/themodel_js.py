@@ -81,7 +81,7 @@ def _jsc(e, name, *fields):
 
 def _method(e, out, obj, name, arg_type, ret, body_):
     ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
-    out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.stage(body_)))
+    out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.mb.opt_none_type(), e.stage(body_)))
 
 
 def _func(e, out, name, arg_type, ret, body_):

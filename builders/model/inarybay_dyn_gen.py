@@ -110,7 +110,9 @@ def codec_object(e, L, top):
     inner = lambda *xs: e.fld(e.v("inner"), *xs)  # noqa: E731
 
     def method(name, arg_t, ret, body_):
-        top.append(e.method_impl(e.v("codec"), name, arg_t, e.option_type_some(ret), e.stage(body_)))
+        top.append(
+            e.method_impl(e.v("codec"), name, arg_t, e.option_type_some(ret), e.mb.opt_none_type(), e.stage(body_))
+        )
 
     for n, t_ in fields:
         method(n, e.tup(), t_, e.seq(e.ret(inner(n))))

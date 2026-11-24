@@ -756,7 +756,7 @@ def _setup(e, tg, out):
         e.let(
             "owned_r",
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.lower(e.fld(e.v("destructor"), "h_owning_elems")),
                 e.rec(
                     p("under", e.v("raw")),
                     p(
@@ -764,6 +764,8 @@ def _setup(e, tg, out):
                         e.stage(e.call(e.lower(e.v("free_vec")), e.v("self"))),
                     ),
                     p("new", e.v("new")),
+                    # the vec moves to another thread (is shared between threads) when its elements do
+                    p("elems", e.list_new(ty(e), e.v("elem"))),
                 ),
             ),
         )

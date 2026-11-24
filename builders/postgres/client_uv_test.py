@@ -1,6 +1,7 @@
 """postgres-uv-test.atz: an llvm app checking postgres-uv.atz against a server (tests/postgres/postgres-test.sh makes
 one, as for postgres-test.atz): postgres-test.atz's checks (client_test.py `checks`), each library call awaited from
-one coroutine task (`checks`) on the executor; `main` spawns it, runs the executor and tears it down. The app exits
+one coroutine task (`checks`, over its loop handle) on the executor; `main` makes a group of one loop, spawns it there
+and runs the group (dropping the group tears the executor down). The app exits
 with the number of failed checks (each printed `fail N`) plus the tasks `run` left."""
 
 import itertools
@@ -46,7 +47,8 @@ class Awaiting:
         e = self.e
         n = next(self.calls)
         lets = []
-        real = []
+        # a connection is made on the task's loop (`l`, the coroutine's parameter)
+        real = [e.v("l")] if name == "connect" else []
         for j, a in enumerate(args):
             if isinstance(a, client_test.Text):
                 b = f"__t{n}_{j}"
@@ -63,6 +65,7 @@ class Awaiting:
 
 def module(e):
     k = Kit(e)
+    v = e.v
     top = []
     k.bind(top)
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
@@ -72,16 +75,19 @@ def module(e):
     k.text(top, "s_fail", "fail %d\n")
     k.global_(top, "fails", "t_i32")
     client_test.pg_let(e, top, client_uv.FILE)
-    top.append(e.let("checks_fn_t", k.fn_t([], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("checks_fn_t", k.fn_t(["t_loop"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     io = tasks.Io(e, k)
-    tasks.coro(e, k, top, "checks", [], "checks_fn_t", e.seq(*client_test.checks(e, Awaiting(e, k, io))))
+    tasks.coro(e, k, top, "checks", ["l"], "checks_fn_t", e.seq(*client_test.checks(e, Awaiting(e, k, io))))
     body = tasks.main_body(
         e,
         k,
         k.set(k.at(k.gptr("fails")), k.num(0, "t_i32")),
-        tasks.spawn(e, k, "checks"),
-        e.let("left", io.ex("run", e.tup())),
+        e.let("g", io.ex("group", k.num(1, "t_i32"))),
+        e.let("l0", io.ex("loop_at", v("g"), k.num(0, "t_i32"))),
+        tasks.spawn(e, k, "checks", v("l0"), io.ex("loop_clone", v("l0"))),
+        e.let("left", io.ex("run", v("g"))),
         e.mb.return_to("main", k.add(e.v("left"), k.at(k.gptr("fails")))),
     )
     top.append(platform_let(e))

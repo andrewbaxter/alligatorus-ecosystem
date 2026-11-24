@@ -101,7 +101,12 @@ def _decl(e, out, decl, body, decls):
                 e.call_m(
                     e.v("ib_" + key),
                     "func",
-                    e.rec(e.p("name", e.s(name)), e.p("arg", e.tup()), e.p("ret", e.mb.opt_some_type(ty(body)))),
+                    e.rec(
+                        e.p("name", e.s(name)),
+                        e.p("arg", e.tup()),
+                        e.p("ret", e.mb.opt_some_type(ty(body))),
+                        e.p("exception_type", e.mb.opt_none_type()),
+                    ),
                 )
             )
     elif decl.kind == "impl":

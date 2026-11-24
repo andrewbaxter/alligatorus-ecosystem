@@ -316,7 +316,8 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("checks_fn_t", k.fn_t([], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("checks_fn_t", k.fn_t(["t_loop"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     checks = ch.guarded(
         ("pg", "error"),
@@ -326,18 +327,23 @@ def module(e):
         e.let("t_pw", io.text_buf("s_empty")),
         e.let(
             "conn",
-            e.call(e.lower(e.fld(v("pg"), "connect", "call")), e.tup(v("t_path"), v("t_user"), v("t_db"), v("t_pw"))),
+            e.call(
+                e.lower(e.fld(v("pg"), "connect", "call")),
+                e.tup(v("l"), v("t_path"), v("t_user"), v("t_db"), v("t_pw")),
+            ),
         ),
         ch.guarded(("rt", "error"), _inner(e, k, io, ch)),
         e.call(e.lower(e.fld(v("pg"), "close", "call")), v("conn")),
     )
-    tasks.coro(e, k, top, "checks", [], "checks_fn_t", checks)
+    tasks.coro(e, k, top, "checks", ["l"], "checks_fn_t", checks)
     body = tasks.main_body(
         e,
         k,
         k.set(k.at(k.gptr("fails")), k.num(0, "t_i32")),
-        tasks.spawn(e, k, "checks"),
-        e.let("left", io.ex("run", e.tup())),
+        e.let("g", io.ex("group", k.num(1, "t_i32"))),
+        e.let("l0", io.ex("loop_at", v("g"), k.num(0, "t_i32"))),
+        tasks.spawn(e, k, "checks", v("l0"), io.ex("loop_clone", v("l0"))),
+        e.let("left", io.ex("run", v("g"))),
         e.mb.return_to("main", k.add(e.v("left"), k.at(k.gptr("fails")))),
     )
     top.append(platform_let(e))

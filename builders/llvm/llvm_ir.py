@@ -7,7 +7,7 @@ conversions are named constant functions taking `{value, to}`: `ptr_cast` (point
 an in-memory global to a pointer type: its address), `fn_to_ptr` (a function under a pointer type: a declared
 function's symbol, a function dependency's, defined in the module on first use, or a function reference),
 `ptr_to_fn` (a pointer value under a function type: a call of it is an indirect call), `addr_of` (the address of a
-struct or array place: a binding, field or element),
+place in memory: a binding, field or element holding a struct, an array, a number or a pointer),
 `ptr_to_int` (`ptrtoint` to the address-sized `isize`), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
@@ -39,7 +39,13 @@ A strict function (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `
 conversions are constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and
 a strict format's arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline
 asm callable as the function type `ty`, `indirect` the parameter indices bound to `*m` constraints (their pointee as
-`elementtype`)."""
+`elementtype`). `atomic_fn({kind, op, ordering, failure, ty})` is an atomic instruction as a callable of the function
+type `ty`: `kind` `load` (`(ptr) -> T`), `store` (`(ptr, T) -> void`), `rmw` (`(ptr, T) -> T`, the old value, `op` one
+of add, sub, xchg, and, or, xor), `cmpxchg` (`(ptr, T, T) -> T`, the old value: the store happened when it equals the
+compared one; `failure` the failed exchange's ordering) or `fence` (`() -> void`), `T` an integer of 8 bits or more,
+`ordering` one of monotonic, acquire, release, acq_rel, seq_cst."""
+
+import functools
 
 from .. import target_mb as tm
 
@@ -4300,6 +4306,274 @@ def _def_asm_type(e, x):
     )
 
 
+# The atomic callables (`atomic_fn`): their kinds, the read-modify-write operations and the memory orderings.
+ATOMIC_KINDS = ["load", "store", "rmw", "cmpxchg", "fence"]
+ATOMIC_RMW_OPS = ["add", "sub", "xchg", "and", "or", "xor"]
+ATOMIC_ORDERINGS = ["monotonic", "acquire", "release", "acq_rel", "seq_cst"]
+# what each kind admits: a load never releases, a store never acquires, a fence orders both ways or one
+ATOMIC_KIND_ORDERINGS = {
+    "load": ["monotonic", "acquire", "seq_cst"],
+    "store": ["monotonic", "release", "seq_cst"],
+    "rmw": ATOMIC_ORDERINGS,
+    "cmpxchg": ATOMIC_ORDERINGS,
+    "fence": ["acquire", "release", "acq_rel", "seq_cst"],
+}
+# a failed exchange writes nothing, so its ordering never releases
+ATOMIC_FAILURE_ORDERINGS = ["monotonic", "acquire", "seq_cst"]
+# the integer widths the hardware accesses atomically
+ATOMIC_BITS = [8, 16, 32, 64]
+
+
+def _def_atomic_type(e, x):
+    """The type of an atomic callable (`atomic_fn`): its call is one atomic instruction over `base`'s parameters, by
+    `kind`: `load` `(ptr) -> T`, `store` `(ptr, T) -> void`, `rmw` `(ptr, T) -> T` (the old value; `op` one of
+    `ATOMIC_RMW_OPS`), `cmpxchg` `(ptr, T, T) -> T` (the old value: the exchange happened when it equals the compared
+    one; `failure` the ordering of a failed exchange) and `fence` `() -> void`. `T` is an integer of 8 bits or more
+    (what the hardware accesses atomically), `ordering` one of `ATOMIC_ORDERINGS`. Each `atomic_fn` mints its own type
+    (identified by `id`); the kind, the operation, the orderings and `base` are checked at the call, where the
+    declaration has a context. Like an extern's, the call is a host boundary for borrowed arguments."""
+    base = in_(e, "base")
+
+    def is_one_of(value, names):
+        return functools.reduce(lambda acc, n: or_b(e, acc, e.eq(value, e.s(n))), names, e.b(False))
+
+    def is_one_of_n(value, numbers):
+        return functools.reduce(lambda acc, n: or_b(e, acc, e.eq(value, num(e, n))), numbers, e.b(False))
+
+    def fail(msg):
+        return ret_m(e, err_cve(e, loc(e), msg))
+
+    def kind_is(kind):
+        return e.eq(in_(e, "kind"), e.s(kind))
+
+    params = im0(e, "lfn", "params", asp(e, xx(e), base, "lfn"))
+    ret_ty = im0(e, "lfn", "ret", asp(e, xx(e), base, "lfn"))
+
+    def param(i):
+        return e.call_m(e.v("at_params"), "get", e.int_of(i))
+
+    def shape(kind, count, value_at, void_ret):
+        """Statements checking the parameters of `kind`: `count` of them, the first a pointer, the value type `T`
+        (parameter `value_at`, or the result when None) an integer of 8 bits or more, the result `T` or void."""
+        out = [
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("at_params"), "len"), e.int_of(count))),
+                fail("llvm atomic_fn " + kind + " takes " + str(count) + " parameter(s)"),
+            )
+        ]
+        if count > 0:
+            out.append(
+                e.if_only(
+                    e.not_(has(e, xx(e), param(0), "lptr")),
+                    fail("llvm atomic_fn " + kind + ": parameter 0 is a pointer"),
+                )
+            )
+        if value_at is None and void_ret:
+            out.append(
+                e.if_only(e.not_(has(e, xx(e), ret_ty, "lvoid")), fail("llvm atomic_fn " + kind + " yields void"))
+            )
+            return out
+        value_t = ret_ty if value_at is None else param(value_at)
+        out.append(e.mb.set(e.fld(e.v("at_value_t"), "v"), e.opt_some(ty(e), value_t)))
+        out.append(
+            e.if_only(
+                e.not_(has(e, xx(e), value_t, "lint")),
+                fail("llvm atomic_fn " + kind + ": the value type must be an integer"),
+            )
+        )
+        out.append(
+            e.if_only(
+                e.not_(is_one_of_n(acc(e, xx(e), value_t, "lint", "bits"), ATOMIC_BITS)),
+                fail("llvm atomic_fn " + kind + ": the value type must be an integer of 8, 16, 32 or 64 bits"),
+            )
+        )
+        if value_at is not None:
+            for i in range(value_at + 1, count):
+                out.append(
+                    e.if_only(
+                        e.not_(is_equal(e, xx(e), value_t, param(i))),
+                        fail("llvm atomic_fn " + kind + ": the value parameters are one type"),
+                    )
+                )
+            if void_ret:
+                out.append(
+                    e.if_only(e.not_(has(e, xx(e), ret_ty, "lvoid")), fail("llvm atomic_fn " + kind + " yields void"))
+                )
+            else:
+                out.append(
+                    e.if_only(
+                        e.not_(is_equal(e, xx(e), value_t, ret_ty)),
+                        fail("llvm atomic_fn " + kind + " yields the value type"),
+                    )
+                )
+        return out
+
+    checks = [
+        e.if_only(
+            e.not_(has(e, xx(e), base, "lfn")),
+            ret_m(
+                e,
+                err_cve(e, loc(e), e.cat(e.s("llvm atomic_fn ty must be a function type, not "), ty_desc(e, base))),
+            ),
+        ),
+        e.if_only(acc(e, xx(e), base, "lfn", "varargs"), fail("llvm atomic_fn ty must not be varargs")),
+        e.if_only(e.fld(acc(e, xx(e), base, "lfn", "throws"), "is_some"), fail("llvm atomic_fn ty must not throw")),
+        e.if_only(
+            e.not_(is_one_of(in_(e, "kind"), ATOMIC_KINDS)),
+            fail("llvm atomic_fn kind must be one of " + ", ".join(ATOMIC_KINDS)),
+        ),
+        # the orderings each kind admits (a load never releases, a store never acquires, a fence orders both ways)
+        e.mb.if_of(
+            [
+                (
+                    kind_is(kind),
+                    e.if_only(
+                        e.not_(is_one_of(in_(e, "ordering"), orderings)),
+                        fail("llvm atomic_fn " + kind + " ordering must be one of " + ", ".join(orderings)),
+                    ),
+                )
+                for kind, orderings in ATOMIC_KIND_ORDERINGS.items()
+            ],
+            e.seq(),
+        ),
+        e.if_only(
+            e.not_(e.if_else(kind_is("rmw"), is_one_of(in_(e, "op"), ATOMIC_RMW_OPS), e.eq(in_(e, "op"), e.s("")))),
+            fail("llvm atomic_fn op is one of " + ", ".join(ATOMIC_RMW_OPS) + " for rmw and empty otherwise"),
+        ),
+        e.if_only(
+            e.not_(
+                e.if_else(
+                    kind_is("cmpxchg"),
+                    is_one_of(in_(e, "failure"), ATOMIC_FAILURE_ORDERINGS),
+                    e.eq(in_(e, "failure"), e.s("")),
+                )
+            ),
+            fail(
+                "llvm atomic_fn failure is one of "
+                + ", ".join(ATOMIC_FAILURE_ORDERINGS)
+                + " for cmpxchg (no release: a failed exchange writes nothing) and empty otherwise"
+            ),
+        ),
+        e.let("at_params", params),
+        e.let("at_value_t", e.rec(e.p("v", e.opt_none(ty(e))))),
+        e.mb.if_of(
+            [
+                (kind_is("load"), e.seq(*shape("load", 1, None, False))),
+                (kind_is("store"), e.seq(*shape("store", 2, 1, True))),
+                (kind_is("rmw"), e.seq(*shape("rmw", 2, 1, False))),
+                (kind_is("cmpxchg"), e.seq(*shape("cmpxchg", 3, 1, False))),
+            ],
+            e.seq(*shape("fence", 0, None, True)),
+        ),
+        e.let(
+            "at_align",
+            e.match_of(
+                e.fld(e.v("at_value_t"), "v"),
+                "vt",
+                None,
+                e.p("some", e.mb.operator_div(acc(e, xx(e), e.v("vt"), "lint", "bits"), num(e, 8))),
+                e.p("none", num(e, 0)),
+            ),
+        ),
+        append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+    ]
+
+    def arg(i):
+        return e.call_m(e.v("args"), "get", e.int_of(i))
+
+    def call_inst(res):
+        return e.mb.if_of(
+            [
+                (
+                    kind_is("load"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "atomic_load",
+                        e.p("res", e.fld(res, "value")),
+                        e.p("ptr", _lv_ref(e, arg(0))),
+                        e.p("ordering", in_(e, "ordering")),
+                        e.p("align", e.v("at_align")),
+                    ),
+                ),
+                (
+                    kind_is("store"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "atomic_store",
+                        e.p("val", arg(1)),
+                        e.p("ptr", _lv_ref(e, arg(0))),
+                        e.p("ordering", in_(e, "ordering")),
+                        e.p("align", e.v("at_align")),
+                    ),
+                ),
+                (
+                    kind_is("rmw"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "atomicrmw",
+                        e.p("res", e.fld(res, "value")),
+                        e.p("op", in_(e, "op")),
+                        e.p("ptr", _lv_ref(e, arg(0))),
+                        e.p("val", arg(1)),
+                        e.p("ordering", in_(e, "ordering")),
+                        e.p("align", e.v("at_align")),
+                    ),
+                ),
+                (
+                    kind_is("cmpxchg"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "cmpxchg",
+                        e.p("res", e.fld(res, "value")),
+                        e.p("agg", _fresh(e, _xmod(e))),
+                        e.p("ptr", _lv_ref(e, arg(0))),
+                        e.p("cmp", arg(1)),
+                        e.p("new", arg(2)),
+                        e.p("success", in_(e, "ordering")),
+                        e.p("failure", in_(e, "failure")),
+                        e.p("align", e.v("at_align")),
+                    ),
+                ),
+            ],
+            _inst(e, loc(e), "fence", e.p("ordering", in_(e, "ordering"))),
+        )
+
+    self_type(
+        e,
+        x,
+        "lt_atomic",
+        e.cat(e.s("atomic "), in_(e, "kind"), e.s(" "), in_(e, "op"), e.s(" "), in_(e, "ordering")),
+        e.aspect_dispatch(lv(e, "latomic_m_id"), asp_id(e, "function"), asp_id(e, "bind")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "dest_type")))),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.ret(err_cve(e, loc(e), "llvm atomic callable cannot be cast")),
+        ),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "latomic_m"),
+                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "latomic_m", "id")),
+                )
+            ),
+        ),
+    )
+    x.append(e.impl_interface(e.v("lt_atomic"), t(e, "latomic_m"), e.p("id", in_(e, "id"))))
+    x.append(
+        e.impl_interface(e.v("lt_atomic"), e.mb.eval_aspect_bind(), e.p("bind", target_mb.bind_empty(e, "lebinding")))
+    )
+    _fn_call_impl(e, x, "lt_atomic", params, ret_ty, dfalse(e), e.opt_none(ty(e)), checks, True, call_inst=call_inst)
+
+
 def _lmod_meta_method(e):
     # `meta(m)`: the metadata item `m` added to the builder's list: a dependency once (by its key: an extern's name,
     # a library's), an `other` as given (the render forwards each gathered builder's list into the module's once, so
@@ -4309,6 +4583,7 @@ def _lmod_meta_method(e):
         "meta",
         t(e, "lmeta"),
         e.option_type_none(),
+        e.mb.opt_none_type(),
         e.stage(
             e.match_of(
                 e.call_m(e.v("arg"), "k", e.tup()),
@@ -4982,6 +5257,48 @@ def _declaration_fns(e, y):
                                 e.p("constraints", a(e, "constraints")),
                                 e.p("base", a(e, "ty")),
                                 e.p("indirect", a(e, "indirect")),
+                            ),
+                        ),
+                        ty(e),
+                    ),
+                )
+            ),
+        ),
+    )
+
+    target_mb.fn_def(
+        e,
+        y,
+        "llvm",
+        "atomic_fn",
+        e.rec(
+            e.p("kind", str_(e)),
+            e.p("op", str_(e)),
+            e.p("ordering", str_(e)),
+            e.p("failure", str_(e)),
+            e.p("ty", ty(e)),
+        ),
+        e.mb.eval_value(),
+    )
+    target_mb.fn_impl(
+        e,
+        y,
+        "atomic_fn",
+        body(
+            e,
+            e.ret(
+                e.call(
+                    e.mb.eval_lower_empty(),
+                    e.mb.as_(
+                        e.call(
+                            e.fld(e.lower_v("k"), "lt_atomic_new"),
+                            e.rec(
+                                e.p("id", target_mb.fresh_unique(e)),
+                                e.p("kind", a(e, "kind")),
+                                e.p("op", a(e, "op")),
+                                e.p("ordering", a(e, "ordering")),
+                                e.p("failure", a(e, "failure")),
+                                e.p("base", a(e, "ty")),
                             ),
                         ),
                         ty(e),
@@ -5885,6 +6202,50 @@ def module(e):
     )
     _def_variant(e, x, "load", e.rec(e.p("res", _lval_t(e)), e.p("ptr", str_(e))))
     _def_variant(e, x, "store", e.rec(e.p("val", _lval_t(e)), e.p("ptr", str_(e))))
+    # The atomic forms (`atomic_fn`): an ordering is one of `ATOMIC_ORDERINGS` (checked where the callable is
+    # called), `align` the operand type's byte size (an atomic access names its alignment).
+    _def_variant(
+        e,
+        x,
+        "atomic_load",
+        e.rec(e.p("res", _lval_t(e)), e.p("ptr", str_(e)), e.p("ordering", str_(e)), e.p("align", int_t(e))),
+    )
+    _def_variant(
+        e,
+        x,
+        "atomic_store",
+        e.rec(e.p("val", _lval_t(e)), e.p("ptr", str_(e)), e.p("ordering", str_(e)), e.p("align", int_t(e))),
+    )
+    _def_variant(
+        e,
+        x,
+        "atomicrmw",
+        e.rec(
+            e.p("res", _lval_t(e)),
+            e.p("op", str_(e)),
+            e.p("ptr", str_(e)),
+            e.p("val", _lval_t(e)),
+            e.p("ordering", str_(e)),
+            e.p("align", int_t(e)),
+        ),
+    )
+    # `agg` is the register of the `{T, i1}` pair the instruction yields; `res` receives its value (the old one)
+    _def_variant(
+        e,
+        x,
+        "cmpxchg",
+        e.rec(
+            e.p("res", _lval_t(e)),
+            e.p("agg", str_(e)),
+            e.p("ptr", str_(e)),
+            e.p("cmp", _lval_t(e)),
+            e.p("new", _lval_t(e)),
+            e.p("success", str_(e)),
+            e.p("failure", str_(e)),
+            e.p("align", int_t(e)),
+        ),
+    )
+    _def_variant(e, x, "fence", e.rec(e.p("ordering", str_(e))))
     _def_variant(
         e,
         x,
@@ -6170,6 +6531,7 @@ def module(e):
                 e.p("name", e.s("ir")),
                 e.p("arg", t(e, "lirctx")),
                 e.p("ret", e.option_type_some(str_(e))),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -6181,6 +6543,7 @@ def module(e):
                 e.p("name", e.s("ssa")),
                 e.p("arg", e.tup()),
                 e.p("ret", e.option_type_some(ty(e))),
+                e.p("exception_type", e.mb.opt_none_type()),
             ),
         )
     )
@@ -6334,6 +6697,21 @@ def module(e):
         ),
     )
     def_iface(e, x, "lasm_m", e.p("id", target_mb.unique_t(e)))
+    def_obj(
+        e,
+        x,
+        "lt_atomic",
+        "llvm atomic type",
+        e.rec(
+            e.p("id", target_mb.unique_t(e)),
+            e.p("kind", str_(e)),
+            e.p("op", str_(e)),
+            e.p("ordering", str_(e)),
+            e.p("failure", str_(e)),
+            e.p("base", ty(e)),
+        ),
+    )
+    def_iface(e, x, "latomic_m", e.p("id", target_mb.unique_t(e)))
     _fn_def(
         e,
         x,
@@ -9108,6 +9486,7 @@ def module(e):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
     )
@@ -9546,6 +9925,87 @@ def module(e):
                                 p_(e, "ptr"),
                             ),
                         ),
+                        e.p(
+                            "atomic_load",
+                            _render_arm(
+                                e,
+                                e.s("  "),
+                                _lv_ref(e, p_(e, "res")),
+                                e.s(" = load atomic "),
+                                _ir_of(e, _lv_ty(e, p_(e, "res"))),
+                                e.s(", ptr "),
+                                p_(e, "ptr"),
+                                e.s(" "),
+                                p_(e, "ordering"),
+                                e.s(", align "),
+                                to_str(e, p_(e, "align")),
+                            ),
+                        ),
+                        e.p(
+                            "atomic_store",
+                            _render_arm(
+                                e,
+                                e.s("  store atomic "),
+                                _typed_of(e, p_(e, "val")),
+                                e.s(", ptr "),
+                                p_(e, "ptr"),
+                                e.s(" "),
+                                p_(e, "ordering"),
+                                e.s(", align "),
+                                to_str(e, p_(e, "align")),
+                            ),
+                        ),
+                        e.p(
+                            "atomicrmw",
+                            _render_arm(
+                                e,
+                                e.s("  "),
+                                _lv_ref(e, p_(e, "res")),
+                                e.s(" = atomicrmw "),
+                                p_(e, "op"),
+                                e.s(" ptr "),
+                                p_(e, "ptr"),
+                                e.s(", "),
+                                _typed_of(e, p_(e, "val")),
+                                e.s(" "),
+                                p_(e, "ordering"),
+                                e.s(", align "),
+                                to_str(e, p_(e, "align")),
+                            ),
+                        ),
+                        e.p(
+                            "cmpxchg",
+                            e.seq(
+                                _render_arm(
+                                    e,
+                                    e.s("  "),
+                                    p_(e, "agg"),
+                                    e.s(" = cmpxchg ptr "),
+                                    p_(e, "ptr"),
+                                    e.s(", "),
+                                    _typed_of(e, p_(e, "cmp")),
+                                    e.s(", "),
+                                    _typed_of(e, p_(e, "new")),
+                                    e.s(" "),
+                                    p_(e, "success"),
+                                    e.s(" "),
+                                    p_(e, "failure"),
+                                    e.s(", align "),
+                                    to_str(e, p_(e, "align")),
+                                ),
+                                _render_arm(
+                                    e,
+                                    e.s("  "),
+                                    _lv_ref(e, p_(e, "res")),
+                                    e.s(" = extractvalue { "),
+                                    _ir_of(e, _lv_ty(e, p_(e, "res"))),
+                                    e.s(", i1 } "),
+                                    p_(e, "agg"),
+                                    e.s(", 0"),
+                                ),
+                            ),
+                        ),
+                        e.p("fence", _render_arm(e, e.s("  fence "), p_(e, "ordering"))),
                         e.p(
                             "gep",
                             e.seq(
@@ -10088,6 +10548,17 @@ def module(e):
     )
     for obj in ["lt_ptr", "lt_int", "lt_float", "lt_arr"]:
         _reference_impl(e, x, obj)
+    # the thread aspects (values.atz): numbers and function values go anywhere; a raw pointer is tied to no binding
+    # (it detaches) but may alias anything, so it neither moves to another thread nor is shared between them
+    for obj in ["lt_int", "lt_float", "lt_fn"]:
+        tm.thread_aspects(e, x, obj)
+    tm.thread_aspects(
+        e,
+        x,
+        "lt_ptr",
+        send=e.s("a raw pointer may alias anything, so it does not move to another thread"),
+        sync=e.s("a raw pointer may alias anything, so it is not shared between threads"),
+    )
     self_type(
         e,
         x,
@@ -10102,6 +10573,7 @@ def module(e):
             lv(e, "lint_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "hash_id"),
@@ -10411,6 +10883,7 @@ def module(e):
             lv(e, "lfloat_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "eq_id"),
@@ -10690,6 +11163,7 @@ def module(e):
             lv(e, "lptr_id"),
             asp_id(e, "reference"),
             lv(e, "size_id"),
+            *tm.thread_ids(e),
             lv(e, "deref_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
@@ -11444,7 +11918,7 @@ def module(e):
         x,
         "lt_fn",
         e.s("fn"),
-        e.aspect_dispatch(lv(e, "ltype_id"), lv(e, "lfn_id"), asp_id(e, "function")),
+        e.aspect_dispatch(lv(e, "ltype_id"), lv(e, "lfn_id"), asp_id(e, "function"), *tm.thread_ids(e)),
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
         body(e, e.ret(ok_cve(e, a(e, "cv")))),
         no_cast_to(e),
@@ -11858,6 +12332,7 @@ def module(e):
     )
     _def_extern_type(e, x)
     _def_asm_type(e, x)
+    _def_atomic_type(e, x)
     accessor(e, x, "lbinding", "ty", ty(e))
     accessor(e, x, "lbinding", "ptr", str_(e))
     method(
@@ -12464,11 +12939,15 @@ def module(e):
         e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lambda t_: or_b(e, lfn(t_), has(e, xx(e), t_, "lfdep_m")), lptr, fn_ref
     )
 
-    # The address of an aggregate place (a struct or array binding, field or element, a composite at its one slot,
-    # a slot not yet bound such as a coroutine frame `new` made: it lives in memory, `_lv_place`) under a pointer type;
-    # an aggregate value not in memory (a register, a literal) has none.
+    # The address of a place in memory (a struct, array, number or pointer binding, field or element, a composite at
+    # its one slot, a slot not yet bound such as a coroutine frame `new` made: `_lv_place`) under a pointer type; a
+    # value not in memory (a register, a literal) has none.
     def aggregate(ty_):
-        return or_b(e, has(e, xx(e), ty_, "lstruct"), has(e, xx(e), ty_, "larr"))
+        return functools.reduce(
+            lambda acc, kind: or_b(e, acc, has(e, xx(e), ty_, kind)),
+            ["larr", "lint", "lfloat", "lptr"],
+            has(e, xx(e), ty_, "lstruct"),
+        )
 
     def addr_of(cv, to):
         return e.match_of(
@@ -12812,6 +13291,7 @@ def module(e):
         "lloop_t",
         "ltrap_t",
         "lt_asm",
+        "lt_atomic",
         "lt_ptr",
         "lt_global",
         "lt_arr",
@@ -12897,6 +13377,7 @@ def module(e):
             "func_strict_fn",
             "export_strict_fn",
             "asm_fn",
+            "atomic_fn",
         ]
     )
     y.append(e.option_type_let())
@@ -12907,9 +13388,10 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.tup(),
-            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
-            # may throw, unwraps it (`target_mb.module_must`)
+            # the assembly's eresult as the builder's; module-level code, which may throw, unwraps it
+            # (`target_mb.module_must`)
             e.option_type_some(e.call(e.mb.types_eresult(), render_t(e, e.fld(e.v("k"), "meta_t")))),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )
@@ -12919,6 +13401,7 @@ def module(e):
             "m",
             e.tup(),
             e.option_type_some(e.fld(e.v("k"), "mod_t")),
+            e.mb.opt_none_type(),
             e.stage(in_(e, "m")),
         )
     )
@@ -12928,6 +13411,7 @@ def module(e):
             "meta",
             e.fld(e.v("k"), "meta_t"),
             e.option_type_none(),
+            e.mb.opt_none_type(),
             e.stage(e.call_m(in_(e, "m"), "meta", e.v("arg"))),
         )
     )
@@ -12937,6 +13421,7 @@ def module(e):
             "null",
             e.tup(),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(_kglobal(e, e.s("null"), _kptr(e, e.lower_v("void")), False)),
         )
     )
@@ -12946,6 +13431,7 @@ def module(e):
             "cstr",
             str_(e),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(
                 _kglobal(
                     e,
@@ -12964,6 +13450,7 @@ def module(e):
             "siphash_key",
             e.tup(),
             e.option_type_some(e.mb.eval_value()),
+            e.mb.opt_none_type(),
             e.stage(
                 target_mb.lower_wrap(
                     e,

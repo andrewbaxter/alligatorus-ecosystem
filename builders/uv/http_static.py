@@ -142,10 +142,11 @@ def module(e, mode=APP):
     top.append(e.let("t_p_timeval64", e.fld(e.v("uv"), "p_timeval64")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
-    top.append(e.let("ticker_fn_t", k.fn_t(["t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["conn", "bytes", "t_u64"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("ticker_fn_t", k.fn_t(["t_loop", "t_u64"], "t_void")))
+    top.append(e.let("acceptor_fn_t", k.fn_t(["t_loop", "t_stream", "t_u64", "t_u64"], "t_void")))
+    top.append(e.let("handler_fn_t", k.fn_t(["t_loop", "conn", "bytes", "t_u64"], "t_void")))
+    top.append(e.let("stopper_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
     k.global_(top, "exit_status", "t_i32")
     texts = [
@@ -212,7 +213,7 @@ def module(e, mode=APP):
         return k.num(n, "t_u8")
 
     def now():
-        return io.ex("now", e.tup())
+        return io.ex("now", v("l"))
 
     lib = hg.lib
     awaited = hg.awaited
@@ -537,7 +538,7 @@ def module(e, mode=APP):
     ticker = e.seq(
         k.loop(
             "ticks",
-            io.await_op(io.ex("sleep", v("ms"))),
+            io.await_op(io.ex("sleep", v("l"), v("ms"))),
             let("tod", k.rem(k.call("time_now", e.tup()), e.n(SECONDS_PER_DAY))),
             let("line", lib("bytes_new", e.tup())),
             k.call("push_2d", v("line"), k.div(v("tod"), e.n(3600))),
@@ -549,7 +550,7 @@ def module(e, mode=APP):
             hg.print_("line"),
         ),
     )
-    tasks.coro(e, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
+    tasks.coro(e, k, top, "ticker", ["l", "ms"], "ticker_fn_t", ticker, local=True)
 
     # handler(conn, root, tmo): the requests of one connection, each answered; then the connection (owned) closes as
     # the task ends.
@@ -729,7 +730,7 @@ def module(e, mode=APP):
             None,
         ),
     )
-    tasks.coro(e, k, top, "handler", ["conn", "root", "tmo"], "handler_fn_t", handler)
+    tasks.coro(e, k, top, "handler", ["l", "conn", "root", "tmo"], "handler_fn_t", handler, local=True)
 
     # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
     # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
@@ -745,7 +746,7 @@ def module(e, mode=APP):
         hg.print_("line"),
         k.loop(
             "conns",
-            let("tcp", io.ex("tcp_new", e.tup())),
+            let("tcp", io.ex("tcp_new", v("l"))),
             let("st", io.accept(v("listener"), v("tcp"))),
             k.if_(
                 k.lt(v("st"), e.n(0)),
@@ -754,7 +755,7 @@ def module(e, mode=APP):
                 io.append(v("msg"), v("es"), c("strlen", v("es"))),
                 push_byte(v("msg"), "\n"),
                 hg.print_("msg"),
-                io.await_op(io.ex("sleep", u64(ACCEPT_RETRY_MS))),
+                io.await_op(io.ex("sleep", v("l"), u64(ACCEPT_RETRY_MS))),
                 k.cont("conns"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -763,6 +764,8 @@ def module(e, mode=APP):
                     e,
                     k,
                     "handler",
+                    v("l"),
+                    io.ex("loop_clone", v("l")),
                     lib("conn_new", e.call_m0(v("tcp"), "move"), usize(CAP)),
                     hg.copy(v("root")),
                     v("tmo"),
@@ -782,16 +785,19 @@ def module(e, mode=APP):
                 let("msg", text("s_root_failed")),
                 hg.print_("msg"),
                 k.set(k.at(k.gptr("exit_status")), i32(1)),
-                io.ex("stop", e.tup()),
+                io.ex("stop", v("l")),
             ),
             accepting,
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["listener", "port", "tmo"], "acceptor_fn_t", acceptor)
+    tasks.coro(e, k, top, "acceptor", ["l", "listener", "port", "tmo"], "acceptor_fn_t", acceptor, local=True)
 
     # stopper(signum): once the signal comes, the executor stops.
-    stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
-    tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
+    stopper = e.seq(io.await_op(io.ex("signal", v("l"), v("signum"))), io.ex("stop", v("l")))
+    tasks.coro(e, k, top, "stopper", ["l", "signum"], "stopper_fn_t", stopper, local=True)
+
+    def l0():
+        return io.ex("loop_clone", v("l0"))
 
     body = tasks.main_body(
         e,
@@ -799,7 +805,9 @@ def module(e, mode=APP):
         hg.sigpipe_ignored(),
         *hg.env_u64("port", DEFAULT_PORT, 1, PORT_MAX, "s_port_bad"),
         *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
-        let("listener", io.ex("tcp_new", e.tup())),
+        let("g", io.ex("group", i32(1))),
+        let("l0", io.ex("loop_at", v("g"), i32(0))),
+        let("listener", io.ex("tcp_new", v("l0"))),
         let("any", text("s_any")),
         let("r", io.ex("tcp_listen", v("listener"), v("any"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
         k.if_(
@@ -807,11 +815,11 @@ def module(e, mode=APP):
             c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
             e.mb.return_to("main", i32(1)),
         ),
-        tasks.spawn(e, k, "ticker", u64(TICK_MS)),
-        tasks.spawn(e, k, "acceptor", e.call_m0(v("listener"), "move"), v("port"), v("tmo")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-        let("ran", io.ex("run", e.tup())),
+        tasks.spawn(e, k, "ticker", v("l0"), l0(), u64(TICK_MS)),
+        tasks.spawn(e, k, "acceptor", v("l0"), l0(), e.call_m0(v("listener"), "move"), v("port"), v("tmo")),
+        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_term")),
+        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_int")),
+        let("ran", io.ex("run", v("g"))),
         # a task that stopped the executor over a failure set the status
         e.mb.return_to(
             "main",

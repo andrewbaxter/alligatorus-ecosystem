@@ -18,7 +18,8 @@ def module(e):
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
-    top.append(e.let("ev_fn_t", k.fn_t(["t_event"], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("ev_fn_t", k.fn_t(["t_loop", "t_event"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     top.append(e.let("fails", e.call(k.llvm("alloc_dep"), e.rec(p("name", e.s("fails")), p("ty", e.v("t_i32"))))))
     v = e.v
@@ -35,24 +36,33 @@ def module(e):
         """A body: a buffer of 16 bytes bound as `name`, then `stmts`."""
         return e.seq(let(name, io.ex("buf_new", k.num(16, "t_usize"))), *stmts)
 
-    tasks.coro(e, k, top, "inner", ["ev"], "ev_fn_t", holding("ib", io.event_wait(v("ev"))), spawned=False)
-    middle = holding("mb", e.call(k.lof("inner", "call"), v("ev")))
-    tasks.coro(e, k, top, "middle", ["ev"], "ev_fn_t", middle, spawned=False)
-    outer = holding("ob", e.call(k.lof("middle", "call"), v("ev")))
-    tasks.coro(e, k, top, "outer", ["ev"], "ev_fn_t", outer)
-    tasks.coro(e, k, top, "setter", ["ev"], "ev_fn_t", e.seq(io.ex("event_set", v("ev"))))
+    def move(name):
+        return e.call_m0(v(name), "move")
+
+    tasks.coro(e, k, top, "inner", ["l", "ev"], "ev_fn_t", holding("ib", io.event_wait(v("ev"))), spawned=False)
+    # (the awaited frames take the loop handle and the event: moved in, the awaiter's own are gone)
+    middle = holding("mb", e.call(k.lof("inner", "call"), e.tup(move("l"), move("ev"))))
+    tasks.coro(e, k, top, "middle", ["l", "ev"], "ev_fn_t", middle, spawned=False)
+    outer = holding("ob", e.call(k.lof("middle", "call"), e.tup(move("l"), move("ev"))))
+    tasks.coro(e, k, top, "outer", ["l", "ev"], "ev_fn_t", outer, local=True)
+    tasks.coro(e, k, top, "setter", ["l", "ev"], "ev_fn_t", e.seq(io.ex("event_set", v("ev"))), local=True)
+
+    def l0():
+        return io.ex("loop_clone", v("l0"))
 
     body = tasks.main_body(
         e,
         k,
         k.set(fails(), k.num(0, "t_i32")),
+        let("g", io.ex("group", k.num(1, "t_i32"))),
+        let("l0", io.ex("loop_at", v("g"), k.num(0, "t_i32"))),
         let("ev", io.ex("event_new", e.tup())),
-        tasks.spawn(e, k, "outer", io.ex("event_clone", v("ev"))),
-        count(k.eq(io.ex("run", e.tup()), e.n(1))),
+        tasks.spawn(e, k, "outer", v("l0"), l0(), io.ex("event_clone", v("ev"))),
+        count(k.eq(io.ex("run", v("g")), e.n(1))),
         let("ev2", io.ex("event_new", e.tup())),
-        tasks.spawn(e, k, "outer", io.ex("event_clone", v("ev2"))),
-        tasks.spawn(e, k, "setter", io.ex("event_clone", v("ev2"))),
-        count(k.eq(io.ex("run", e.tup()), e.n(0))),
+        tasks.spawn(e, k, "outer", v("l0"), l0(), io.ex("event_clone", v("ev2"))),
+        tasks.spawn(e, k, "setter", v("l0"), l0(), io.ex("event_clone", v("ev2"))),
+        count(k.eq(io.ex("run", v("g")), e.n(0))),
         e.mb.return_to("main", fails()),
     )
     top.append(platform_let(e))

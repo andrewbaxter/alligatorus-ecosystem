@@ -1,7 +1,8 @@
 """coro-dyn-uv-test.atz (and its failing variant): an llvm app checking coro-dyn-llvm.atz on executor-uv.atz. One
-dyn type `fn_throws(() -> i64 throws i64)` boxes three coroutines of different frame types: `a(n)` (holds an owned
-token whose destroy counts into `drops`, sleeps, yields `n * 2`), `b(x, y)` (a token, sleeps, throws `x` over 100,
-else yields `x + y`) and `c(m)` over a mutable borrow of an i64 (adds one in place, sleeps, yields the sum). The task
+dyn type `fn_throws(() -> i64 throws i64)` boxes three coroutines of different frame types, each over its loop handle
+(the sleeps are a loop's): `a(l, n)` (holds an owned token whose destroy counts into `drops`, sleeps, yields `n * 2`),
+`b(l, x, y)` (a token, sleeps, throws `x` over 100, else yields `x + y`) and `c(l, m)` over a mutable borrow of an i64
+(adds one in place, sleeps, yields the sum). The task
 `drive` awaits a boxed `a` as a temporary (consumed by the await), a boxed `b` moved out of a binding, a boxed `a`
 through a borrow (the binding dropped later: a free alone), catches the exception a boxed `b` throws, resumes a boxed
 `a` once through a borrow and drops it suspended (its destroy drops the token, the heap check sees the free), calls
@@ -75,19 +76,24 @@ def module(e, mode=APP):
             e.rec(p("params", e.tup(*[v(t) for t in params])), p("ret", v("t_i64")), p("throws", v("t_i64"))),
         )
 
-    top.append(let("a_fn_t", throwing(["t_i64"])))
-    top.append(let("b_fn_t", throwing(["t_i64", "t_i64"])))
-    top.append(let("c_fn_t", throwing(["loc_mut"])))
+    top.append(let("t_loop", e.fld(v("ex"), "loop")))
+    top.append(let("a_fn_t", throwing(["t_loop", "t_i64"])))
+    top.append(let("b_fn_t", throwing(["t_loop", "t_i64", "t_i64"])))
+    top.append(let("c_fn_t", throwing(["t_loop", "loc_mut"])))
 
     def sleep():
-        return io.await_op(io.ex("sleep", k.num(1, "t_u64")))
+        return io.await_op(io.ex("sleep", v("l"), k.num(1, "t_u64")))
+
+    def lc():
+        """A clone of the body's loop handle: what a boxed coroutine takes as its own."""
+        return io.ex("loop_clone", v("l"))
 
     tasks.coro(
         e,
         k,
         top,
         "a",
-        ["n"],
+        ["l", "n"],
         "a_fn_t",
         e.seq(let("tok", e.mb.as_(v("n"), k.lo("own_tok"))), sleep(), e.ret(k.mul(v("n"), i64(2)))),
         spawned=False,
@@ -97,7 +103,7 @@ def module(e, mode=APP):
         k,
         top,
         "b",
-        ["x", "y"],
+        ["l", "x", "y"],
         "b_fn_t",
         e.seq(
             let("tok", e.mb.as_(v("x"), k.lo("own_tok"))),
@@ -112,7 +118,7 @@ def module(e, mode=APP):
         k,
         top,
         "c",
-        ["m"],
+        ["l", "m"],
         "c_fn_t",
         e.seq(k.set(v("m"), k.add(v("m"), i64(1))), sleep(), e.ret(k.val(v("m"), "t_i64"))),
         spawned=False,
@@ -120,12 +126,12 @@ def module(e, mode=APP):
     for name in ["a", "b", "c"]:
         top.append(let("box_" + name, e.call(e.fld(v("coro_dyn"), "box"), e.rec(p("dyn", v("dyn")), p("co", v(name))))))
     # the callback: a function yielding a boxed `a`, held as a pointer in an option
-    k.dep(top, "cb", ["n"], ["t_i64"], "dyn_type", k.ret(k.call("box_a", v("n"))))
-    top.append(let("cb_t", k.fn_t(["t_i64"], "dyn_type")))
+    k.dep(top, "cb", ["l", "n"], ["t_loop", "t_i64"], "dyn_type", k.ret(k.call("box_a", v("l"), v("n"))))
+    top.append(let("cb_t", k.fn_t(["t_loop", "t_i64"], "dyn_type")))
     top.append(let("cb_p", k.ptr_t("cb_t")))
     top.append(let("opt_cb", e.call(e.fld(v("option"), "type"), v("cb_p"))))
     top.append(let("opt_cb_t", e.fld(v("opt_cb"), "type")))
-    top.append(let("drive_fn_t", k.fn_t(["opt_cb_t"], "t_void")))
+    top.append(let("drive_fn_t", k.fn_t(["t_loop", "opt_cb_t"], "t_void")))
     top.append(let("main_fn_t", k.fn_t([], "t_i32")))
     k.global_(top, "fails", "t_i32")
 
@@ -142,7 +148,7 @@ def module(e, mode=APP):
         return e.mb.as_(d, k.lo("dyn_mut"))
 
     def box(name, *args):
-        return k.call("box_" + name, *args)
+        return k.call("box_" + name, lc(), *args)
 
     borrowed = [
         let("q", e.mb.as_(i64(5), k.lo("loc_own"))),
@@ -175,26 +181,30 @@ def module(e, mode=APP):
             v("cb"),
             "f",
             None,
-            p("some", count(k.eq(await_(e.call(k.fn_of(v("f"), "cb_t"), i64(11))), i64(22)))),
+            p("some", count(k.eq(await_(e.call(k.fn_of(v("f"), "cb_t"), e.tup(lc(), i64(11)))), i64(22)))),
             p("none", count(k.b(False))),
         ),
         # (7) a boxed coroutine over a mutable borrow of a local: the dyn holds the loan until the await consumes it
         e.seq(*borrowed),
     )
     drive = e.mb.try_catch_finally(checks, ("unexpected", k.lo("t_i64"), count(k.b(False))), None)
-    tasks.coro(e, k, top, "drive", ["cb"], "drive_fn_t", drive)
+    tasks.coro(e, k, top, "drive", ["l", "cb"], "drive_fn_t", drive)
     body = tasks.main_body(
         e,
         k,
         k.set(fails(), k.num(0, "t_i32")),
         k.set(drops(), k.num(0, "t_i32")),
+        let("g", io.ex("group", k.num(1, "t_i32"))),
+        let("l0", io.ex("loop_at", v("g"), k.num(0, "t_i32"))),
         tasks.spawn(
             e,
             k,
             "drive",
+            v("l0"),
+            io.ex("loop_clone", v("l0")),
             e.call(k.lof("opt_cb", "some"), conv(e, k.lof("llvm", "fn_to_ptr"), k.lo("cb"), k.lo("cb_p"))),
         ),
-        count(k.eq(io.ex("run", e.tup()), e.n(0))),
+        count(k.eq(io.ex("run", v("g")), e.n(0))),
         count(k.eq(drops(), k.num(EXPECTED_DROPS, "t_i32"))),
         e.mb.return_to("main", fails()),
     )

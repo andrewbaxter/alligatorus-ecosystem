@@ -1,5 +1,6 @@
-"""What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns, the
-awaits, buffers of constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
+"""What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns (onto an
+explicit loop handle, which every coroutine takes as its first parameter `l` by convention), the awaits, buffers of
+constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
@@ -33,14 +34,11 @@ def bind_text(e, top):
     top.append(e.let("ex_str_of", e.fld(e.call(e.fld(e.v("ex_slice"), "type"), e.v("t_u8")), "of")))
 
 
-def coro(e, k, top, name, params, fn_t, body, spawned=True):
+def coro(e, k, top, name, params, fn_t, body, spawned=True, local=False):
     """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
-    `spawned`, its checked spawn (`ex.task`) as `<name>_spawn` and its frame pointer type as `<name>_frame_p`."""
-    coro_expr(e, k, top, name, params, fn_t, e.stage(body), spawned)
-
-
-def coro_expr(e, k, top, name, params, fn_t, body, spawned=True):
-    """`coro` over a body that is a host `types.expr` value (a stage, or one composed in host code)."""
+    `spawned`, its checked spawn as `<name>_spawn` (`ex.task`, any loop of the group: the parameters must be `send`;
+    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone) and its frame pointer
+    type as `<name>_frame_p`."""
     top.append(
         e.let(
             name,
@@ -51,43 +49,46 @@ def coro_expr(e, k, top, name, params, fn_t, body, spawned=True):
                     p("name", e.s(name)),
                     p("params", e.tup(*[e.s(pn) for pn in params])),
                     p("ty", e.v(fn_t)),
-                    p("body", body),
+                    p("body", e.stage(body)),
                 ),
             ),
         )
     )
     if spawned:
-        top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task"), e.v(name))))
+        top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task_local" if local else "task"), e.v(name))))
         top.append(e.let(name + "_frame_p", e.call(k.llvm("ptr"), e.fld(e.v(name), "frame_t"))))
 
 
-def spawn(e, k, name, *args):
-    """Spawns the coroutine `name` on `args`: its frame made in the caller's function (`new`, a place), its address
-    (`<name>_frame_p`) given to the task, which copies the bytes into its heap block."""
+def spawn(e, k, name, loop, *args):
+    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `ex.loop`, borrowed)
+    with `args`: its frame made in the caller's function (`new`, a place), its address (`<name>_frame_p`) given to the
+    task, which copies the bytes into its heap block."""
     frame = e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0])
-    return k.call(name + "_spawn", conv(e, k.lof("llvm", "addr_of"), frame, k.lo(name + "_frame_p")))
+    return k.call(name + "_spawn", loop, conv(e, k.lof("llvm", "addr_of"), frame, k.lo(name + "_frame_p")))
 
 
 def main_body(e, k, *stmts):
     """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
-    status)`, an i32), whose values are dropped when it ends; then the executor torn down (`ex.teardown`: what
-    libuv holds released, which the heap check counts) and the status returned."""
-    return e.seq(
-        e.let("main_status", e.mb.labeled("main", e.seq(*stmts))),
-        k.lib("ex", "teardown", e.tup()),
-        e.ret(e.v("main_status")),
-    )
+    status)`, an i32), whose values are dropped when it ends (the group among them: dropping it tears the executor
+    down, what libuv holds released, which the heap check counts); then the status returned."""
+    return e.seq(e.let("main_status", e.mb.labeled("main", e.seq(*stmts))), e.ret(e.v("main_status")))
 
 
 class Io:
-    """Executor calls and awaits in coroutine bodies."""
+    """Executor calls and awaits in coroutine bodies, whose loop handle is the binding `loop` (a coroutine's first
+    parameter by convention: the operations that take the loop get it)."""
 
-    def __init__(self, e, k):
+    def __init__(self, e, k, loop="l"):
         self.e = e
         self.k = k
+        self.loop = loop
 
     def ex(self, name, *args):
         return self.k.lib("ex", name, *args)
+
+    def l(self):
+        """The body's loop handle."""
+        return self.e.v(self.loop)
 
     def _await(self, ready, take, pending):
         e = self.e
@@ -143,14 +144,14 @@ class Io:
 
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
-        return self.await_pending("event_wait", self.ex("event_wait", event))
+        return self.await_pending("event_wait", self.ex("event_wait", self.l(), event))
 
     def open(self, path, flags, mode):
         """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `err` `uv.e_inval`): an `ex.opened`
         union, `file` the owned file or `err` the status."""
         k = self.k
         return self._await(
-            k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
+            k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", self.l(), path, flags, mode)
         )
 
     def resolve(self, host, port, ms):
@@ -159,7 +160,7 @@ class Io:
         list or `err` the status (`uv.e_timedout` past the deadline)."""
         k = self.k
         return self._await(
-            k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port, ms)
+            k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", self.l(), host, port, ms)
         )
 
     def tcp_connect(self, stream, addrs, i, ms):
@@ -198,11 +199,11 @@ class Io:
     def realpath(self, path, buf):
         """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buf`
         (which must hold it with its NUL): its length or an error."""
-        return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buf))
+        return self.await_pending("fs_realpath", self.ex("fs_realpath", self.l(), path, buf))
 
     def stdout(self, buf, at, len_):
         """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
-        return self.await_op(self.ex("stdout_write", buf, at, len_))
+        return self.await_op(self.ex("stdout_write", self.l(), buf, at, len_))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""

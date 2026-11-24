@@ -84,21 +84,24 @@ def module(e, route):
         body = [e.let("x", k.call("jw_new", k.lib("bytes", "new", e.tup()))), k.call("jw_null", v("x")), forget("x")]
     elif route == "executor":
         tasks.bind_libs(e, k, top)
-        top.append(e.let("lose_fn_t", k.fn_t(["t_i32"], "t_void")))
+        top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+        top.append(e.let("lose_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
         io = tasks.Io(e, k)
         tasks.coro(
             e,
             k,
             top,
             "lose",
-            ["n"],
+            ["l", "n"],
             "lose_fn_t",
             e.seq(e.let("b", io.ex("buf_new", k.num(16, "t_usize"))), forget("b")),
         )
+        # (the group is torn down when `g` drops at the end of `main`)
         body = [
-            tasks.spawn(e, k, "lose", i32(0)),
-            e.let("left", io.ex("run", e.tup())),
-            io.ex("teardown", e.tup()),
+            e.let("g", io.ex("group", i32(1))),
+            e.let("l0", io.ex("loop_at", v("g"), i32(0))),
+            tasks.spawn(e, k, "lose", v("l0"), io.ex("loop_clone", v("l0")), i32(0)),
+            e.let("left", io.ex("run", v("g"))),
         ]
     elif route == "libc":
         import_("c", "libc", "libc-hosted.atz")
@@ -107,21 +110,29 @@ def module(e, route):
     elif route == "uv":
         tasks.bind_libs(e, k, top)
         k.text(top, "s_host", "127.0.0.1")
-        top.append(e.let("look_fn_t", k.fn_t(["t_i32"], "t_void")))
+        top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+        top.append(e.let("look_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
         io = tasks.Io(e, k)
         tasks.coro(
             e,
             k,
             top,
             "look",
-            ["n"],
+            ["l", "n"],
             "look_fn_t",
             e.seq(
                 e.let("h", io.text_buf("s_host")),
                 e.let("r", io.resolve(v("h"), k.num(80, "t_u16"), k.num(5000, "t_u64"))),
             ),
         )
-        body = [tasks.spawn(e, k, "look", i32(0)), e.let("left", io.ex("run", e.tup()))]
+        # the group forgotten: what libuv keeps until a teardown stays live (the route's leak)
+        body = [
+            e.let("g", io.ex("group", i32(1))),
+            e.let("l0", io.ex("loop_at", v("g"), i32(0))),
+            tasks.spawn(e, k, "look", v("l0"), io.ex("loop_clone", v("l0")), i32(0)),
+            e.let("left", io.ex("run", v("g"))),
+            forget("g"),
+        ]
     else:
         raise AssertionError(route)
     body.append(e.ret(i32(0)))

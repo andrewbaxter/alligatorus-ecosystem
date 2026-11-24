@@ -275,6 +275,8 @@ class Socket:
     LABEL = "postgres.client"
     IMPORTS = ["sk"]
     MEMBERS = ["bytes", "bytes_of"]
+    # the parameters `connect` takes before the texts, passed on to `open` ((name, type binding) pairs)
+    CONNECT_PARAMS = []
 
     def __init__(self, e):
         self.e = e
@@ -542,10 +544,10 @@ def _fns(e, io):
     fn(
         "connect",
         True,
-        ["path", "user", "database", "password"],
-        ["text", "text", "text", "text"],
+        [*[n for n, _ in io.CONNECT_PARAMS], "path", "user", "database", "password"],
+        [*[t for _, t in io.CONNECT_PARAMS], "text", "text", "text", "text"],
         "conn",
-        e.let("s", io.call("open", e.v("path"))),
+        e.let("s", io.call("open", *[e.v(n) for n, _ in io.CONNECT_PARAMS], e.v("path"))),
         io.call("send_startup", e.v("s"), e.v("user"), e.v("database")),
         _message_loop(
             e,

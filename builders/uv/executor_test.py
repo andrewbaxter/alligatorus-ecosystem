@@ -8,10 +8,16 @@ event is owned by `main` and cloned for each task that uses it. All print throug
 status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
 coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
 spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
-address of the local past it: refused there): each must fail to compile."""
+address of the local past it: refused there): each must fail to compile. ERR_LEVELED spawns a coroutine handed a
+leveled owned record (destructor.leveled: level 1 of a set of `main`, holding a level 0 reference to a block `main`
+owns), ERR_LOANED one handed the owned result of a lifetime function (lifetimes.call_of) holding a loan on such a
+block: a detached task may outlive `main`, so neither may reach it, and each must fail to compile (the escape probes
+of the threaded executor plan: executor-uv-core.atz's spawn checks `values.detach`)."""
 
+from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..eco_mb import p
+from ..llvm.app import lifetime_func_deps
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
@@ -19,6 +25,8 @@ ERR_RET = "err_ret"
 ERR_THROW = "err_throw"
 ERR_PENDING = "err_pending"
 ERR_BORROW = "err_borrow"
+ERR_LEVELED = "err_leveled"
+ERR_LOANED = "err_loaned"
 
 
 def module(e, mode=APP):
@@ -28,9 +36,10 @@ def module(e, mode=APP):
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     tasks.bind_libs(e, k, top)
     top.append(e.let("t_event", e.fld(e.v("ex"), "event")))
-    top.append(e.let("ticker_fn_t", k.fn_t(["t_event", "t_i32"], "t_void")))
-    top.append(e.let("waiter_fn_t", k.fn_t(["t_event"], "t_void")))
-    top.append(e.let("files_fn_t", k.fn_t(["t_i32"], "t_void")))
+    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
+    top.append(e.let("ticker_fn_t", k.fn_t(["t_loop", "t_event", "t_i32"], "t_void")))
+    top.append(e.let("waiter_fn_t", k.fn_t(["t_loop", "t_event"], "t_void")))
+    top.append(e.let("files_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     for name, text in [
         ("s_tick", "tick 0\n"),
@@ -97,28 +106,28 @@ def module(e, mode=APP):
         k.loop(
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
-            io.await_op(io.ex("sleep", u64(100))),
+            io.await_op(io.ex("sleep", v("l"), u64(100))),
             k.set(k.m(v("line"), "at", usize(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
             io.stdout(v("line"), usize(0), usize(7)),
             k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
             k.set(v("i"), k.add(v("i"), e.n(1))),
         ),
     )
-    tasks.coro(e, k, top, "ticker", ["ev", "n"], "ticker_fn_t", ticker)
+    tasks.coro(e, k, top, "ticker", ["l", "ev", "n"], "ticker_fn_t", ticker, local=True)
 
     waiter = e.seq(
         check(k.eq(io.event_wait(v("ev")), e.n(0))),
         io.print_("s_woken"),
-        let("sig", io.ex("signal", k.lof("uv", "sig_usr1"))),
+        let("sig", io.ex("signal", v("l"), k.lof("uv", "sig_usr1"))),
         k.lib("c_linux", "raise", k.lof("uv", "sig_usr1")),
         check(k.eq(io.await_op(e.call(e.fld(v("sig"), "move"), e.tup())), k.lof("uv", "sig_usr1"))),
         io.print_("s_signal"),
     )
-    tasks.coro(e, k, top, "waiter", ["ev"], "waiter_fn_t", waiter)
+    tasks.coro(e, k, top, "waiter", ["l", "ev"], "waiter_fn_t", waiter, local=True)
 
     content_len = len("file content\n")
     files = e.seq(
-        io.await_op(io.ex("sleep", u64(150))),
+        io.await_op(io.ex("sleep", v("l"), u64(150))),
         io.print_("s_mid"),
         e.seq(
             must_open(
@@ -153,49 +162,163 @@ def module(e, mode=APP):
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),
         check(k.eq(open_status("s_missing", k.lof("uv", "o_rdonly")), k.lof("uv", "e_noent"))),
         # A Unix domain socket that is not there does not connect; an empty path is refused.
-        let("pipe", io.ex("pipe_new", e.tup())),
+        let("pipe", io.ex("pipe_new", v("l"))),
         let("pipe_path", io.text_buf("s_missing")),
         check(k.eq(io.pipe_connect(v("pipe"), v("pipe_path")), k.lof("uv", "e_noent"))),
-        let("pipe_empty", io.ex("pipe_new", e.tup())),
+        let("pipe_empty", io.ex("pipe_new", v("l"))),
         let("no_path", io.ex("buf_new", usize(0))),
         check(k.eq(io.pipe_connect(v("pipe_empty"), v("no_path")), k.lof("uv", "e_inval"))),
     )
-    tasks.coro(e, k, top, "files", ["n"], "files_fn_t", files)
+    tasks.coro(e, k, top, "files", ["l", "n"], "files_fn_t", files, local=True)
+
+    def l0():
+        """A fresh handle of loop 0 (for a spawned frame)."""
+        return io.ex("loop_clone", v("l0"))
 
     spawns = [
-        tasks.spawn(e, k, "ticker", io.ex("event_clone", v("ev")), i32(3)),
-        tasks.spawn(e, k, "waiter", io.ex("event_clone", v("ev"))),
-        tasks.spawn(e, k, "files", i32(0)),
+        tasks.spawn(e, k, "ticker", v("l0"), l0(), io.ex("event_clone", v("ev")), i32(3)),
+        tasks.spawn(e, k, "waiter", v("l0"), l0(), io.ex("event_clone", v("ev"))),
+        tasks.spawn(e, k, "files", v("l0"), l0(), i32(0)),
     ]
     if mode == ERR_RET:
-        top.append(e.let("ret_fn_t", k.fn_t(["t_i32"], "t_i32")))
-        tasks.coro(e, k, top, "bad", ["n"], "ret_fn_t", e.seq(e.ret(v("n"))))
-        spawns.append(tasks.spawn(e, k, "bad", i32(1)))
+        top.append(e.let("ret_fn_t", k.fn_t(["t_loop", "t_i32"], "t_i32")))
+        tasks.coro(e, k, top, "bad", ["l", "n"], "ret_fn_t", e.seq(e.ret(v("n"))), local=True)
+        spawns.append(tasks.spawn(e, k, "bad", v("l0"), l0(), i32(1)))
     if mode == ERR_THROW:
         top.append(
             e.let(
                 "throw_fn_t",
                 e.call(
                     k.llvm("fn_throws"),
-                    e.rec(p("params", e.tup(v("t_i32"))), p("ret", v("t_void")), p("throws", v("t_i32"))),
+                    e.rec(p("params", e.tup(v("t_loop"), v("t_i32"))), p("ret", v("t_void")), p("throws", v("t_i32"))),
                 ),
             )
         )
-        tasks.coro(e, k, top, "bad", ["n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))))
-        spawns.append(tasks.spawn(e, k, "bad", i32(1)))
+        tasks.coro(
+            e, k, top, "bad", ["l", "n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))), local=True
+        )
+        spawns.append(tasks.spawn(e, k, "bad", v("l0"), l0(), i32(1)))
     if mode == ERR_BORROW:
         top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
         top.append(e.let("i32_mut", e.call(e.fld(v("lt"), "mut_type"), v("t_i32"))))
-        top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
-        tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
-        spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
+        top.append(e.let("borrow_fn_t", k.fn_t(["t_loop", "i32_mut"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["l", "m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))), local=True)
+        spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("l0"), l0(), v("q"))])
+    if mode in (ERR_LEVELED, ERR_LOANED):
+        # a heap block owned by `main` (destructor-sys's `type`: the probes make an owned type over a raw pointer)
+        top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
+        top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
+        top.append(
+            e.let(
+                "blk_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("t_pv")), p("destroy", e.stage(k.lib("c", "free", v("self"))))),
+                ),
+            )
+        )
+        for f in ["own", "ref"]:
+            top.append(e.let("blk_" + f, e.fld(v("blk_r"), f)))
+        k.dep(top, "noop", ["x"], ["t_i32"], "t_void", k.ret())
+        spawns.append(let("a", e.mb.as_(k.lib("c", "malloc", k.num(16, "t_usize")), k.lo("blk_own"))))
+    if mode == ERR_LEVELED:
+        top.append(e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2))))))
+        top.append(
+            e.let(
+                "L0",
+                e.call(
+                    e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("t_pv")))
+                ),
+            )
+        )
+        top.append(e.let("rec_t", e.call(k.llvm("record"), e.rec(p("b", v("L0")), p("x", v("t_i32"))))))
+        top.append(
+            e.let(
+                "rec_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("rec_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+                ),
+            )
+        )
+        top.append(e.let("rec_own", e.fld(v("rec_r"), "own")))
+        top.append(
+            e.let(
+                "rec_l1",
+                e.fld(
+                    e.call(
+                        e.fld(v("destructor"), "leveled"),
+                        e.rec(p("type", e.fld(v("rec_r"), "type")), p("set", v("lt")), p("level", e.n(1))),
+                    ),
+                    "type",
+                ),
+            )
+        )
+        top.append(e.let("leveled_fn_t", k.fn_t(["t_loop", "rec_l1"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["l", "r"], "leveled_fn_t", e.seq(k.call("noop", e.fld(v("r"), "x"))), local=True)
+        spawns.extend(
+            [
+                let(
+                    "r",
+                    e.mb.as_(
+                        e.mb.as_(e.rec(p("b", e.mb.as_(v("a"), k.lo("L0"))), p("x", i32(1))), k.lo("rec_own")),
+                        k.lo("rec_l1"),
+                    ),
+                ),
+                tasks.spawn(e, k, "bad", v("l0"), l0(), e.call_m0(v("r"), "move")),
+            ]
+        )
+    if mode == ERR_LOANED:
+        # the lifetime function `pend` yields an owned record holding the block's plain pointer: its loan on the
+        # block's binding
+        top.append(e.let("prec_t", e.call(k.llvm("record"), e.rec(p("b", v("t_pv")), p("x", v("t_i32"))))))
+        top.append(
+            e.let(
+                "prec_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(p("under", v("prec_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+                ),
+            )
+        )
+        for f in ["type", "own"]:
+            top.append(e.let("prec_" + f, e.fld(v("prec_r"), f)))
+        top.extend(
+            lifetime_func_deps(
+                e,
+                e.v("llvm"),
+                v("lifetimes"),
+                "pend",
+                ["b"],
+                ["blk_ref"],
+                "prec_type",
+                e.seq(
+                    e.ret(
+                        e.mb.as_(
+                            e.rec(
+                                p("b", tm.sys_raw(e, v("b"), e.lower(e.fld(v("destructor"), "raw_key")))),
+                                p("x", i32(1)),
+                            ),
+                            k.lo("prec_own"),
+                        )
+                    )
+                ),
+            )
+        )
+        top.append(e.let("loaned_fn_t", k.fn_t(["t_loop", "prec_type"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["l", "r"], "loaned_fn_t", e.seq(k.call("noop", e.fld(v("r"), "x"))), local=True)
+        spawns.extend(
+            [let("q", k.call("pend", v("a"))), tasks.spawn(e, k, "bad", v("l0"), l0(), e.call_m0(v("q"), "move"))]
+        )
     body = tasks.main_body(
         e,
         k,
         k.set(fails(), i32(0)),
+        let("g", io.ex("group", i32(1))),
+        let("l0", io.ex("loop_at", v("g"), i32(0))),
         let("ev", io.ex("event_new", e.tup())),
         *spawns,
-        let("left", io.ex("run", e.tup())),
+        let("left", io.ex("run", v("g"))),
         e.mb.return_to("main", k.add(v("left"), fails())),
     )
     top.append(platform_let(e))

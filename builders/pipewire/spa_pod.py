@@ -77,7 +77,7 @@ def _byte_of(e, v, shift):
 
 
 def _pod_method(e, out, name, arg, ret, body):
-    out.append(e.method_impl(e.v("pod_b"), name, arg, ret, e.stage(body)))
+    out.append(e.method_impl(e.v("pod_b"), name, arg, ret, e.mb.opt_none_type(), e.stage(body)))
 
 
 def module(e):

@@ -281,6 +281,8 @@ def _handle_types(e, name):
             p("loc", loc(e)),
             p("under", _raw_of(e, name)),
             p("destroy", e.stage(e.call(up(e, e.v("release_dep"), 2), e.v("self")))),
+            # a host object handle: of the browser's one thread
+            p("elems", e.list_new(ty(e))),
         ),
     )
 

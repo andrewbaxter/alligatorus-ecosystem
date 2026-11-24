@@ -34,7 +34,8 @@ Host functions (the application's top level, where its own coroutines are host v
   coroutines over `c` (`pg.conn_mut`); `version` the migration's enumeration (`versions(migration)`):
   - `migrate(c)`: the crate's algorithm: the init statements (creating `__good_version`), then a loop: `begin`; the
     lock statement (`update __good_version set lock = 1 where rid = 0 and lock = 0 returning version`); no row (another
-    migration holds the lock): `rollback`, wait 100 ms (`ex.sleep`), again; a version past the latest is `version
+    migration holds the lock): `rollback`, wait 100 ms (`ex.sleep` on the connection's stream's loop), again; a version
+    past the latest is `version
     {latest, found}`; then each version newer than the database's: its statements, the version set (`$1` = its number,
     int8), then the callback, when one was given, awaited in place on `(version.v<N>, c)`: that version's variant and
     the same connection, inside the transaction; then the unlock statement and `commit`. A failure after `begin` (the
@@ -113,7 +114,6 @@ from ..target_mb import (
     errs_t,
     fail_module,
     graft,
-    host_arg,
     is_equal,
     loc,
     module_fail,
@@ -122,6 +122,7 @@ from ..target_mb import (
     opt_types_same,
     ptr_at,
     ret_m,
+    runtime_xx,
     set_func,
     spec_type,
     ty_desc,
@@ -1048,7 +1049,10 @@ def _host_lets(e):
     """Host statements binding `arg` to the host's own `{xx, loc}` context (`xx(e)`, `loc(e)`: this module's location)
     in a host function's body making types or composing bodies: in a block of its own, after the function's argument
     (`arg` too) was read."""
-    return [e.let("hloc", e.call(e.eval_builtin("expr_loc"), e.stage(e.seq()))), *host_arg(e, "arg", e.v("hloc"))]
+    return [
+        e.let("hloc", e.call(e.eval_builtin("expr_loc"), e.stage(e.seq()))),
+        e.let("arg", e.rec(p("xx", runtime_xx(e)), p("loc", e.v("hloc")))),
+    ]
 
 
 def _callback_check(e, fail):
@@ -1238,7 +1242,8 @@ def _migration_body(e):
         k.if_(
             k.eq(e.fld(e.fld(v("__l"), "rows"), "len"), g.us(0)),
             *g.run_text("s_rollback", "__rb"),
-            e.let("__w", io.await_op(io.ex("sleep", k.num(RETRY_MS, "t_u64")))),
+            e.let("__sl", io.ex("stream_loop", e.fld(v("c"), "stream"))),
+            e.let("__w", io.await_op(io.ex("sleep", v("__sl"), k.num(RETRY_MS, "t_u64")))),
             k.cont("lk"),
         ),
         rolled_back(

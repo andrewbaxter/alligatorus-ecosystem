@@ -1,0 +1,9 @@
+{
+  "module": "../../code/llvm/llvm-atomic-test-ir.atz",
+  "mode": "build",
+  "log": "app.ll",
+  "check": [
+    "sh",
+    "llvm-atomic-test-ir.sh"
+  ]
+}
