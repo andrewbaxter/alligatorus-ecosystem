@@ -2,7 +2,7 @@
 to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it under
 node), so a cyclic declaration crosses a module boundary."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 
 def _js_field(builder, name):
@@ -112,11 +112,13 @@ def module(builder, part):
         parent_of(builder.use("child_node")),
         parent_of(builder.use("root_node")),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
+    top.append(
+        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

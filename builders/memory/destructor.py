@@ -3590,8 +3590,8 @@ def _leveled_function(builder, out):
         "leveled_b",
         "destructor.leveled",
         body(builder, *parts),
-        result=("rec", [("type", "type")]),
-        arg=("rec", [("type", "type"), ("set", "voc"), ("level", "int")]),
+        result=("record", [("type", "type")]),
+        argument_spec=("record", [("type", "type"), ("set", "value"), ("level", "int")]),
     )
 
 
@@ -3834,7 +3834,7 @@ def _constructor_const_functions(builder, out):
         "owned_type_b",
         "destructor.type",
         builder.use("host_type"),
-        ("rec", [("under", "type"), ("destroy", "expr")]),
+        ("record", [("under", "type"), ("destroy", "expr")]),
         result=target_mb.owner_result(("own", "type")),
     )
     target_mb.const_factory(
@@ -3843,7 +3843,7 @@ def _constructor_const_functions(builder, out):
         "owning_b",
         "destructor.owning",
         builder.use("host_owning"),
-        ("rec", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
+        ("record", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
         result=target_mb.owner_result(("own", "type"), ("new", "wrapper")),
     )
     target_mb.const_factory(
@@ -3908,8 +3908,8 @@ def _owner_parts(builder, out):
                 ("raw", _under_of(builder, builder.use("owned_type"))),
             ),
         ),
-        result=("rec", [("own", "type"), ("raw", "type")]),
-        arg="type",
+        result=("record", [("own", "type"), ("raw", "type")]),
+        argument_spec="type",
     )
 
 

@@ -103,7 +103,7 @@ from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
 from .libuv import SOCKADDR_STORAGE
-from .. import target_mb as tm
+from .. import target_mb
 from ..target_mb import errors_type, loc_type, module_fail
 
 FILE = "executor-uv.atz"
@@ -454,7 +454,7 @@ def module(builder):
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return tm.sys_raw(builder, owned, kit.lof("destructor", "raw_key"))
+        return target_mb.sys_raw(builder, owned, kit.lof("destructor", "raw_key"))
 
     def size_of(pointer_type):
         return kit.sizeof(kit.lo(pointer_type))
@@ -469,7 +469,7 @@ def module(builder):
 
     def allocate(size):
         """`size` bytes from libc, or a trap when the allocation fails (target_mb's one allocate-or-trap)."""
-        return tm.allocate_or_trap(
+        return target_mb.allocate_or_trap(
             builder, libc_call("malloc", size), kit.lof("llvm", "ptr_to_int"), kit.lo("t_isize"), trap()
         )
 
@@ -1574,7 +1574,7 @@ def module(builder):
         ["borrowed_stream", "buffer", "length"],
         ["stream_ref", "buffer_type", "t_usize"],
         "op_type",
-        let("forgotten_buffer", tm.sys_forget(builder, use("buffer"), kit.lof("destructor", "forget_key"))),
+        let("forgotten_buffer", target_mb.sys_forget(builder, use("buffer"), kit.lof("destructor", "forget_key"))),
         let("base", span(use("forgotten_buffer"), kit.num(0, "t_usize"), use("length"))),
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
         kit.set(operation_field(use("operation"), "data"), use("forgotten_buffer")),
@@ -2672,7 +2672,7 @@ def module(builder):
     spawn_body = builder.sequence(
         let(
             "frame_copy",
-            tm.allocate_or_trap(
+            target_mb.allocate_or_trap(
                 builder,
                 host_kit.lib("c", "malloc", host_kit.sizeof(frame_pointer_type)),
                 host_kit.lof("llvm", "ptr_to_int"),

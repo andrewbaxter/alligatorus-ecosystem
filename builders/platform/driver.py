@@ -16,7 +16,7 @@ target's (the architecture's):
 A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
 `main_definitions` (statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..llvm.llvm_ir import render_t
 from ..target_mb import argument, int_type, string_type, eval_type
@@ -55,7 +55,7 @@ def module(
         entry("ty", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         inner_statements,
         "platform",
@@ -63,12 +63,12 @@ def module(
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    tm.function_module_throws(builder, "main_fn")
-    tm.function_implementation(
+    target_mb.function_module_throws(builder, "main_fn")
+    target_mb.function_implementation(
         builder,
         inner_statements,
         "main_fn",
-        tm.body(
+        target_mb.body(
             builder,
             *main_definitions,
             builder.return_(
@@ -110,7 +110,7 @@ def module(
                 builder.foreach(
                     argument(builder, "libs"),
                     "library",
-                    tm.push(
+                    target_mb.push(
                         builder,
                         builder.use(argument_list),
                         builder.concatenate(builder.string("-l"), builder.use("library")),
@@ -118,7 +118,7 @@ def module(
                 )
             )
             statements += [
-                tm.push(builder, builder.use(argument_list), builder.string("-l" + library))
+                target_mb.push(builder, builder.use(argument_list), builder.string("-l" + library))
                 for library in c_runtime_libraries
             ]
         statements.append(

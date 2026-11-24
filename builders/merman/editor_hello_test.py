@@ -8,7 +8,7 @@ hands bytes in at what `alloc` returns (editor-mem.atz's `memory_allocate`: the 
 declared sys layer for it), each buffer the module's to free (`memory_free`): a level's at once (its bytes are not
 read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..collections import record as record_lib
 from ..editor import editor_mem
 from ..llvm.kit import Kit
@@ -315,7 +315,7 @@ def module(builder):
         )
     )
     for name, parameters, type_name, body_ in exports:
-        fields = tm.function_definition_fields(
+        fields = target_mb.function_definition_fields(
             builder, use("llvm_module"), name, parameters, use(type_name), builder.sequence(body_)
         )
         top.append(builder.call(builder.field(use("wasm32"), "export_host_fn"), builder.record(*fields)))
@@ -323,7 +323,7 @@ def module(builder):
         builder.return_(
             builder.call(
                 builder.field(use("editor"), "build"),
-                tm.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
+                target_mb.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
             )
         )
     )

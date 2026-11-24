@@ -983,7 +983,9 @@ def read_write(builder, library, top):
         body(
             builder,
             *arguments(
-                builder, "inarybay_dynamic.read", [("codec", codec_spec(builder)), ("prefix", "str"), ("bytes", None)]
+                builder,
+                "inarybay_dynamic.read",
+                [("codec", codec_spec(builder)), ("prefix", "string"), ("bytes", None)],
             ),
             builder.let(
                 "reader_function",
@@ -1021,7 +1023,7 @@ def read_write(builder, library, top):
             *arguments(
                 builder,
                 "inarybay_dynamic.write",
-                [("codec", codec_spec(builder)), ("prefix", "str"), ("value_code", None)],
+                [("codec", codec_spec(builder)), ("prefix", "string"), ("value_code", None)],
             ),
             builder.let(
                 "writer_function",

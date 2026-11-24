@@ -5,7 +5,7 @@ dependencies reading them, two over the same bytes; the app imports the library,
 array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
 (js_fail_test.py) is a value out of its element type's range."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 BYTES = [1, 2, 250]
 INTS = [-5, 70000, 2147483647, -2147483648]
@@ -149,11 +149,13 @@ def module(builder, part):
             ),
         ),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
+    top.append(
+        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

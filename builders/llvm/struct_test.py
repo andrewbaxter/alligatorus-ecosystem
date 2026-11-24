@@ -3,7 +3,7 @@
 a byte), fields sit at C offsets (by alignment, in canonical key order), a nested record and a tuple field are
 places too, and a tuple field assigns whole. The app exits with the number of failed checks (19)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from .app import AppTest
 
 BLOCKS = [
@@ -58,10 +58,12 @@ def _checks(builder, lower_use, check):
         return builder.module_builder.field(base, builder.string(name))
 
     def element_at(base, index):
-        return tm.pointer_at(builder, base, builder.number(index))
+        return target_mb.pointer_at(builder, base, builder.number(index))
 
     def block(name, to):
-        return tm.convert(builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to))
+        return target_mb.convert(
+            builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to)
+        )
 
     def view(name, to):
         return block(name, to)

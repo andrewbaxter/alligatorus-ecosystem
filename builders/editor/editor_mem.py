@@ -9,7 +9,7 @@ and no owned value can hold it for the host; the module side copies it into its 
 `host_text`). Every editor and editor test that hands raw buffers across this boundary does so through these two
 functions alone; scratch memory inside a module is an owned vec or box, never this."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.kit import Kit, library
 
 FILE = "editor-mem.atz"
@@ -30,7 +30,7 @@ def module(builder):
         "t_pu8",
         kit.ret(
             kit.cast(
-                tm.allocate_or_trap(
+                target_mb.allocate_or_trap(
                     builder,
                     kit.lib("libc", "calloc", builder.use("size"), kit.num(1, "t_usize")),
                     kit.lof("llvm", "ptr_to_int"),

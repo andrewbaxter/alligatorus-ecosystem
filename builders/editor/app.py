@@ -44,7 +44,7 @@ from ..merman.merman_editor import FILE as EDITOR_FILE
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import Kit
-from .. import target_mb as tm
+from .. import target_mb
 from ..root_mode import platform_let
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
@@ -529,7 +529,9 @@ class App:
             builder.return_(
                 builder.call(
                     builder.field(builder.use("editor"), "build"),
-                    tm.module_must(builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")),
+                    target_mb.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
                 )
             )
         )

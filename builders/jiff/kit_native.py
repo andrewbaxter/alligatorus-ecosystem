@@ -603,7 +603,7 @@ def _text_to_string(builder, body):
     """The body of `text_to_string(t)`: `t` itself when its bytes are UTF-8, else `text_invalid_utf8`."""
     printer_result = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
     error_union = lambda: body.union("error")  # noqa: E731
-    zero = target_mb.int_const(builder, 0, lambda: body.primitive("i64"))
+    zero = target_mb.integer_constant(builder, 0, lambda: body.primitive("i64"))
     valid = builder.call(
         body.function("tzif_utf8_valid"),
         builder.tuple(builder.use("text"), zero, builder.call(body.function("text_length"), builder.use("text"))),

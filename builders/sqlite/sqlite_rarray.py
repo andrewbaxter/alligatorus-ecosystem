@@ -879,7 +879,7 @@ def _module_function(builder, statements, llvm):
 
 def module(builder):
     statements = []
-    _TARGET.imports(builder, statements, heap=True, libs=("vec",))
+    _TARGET.imports(builder, statements, heap=True, libraries=("vec",))
     # a text or blob item's bytes go to SQLite from the vec's storage: the sys-only key (registry.py SYS_IMPORTERS)
     statements.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
     statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))

@@ -26,7 +26,7 @@ Method arguments and results are scalars (an i32 handle, a pointer, a number); t
 and vtable pointer types), for libraries building on interface values (closure-llvm.atz).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..eco_mb import entry
 from ..core import values
@@ -113,7 +113,7 @@ def entry_function(builder, vtable_value, index, function_type):
     return convert(
         builder,
         lower_times(builder, builder.field(builder.use("lib"), "ptr_to_fn"), BODY_MODULE),
-        tm.pointer_at(builder, vtable_value, index),
+        target_mb.pointer_at(builder, vtable_value, index),
         function_type,
     )
 
@@ -171,7 +171,7 @@ def _interface_type(builder, statements):
         builder,
         builder.let(
             "found_method",
-            tm.member_find(
+            target_mb.member_find(
                 builder,
                 inner_field(builder, "methods"),
                 lowered_object_type(builder, "interface_method"),
@@ -188,14 +188,14 @@ def _interface_type(builder, statements):
                 builder,
                 loc(builder),
                 builder.concatenate(
-                    builder.string("interface has no method "), tm.key_string(builder, argument(builder, "key"))
+                    builder.string("interface has no method "), target_mb.key_string(builder, argument(builder, "key"))
                 ),
             )
         ),
     )
     # The bound method type: the declared method (`method`, at `index` in the vtable, declared with `self`) bound to
     # a receiver; a call runs through the vtable (below), so one type serves every declared method.
-    tm.method_type(
+    target_mb.method_type(
         builder,
         statements,
         "interface_bound_method",
@@ -208,7 +208,7 @@ def _interface_type(builder, statements):
         ],
         description_expression=builder.concatenate(
             builder.string("interface."),
-            tm.key_string(builder, builder.call_method(inner_field(builder, "method"), "key", builder.tuple())),
+            target_mb.key_string(builder, builder.call_method(inner_field(builder, "method"), "key", builder.tuple())),
         ),
         tracked=True,
     )
@@ -225,7 +225,7 @@ def _interface_type(builder, statements):
         from_under=True,
         description_expression=builder.string("interface"),
         identity="id",
-        identity_eq=lambda builder_, xx_, mine, theirs: builder_.equal(mine, theirs),
+        identity_equal=lambda builder_, xx_, mine, theirs: builder_.equal(mine, theirs),
         field=field_body,
         extra_dispatch=[
             (builder.lower(builder.use("size_id")), outer(builder)),
@@ -380,7 +380,9 @@ def _declare(builder, statements):
     parts.append(builder.let("methods", builder.list_new(lowered_object_type(builder, "interface_method"))))
 
     def signature_get(name, fail):
-        return tm.unwrap_or(builder, builder.call_method(builder.use("signature"), "get", builder.string(name)), fail)
+        return target_mb.unwrap_or(
+            builder, builder.call_method(builder.use("signature"), "get", builder.string(name)), fail
+        )
 
     def self_statements(fail):
         self_message = 'iface.declare: a method\'s self must be "shared" or "mut"'
@@ -431,10 +433,12 @@ def _declare(builder, statements):
             builder.let("method_name", builder.field(builder.use("method_entry"), "key")),
             builder.let(
                 "signature_code_value",
-                tm.unwrap_or(builder, builder.field(builder.use("method_entry"), "value"), part.fail),
+                target_mb.unwrap_or(builder, builder.field(builder.use("method_entry"), "value"), part.fail),
             ),
-            *tm.record_fields(builder, "iface.declare", builder.use("signature_code_value"), "signature", part.fail),
-            tm.part_option(
+            *target_mb.record_fields(
+                builder, "iface.declare", builder.use("signature_code_value"), "signature", part.fail
+            ),
+            target_mb.part_option(
                 builder,
                 "__methods_ec",
                 "method_argument_type",
@@ -443,7 +447,7 @@ def _declare(builder, statements):
                     builder, "iface.declare", signature_get("arg", fail), "method_argument_type", fail
                 ),
             ),
-            tm.part_option(
+            target_mb.part_option(
                 builder,
                 "__methods_ec",
                 "method_result_type",
@@ -452,13 +456,15 @@ def _declare(builder, statements):
                     builder, "iface.declare", signature_get("ret", fail), "method_result_type", fail
                 ),
             ),
-            tm.part_option(builder, "__methods_ec", "method_self", tm.string_type(builder), self_statements),
+            target_mb.part_option(
+                builder, "__methods_ec", "method_self", target_mb.string_type(builder), self_statements
+            ),
             builder.if_only(
                 builder.not_(
-                    tm.and_bool(
+                    target_mb.and_bool(
                         builder,
                         builder.field(builder.use("method_argument_type_o"), "is_some"),
-                        tm.and_bool(
+                        target_mb.and_bool(
                             builder,
                             builder.field(builder.use("method_result_type_o"), "is_some"),
                             builder.field(builder.use("method_self_o"), "is_some"),
@@ -467,7 +473,10 @@ def _declare(builder, statements):
                 ),
                 builder.module_builder.return_label("__methods_pl"),
             ),
-            *[tm.part_value(builder, name) for name in ["method_argument_type", "method_result_type", "method_self"]],
+            *[
+                target_mb.part_value(builder, name)
+                for name in ["method_argument_type", "method_result_type", "method_self"]
+            ],
             builder.push(
                 builder.use("methods"),
                 construct(
@@ -492,9 +501,9 @@ def _declare(builder, statements):
             ),
         )
 
-    parts += tm.parts_each(
+    parts += target_mb.parts_each(
         builder,
-        tm.fail_return(builder),
+        target_mb.fail_return(builder),
         "__methods",
         lambda part: builder.foreach(builder.use("method_fields"), "method_entry", method_part(part)),
     )
@@ -589,7 +598,7 @@ def _declare(builder, statements):
         )
     )
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             *[(field_name, builder.field(builder.use("__owned"), field_name)) for field_name in ["type", "ref", "mut"]],
         )
@@ -600,15 +609,15 @@ def _declare(builder, statements):
         "declare_b",
         "iface.declare",
         body(builder, *parts),
-        result=tm.owner_result(),
-        arg=(
-            "rec",
+        result=target_mb.owner_result(),
+        argument_spec=(
+            "record",
             [
                 (
                     "methods",
                     (
                         "map",
-                        ("rec", [("arg", "type"), ("ret", "type"), ("self", "str")]),
+                        ("record", [("arg", "type"), ("ret", "type"), ("self", "string")]),
                     ),
                 )
             ],
@@ -625,9 +634,9 @@ def _implement(builder, statements):
     parts.append(builder.let("owned_m", builder.lower(builder.field(builder.use("destructor"), "owned_m"))))
 
     # the interface and self types: the errors of both together
-    parts.append(tm.gather_let(builder, "__implementation_errors"))
+    parts.append(target_mb.gather_let(builder, "__implementation_errors"))
     parts.append(
-        tm.part_option(
+        target_mb.part_option(
             builder,
             "__implementation_errors",
             "interface_type",
@@ -636,7 +645,7 @@ def _implement(builder, statements):
                 *const_type_argument(
                     builder,
                     "iface.impl",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("iface")), fail
                     ),
                     "interface_type",
@@ -659,7 +668,7 @@ def _implement(builder, statements):
         )
     )
     parts.append(
-        tm.part_option(
+        target_mb.part_option(
             builder,
             "__implementation_errors",
             "self_type",
@@ -667,15 +676,17 @@ def _implement(builder, statements):
             lambda fail: const_type_argument(
                 builder,
                 "iface.impl",
-                tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string("self")), fail),
+                target_mb.unwrap_or(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string("self")), fail
+                ),
                 "self_type",
                 fail,
             ),
         )
     )
-    parts.append(tm.fail_gathered(builder, "__implementation_errors", tm.fail_return(builder)))
-    parts.append(tm.part_value(builder, "interface_type"))
-    parts.append(tm.part_value(builder, "self_type"))
+    parts.append(target_mb.fail_gathered(builder, "__implementation_errors", target_mb.fail_return(builder)))
+    parts.append(target_mb.part_value(builder, "interface_type"))
+    parts.append(target_mb.part_value(builder, "self_type"))
     parts.append(
         builder.let(
             "raw",
@@ -777,7 +788,9 @@ def _implement(builder, statements):
     def function_key(wrapper):
         """The key of the function `wrapper` (a lowering wrapper: the method as the implementation's host code holds
         it)."""
-        return tm.library_call_method(builder, "lib", "fn_key", entry("ty", tm.wrapper_type(builder, wrapper)))
+        return target_mb.library_call_method(
+            builder, "lib", "fn_key", entry("ty", target_mb.wrapper_type(builder, wrapper))
+        )
 
     def key_function(key):
         return builder.call(
@@ -801,9 +814,9 @@ def _implement(builder, statements):
         )
 
     # every method is checked before any failure leaves
-    parts += tm.parts_each(
+    parts += target_mb.parts_each(
         builder,
-        tm.fail_return(builder),
+        target_mb.fail_return(builder),
         "__implementation_methods",
         lambda part: builder.foreach(
             aspect_call(builder, xx(builder), builder.use("raw"), "it_m", "methods"),
@@ -836,13 +849,13 @@ def _implement(builder, statements):
                 ),
                 builder.let(
                     "function_code_value",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder,
                         builder.call_method(builder.use("method_fields"), "get", builder.use("method_name")),
                         part.fail,
                     ),
                 ),
-                *tm.const_argument(
+                *target_mb.const_argument(
                     builder,
                     "iface.impl",
                     builder.use("function_code_value"),
@@ -855,7 +868,9 @@ def _implement(builder, statements):
                 check_function(
                     builder.use("key"),
                     builder.use("expected"),
-                    builder.concatenate(builder.string("method "), tm.key_string(builder, builder.use("method_name"))),
+                    builder.concatenate(
+                        builder.string("method "), target_mb.key_string(builder, builder.use("method_name"))
+                    ),
                     part.fail,
                 ),
                 builder.push(builder.use("keys"), builder.use("key")),
@@ -932,7 +947,7 @@ def _implement(builder, statements):
                             builder.use("plain"),
                             upcast_body(builder.use("object")),
                             upcast_body(
-                                tm.sys_forget(
+                                target_mb.sys_forget(
                                     builder,
                                     builder.use("object"),
                                     lower_times(
@@ -962,9 +977,9 @@ def _implement(builder, statements):
         "impl_b",
         "iface.impl",
         body(builder, *parts),
-        result=("rec", [("upcast", "wrapper")]),
-        arg=(
-            "rec",
+        result=("record", [("upcast", "wrapper")]),
+        argument_spec=(
+            "record",
             [("iface", "type"), ("self", "type"), ("methods", ("map", "wrapper"))],
         ),
     )
@@ -976,7 +991,7 @@ def _method_self_type(builder):
 
 def module(builder):
     statements = []
-    tm.TargetLlvm().imports(builder, statements)
+    target_mb.TargetLlvm().imports(builder, statements)
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     statements.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
@@ -997,7 +1012,7 @@ def module(builder):
             ),
         )
     )
-    statements.append(builder.let("pointer_bytes", tm.pointer_bytes(builder)))
+    statements.append(builder.let("pointer_bytes", target_mb.pointer_bytes(builder)))
     define_object(
         builder,
         statements,

@@ -6,7 +6,7 @@ after: it adopts the next node as an owned node, so dropping the
 root destroys the whole chain (counted into a cell). The exit status is the number of failed checks.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import AppTest
 from ..memory import destructor
 from ..target_mb import convert
@@ -83,7 +83,7 @@ def module(builder):
         )
     )
     lower_use = app.lo
-    counter = tm.pointer_at(
+    counter = target_mb.pointer_at(
         builder,
         convert(builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")),
         builder.number(0),
@@ -134,7 +134,7 @@ def module(builder):
         return convert(
             builder,
             lower_use("ptr_cast"),
-            tm.sys_forget(
+            target_mb.sys_forget(
                 builder, builder.use(name), builder.lower(builder.field(builder.use("destructor"), "forget_key"))
             ),
             lower_use("t_pv"),

@@ -272,7 +272,7 @@ def lib_body(builder, instrumented):
     library_statements.append(let("llvm", use("lib")))
 
     def object_type(*path):
-        return ("obj", builder.lower(builder.field(use(path[0]), *path[1:], "type")))
+        return ("object", builder.lower(builder.field(use(path[0]), *path[1:], "type")))
 
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
@@ -282,7 +282,7 @@ def lib_body(builder, instrumented):
         ("handles", ("map", object_type("themodel", "handle"))),
     ]
     library_statements += const_argument(
-        builder, "http.library", builder.field(use("arg"), "argument"), ("rec", spec), "setup", "setup"
+        builder, "http.library", builder.field(use("arg"), "argument"), ("record", spec), "setup", "setup"
     )
     setup = use("setup")
     for name in ["i1", "u8", "u16", "i32", "i64", "u64", "usize", "void", "unit"]:
@@ -2065,7 +2065,7 @@ def module(builder, instrumented=False):
     """The library (`http.atz`), or with `instrumented` the build the tests import (`FILE_INSTRUMENTED`: the
     parsing cost counted, `connection_stats`)."""
     top = []
-    _TARGET.imports(builder, top, libs=("union", "option", "enum", "vec"))
+    _TARGET.imports(builder, top, libraries=("union", "option", "enum", "vec"))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))

@@ -13,7 +13,7 @@ completion; `new` frames moved while unstarted and awaited in place through `llv
 number of failed checks.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from .app import fails_check, frame_dep, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
@@ -215,7 +215,7 @@ def module(builder, mode=APP):
     )
 
     def drops():
-        return tm.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
+        return target_mb.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
 
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(

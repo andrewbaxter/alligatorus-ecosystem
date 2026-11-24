@@ -13,10 +13,10 @@ class SourceBuilder:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
     `import_local` uses to place other modules, None for a builder outside the registry; `build` the build of the
     module (registry.py: an architecture, a target triple, or None for a module importing no llvm target), whose
-    builds of other modules it imports. `arch` is the build's architecture (the llvm target's), `triple` the build
-    when it is a triple (its platform layer is what `import_platform` imports), else None. `builder` is the building
-    module's builder module (registry.py's name for it: what `SYS_IMPORTERS` admits to the sys-only modules), `name`
-    its registered name (which platform layer of its triple an app runs on: registry.py `platform_of`).
+    builds of other modules it imports. `architecture` is the build's architecture (the llvm target's), `triple` the
+    build when it is a triple (its platform layer is what `import_platform` imports), else None. `builder` is the
+    building module's builder module (registry.py's name for it: what `SYS_IMPORTERS` admits to the sys-only modules),
+    `name` its registered name (which platform layer of its triple an app runs on: registry.py `platform_of`).
     """
 
     def __init__(self, project, build, builder=None, name=None):
@@ -25,7 +25,7 @@ class SourceBuilder:
         self.name = name
         self.build = build
         self.triple = build if build in ARCH_OF else None
-        self.arch = ARCH_OF.get(build, build)
+        self.architecture = ARCH_OF.get(build, build)
         self.function_signatures = {}
         # The result type of each host function by name, and of those that fail (`target_mb.function_fails`).
         self.function_return_types = {}

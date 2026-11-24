@@ -18,7 +18,7 @@ The expected output comes from a C reference using `long double` and the same in
 from ..core import values
 from ..root_mode import APP, root_mode_finish
 from .app import llvm_setup, main_func
-from .. import target_mb as tm
+from .. import target_mb
 from . import llvm_x86_64
 
 ERROR_PLAIN = "err_plain"
@@ -112,7 +112,9 @@ def module(builder, mode=APP):
         declare(
             name,
             kind,
-            *tm.function_definition_fields(builder, builder.use("ll"), name, params, builder.use(function_type), body_),
+            *target_mb.function_definition_fields(
+                builder, builder.use("ll"), name, params, builder.use(function_type), body_
+            ),
         )
 
     def asm(binding, text, constraints, function_type, indirect):
@@ -138,7 +140,7 @@ def module(builder, mode=APP):
         )
 
     def pointer(value, to):
-        return tm.convert(builder, _lower_use(builder, "ptr_cast"), value, _lower_use(builder, to))
+        return target_mb.convert(builder, _lower_use(builder, "ptr_cast"), value, _lower_use(builder, to))
 
     def f80(value):
         return builder.module_builder.as_(value, _lower_use(builder, "t_f80"))
@@ -208,7 +210,7 @@ def module(builder, mode=APP):
                 print_formatted(
                     "string_hex_byte",
                     builder.call(
-                        builder.field(tm.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
+                        builder.field(target_mb.pointer_at(builder, printed_bytes, builder.number(i)), "wrap"),
                         _lower_use(builder, "t_i32"),
                     ),
                 )
@@ -358,7 +360,7 @@ def module(builder, mode=APP):
         body.append(
             print_formatted(
                 "string_hex_word",
-                tm.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
+                target_mb.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
             )
         )
 
@@ -381,7 +383,8 @@ def module(builder, mode=APP):
     show("global", _lower_use(builder, "global_initialized"))
     for i in range(len(LIST)):
         show(
-            "list " + str(i), tm.pointer_at(builder, pointer(_lower_use(builder, "table"), "t_pf80"), builder.number(i))
+            "list " + str(i),
+            target_mb.pointer_at(builder, pointer(_lower_use(builder, "table"), "t_pf80"), builder.number(i)),
         )
     body.append(builder.call(printf, builder.tuple(_lower_use(builder, label("size")))))
     body.append(
@@ -460,7 +463,7 @@ def module(builder, mode=APP):
     body.append(
         print_formatted(
             "string_hex_word",
-            tm.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
+            target_mb.pointer_at(builder, pointer(_lower_use(builder, "global_f32"), "t_pu32"), builder.number(0)),
         )
     )
     show(

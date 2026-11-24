@@ -49,7 +49,7 @@ to it; the vec comes back out of the writer by consuming it (`let b = into(w)`).
 (`json_parser_bytes_*`, `json_writer_vec_*`).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..core import values
 from ..eco_mb import entry
@@ -157,7 +157,7 @@ class _Target(TargetLlvm):
     """json's target: the sibling libraries, the null byte pointer bound in host code."""
 
     def imports(self, builder, out):
-        super().imports(builder, out, heap=True, libs=("slice", "vec", "record"))
+        super().imports(builder, out, heap=True, libraries=("slice", "vec", "record"))
 
     def null_let(self, builder, out, depth):
         """In host code `depth` below the module: the null byte pointer (a reference whose type must be a constant
@@ -734,7 +734,7 @@ def _buffer_types(builder, statements):
             return builder.module_builder.field(view_tuple(), builder.number(1))
         if kind == "at":
             return builder.module_builder.as_(
-                tm.pointer_at(
+                target_mb.pointer_at(
                     builder,
                     builder.module_builder.as_(
                         builder.module_builder.field(view_tuple(), builder.number(0)),
@@ -854,7 +854,7 @@ def _callback_fields(builder, label, callback):
         return [
             builder.let(
                 callback + "_code_value",
-                tm.unwrap_or(
+                target_mb.unwrap_or(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string(callback)), fail
                 ),
             ),
@@ -865,7 +865,9 @@ def _callback_fields(builder, label, callback):
         return [
             builder.let(
                 "name_code_value",
-                tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string("name")), fail),
+                target_mb.unwrap_or(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string("name")), fail
+                ),
             ),
             builder.if_only(
                 builder.not_(
@@ -884,7 +886,7 @@ def _callback_fields(builder, label, callback):
         return [
             builder.let(
                 "context_code_value",
-                tm.unwrap_or(
+                target_mb.unwrap_or(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string("context")), fail
                 ),
             ),
@@ -892,21 +894,23 @@ def _callback_fields(builder, label, callback):
         ]
 
     return [
-        tm.gather_let(builder, errors_name),
-        tm.part_option(builder, errors_name, callback, tm.bound_type(builder, "wrapper"), callback_statements),
-        tm.part_option(builder, errors_name, "name_code_value", code_value_type(builder), name_statements),
-        tm.part_option(builder, errors_name, "context_type", eval_type(builder), context_statements),
-        tm.fail_gathered(builder, errors_name, tm.fail_return(builder)),
-        tm.part_value(builder, callback),
-        tm.part_value(builder, "name_code_value"),
-        tm.part_value(builder, "context_type"),
+        target_mb.gather_let(builder, errors_name),
+        target_mb.part_option(
+            builder, errors_name, callback, target_mb.bound_type(builder, "wrapper"), callback_statements
+        ),
+        target_mb.part_option(builder, errors_name, "name_code_value", code_value_type(builder), name_statements),
+        target_mb.part_option(builder, errors_name, "context_type", eval_type(builder), context_statements),
+        target_mb.fail_gathered(builder, errors_name, target_mb.fail_return(builder)),
+        target_mb.part_value(builder, callback),
+        target_mb.part_value(builder, "name_code_value"),
+        target_mb.part_value(builder, "context_type"),
     ]
 
 
 def _record_of(builder, label, bind, fields):
     """Host statements binding `bind_<type|ref|mut|new|take>` to record-llvm.atz's owned record over `fields` (pairs
     of a field name and a host expression of its type), made in the caller's context."""
-    return tm.macro_types(
+    return target_mb.macro_types(
         builder,
         label,
         builder.field(builder.use("record"), "type"),
@@ -1084,7 +1088,7 @@ def _parser_const_function(builder, statements, target):
     _dependency(builder, parts, "name", "new", builder.use("new_type"), ["context"], _parser_new_body(builder))
     _dependency(builder, parts, "name", "next", builder.use("next_type"), ["parser"], _parser_next_body(builder))
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             *[(field, builder.use("parser_record_" + field)) for field in ["type", "ref", "mut"]],
             ("new", builder.use("new")),
@@ -1106,10 +1110,10 @@ def _parser_const_function(builder, statements, target):
             ("next", "wrapper"),
             (
                 "event",
-                ("rec", [("type", "type")] + [(kind, "wrapper") for kind in EVENTS]),
+                ("record", [("type", "type")] + [(kind, "wrapper") for kind in EVENTS]),
             ),
         ),
-        arg=("rec", [("name", "str"), ("read", "wrapper"), ("context", "type")]),
+        argument_spec=("record", [("name", "string"), ("read", "wrapper"), ("context", "type")]),
     )
 
 
@@ -1251,7 +1255,7 @@ def _writer_const_function(builder, statements, target):
             _writer_piece_body(builder, piece),
         )
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             *[(field, builder.use("writer_record_" + field)) for field in ["type", "ref", "mut"]],
             ("new", builder.use("new")),
@@ -1268,7 +1272,7 @@ def _writer_const_function(builder, statements, target):
         result=owner_result(
             ("new", "wrapper"), ("into", "wrapper"), *[(method, "wrapper") for method in WRITER_METHODS]
         ),
-        arg=("rec", [("name", "str"), ("write", "wrapper"), ("context", "type")]),
+        argument_spec=("record", [("name", "string"), ("write", "wrapper"), ("context", "type")]),
     )
 
 
@@ -1352,7 +1356,7 @@ def _readers(builder, statements):
                     builder.module_builder.set(
                         builder.use("byte"),
                         builder.module_builder.as_(
-                            tm.pointer_at(
+                            target_mb.pointer_at(
                                 builder,
                                 builder.field(builder.use("reader"), "data"),
                                 builder.field(builder.use("reader"), "position"),

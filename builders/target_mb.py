@@ -1073,12 +1073,12 @@ def reinterpret_option(builder, value, type_, name):
 
 def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `code_value` as
-    `spec` describes it: `"type"` (a type value), `"str"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"voc"` (a
+    `spec` describes it: `"type"` (a type value), `"string"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"value"` (a
     constant host object of any type, as the `eval.value` it is), `"code"` (any code value, taken as it is: an
     argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering
     wrapper, `eval.lower_empty`: a declaration, a dependency or a constructor as host code holds it; `wrap_type` names
-    its type), `("obj", host type expression)` (a host object lifted as a constant), `("tuple", element spec, host
-    element type expression)` (a constant tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map",
+    its type), `("object", host type expression)` (a host object lifted as a constant), `("tuple", element spec, host
+    element type expression)` (a constant tuple, bound as a host list), `("record", [(field, spec), ...])` or `("map",
     spec)` (a map from names to values of `spec`, bound as the host map: a record argument's fields by name, or a
     constant map's entries; the names are string keys), `("keyed", spec)` (the same keyed by the constkeys themselves:
     any kind of key). A constant is recognised by the aspect the spec
@@ -1134,7 +1134,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.let(bind, builder.call(builder.eval_builtin("expr_cell"), code_value_value(builder, code_value))),
         ]
-    if spec == "voc":
+    if spec == "value":
         return out + [
             builder.if_only(
                 builder.match_eresult(
@@ -1210,7 +1210,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 ),
             ),
         ]
-    if spec == "str":
+    if spec == "string":
         return out + [
             builder.let(
                 bind + "_string_aspect",
@@ -1236,7 +1236,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 ),
             ),
         ]
-    if spec[0] == "obj":
+    if spec[0] == "object":
         # a constant host object (`voc`), its data of the host type: each reinterpretation that fails is the error
         host_type = spec[1]
         return out + [
@@ -1297,7 +1297,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 ),
             ),
         ]
-    if spec[0] == "rec":
+    if spec[0] == "record":
         fields = spec[1]
         record_aspect = aspect_interface(builder, "record")
         out += [
@@ -1510,7 +1510,7 @@ def owner_result(*extra):
     """The result spec (`const_function`) of a factory yielding an owned type's `{type, ref, mut}` and `extra` (name,
     spec pairs). A library's owned type is made by its constructors only: the adopting type (`own`) and the plain handle
     type stay inside the library (and the sys layers that mint owned values, `destructor.type`'s `own`)."""
-    return ("rec", OWNER_SPEC + list(extra))
+    return ("record", OWNER_SPEC + list(extra))
 
 
 def const_factory(builder, out, bind, name, host_function, spec, result=None, check=None):
@@ -1544,7 +1544,7 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
             ),
         ),
         result=result,
-        arg=spec,
+        argument_spec=spec,
     )
 
 
@@ -1552,7 +1552,7 @@ def record_implementation_const_function(builder, out, target):
     """The const function `<target>.record_impl({rec, fields})` over the host function `c_record_impl`: gives a
     declared record its fields; its result is `()`. Dynamic arguments (a declaration and field types host code made
     dynamically) are served too, as the other factories' are."""
-    spec = ("rec", [("rec", "type"), ("fields", ("keyed", "type"))])
+    spec = ("record", [("rec", "type"), ("fields", ("keyed", "type"))])
     const_function(
         builder,
         out,
@@ -1564,8 +1564,8 @@ def record_implementation_const_function(builder, out, target):
             builder.call(builder.lower(builder.use("c_record_impl")), builder.use("__argument")),
             const_result(builder),
         ),
-        result=("rec", []),
-        arg=spec,
+        result=("record", []),
+        argument_spec=spec,
     )
 
 
@@ -1742,7 +1742,7 @@ def bound_type(builder, spec):
     is (a map of wrappers holds their data, `wrapper_data`)."""
     if spec == "wrapper":
         return builder.module_builder.eval_value()
-    if not isinstance(spec, str) and spec[0] == "rec":
+    if not isinstance(spec, str) and spec[0] == "record":
         return builder.record(
             *[entry(field_name, bound_type(builder, field_spec)) for field_name, field_spec in spec[1]]
         )
@@ -1753,7 +1753,7 @@ def spec_type(builder, spec):
     """The host type of a value `const_argument` binds for `spec`."""
     if spec == "type":
         return eval_type(builder)
-    if spec == "str":
+    if spec == "string":
         return string_type(builder)
     if spec == "int":
         return int_type(builder)
@@ -1761,7 +1761,7 @@ def spec_type(builder, spec):
         return bool_type(builder)
     if spec == "expr":
         return builder.module_builder.types_expr()
-    if spec == "voc":
+    if spec == "value":
         return builder.module_builder.eval_value()
     if spec == "wrapper":
         return builder.module_builder.types_lower_empty()
@@ -1769,11 +1769,11 @@ def spec_type(builder, spec):
         return code_value_type(builder)
     if spec == "key":
         return builder.module_builder.types_constkey()
-    if spec[0] == "obj":
+    if spec[0] == "object":
         return spec[1]
     if spec[0] == "tuple":
         return builder.list_type(spec[2])
-    if spec[0] == "rec":
+    if spec[0] == "record":
         return builder.record(
             *[entry(field_name, spec_type(builder, field_spec)) for field_name, field_spec in spec[1]]
         )
@@ -1784,21 +1784,21 @@ def spec_type(builder, spec):
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
-def const_function(builder, out, bind, name, body_expression, definer_name="d", result=None, arg=None):
+def const_function(builder, out, bind, name, body_expression, definer_name="d", result=None, argument_spec=None):
     """A const function (`define.const_func`): `body_expression` runs when the caller compiles, with `arg` = {xx, loc,
     argument} and an eresult(code_value) result, so staged code inside it sees the caller's values.
 
-    With `result` (a `const_argument` spec of the constant the function yields) and `arg` (the spec of its argument),
-    the function also serves dynamic arguments (host code handing it values made dynamically: declarations, types
-    built by other factories, bodies lowering them): `body_expression` then lives in the host function `<name>_fn{xx,
-    loc, argument}`. The argument is walked by `arg`'s spec: when every part carries the constant aspect the spec asks
-    for, the host function runs at the caller's compile time (the constant result as before); otherwise the function
-    yields a dynamic value instead: a stage that lifts the argument into a constant, runs the host function dynamically
-    in the host, and reads the result back as host values of `result`'s shape, so the caller lowers them into
-    bodies like a definition set's.
+    With `result` (a `const_argument` spec of the constant the function yields) and `argument_spec` (the spec of its
+    argument), the function also serves dynamic arguments (host code handing it values made dynamically: declarations,
+    types built by other factories, bodies lowering them): `body_expression` then lives in the host function
+    `<name>_fn{xx, loc, argument}`. The argument is walked by `argument_spec`: when every part carries the constant
+    aspect the spec asks for, the host function runs at the caller's compile time (the constant result as before);
+    otherwise the function yields a dynamic value instead: a stage that lifts the argument into a constant, runs the
+    host function dynamically in the host, and reads the result back as host values of `result`'s shape, so the caller
+    lowers them into bodies like a definition set's.
     """
     if result is not None:
-        if arg is None:
+        if argument_spec is None:
             raise ValueError("const_function: " + name + " has a result spec but no argument spec")
         twin = (bind[:-2] if bind.endswith("_b") else bind) + "_fn"
         function_definition(
@@ -1917,7 +1917,12 @@ def const_function(builder, out, bind, name, body_expression, definer_name="d", 
                     "__const_check",
                     builder.sequence(
                         *const_argument(
-                            builder, name, argument(builder, "argument"), arg, "__checked_argument", fail=not_const
+                            builder,
+                            name,
+                            argument(builder, "argument"),
+                            argument_spec,
+                            "__checked_argument",
+                            fail=not_const,
                         ),
                         builder.module_builder.return_to(
                             "__const_check", builder.module_builder.as_(builder.boolean(True), bool_type(builder))
@@ -2150,7 +2155,7 @@ def number(builder, value):
 LITERAL_MAX = 2**53
 
 
-def int_const(builder, value, type_):
+def integer_constant(builder, value, type_):
     """The int constant `value` as the target type `type_()` (a thunk making a fresh type expression). Beyond
     `LITERAL_MAX` in magnitude it is `high * 2^32 + low` (`0 <= low < 2^32`), which never overflows an i64 on the way.
     """
@@ -2341,7 +2346,7 @@ def unwrap_code_value_method(builder, result):
 def unwrap_or(builder, result, fail):
     """The `ok` of the eresult(code_value) `result`; its errors leave by `fail.errs(errors)` (`fail_return`: the error
     result)."""
-    return builder.match_eresult(result, "__result", builder.use("__result"), fail.errs(builder.use("__result")))
+    return builder.match_eresult(result, "__result", builder.use("__result"), fail.errors(builder.use("__result")))
 
 
 def and_bool(builder, left, right):
@@ -4602,7 +4607,7 @@ def handle_type(
     description_expression=None,
     identity=None,
     ptr_cast=None,
-    identity_eq=None,
+    identity_equal=None,
     field=None,
     extra_dispatch=(),
     kinds=None,
@@ -4616,7 +4621,7 @@ def handle_type(
     the representation type casts to the handle (a pointer handle is made from its pointer); without, only the handle
     itself does, and the module offers a constructor. `description_expression` is the type's description when it is not
     the constant `description`; `identity` names the field that two handle types must agree on to be equal (the element
-    or key type), else any two are; `identity_eq(mine, theirs)` compares the identity field when it is not a type.
+    or key type), else any two are; `identity_equal(mine, theirs)` compares the identity field when it is not a type.
     `field`, when given, is `(field body, keys)` replacing the field aspect made from `places` and `methods` (a
     handle whose members are not fixed when its type object is defined); `extra_dispatch` is further (aspect id,
     aspect value) pairs the type answers itself (values.atz's aspects, say) instead of through its representation;
@@ -4755,7 +4760,7 @@ def handle_type(
                 else and_bool(
                     builder,
                     has_aspect(builder, xx(builder), argument(builder, "other"), interface),
-                    (is_equal if identity_eq is None else identity_eq)(
+                    (is_equal if identity_equal is None else identity_equal)(
                         builder,
                         xx(builder),
                         inner_field(builder, identity),
@@ -4923,7 +4928,7 @@ class Fail:
 
     def __init__(self, message, errors, aggregates):
         self.message = message
-        self.errs = errors
+        self.errors = errors
         self.aggregates = aggregates
 
     def __call__(self, message):
@@ -4992,7 +4997,7 @@ def fail_gathered(builder, collector, fail):
     """The statement leaving by `fail` with the errors gathered in `collector`, if any."""
     return builder.if_only(
         builder.not_(builder.equal(builder.field(builder.use(collector), "len"), builder.int_of(0))),
-        fail.errs(builder.use(collector)),
+        fail.errors(builder.use(collector)),
     )
 
 
@@ -5155,12 +5160,12 @@ def function_call_implementation(
     callee,
     boundary,
     *,
-    insts_new,
+    instructions_new,
     append_code,
     code_of,
-    xmod,
-    val_t,
-    val_of,
+    current_module,
+    operand_value_type,
+    operand_value_of,
     operand,
     varargs,
     is_void,
@@ -5175,16 +5180,16 @@ def function_call_implementation(
     `parameters` (`call_arguments`), the rest as they are when `varargs` (a bool expression; none: the target
     has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
     `return_type`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
-    `boundary`: the callee is foreign (`boundary_argument`). The target supplies its instruction list (`insts_new`,
-    `append_code`, `code_of`), its module (`xmod`), its operand value type `val_t` and reader `val_of(cv)`, the
-    conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the statements of
-    a void call `call_void()` and `call_valued()`: the statements of a valued call and the value they bind;
-    `exception_type` is the aspect's `exception_type` expression (the exception the callee throws; none by default).
-    The call's errors are gathered in the expr_err list `__aec` (open before `callee` runs, so a callee that converts
-    a value adds its errors there, by `fail_collect`, and binds `fnv` in `callee_bind`, statements run once every
-    error was gathered). A converted argument that is a tracked borrow is held for the call (values.atz's `arg_i`):
-    all of a call's argument borrows coexist, so two overlapping ones (a mutable one and any other of a related path)
-    are refused; the holds end once the call has its arguments.
+    `boundary`: the callee is foreign (`boundary_argument`). The target supplies its instruction list
+    (`instructions_new`, `append_code`, `code_of`), its module (`current_module`), its operand value type
+    `operand_value_type` and reader `operand_value_of(cv)`, the conversion `operand(xx, loc, mod, ty, cv)` of an
+    argument to a parameter type, `is_void(ty)`, the statements of a void call `call_void()` and `call_valued()`: the
+    statements of a valued call and the value they bind; `exception_type` is the aspect's `exception_type` expression
+    (the exception the callee throws; none by default). The call's errors are gathered in the expr_err list `__aec`
+    (open before `callee` runs, so a callee that converts a value adds its errors there, by `fail_collect`, and binds
+    `fnv` in `callee_bind`, statements run once every error was gathered). A converted argument that is a tracked borrow
+    is held for the call (values.atz's `arg_i`): all of a call's argument borrows coexist, so two overlapping ones (a
+    mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
     """
     valued_statements, valued_value = call_valued()
     argument_fail = fail_collect(builder, "__aec", builder.module_builder.return_label("__argument_part"))
@@ -5201,14 +5206,14 @@ def function_call_implementation(
                     builder,
                     as_eresult(
                         builder,
-                        ssa(builder, xx(builder), loc(builder), xmod(), builder.use("passed_argument")),
+                        ssa(builder, xx(builder), loc(builder), current_module(), builder.use("passed_argument")),
                         code_value_type(builder),
                     ),
                     argument_fail,
                 ),
             ),
             append_code(builder.use("out"), code_value_code(builder, builder.use("converted_argument"))),
-            push(builder, builder.use("args"), val_of(builder.use("converted_argument"))),
+            push(builder, builder.use("args"), operand_value_of(builder.use("converted_argument"))),
         ]
     )
     out.append(
@@ -5219,12 +5224,12 @@ def function_call_implementation(
                 "call",
                 body(
                     builder,
-                    builder.let("out", insts_new()),
+                    builder.let("out", instructions_new()),
                     # every argument is converted before any failure leaves: the errors of all of them (and of
                     # the callee), and of their count, are the call's
                     gather_let(builder, "__aec"),
                     *callee,
-                    builder.let("args", builder.list_new(val_t)),
+                    builder.let("args", builder.list_new(operand_value_type)),
                     argument_holds_let(builder),
                     *call_arguments(builder, parameters, varargs_boolean, receiver),
                     # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a
@@ -5264,7 +5269,7 @@ def function_call_implementation(
                                                         operand(
                                                             xx(builder),
                                                             loc(builder),
-                                                            xmod(),
+                                                            current_module(),
                                                             builder.call_method(
                                                                 builder.use("call_parameter_types"),
                                                                 "get",
@@ -5287,10 +5292,12 @@ def function_call_implementation(
                                                 code_value_code(builder, builder.use("converted_argument")),
                                             ),
                                             push(
-                                                builder, builder.use("args"), val_of(builder.use("converted_argument"))
+                                                builder,
+                                                builder.use("args"),
+                                                operand_value_of(builder.use("converted_argument")),
                                             ),
                                             *argument_hold_statements(
-                                                builder, "converted_argument", argument_fail.errs
+                                                builder, "converted_argument", argument_fail.errors
                                             ),
                                         ),
                                     ),
@@ -7218,14 +7225,14 @@ def builder_child(builder, out, module_object, new_statements):
 
 @dataclass(frozen=True)
 class DependencyCompile:
-    """How a target compiles a function dependency into a unit (`dependency_compile`): `unit_obj` the unit object's name
-    (`lfunc`, `wfunc`, `jfunc`), `sep` the symbol separator (`symbol_of`), `mod_new(builder, field)` the statements
-    binding `m`, a builder of the dependency's identity, `extra(builder, field)` the target's further `func_at`
-    fields."""
+    """How a target compiles a function dependency into a unit (`dependency_compile`): `unit_object` the unit object's
+    name (`lfunc`, `wfunc`, `jfunc`), `separator` the symbol separator (`symbol_of`), `module_new(builder, field)` the
+    statements binding `m`, a builder of the dependency's identity, `extra(builder, field)` the target's further
+    `func_at` fields."""
 
-    unit_obj: str
-    sep: str
-    mod_new: object
+    unit_object: str
+    separator: str
+    module_new: object
     extra: object
 
 
@@ -7234,13 +7241,13 @@ def dependency_compile(builder, kind, field, fail):
     (a `DependencyCompile`) says, storing the unit (the builder's one function) in its cell as an `eval.value`;
     `fail(errors)` is the statement run with the body's compile errors (storing them, or leaving)."""
     return [
-        *kind.mod_new(builder, field),
+        *kind.module_new(builder, field),
         builder.match_eresult(
             builder.call_method(
                 builder.use("m"),
                 "func_at",
                 builder.record(
-                    entry("sym", symbol_of(builder, field("name"), field("id"), kind.sep)),
+                    entry("sym", symbol_of(builder, field("name"), field("id"), kind.separator)),
                     entry("name", field("name")),
                     entry("params", field("params")),
                     entry("ty", field("ty")),
@@ -7262,7 +7269,7 @@ def dependency_compile(builder, kind, field, fail):
                     "set_unit",
                     object_value(
                         builder,
-                        kind.unit_obj,
+                        kind.unit_object,
                         builder.call_method(builder.use("__functions"), "get", builder.int_of(0)),
                     ),
                 ),
@@ -7430,18 +7437,18 @@ class TargetLlvm:
     libraries), the allocator and its size argument, null, the trap, the loop, element addresses, byte copies and
     fills. A library with more of its own subclasses it."""
 
-    def imports(self, builder, out, heap=False, libs=()):
+    def imports(self, builder, out, heap=False, libraries=()):
         """The target module as `lib` (with the C library's core, its allocator, as `heap` when `heap`) and each of
-        `libs` (a binding name) from `<name>-llvm.atz`."""
+        `libraries` (a binding name) from `<name>-llvm.atz`."""
         out.append(builder.let("lib", builder.import_local("llvm", "llvm-ir-22.atz")))
         if heap:
             out.append(builder.let("heap", builder.import_local("libc", "libc-core.atz")))
-        for name in libs:
+        for name in libraries:
             out.append(builder.let(name, builder.import_local(name, name + "-llvm.atz")))
 
-    def null(self, builder, depth, var="null_v"):
-        """The null pointer in target code: the reference bound as `var` (`depth` up)."""
-        return lower_times(builder, builder.use(var), depth)
+    def null(self, builder, depth, variable_name="null_v"):
+        """The null pointer in target code: the reference bound as `variable_name` (`depth` up)."""
+        return lower_times(builder, builder.use(variable_name), depth)
 
     def size(self, builder, byte_count, depth):
         """`byte_count` as a size (`usize`, the triple's `size_t`: the allocator's and the byte operations' argument): a
@@ -7489,7 +7496,7 @@ class TargetLlvm:
     def free(self, builder, pointer, depth):
         return builder.call(lower_times(builder, builder.field(builder.use("heap"), "free"), depth), pointer)
 
-    def elem_ptr(self, builder, base, index, pointer_type):
+    def element_pointer(self, builder, base, index, pointer_type):
         """The address of element `index` of the array at `base`, as `pointer_type` (a pointer to the element type; the
         conversion name is a host local): the base viewed as `pointer_type`, `index` elements on.
         """
@@ -7497,15 +7504,15 @@ class TargetLlvm:
             convert(builder, builder.lower(builder.use("ptr_cast")), base, pointer_type), index
         )
 
-    def mem_fill(self, builder, destination, byte_count, depth):
+    def memory_fill(self, builder, destination, byte_count, depth):
         """Zeroes `byte_count` bytes at `destination`; a statement."""
         return self._memory_operation(builder, "memset", destination, builder.number(0), byte_count, depth)
 
-    def mem_copy(self, builder, destination, source_pointer, byte_count, depth):
+    def memory_copy(self, builder, destination, source_pointer, byte_count, depth):
         """Copies `byte_count` bytes from `source_pointer` to `destination`; a statement."""
         return self._memory_operation(builder, "memcpy", destination, source_pointer, byte_count, depth)
 
-    def mem_move(self, builder, destination, source_pointer, byte_count, depth):
+    def memory_move(self, builder, destination, source_pointer, byte_count, depth):
         """Copies `byte_count` bytes from `source_pointer` to `destination`, the ranges free to overlap; a statement."""
         return self._memory_operation(builder, "memmove", destination, source_pointer, byte_count, depth)
 

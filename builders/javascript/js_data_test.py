@@ -6,7 +6,7 @@ unions, js's `Map` declared as an object type with a constructor and methods (`g
 union containing itself through an array (`js.tagged_declare` then `js.tagged_impl`), read with `match`.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 
 def _bytes_type(builder):
@@ -383,11 +383,13 @@ def module(builder):
         ),
         _log(builder, "expr", _to_string(builder, total)),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
+    top.append(
+        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

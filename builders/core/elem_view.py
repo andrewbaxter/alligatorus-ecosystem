@@ -11,7 +11,7 @@ itself drops nothing (it has no drop aspect). Every target's composites use it; 
 their own place.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from . import values
 from ..eco_mb import entry
 from ..target_mb import bind_value_aspects, body, function_definition, function_implementation, construct, eval_type
@@ -25,7 +25,7 @@ def module(builder):
     bind_value_aspects(builder, statements)
     statements.append(builder.let("d", builder.define()))
     statements.append(builder.option_type_let())
-    tm.element_view(builder, statements)
+    target_mb.element_view(builder, statements)
     function_definition(builder, statements, "elem_view", "of", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,

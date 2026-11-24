@@ -15,7 +15,7 @@ position `i` (a `usize`) (traps outside the order). The methods are dependencies
 `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..core import errs, values
 from ..eco_mb import entry
 from ..memory import destructor, readonly
@@ -278,7 +278,7 @@ def _setup(builder, out, target):
     label = "idmap.type"
     for name in ["i32", "usize", "i1", "index_result_type", "void", "ptr_cast", "ptr_to_int"]:
         out.append(builder.let(name, builder.lower(builder.use(name))))
-    out += tm.macros_deferred(
+    out += target_mb.macros_deferred(
         builder,
         label,
         (
@@ -306,7 +306,7 @@ def _setup(builder, out, target):
         ),
     )
     # the idmap's storage: a record of the owned map and the owned order
-    out += tm.macro_types(
+    out += target_mb.macro_types(
         builder,
         label,
         builder.field(builder.use("record"), "over"),
@@ -419,7 +419,7 @@ def _setup(builder, out, target):
         )
     )
     out.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             *[
                 (field_name, builder.field(builder.use("owned"), field_name))
@@ -534,7 +534,7 @@ def _idmap_handle_type(builder, statements):
 def module(builder):
     target = TargetLlvm()
     statements = []
-    target.imports(builder, statements, heap=True, libs=("map", "vec", "option", "record"))
+    target.imports(builder, statements, heap=True, libraries=("map", "vec", "option", "record"))
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     statements.append(builder.let("readonly", builder.import_local("readonly", readonly.FILE)))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
@@ -585,7 +585,7 @@ def module(builder):
         "idmap.type",
         body(builder, *parts),
         result=owner_result(("new", "wrapper")),
-        arg="type",
+        argument_spec="type",
     )
     statements.append(builder.finish(builder.use("d")))
     statements.append(

@@ -38,8 +38,8 @@ def _i128(builder, body, value):
     if low >= 2**63:
         low -= 2**64
     parts = builder.tuple(
-        target_mb.int_const(builder, high, lambda: body.primitive("i64")),
-        target_mb.int_const(builder, low, lambda: body.primitive("i64")),
+        target_mb.integer_constant(builder, high, lambda: body.primitive("i64")),
+        target_mb.integer_constant(builder, low, lambda: body.primitive("i64")),
     )
     return builder.call(body.function("i128_from_parts"), parts)
 
@@ -75,7 +75,7 @@ def const(builder, body, type_, value):
     if type_ == "f64":
         return builder.module_builder.as_(builder.number(float(value)), body.primitive("f64"))
     if spec.is_primitive(type_):
-        return target_mb.int_const(builder, value, lambda: body.primitive(type_))
+        return target_mb.integer_constant(builder, value, lambda: body.primitive(type_))
     if spec.is_list(type_):
         inner = spec.list_inner(type_)
         elements = [const(builder, body, inner, element) for element in value]
@@ -303,7 +303,7 @@ UTF8_FIXTURES = [spec.fixture_of(data) for data in UTF8_BYTES]
 def utf8_statement(builder, body, index, fixture):
     """The statement of the `text_to_string` check (index `index`) of the fixture `fx`."""
     data = spec.FIXTURES[fixture]
-    integer = lambda value: target_mb.int_const(builder, value, lambda: body.primitive("i64"))  # noqa: E731
+    integer = lambda value: target_mb.integer_constant(builder, value, lambda: body.primitive("i64"))  # noqa: E731
     text = builder.call(
         body.function("bytes_text"), builder.tuple(body.fixture(fixture), integer(0), integer(len(data)))
     )

@@ -7,7 +7,7 @@ temporary converts to nothing, destructor.atz) is read in place, destroyed with 
 of failed checks (9).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import AppTest, typed_func_dep
 
 
@@ -29,9 +29,9 @@ def module(builder):
         return typed_func_dep(builder, library, name, parameters, parameter_types, result, body)
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
             ),
             builder.number(0),

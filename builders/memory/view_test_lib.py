@@ -72,7 +72,7 @@ def module(builder):
             )
         ),
     ]
-    const_function(builder, out, "of_b", "view.of", body(builder, *parts), result="type", arg="type")
+    const_function(builder, out, "of_b", "view.of", body(builder, *parts), result="type", argument_spec="type")
     out.append(builder.finish(builder.use("d")))
     out.append(builder.return_(builder.record(entry("of", builder.field(builder.use("of_b"), "func")))))
     return out

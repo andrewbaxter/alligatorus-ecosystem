@@ -11,7 +11,7 @@ failed checks.
 `err_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build failure.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from .app import fails_check, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
@@ -98,10 +98,12 @@ def module(builder, mode=APP):
     )
 
     def drops():
-        return tm.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
+        return target_mb.pointer_at(builder, builder.call(lower_use("drops"), builder.tuple()), builder.number(0))
 
     def finally_runs():
-        return tm.pointer_at(builder, builder.call(lower_use("finally_runs"), builder.tuple()), builder.number(0))
+        return target_mb.pointer_at(
+            builder, builder.call(lower_use("finally_runs"), builder.tuple()), builder.number(0)
+        )
 
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(

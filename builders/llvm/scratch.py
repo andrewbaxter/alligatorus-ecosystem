@@ -35,7 +35,7 @@ def _words(size):
 
 
 def prelude(builder, out, raw_name, raw_file, sizes):
-    TargetLlvm().imports(builder, out, heap=True, libs=("slice", "vec"))
+    TargetLlvm().imports(builder, out, heap=True, libraries=("slice", "vec"))
     out.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
     out.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
     out.append(builder.let("values", builder.import_local("values", values.FILE)))

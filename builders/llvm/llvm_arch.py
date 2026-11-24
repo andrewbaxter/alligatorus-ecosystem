@@ -32,7 +32,7 @@ def _int_spec(builder, name):
 
 
 def module(builder):
-    architecture = ARCHITECTURES[builder.arch]
+    architecture = ARCHITECTURES[builder.architecture]
     return [
         builder.return_(
             builder.record(

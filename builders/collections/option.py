@@ -24,7 +24,7 @@ owned value and the binding marks it moved; a binding's `.move()`); matched in p
 a record or a container), it hands the payload out as its under value (the raw form an owned type's borrow converts to),
 leaving the option as it is."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from . import tagged
 from ..core import elem_view, errs, values
 from ..memory import destructor, lifetimes
@@ -118,7 +118,7 @@ SOME = 0
 
 
 def _spool_type(builder):
-    return builder.call(builder.module_builder.types_option(), builder.list_type(tm.int_type(builder)))
+    return builder.call(builder.module_builder.types_option(), builder.list_type(target_mb.int_type(builder)))
 
 
 def _split(builder, code_value):
@@ -313,7 +313,9 @@ def _field(builder, read, field):
             builder.module_builder.as_(builder.string("none"), builder.module_builder.types_constkey()),
         ),
         "pooled": lambda: builder.list_new(
-            _spool_type(builder), read("element_pooled"), builder.option_none(builder.list_type(tm.int_type(builder)))
+            _spool_type(builder),
+            read("element_pooled"),
+            builder.option_none(builder.list_type(target_mb.int_type(builder))),
         ),
         "drops": lambda: builder.list_new(
             bool_type(builder), read("drops"), builder.module_builder.as_(builder.boolean(False), bool_type(builder))
@@ -337,7 +339,7 @@ def _shape():
         ),
         lambda builder, option_type, field: _field(
             builder,
-            lambda field_name: tm.lowered_interface_call_no_argument(
+            lambda field_name: target_mb.lowered_interface_call_no_argument(
                 builder,
                 "option_type_interface",
                 field_name,
@@ -412,10 +414,12 @@ def _objects(builder, statements):
                 ),
             ),
             # the option takes the converted element whole (what the conversion made it hold ends)
-            *tm.taken_whole(
+            *target_mb.taken_whole(
                 builder,
                 builder.use("converted"),
-                lambda errors: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errors)),
+                lambda errors: target_mb.return_method(
+                    builder, builder.eresult_errors(target_mb.code_value_type(builder), errors)
+                ),
             ),
             builder.let("split", _split(builder, builder.use("converted"))),
             *_pair_value(
@@ -512,10 +516,12 @@ def _objects(builder, statements):
                     ),
                 ),
             ),
-            *tm.taken_whole(
+            *target_mb.taken_whole(
                 builder,
                 builder.use("element_value"),
-                lambda errors: tm.return_method(builder, builder.eresult_errors(tm.code_value_type(builder), errors)),
+                lambda errors: target_mb.return_method(
+                    builder, builder.eresult_errors(target_mb.code_value_type(builder), errors)
+                ),
             ),
             builder.let("split", _split(builder, builder.use("element_value"))),
             *_pair_value(
@@ -787,7 +793,7 @@ def _type_parts(builder, fail, inner_return_type):
             "element_pooled",
             builder.if_else(
                 is_equal(builder, xx(builder), builder.use("element"), builder.use("unit")),
-                builder.option_none(builder.list_type(tm.int_type(builder))),
+                builder.option_none(builder.list_type(target_mb.int_type(builder))),
                 _storage_spool(builder),
             ),
         ),
@@ -861,7 +867,8 @@ def _storage_spool(builder):
             builder.module_builder.return_to(
                 "__slot",
                 builder.option_some(
-                    builder.list_type(tm.int_type(builder)), builder.list_new(tm.int_type(builder), builder.int_of(0))
+                    builder.list_type(target_mb.int_type(builder)),
+                    builder.list_new(target_mb.int_type(builder), builder.int_of(0)),
                 ),
             ),
         ),
@@ -932,7 +939,7 @@ def module(builder):
             *[(constructor_kind, "wrapper") for constructor_kind in KINDS],
             *[(constructor_kind + "_type", "type") for constructor_kind in KINDS],
         ),
-        arg="type",
+        argument_spec="type",
     )
     # `option.types({xx, loc, elem})`: a host function (callable from another module's host code, like
     # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_type, none_type, of_type}`.

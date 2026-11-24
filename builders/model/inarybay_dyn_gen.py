@@ -116,7 +116,7 @@ def throw(builder, library, kind, fields=(), offset=None):
 
 
 def codec_spec(builder):
-    return ("obj", lowered_object_type(builder, "codec"))
+    return ("object", lowered_object_type(builder, "codec"))
 
 
 def codec_object(builder, library, top):

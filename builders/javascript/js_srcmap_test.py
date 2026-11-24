@@ -2,7 +2,7 @@
 must chain each expanded statement to the call that produced it (tests/javascript/js-srcmap-test.att checks the map).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..target_mb import body, const_eval_in, const_function, loc, xx
 
@@ -69,7 +69,7 @@ def module(builder):
         )
     )
     top.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -88,7 +88,7 @@ def module(builder):
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

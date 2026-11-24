@@ -31,7 +31,7 @@ wasm32), its object pointer (`ptr(void)`) and the reference to its destroy (the 
 whose release destroys it. The hook checks the reference's function type against the callback's signature.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..eco_mb import entry
 from ..target_mb import (
@@ -168,7 +168,7 @@ def _callable_part(builder, label, collector):
             *const_type_argument(
                 builder,
                 label,
-                tm.unwrap_or(
+                target_mb.unwrap_or(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string("callable")), fail
                 ),
                 "owned_callable_type",
@@ -226,7 +226,9 @@ def _callable_part(builder, label, collector):
             builder.let("method", builder.call_method(builder.use("methods"), "get", builder.int_of(0))),
             builder.if_only(
                 builder.not_(
-                    tm.key_equals(builder, builder.call_method(builder.use("method"), "key", builder.tuple()), "call")
+                    target_mb.key_equals(
+                        builder, builder.call_method(builder.use("method"), "key", builder.tuple()), "call"
+                    )
                 ),
                 fail(label + ": callable's method must be call"),
             ),
@@ -250,7 +252,7 @@ def _callable_part(builder, label, collector):
             ),
         ]
 
-    return tm.part_option(
+    return target_mb.part_option(
         builder,
         collector,
         "callable_types",
@@ -297,7 +299,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
         builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")), *keys),
     )
     # The constructor as host code holds it: its lowering wrapper.
-    inner = tm.lower_wrapper(
+    inner = target_mb.lower_wrapper(
         builder,
         builder.call(
             builder.lower(builder.field(builder.use("closure_constructor_" + constructor), "new")),
@@ -343,9 +345,9 @@ def _layout_macro(builder, label, fields_expression, fail):
     return [
         builder.let(
             "layout_cv",
-            tm.unwrap_or(
+            target_mb.unwrap_or(
                 builder,
-                tm.macro_result(
+                target_mb.macro_result(
                     builder,
                     builder.field(builder.use("record"), "over"),
                     builder.call(
@@ -356,7 +358,7 @@ def _layout_macro(builder, label, fields_expression, fail):
                 fail,
             ),
         ),
-        *tm.macro_fields(builder, label, "layout", ["raw"], ["store", "destroy"], fail),
+        *target_mb.macro_fields(builder, label, "layout", ["raw"], ["store", "destroy"], fail),
     ]
 
 
@@ -385,10 +387,10 @@ def _callable(builder, statements):
     parts = []
     parts += argument_fields(builder, "closure.callable", "fields")
     # the argument and result types: the errors of both together
-    parts.append(tm.gather_let(builder, "__callable_errors"))
+    parts.append(target_mb.gather_let(builder, "__callable_errors"))
     for name, bind in [("arg", "argument_type"), ("ret", "result_type")]:
         parts.append(
-            tm.part_option(
+            target_mb.part_option(
                 builder,
                 "__callable_errors",
                 bind,
@@ -396,7 +398,7 @@ def _callable(builder, statements):
                 lambda fail, name=name, bind=bind: const_type_argument(
                     builder,
                     "closure.callable",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail
                     ),
                     bind,
@@ -404,8 +406,8 @@ def _callable(builder, statements):
                 ),
             )
         )
-    parts.append(tm.fail_gathered(builder, "__callable_errors", tm.fail_return(builder)))
-    parts += [tm.part_value(builder, "argument_type"), tm.part_value(builder, "result_type")]
+    parts.append(target_mb.fail_gathered(builder, "__callable_errors", target_mb.fail_return(builder)))
+    parts += [target_mb.part_value(builder, "argument_type"), target_mb.part_value(builder, "result_type")]
     parts.append(
         builder.return_(
             const_eval_in(
@@ -441,8 +443,8 @@ def _callable(builder, statements):
         "callable_b",
         "closure.callable",
         body(builder, *parts),
-        result=tm.owner_result(),
-        arg=("rec", [("arg", "type"), ("ret", "type")]),
+        result=target_mb.owner_result(),
+        argument_spec=("record", [("arg", "type"), ("ret", "type")]),
     )
 
 
@@ -454,7 +456,7 @@ def _new(builder, statements):
     parts += argument_fields(builder, "closure.new", "fields")
     parts += _callable_lets(builder)
     # the callable, the captures' layout and the body: the errors of all of them together
-    parts.append(tm.gather_let(builder, "__new_errors"))
+    parts.append(target_mb.gather_let(builder, "__new_errors"))
     parts.append(_callable_part(builder, "closure.new", "__new_errors"))
     layout_type = builder.record(
         entry("raw", eval_type(builder)),
@@ -462,7 +464,7 @@ def _new(builder, statements):
         entry("destroy", builder.module_builder.eval_value()),
     )
     parts.append(
-        tm.part_option(
+        target_mb.part_option(
             builder,
             "__new_errors",
             "layout",
@@ -470,7 +472,7 @@ def _new(builder, statements):
             lambda fail: [
                 builder.let(
                     "capture_code_value",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("capture")), fail
                     ),
                 ),
@@ -488,21 +490,21 @@ def _new(builder, statements):
         )
     )
     parts.append(
-        tm.part_option(
+        target_mb.part_option(
             builder,
             "__new_errors",
             "body_code_value",
-            tm.code_value_type(builder),
+            target_mb.code_value_type(builder),
             lambda fail: [
                 builder.let(
                     "body_code_value",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("body")), fail
                     ),
                 ),
                 builder.if_only(
                     builder.not_(
-                        tm.type_can_cast_from(
+                        target_mb.type_can_cast_from(
                             builder,
                             xx(builder),
                             loc(builder),
@@ -515,14 +517,14 @@ def _new(builder, statements):
             ],
         )
     )
-    parts.append(tm.fail_gathered(builder, "__new_errors", tm.fail_return(builder)))
+    parts.append(target_mb.fail_gathered(builder, "__new_errors", target_mb.fail_return(builder)))
     parts += _callable_bind(builder)
     parts += [
         builder.let("layout_" + field_name, builder.field(builder.field(builder.use("layout_o"), "value"), field_name))
         for field_name in ["raw", "store", "destroy"]
     ]
     parts += _layout_rest(builder)
-    parts.append(tm.part_value(builder, "body_code_value"))
+    parts.append(target_mb.part_value(builder, "body_code_value"))
     parts.append(
         builder.let(
             "call_type",
@@ -573,7 +575,7 @@ def _new(builder, statements):
         )
     )
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             ("make", _owning_constructor(builder, "make", builder.use("__call_dependency"), builder.use("destroy"))),
         )
@@ -584,9 +586,9 @@ def _new(builder, statements):
         "new_b",
         "closure.new",
         body(builder, *parts),
-        result=("rec", [("make", "wrapper")]),
-        arg=(
-            "rec",
+        result=("record", [("make", "wrapper")]),
+        argument_spec=(
+            "record",
             [("callable", "type"), ("capture", ("keyed", "type")), ("body", "expr")],
         ),
     )
@@ -599,10 +601,10 @@ def _of(builder, statements):
     parts += argument_fields(builder, "closure.of", "fields")
     parts += _callable_lets(builder)
     # the callable and the function: the errors of both together
-    parts.append(tm.gather_let(builder, "__of_errors"))
+    parts.append(target_mb.gather_let(builder, "__of_errors"))
     parts.append(_callable_part(builder, "closure.of", "__of_errors"))
     parts.append(
-        tm.part_option(
+        target_mb.part_option(
             builder,
             "__of_errors",
             "function_wrapper",
@@ -610,19 +612,19 @@ def _of(builder, statements):
             lambda fail: [
                 builder.let(
                     "function_code_value",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("fn")), fail
                     ),
                 ),
-                *tm.const_argument(
+                *target_mb.const_argument(
                     builder, "closure.of", builder.use("function_code_value"), "wrapper", "function_wrapper", fail=fail
                 ),
             ],
         )
     )
-    parts.append(tm.fail_gathered(builder, "__of_errors", tm.fail_return(builder)))
+    parts.append(target_mb.fail_gathered(builder, "__of_errors", target_mb.fail_return(builder)))
     parts += _callable_bind(builder)
-    parts.append(tm.part_value(builder, "function_wrapper"))
+    parts.append(target_mb.part_value(builder, "function_wrapper"))
     parts.append(
         builder.let(
             "function_key",
@@ -677,7 +679,7 @@ def _of(builder, statements):
         )
     )
     # the static function's record type: no fields, no storage
-    parts += _layout_macro(builder, "closure.of", builder.record(), tm.fail_return(builder))
+    parts += _layout_macro(builder, "closure.of", builder.record(), target_mb.fail_return(builder))
     parts += _layout_rest(builder)
     parts.append(
         builder.let(
@@ -702,7 +704,7 @@ def _of(builder, statements):
         )
     )
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             (
                 "make",
@@ -718,8 +720,8 @@ def _of(builder, statements):
         "of_b",
         "closure.of",
         body(builder, *parts),
-        result=("rec", [("make", "wrapper")]),
-        arg=("rec", [("callable", "type"), ("fn", "wrapper")]),
+        result=("record", [("make", "wrapper")]),
+        argument_spec=("record", [("callable", "type"), ("fn", "wrapper")]),
     )
 
 
@@ -886,8 +888,8 @@ def _callback_of(builder, statements):
         )
     )
     # the destroy's vtable entry: after the methods'
-    parts.append(tm.count_let(builder, "method_count"))
-    parts.append(tm.count_loop(builder, "method_count", builder.use("methods")))
+    parts.append(target_mb.count_let(builder, "method_count"))
+    parts.append(target_mb.count_loop(builder, "method_count", builder.use("methods")))
     parts.append(
         builder.return_(
             ok_code_value(
@@ -901,7 +903,7 @@ def _callback_of(builder, statements):
                             builder.let(
                                 "__forgotten",
                                 builder.module_builder.as_(
-                                    tm.sys_forget(
+                                    target_mb.sys_forget(
                                         builder,
                                         builder.use("__owned"),
                                         lower_times(
@@ -918,7 +920,7 @@ def _callback_of(builder, statements):
                                         builder.tuple(
                                             cast(
                                                 "ptr_cast",
-                                                tm.pointer_at(
+                                                target_mb.pointer_at(
                                                     builder,
                                                     builder.module_builder.field(
                                                         builder.use("__forgotten"), builder.number(1)
@@ -930,7 +932,7 @@ def _callback_of(builder, statements):
                                             builder.module_builder.field(builder.use("__forgotten"), builder.number(0)),
                                             cast(
                                                 "ptr_cast",
-                                                tm.pointer_at(
+                                                target_mb.pointer_at(
                                                     builder,
                                                     builder.module_builder.field(
                                                         builder.use("__forgotten"), builder.number(1)
@@ -955,7 +957,7 @@ def _callback_of(builder, statements):
 
 
 def module(builder):
-    target = tm.TargetLlvm()
+    target = target_mb.TargetLlvm()
     statements = []
     record.module_lets(builder, statements, target)
     statements.append(builder.let("iface", builder.import_local("iface", iface.FILE)))

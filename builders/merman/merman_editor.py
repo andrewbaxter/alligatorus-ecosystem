@@ -26,7 +26,7 @@ hand a level back through `on_level(ptr, len, redo)`, after which the host reads
 the file from outside arrives as another `on_doc`.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.kit import Kit
 
 FILE = "merman-editor.atz"
@@ -117,7 +117,7 @@ def module(builder):
             builder.record(*[builder.entry(field, _render_field_type(builder, field)) for field in RENDER_FIELDS]),
             builder.option_type_some(builder.field(builder.use("editor_object"), "type")),
             # a definition function: the web module it builds throws its compile errors to the module's top level
-            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.module_builder.option_some_type(target_mb.errors_type(builder)),
             builder.stage(builder.module_builder.sequence(body)),
         )
     )

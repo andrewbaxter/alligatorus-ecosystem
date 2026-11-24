@@ -37,7 +37,7 @@ of line 0 or ending a sequence ends a range), strips the DWARF and names the map
 section, in the build step itself.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..platform import driver
 from ..core import srcmap_wasm
 from ..llvm.llvm_ir import render_t
@@ -188,7 +188,7 @@ def _run_link(builder, body, triple, app_compile):
         builder.foreach(
             builder.field(builder.use("arg"), "libs"),
             "library",
-            tm.push(
+            target_mb.push(
                 builder, builder.use("arguments"), builder.concatenate(builder.string("-l"), builder.use("library"))
             ),
         )
@@ -372,7 +372,7 @@ def _glue(builder, body):
     body.append(builder.let("any", builder.lower(builder.field(builder.use("js"), "any"))))
     body.append(builder.let("string", builder.lower(builder.field(builder.use("js"), "string"))))
     body.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -412,7 +412,7 @@ def _glue(builder, body):
         ),
     )
     # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
-    body.append(tm.gather_let(builder, "__glue_errors"))
+    body.append(target_mb.gather_let(builder, "__glue_errors"))
     body.append(
         builder.foreach(
             builder.call(
@@ -526,15 +526,15 @@ def layer(builder, triple, crt_file, app_compile):
         builder.entry("ty", eval_type(builder)),
         builder.entry("body", builder.module_builder.types_expr()),
     ]
-    tm.function_definition(
+    target_mb.function_definition(
         builder, top, "web", "main_fn", builder.record(*function_fields), builder.module_builder.eval_value()
     )
-    tm.function_module_throws(builder, "main_fn")
-    tm.function_implementation(
+    target_mb.function_module_throws(builder, "main_fn")
+    target_mb.function_implementation(
         builder,
         top,
         "main_fn",
-        tm.body(
+        target_mb.body(
             builder,
             builder.return_(
                 builder.call(
@@ -556,7 +556,7 @@ def layer(builder, triple, crt_file, app_compile):
     _glue(builder, body)
     body.append(builder.let("ready", _ready(builder, "ready", ["source"], [], [], builder.tuple())))
     body.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -582,7 +582,7 @@ def layer(builder, triple, crt_file, app_compile):
     body.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),
@@ -782,7 +782,7 @@ def layer(builder, triple, crt_file, app_compile):
     module_body.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

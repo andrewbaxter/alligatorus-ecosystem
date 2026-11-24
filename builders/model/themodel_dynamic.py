@@ -626,8 +626,8 @@ def _make(builder, top):
                 "themodel_dynamic.make",
                 "themodel_dynamic.make: the argument is (graph, variant, payload)",
                 [
-                    ("__graph", ("obj", lowered_object_type(builder, "graph")), "graph"),
-                    ("__variant", ("obj", builder.lower(_themodel(builder, "variant", "type"))), "variant"),
+                    ("__graph", ("object", lowered_object_type(builder, "graph")), "graph"),
+                    ("__variant", ("object", builder.lower(_themodel(builder, "variant", "type"))), "variant"),
                     ("__payload_code", None, "payload"),
                 ],
             ),

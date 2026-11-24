@@ -8,7 +8,7 @@ ERR_<name> builds a callback that would outlive the closure it is made from, whi
 fails): of a closure's binding not moved out (`cb_binding`: `callback_of(adding)`) and of a borrow of it (`cb_ref`:
 `callback_of(adding as callable_ref)`)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..eco_mb import entry
 from ..memory import destructor
@@ -40,7 +40,7 @@ def module(builder, mode=APP):
     top.append(builder.let("closure", builder.import_local("closure", closure.FILE)))
 
     def cell(pointer):
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder, convert(builder, lower_use("ptr_cast"), pointer, lower_use("t_pi32")), builder.number(0)
         )
 
@@ -195,7 +195,7 @@ def module(builder, mode=APP):
     )
 
     def block_cell(name):
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
             convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use("t_pi32")

@@ -946,8 +946,8 @@ def module(builder, variant=BOX):
         "box_b",
         label,
         body(builder, *parts),
-        result=("rec", spec),
-        arg="type",
+        result=("record", spec),
+        argument_spec="type",
     )
     out.append(builder.finish(builder.use("d")))
     out.append(

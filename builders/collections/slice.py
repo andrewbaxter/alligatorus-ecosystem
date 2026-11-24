@@ -14,7 +14,7 @@ values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` i
 elements.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..core import values
 from ..eco_mb import entry
@@ -111,7 +111,7 @@ def _dependencies(builder, target, out):
         out.append(
             builder.let(
                 local_name,
-                tm.function_dependency(
+                target_mb.function_dependency(
                     builder,
                     builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                     builder.string("slice_" + local_name),
@@ -284,7 +284,7 @@ def _objects(builder, statements, target):
                             "cv",
                             staged_in(
                                 builder,
-                                tm.pointer_at(
+                                target_mb.pointer_at(
                                     builder,
                                     data(),
                                     builder.call(
@@ -315,7 +315,7 @@ def _objects(builder, statements, target):
                         "sub",
                         builder.module_builder.as_(
                             builder.tuple(
-                                target.elem_ptr(
+                                target.element_pointer(
                                     builder, data(), builder.use("from"), builder.lower(builder.use("pointer_element"))
                                 ),
                                 builder.use("count"),
@@ -450,8 +450,8 @@ def module(builder):
         "slice_function",
         "slice.type",
         body(builder, *parts),
-        result=("rec", [("type", "type"), ("index", "wrapper"), ("of", "type")]),
-        arg="type",
+        result=("record", [("type", "type"), ("index", "wrapper"), ("of", "type")]),
+        argument_spec="type",
     )
     statements.append(builder.finish(builder.use("d")))
     statements.append(

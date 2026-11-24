@@ -3064,9 +3064,9 @@ def _at_factory(builder, out):
         "lifetimes.at",
         builder.use("host_level_type"),
         (
-            "rec",
+            "record",
             [
-                ("set", ("obj", builder.lower(object_type(builder, "lifetime_set")))),
+                ("set", ("object", builder.lower(object_type(builder, "lifetime_set")))),
                 ("index", "int"),
                 ("under", "type"),
             ],
@@ -3278,7 +3278,7 @@ def module(builder, variant="public"):
         "set_b",
         "lifetimes.set",
         builder.use("host_set"),
-        ("rec", [("name", "str"), ("count", "int")]),
+        ("record", [("name", "string"), ("count", "int")]),
         check=lambda argument_value: [
             builder.if_only(
                 builder.module_builder.operator_lt(builder.field(argument_value, "count"), builder.int_of(1)),
@@ -3369,7 +3369,7 @@ def module(builder, variant="public"):
         "own_b",
         "lifetimes.own",
         builder.use("host_owner_type"),
-        ("rec", [("set", ("obj", builder.lower(object_type(builder, "lifetime_set")))), ("under", "type")]),
+        ("record", [("set", ("object", builder.lower(object_type(builder, "lifetime_set")))), ("under", "type")]),
     )
     borrows.function_builder(builder, out)
     _at_factory(builder, out)

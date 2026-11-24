@@ -4,7 +4,7 @@ node and compares its lines and exit): a language `throw` out of a function decl
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
 which no catch takes."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from .js import function_type
 
@@ -215,11 +215,13 @@ def module(builder):
             _log(builder, builder.module_builder.operator_add(_js_string(builder, "caught "), builder.use("error"))),
         ),
     )
-    top.append(tm.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged))))
+    top.append(
+        target_mb.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

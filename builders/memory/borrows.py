@@ -5362,7 +5362,7 @@ def _derive_functions(builder, out):
                 ),
             ),
             result="type",
-            arg="type",
+            argument_spec="type",
         )
 
 
@@ -5616,11 +5616,11 @@ def bind_exports(builder, out, library):
         out.append(builder.let(name, builder.record(entry("new", builder.field(library, name + "_new")))))
 
 
-LEVELED_SPECIFICATION = ("rec", [("level", "int"), ("type", "type")])
+LEVELED_SPECIFICATION = ("record", [("level", "int"), ("type", "type")])
 
 
 def CALL_OF_SPECIFICATION(builder):
-    return ("rec", [("dep", "wrapper"), ("params", ("tuple", "type", eval_type(builder))), ("ret", "type")])
+    return ("record", [("dep", "wrapper"), ("params", ("tuple", "type", eval_type(builder))), ("ret", "type")])
 
 
 def function_builder(builder, out):
@@ -6132,7 +6132,7 @@ def function_builder(builder, out):
                 lowered(builder.use("leveled_type")),
             ),
             result="type",
-            arg=LEVELED_SPECIFICATION,
+            argument_spec=LEVELED_SPECIFICATION,
         )
     target_mb.const_function(
         builder,
@@ -6164,5 +6164,5 @@ def function_builder(builder, out):
             lowered(builder.use("function_wrapper")),
         ),
         result="wrapper",
-        arg=CALL_OF_SPECIFICATION(builder),
+        argument_spec=CALL_OF_SPECIFICATION(builder),
     )

@@ -22,7 +22,7 @@ interface value or a borrow of one is taken as it is, read in place; an interfac
 borrowed, and dropped after it), else by value.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
 from ..memory import lifetimes
@@ -115,12 +115,12 @@ TYPE_FIELDS = [
 ]
 
 DECLARE_SPEC = (
-    "rec",
+    "record",
     [
         ("methods", ("keyed", "type")),
         (
             "impls",
-            ("keyed", ("rec", [("self", "type"), ("methods", ("keyed", "wrapper"))])),
+            ("keyed", ("record", [("self", "type"), ("methods", ("keyed", "wrapper"))])),
         ),
     ],
 )
@@ -143,7 +143,7 @@ def _objects(builder, statements):
             builder.string("interface method "),
             type_description(builder, inner_field(builder, "interface")),
             builder.string("."),
-            tm.key_string(builder, inner_field(builder, "key")),
+            target_mb.key_string(builder, inner_field(builder, "key")),
         ),
         [
             entry("interface", eval_type(builder)),
@@ -387,7 +387,9 @@ def _objects(builder, statements):
         statements,
         "interface_type",
         builder.concatenate(
-            builder.string("iface("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
+            builder.string("iface("),
+            target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+            builder.string(")"),
         ),
         builder.module_builder.if_of(
             [
@@ -539,9 +541,9 @@ def _objects(builder, statements):
                         loc(builder),
                         builder.concatenate(
                             builder.string("iface: no constructor for "),
-                            tm.key_string(builder, builder.use("variant_name")),
+                            target_mb.key_string(builder, builder.use("variant_name")),
                             builder.string(" among "),
-                            tm.keys_joined(builder, builder.use("make_keys"), ","),
+                            target_mb.keys_joined(builder, builder.use("make_keys"), ","),
                         ),
                     ),
                 ),
@@ -625,9 +627,9 @@ def _declare_parts(builder):
         )
 
     # an independent check: its error is gathered and the checks go on
-    check_fail = tm.fail_collect(builder, "declare_errors", builder.sequence())
+    check_fail = target_mb.fail_collect(builder, "declare_errors", builder.sequence())
     # the duplicate check: one error for the implementation, leaving the scan of the earlier ones
-    duplicate_fail = tm.fail_collect(
+    duplicate_fail = target_mb.fail_collect(
         builder, "declare_errors", builder.module_builder.return_label("declare_implementation")
     )
     return [
@@ -643,7 +645,7 @@ def _declare_parts(builder):
         builder.let("payload_entries", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))),
         count_let(builder, "method_count"),
         count_loop(builder, "method_count", builder.use("methods")),
-        tm.gather_let(builder, "declare_errors"),
+        target_mb.gather_let(builder, "declare_errors"),
         builder.foreach(
             builder.use("implementations"),
             "implementation_entry",
@@ -677,7 +679,7 @@ def _declare_parts(builder):
                     check_fail(
                         builder.concatenate(
                             builder.string("iface.declare: the type of "),
-                            tm.key_string(builder, builder.use("implementation_name")),
+                            target_mb.key_string(builder, builder.use("implementation_name")),
                             builder.string(", "),
                             type_description(builder, builder.use("self_type")),
                             builder.string(", has no zero (values.zero_i)"),
@@ -712,7 +714,7 @@ def _declare_parts(builder):
                     check_fail(
                         builder.concatenate(
                             builder.string("iface.declare: "),
-                            tm.key_string(builder, builder.use("implementation_name")),
+                            target_mb.key_string(builder, builder.use("implementation_name")),
                             builder.string(" must implement exactly the interface's methods"),
                         )
                     ),
@@ -731,9 +733,9 @@ def _declare_parts(builder):
                         check_fail(
                             builder.concatenate(
                                 builder.string("iface.declare: "),
-                                tm.key_string(builder, builder.use("implementation_name")),
+                                target_mb.key_string(builder, builder.use("implementation_name")),
                                 builder.string(" does not implement "),
-                                tm.key_string(builder, builder.field(builder.use("__method"), "key")),
+                                target_mb.key_string(builder, builder.field(builder.use("__method"), "key")),
                             )
                         ),
                     ),
@@ -766,7 +768,7 @@ def _declare_parts(builder):
             builder.equal(builder.field(builder.use("implementation_count"), "v"), builder.int_of(0)),
             check_fail("iface.declare: an interface needs an implementation"),
         ),
-        tm.fail_gathered(builder, "declare_errors", fail),
+        target_mb.fail_gathered(builder, "declare_errors", fail),
         # The union over the implementations (union.declare over the names, union.impl with each self as its
         # variant's payload: both in the caller's context, as the kits call them) and the interface type over it.
         builder.let(
@@ -784,7 +786,7 @@ def _declare_parts(builder):
                 ),
             ),
         ),
-        *tm.macro_types(
+        *target_mb.macro_types(
             builder,
             label,
             builder.field(builder.use("union"), "declare"),
@@ -807,7 +809,7 @@ def _declare_parts(builder):
                 ),
             ),
         ),
-        *tm.macro_types(
+        *target_mb.macro_types(
             builder,
             label,
             builder.field(builder.use("union"), "impl"),
@@ -908,9 +910,9 @@ def _declare_parts(builder):
                                 "name",
                                 builder.concatenate(
                                     builder.string("interface_"),
-                                    identifier_of(builder, tm.keys_joined(builder, builder.use("names"), "_")),
+                                    identifier_of(builder, target_mb.keys_joined(builder, builder.use("names"), "_")),
                                     builder.string("_"),
-                                    identifier_of(builder, tm.key_string(builder, builder.use("method_name"))),
+                                    identifier_of(builder, target_mb.key_string(builder, builder.use("method_name"))),
                                 ),
                             ),
                             entry(
@@ -984,7 +986,7 @@ def _declare_parts(builder):
 def module(builder):
     target = TargetLlvm()
     statements = []
-    target.imports(builder, statements, libs=("union",))
+    target.imports(builder, statements, libraries=("union",))
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
     # the borrow machinery's cell-held bindings (lifetimes.atz, under borrows.py's names): a method call binds an
@@ -1004,8 +1006,8 @@ def module(builder):
             *const_argument(builder, "iface.declare", argument(builder, "argument"), DECLARE_SPEC, "__argument"),
             *_declare_parts(builder),
         ),
-        result=("rec", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
-        arg=DECLARE_SPEC,
+        result=("record", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
+        argument_spec=DECLARE_SPEC,
     )
     statements.append(builder.finish(builder.use("d")))
     statements.append(

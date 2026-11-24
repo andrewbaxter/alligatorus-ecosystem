@@ -3,7 +3,7 @@
 err module) a field read on a record declared but not implemented, the build error. The app exits with the number of
 failed checks (7)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from .app import AppTest
 
 ERROR = "err"
@@ -51,10 +51,14 @@ def _types(builder, app, implement):
 def _checks(builder, lower_use, check, error):
     def field_of(pointer, name):
         """Field `name` of the record the pointer `ptr` points at (its element 0)."""
-        return builder.module_builder.field(tm.pointer_at(builder, pointer, builder.number(0)), builder.string(name))
+        return builder.module_builder.field(
+            target_mb.pointer_at(builder, pointer, builder.number(0)), builder.string(name)
+        )
 
     def block(name, to):
-        return tm.convert(builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to))
+        return target_mb.convert(
+            builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use(to)
+        )
 
     first_node, second_node, record_a_pointer, record_b_pointer = (
         builder.use("first_node"),

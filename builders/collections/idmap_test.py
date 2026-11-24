@@ -2,7 +2,7 @@
 printed per failed check) with i32 values and with owned values (vec(i32)), through owners, borrows and a record field
 (an idmap stored in a record's layout); its exit status is the number of failed checks."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value
 from .idmap import FILE
 
@@ -82,7 +82,7 @@ def module(builder):
             builder.entry(
                 "some",
                 builder.module_builder.as_(
-                    builder.field(tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), "len"),
+                    builder.field(target_mb.pointer_at(builder, builder.use("pointer"), builder.number(0)), "len"),
                     lower_use("t_usize"),
                 ),
             ),

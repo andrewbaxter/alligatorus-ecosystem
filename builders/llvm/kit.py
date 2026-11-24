@@ -4,7 +4,7 @@ dependencies at their top level and export them (`library`); app modules build a
 too. Heap structs are reached through typed pointers (`Kit.fld` on a `ptr(struct)`), opaque memory is `ptr(void)`
 retagged with `Kit.cast`."""
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from .app import lifetime_func_deps
 from ..eco_mb import entry
@@ -21,7 +21,7 @@ class Kit:
         self.depth = depth
 
     def lowered(self, expr, depth=None):
-        return tm.lower_times(self.builder, expr, self.depth if depth is None else depth)
+        return target_mb.lower_times(self.builder, expr, self.depth if depth is None else depth)
 
     def host(self, name):
         """A local of the host function the staged code is in (`depth` 2)."""
@@ -175,10 +175,10 @@ class Kit:
 
     def num(self, value, type_name):
         """`value` (a Python number or an expression) as the type binding `type_name`; an int past what a literal holds
-        exactly (`tm.LITERAL_MAX`) is built from two halves (`tm.int_const`)."""
+        exactly (`target_mb.LITERAL_MAX`) is built from two halves (`target_mb.integer_constant`)."""
         builder = self.builder
         if isinstance(value, int):
-            return tm.int_const(builder, value, lambda: self.lo(type_name))
+            return target_mb.integer_constant(builder, value, lambda: self.lo(type_name))
         if isinstance(value, float):
             value = builder.number(value)
         return builder.module_builder.as_(value, self.lo(type_name))
@@ -338,7 +338,7 @@ class Kit:
         builder = self.builder
         if isinstance(index, int):
             index = builder.number(index)
-        return tm.pointer_at(builder, pointer, index)
+        return target_mb.pointer_at(builder, pointer, index)
 
     def fld(self, pointer, *names):
         """The place of field `names[0]` of the struct `pointer` points at, then on through each further field."""

@@ -433,8 +433,8 @@ def module(builder):
         "handle_function",
         "handle.type",
         body(builder, *parts),
-        result=("rec", [("type", "type")] + [(kind, "wrapper") for kind in KINDS]),
-        arg="type",
+        result=("record", [("type", "type")] + [(kind, "wrapper") for kind in KINDS]),
+        argument_spec="type",
     )
     statements.append(builder.finish(builder.use("d")))
     statements.append(

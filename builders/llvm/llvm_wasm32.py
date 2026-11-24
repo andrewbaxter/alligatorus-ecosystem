@@ -20,7 +20,7 @@ only, so a module built for another triple cannot import it.
 
 from ..core import meta
 from ..eco_mb import entry
-from .. import target_mb as tm
+from .. import target_mb
 from ..target_mb import argument, string_type, eval_type
 
 FILE = "llvm-wasm32.atz"
@@ -63,12 +63,14 @@ def module(builder):
             ),
         ),
     )
-    tm.function_definition(builder, statements, "llvm_wasm32", "c_import_t", _import_type(builder), eval_type(builder))
-    tm.function_implementation(
+    target_mb.function_definition(
+        builder, statements, "llvm_wasm32", "c_import_t", _import_type(builder), eval_type(builder)
+    )
+    target_mb.function_implementation(
         builder,
         statements,
         "c_import_t",
-        tm.body(
+        target_mb.body(
             builder,
             builder.return_(
                 builder.call(
@@ -103,23 +105,23 @@ def module(builder):
             ),
         ),
     )
-    tm.const_factory(
+    target_mb.const_factory(
         builder,
         statements,
         "import_t_b",
         "llvm_wasm32.import_t",
         builder.use("c_import_t"),
-        ("rec", [("module", "str"), ("name", "str"), ("ty", "type")]),
+        ("record", [("module", "string"), ("name", "string"), ("ty", "type")]),
         result="type",
     )
-    tm.function_definition(
+    target_mb.function_definition(
         builder, statements, "llvm_wasm32", "import_fn", _import_type(builder), builder.module_builder.eval_value()
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         statements,
         "import_fn",
-        tm.body(
+        target_mb.body(
             builder,
             builder.return_(
                 builder.call(
@@ -136,7 +138,7 @@ def module(builder):
         entry("ty", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         statements,
         "llvm_wasm32",
@@ -144,12 +146,12 @@ def module(builder):
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    tm.function_module_throws(builder, "export_host_fn")
-    tm.function_implementation(
+    target_mb.function_module_throws(builder, "export_host_fn")
+    target_mb.function_implementation(
         builder,
         statements,
         "export_host_fn",
-        tm.body(
+        target_mb.body(
             builder,
             builder.return_(
                 builder.call(
@@ -179,7 +181,7 @@ def module(builder):
             ("str", builder.use("text_value")),
         )
 
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         statements,
         "llvm_wasm32",
@@ -187,7 +189,7 @@ def module(builder):
         builder.list_type(builder.field(builder.use("llvm"), "meta_t")),
         builder.list_type(_host_import_type(builder)),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         statements,
         "host_imports",
@@ -213,7 +215,7 @@ def module(builder):
                                 malformed,
                                 (
                                     "map",
-                                    tm.push(
+                                    target_mb.push(
                                         builder,
                                         builder.use("out"),
                                         builder.record(entry("module", text("module")), entry("name", text("name"))),

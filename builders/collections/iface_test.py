@@ -4,7 +4,7 @@ used through owned interface values whose drops run the right destroys, and by a
 interface value owns nothing, its drop destroys nothing); each exits with its number of failed checks.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..eco_mb import entry
 from ..memory import destructor
@@ -33,7 +33,7 @@ def module(builder):
 
     # The dependencies' bodies lower the top's values.
     def cell(pointer):
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder, convert(builder, lower_use("ptr_cast"), pointer, lower_use("t_pi32")), builder.number(0)
         )
 
@@ -174,7 +174,7 @@ def module(builder):
         )
 
     def block_cell(name):
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
             convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use(name), builder.tuple()), lower_use("t_pi32")

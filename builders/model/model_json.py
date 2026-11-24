@@ -357,11 +357,11 @@ def _callee(builder, bind, value):
 
 
 def _codec_specification(builder):
-    return ("obj", lowered_object_type(builder, "codec"))
+    return ("object", lowered_object_type(builder, "codec"))
 
 
 def _themodel_specification(builder, kind):
-    return ("obj", builder.lower(_themodel(builder, kind, "type")))
+    return ("object", builder.lower(_themodel(builder, kind, "type")))
 
 
 def _sequence_codes(builder, list_expr):
@@ -1983,14 +1983,14 @@ def operator_arguments(builder, layer, name, graph_type):
         builder,
         label,
         builder.call_method(builder.use("__tuple"), "get", builder.int_of(0)),
-        ("obj", builder.lower(builder.field(builder.use("model_json"), "codec", "type"))),
+        ("object", builder.lower(builder.field(builder.use("model_json"), "codec", "type"))),
         "codec",
     )
     out += const_argument(
         builder,
         label,
         builder.call_method(builder.use("__tuple"), "get", builder.int_of(1)),
-        ("obj", graph_type),
+        ("object", graph_type),
         "graph",
     )
     for i, argument_name in enumerate(specs):
@@ -2000,7 +2000,7 @@ def operator_arguments(builder, layer, name, graph_type):
                 builder,
                 label,
                 code_value,
-                ("obj", builder.lower(_themodel(builder, OPERATOR_PIECES[argument_name], "type"))),
+                ("object", builder.lower(_themodel(builder, OPERATOR_PIECES[argument_name], "type"))),
                 argument_name,
             )
         else:

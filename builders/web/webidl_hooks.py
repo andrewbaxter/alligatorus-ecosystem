@@ -34,7 +34,7 @@ type as `member`, "" for any event) takes a callback over the event's static int
 `host_event_interface`): a handler of another interface does not convert.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.extern import bind_types
 from ..memory import borrows, lifetimes
 from ..core import values
@@ -214,7 +214,7 @@ def _string_option_type(builder):
 def _option_types(builder, element, fail):
     """In a hook's host code: option-llvm.atz's types record over the element type `element` (option.types); its errors
     leave by `fail`."""
-    return tm.unwrap_or(
+    return target_mb.unwrap_or(
         builder,
         builder.call(
             builder.lower(builder.field(builder.use("option"), "types")),
@@ -311,7 +311,7 @@ def _handle_result(builder):
     types and the raw handle's option with its constructors (`some` converting its argument as the boundary does).
     """
     return [
-        builder.let("option_types", _option_types(builder, builder.use("raw"), tm.fail_return(builder))),
+        builder.let("option_types", _option_types(builder, builder.use("raw"), target_mb.fail_return(builder))),
         builder.let(
             "some_wrapper",
             lower_wrapper(
@@ -1024,7 +1024,7 @@ def _cast_ref_types(builder, out):
                                                 builder.if_else(
                                                     builder.call(
                                                         graft(builder, builder.use("function_value")),
-                                                        tm.pointer_at(
+                                                        target_mb.pointer_at(
                                                             builder, builder.use("__pointer"), builder.number(0)
                                                         ),
                                                     ),
@@ -1104,11 +1104,11 @@ def _hook_name(builder, name, fail):
     return [
         builder.let(
             name + "_code_value",
-            tm.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail),
+            target_mb.unwrap_or(builder, builder.call_method(builder.use("fields"), "get", builder.string(name)), fail),
         ),
         builder.let(
             name,
-            tm.unwrap_or(
+            target_mb.unwrap_or(
                 builder,
                 as_eresult(
                     builder,
@@ -1299,7 +1299,7 @@ def module(builder):
                                                             ),
                                                             builder.call(
                                                                 graft(builder, builder.use("function_value")),
-                                                                tm.sys_forget(
+                                                                target_mb.sys_forget(
                                                                     builder,
                                                                     builder.use("__callback"),
                                                                     lower_times(
@@ -1590,8 +1590,8 @@ def module(builder):
                     ),
                     # the interface and the member are both read before any failure leaves: the errors of both
                     # are the call's
-                    tm.gather_let(builder, "__hook_argument_collector"),
-                    tm.part_option(
+                    target_mb.gather_let(builder, "__hook_argument_collector"),
+                    target_mb.part_option(
                         builder,
                         "__hook_argument_collector",
                         "iface",
@@ -1607,7 +1607,7 @@ def module(builder):
                                 *_hook_name(
                                     builder,
                                     "member",
-                                    tm.fail_collect(
+                                    target_mb.fail_collect(
                                         builder,
                                         "__hook_argument_collector",
                                         builder.module_builder.return_label("__hook_member"),
@@ -1619,8 +1619,8 @@ def module(builder):
                             ),
                         ),
                     ),
-                    tm.fail_gathered(builder, "__hook_argument_collector", tm.fail_return(builder)),
-                    tm.part_value(builder, "iface"),
+                    target_mb.fail_gathered(builder, "__hook_argument_collector", target_mb.fail_return(builder)),
+                    target_mb.part_value(builder, "iface"),
                     builder.let("member", builder.field(builder.use("member_cell"), "value")),
                     builder.if_only(
                         _kind_is(builder, "const"),
@@ -1731,7 +1731,7 @@ def module(builder):
                             builder.let("callback_parameters", builder.list_new(eval_type(builder))),
                             # the arguments (the first buffer one) and the result are checked before any failure
                             # leaves: the errors of both are the hook's
-                            tm.gather_let(builder, "__callback_collector"),
+                            target_mb.gather_let(builder, "__callback_collector"),
                             builder.module_builder.labeled(
                                 "__callback_arguments",
                                 builder.sequence(
@@ -1749,7 +1749,7 @@ def module(builder):
                                                     ),
                                                     "buf",
                                                 ),
-                                                tm.fail_collect(
+                                                target_mb.fail_collect(
                                                     builder,
                                                     "__callback_collector",
                                                     builder.module_builder.return_label("__callback_arguments"),
@@ -1795,7 +1795,7 @@ def module(builder):
                                                         "parameter",
                                                     ),
                                                 ),
-                                                tm.fail_collect(
+                                                target_mb.fail_collect(
                                                     builder,
                                                     "__callback_collector",
                                                     builder.module_builder.return_label("__callback_arguments"),
@@ -1811,7 +1811,7 @@ def module(builder):
                             ),
                             builder.if_only(
                                 variant_is(builder, builder.use("callback_result_kind"), "handle", "str", "buf"),
-                                tm.fail_collect(builder, "__callback_collector", builder.sequence())(
+                                target_mb.fail_collect(builder, "__callback_collector", builder.sequence())(
                                     builder.concatenate(
                                         builder.string("webidl: callback result of kind "),
                                         kind_name(builder, builder.use("callback_result_kind"), TYPE_KINDS),
@@ -1820,7 +1820,7 @@ def module(builder):
                                     )
                                 ),
                             ),
-                            tm.fail_gathered(builder, "__callback_collector", tm.fail_return(builder)),
+                            target_mb.fail_gathered(builder, "__callback_collector", target_mb.fail_return(builder)),
                             builder.let(
                                 "callback_result_type",
                                 _kind_type(builder, builder.use("callback_result_kind"), WASM_RESULT_TYPES, "result"),
@@ -1880,7 +1880,7 @@ def module(builder):
                     ),
                     # every argument's parameter type is made before any failure leaves: the errors of all of them
                     # are the hook's
-                    tm.gather_let(builder, "__argument_collector"),
+                    target_mb.gather_let(builder, "__argument_collector"),
                     builder.if_only(
                         builder.not_(_kind_is(builder, "callback")),
                         builder.foreach(
@@ -1953,7 +1953,7 @@ def module(builder):
                                                         ),
                                                     ),
                                                 ),
-                                                tm.fail_collect(
+                                                target_mb.fail_collect(
                                                     builder,
                                                     "__argument_collector",
                                                     builder.module_builder.return_label("__argument_option"),
@@ -1965,7 +1965,7 @@ def module(builder):
                             ),
                         ),
                     ),
-                    tm.fail_gathered(builder, "__argument_collector", tm.fail_return(builder)),
+                    target_mb.fail_gathered(builder, "__argument_collector", target_mb.fail_return(builder)),
                     builder.let(
                         "result_out", builder.call_method(builder.use("signature"), "return_out", builder.tuple())
                     ),
@@ -2044,7 +2044,7 @@ def module(builder):
                             ),
                             builder.let(
                                 "cast_option_types",
-                                _option_types(builder, builder.use("cast_pointer"), tm.fail_return(builder)),
+                                _option_types(builder, builder.use("cast_pointer"), target_mb.fail_return(builder)),
                             ),
                             return_method(
                                 builder,

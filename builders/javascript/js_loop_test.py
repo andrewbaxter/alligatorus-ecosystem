@@ -3,7 +3,7 @@ enclosing block, a valued return out of a loop, two returns of one block sharing
 the outer block, and a function returning from inside a loop (tests/javascript/js-loop-test.att runs it under node). The
 loops count in the module variables `counter` and `outer_count`."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from .js_test_mb import log_num as _log
 
 
@@ -104,7 +104,7 @@ def module(builder):
     )
     lowered_string = builder.lower(string)
     top.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -209,7 +209,7 @@ def module(builder):
     top.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
                     builder.use("js_module"),

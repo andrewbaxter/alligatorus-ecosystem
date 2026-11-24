@@ -31,7 +31,7 @@ app's are one ABI, and the link takes nothing from outside the build.
 The module is wasm32's alone (the browser's), so it hard-codes ILP32 (`BITS`: `long`, `size_t` and pointers 32 bits
 wide, `long long` 64) in the generated musl headers and in the llvm code (the memory intrinsics' length type)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..libc import libc_core
 from ..llvm.extern import Extern
@@ -293,7 +293,7 @@ class Crt:
             ]
 
         def minus_one():
-            return tm.convert(builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pv"))
+            return target_mb.convert(builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pv"))
 
         self.function(
             "memcpy",
@@ -371,7 +371,7 @@ class Crt:
                     kit.ret(minus_one()),
                 ),
                 kit.ret(
-                    tm.convert(
+                    target_mb.convert(
                         builder,
                         kit.lof("llvm", "int_to_ptr"),
                         kit.mul(use("previous_pages"), builder.number(PAGE)),
@@ -446,7 +446,7 @@ class Crt:
             )
         top.append(
             builder.let(
-                "render", tm.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render"))
+                "render", target_mb.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render"))
             )
         )
         utf8 = builder.module_builder.eval_str_utf8()

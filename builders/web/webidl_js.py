@@ -24,7 +24,7 @@ first (`callback_argument`: the interface's prototype on its chain): any other v
 of a plain `Event` under `pointerdown`, throws a TypeError and the call never reaches wasm.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..core import errs, values
 from ..eco_mb import entry
@@ -167,7 +167,7 @@ def _function(builder, name, parameters, type_, body_):
     return js_constant_call(
         builder,
         "func_fn",
-        *tm.function_definition_fields(builder, builder.use("js_module"), name, parameters, type_, body_),
+        *target_mb.function_definition_fields(builder, builder.use("js_module"), name, parameters, type_, body_),
     )
 
 
@@ -353,7 +353,7 @@ def _dynamic_statements(builder):
         return builder.lower(builder.use(name))
 
     statements.append(
-        tm.module_must(
+        target_mb.module_must(
             builder,
             builder.call_method(
                 builder.use("js_module"),
@@ -863,12 +863,12 @@ def _take(builder, name, fail):
     return [
         builder.let(
             name,
-            tm.unwrap_or(
+            target_mb.unwrap_or(
                 builder,
                 builder.call_method(
                     builder.use("parameter_values"),
                     "get",
-                    tm.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
+                    target_mb.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
                 ),
                 fail,
             ),
@@ -892,7 +892,7 @@ def _codes(builder):
     """The body's codes as one code."""
     return unwrap_method(
         builder,
-        tm.interface_call(
+        target_mb.interface_call(
             builder,
             builder.module_builder.eval_target(),
             "seq",
@@ -908,7 +908,7 @@ def _tuple_code_value(builder, items):
     return builder.module_builder.labeled(
         "__tuple_code_value",
         builder.sequence(
-            builder.let("__tuple_parts", tm.parts_new(builder)),
+            builder.let("__tuple_parts", target_mb.parts_new(builder)),
             builder.let("__tuple_index", builder.record(entry("value", builder.int_of(0)))),
             builder.foreach(
                 items,
@@ -918,7 +918,7 @@ def _tuple_code_value(builder, items):
                         builder.use("__tuple_parts"),
                         "put",
                         builder.tuple(
-                            tm.index_key(builder, builder.field(builder.use("__tuple_index"), "value")),
+                            target_mb.index_key(builder, builder.field(builder.use("__tuple_index"), "value")),
                             builder.use("__tuple_element"),
                         ),
                     ),
@@ -927,7 +927,7 @@ def _tuple_code_value(builder, items):
             ),
             builder.module_builder.return_to(
                 "__tuple_code_value",
-                tm.interface_call(
+                target_mb.interface_call(
                     builder,
                     builder.module_builder.eval_target(),
                     "record",
@@ -963,7 +963,7 @@ def _staged_dynamic(builder, name):
 
 
 def in_dynamic(builder):
-    return tm.inner_field(builder, "dynamic")
+    return target_mb.inner_field(builder, "dynamic")
 
 
 def _staged_type(builder, name):
@@ -997,7 +997,7 @@ def _argument_conversions(builder, argument_list, items):
         return builder.if_else(condition, builder.int_of(1), builder.int_of(0))
 
     # the failed argument's parameters are skipped: the presence flags, then two for a string or buffer, else one
-    fail = tm.fail_collect(
+    fail = target_mb.fail_collect(
         builder,
         "__argument_collector",
         builder.sequence(
@@ -1022,10 +1022,12 @@ def _argument_conversions(builder, argument_list, items):
     )
 
     def staged(expr):
-        return tm.unwrap_or(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), fail)
+        return target_mb.unwrap_or(
+            builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), fail
+        )
 
     return [
-        tm.gather_let(builder, "__argument_collector"),
+        target_mb.gather_let(builder, "__argument_collector"),
         builder.foreach(
             argument_list,
             "signature_argument",
@@ -1206,7 +1208,7 @@ def _argument_conversions(builder, argument_list, items):
                 ),
             ),
         ),
-        tm.fail_gathered(builder, "__argument_collector", tm.fail_return(builder)),
+        target_mb.fail_gathered(builder, "__argument_collector", target_mb.fail_return(builder)),
     ]
 
 
@@ -1279,7 +1281,7 @@ def _finish(builder, result_kind, return_out, result):
     big = variant_is(builder, result_kind, "i64", "u64")
     return [
         *_result(builder, result_kind, result),
-        builder.let("return_array_type", tm.inner_field(builder, "return_type")),
+        builder.let("return_array_type", target_mb.inner_field(builder, "return_type")),
         return_method(
             builder,
             ok_code_value(
@@ -1373,7 +1375,7 @@ def _hook_generator(builder, out):
     from its parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the
     arguments converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast
     or a borrow cast tests the interface's prototype against its argument's), the result converted."""
-    signature = tm.inner_field(builder, "signature")
+    signature = target_mb.inner_field(builder, "signature")
 
     def signature_call(field):
         return builder.call_method(signature, field, builder.tuple())
@@ -1415,15 +1417,16 @@ def _hook_generator(builder, out):
         builder,
         out,
         "member_hook",
-        builder.concatenate(builder.string("webidl-js hook "), tm.inner_field(builder, "name")),
+        builder.concatenate(builder.string("webidl-js hook "), target_mb.inner_field(builder, "name")),
         [
             entry("signature", builder.field(builder.use("webidl"), "idl_signature_type")),
             entry("dynamic", _dynamic_type(builder)),
             entry("return_type", eval_type(builder)),
-            entry("name", tm.string_type(builder)),
+            entry("name", target_mb.string_type(builder)),
         ],
         lambda other: builder.equal(
-            tm.inner_field(builder, "name"), tm.aspect_call(builder, xx(builder), other, "member_hook_m", "name")
+            target_mb.inner_field(builder, "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "member_hook_m", "name"),
         ),
         "generator_binding",
         [
@@ -1436,7 +1439,7 @@ def _hook_generator(builder, out):
                     signature_call("self"),
                     _block(
                         builder,
-                        _take(builder, "self_handle", tm.fail_return(builder)),
+                        _take(builder, "self_handle", target_mb.fail_return(builder)),
                         staged_in(
                             builder,
                             builder.call(
@@ -1633,15 +1636,16 @@ def _callback_hook_generator(builder, out):
         builder,
         out,
         "callback_hook",
-        builder.concatenate(builder.string("webidl-js callback hook "), tm.inner_field(builder, "name")),
+        builder.concatenate(builder.string("webidl-js callback hook "), target_mb.inner_field(builder, "name")),
         [
             entry("dynamic", _dynamic_type(builder)),
             entry("trampoline", builder.module_builder.eval_value()),
             entry("table_type", eval_type(builder)),
-            entry("name", tm.string_type(builder)),
+            entry("name", target_mb.string_type(builder)),
         ],
         lambda other: builder.equal(
-            tm.inner_field(builder, "name"), tm.aspect_call(builder, xx(builder), other, "callback_hook_m", "name")
+            target_mb.inner_field(builder, "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "callback_hook_m", "name"),
         ),
         "generator_binding",
         [
@@ -1652,7 +1656,7 @@ def _callback_hook_generator(builder, out):
                 builder.call_method(
                     builder.use("parameter_values"),
                     "get",
-                    tm.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
+                    target_mb.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
                 ),
             ),
             builder.increment(builder.field(builder.use("parameter_index"), "value")),
@@ -1661,7 +1665,7 @@ def _callback_hook_generator(builder, out):
                 builder.call_method(
                     builder.use("parameter_values"),
                     "get",
-                    tm.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
+                    target_mb.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
                 ),
             ),
             builder.increment(builder.field(builder.use("parameter_index"), "value")),
@@ -1670,13 +1674,13 @@ def _callback_hook_generator(builder, out):
                 builder.call_method(
                     builder.use("parameter_values"),
                     "get",
-                    tm.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
+                    target_mb.index_key(builder, builder.field(builder.use("parameter_index"), "value")),
                 ),
             ),
             builder.increment(builder.field(builder.use("parameter_index"), "value")),
-            *tm.deferred_method(
+            *target_mb.deferred_method(
                 builder,
-                tm.code_value_type(builder),
+                target_mb.code_value_type(builder),
                 ("call", builder.use("call_parameter")),
                 ("object", builder.use("object_parameter")),
                 ("destroy", builder.use("destroy_parameter")),
@@ -1689,7 +1693,7 @@ def _callback_hook_generator(builder, out):
                     builder.call(
                         _staged_dynamic(builder, "handle_new_callback"),
                         builder.tuple(
-                            _as_any(builder, builder.lower(tm.inner_field(builder, "trampoline"))),
+                            _as_any(builder, builder.lower(target_mb.inner_field(builder, "trampoline"))),
                             _as_any(
                                 builder,
                                 builder.call(
@@ -1697,7 +1701,7 @@ def _callback_hook_generator(builder, out):
                                         _any_cast(
                                             builder,
                                             _as_any(builder, _staged_dynamic(builder, "table")),
-                                            builder.lower(tm.inner_field(builder, "table_type")),
+                                            builder.lower(target_mb.inner_field(builder, "table_type")),
                                         ),
                                         "get",
                                     ),
@@ -1728,7 +1732,7 @@ def _trampoline_generator(builder, out):
     string as a new handle, a bool as 0/1, a number as a bigint; an optional or nullable one as its presence flag then
     the value or its zero), the function applied (`Reflect.apply`, its result an `any`), the result converted back
     (`callback_return`: nothing, a bool, a number from the bigint, the number)."""
-    signature = tm.inner_field(builder, "signature")
+    signature = target_mb.inner_field(builder, "signature")
 
     def signature_call(field):
         return builder.call_method(signature, field, builder.tuple())
@@ -1784,21 +1788,21 @@ def _trampoline_generator(builder, out):
         builder,
         out,
         "callback_trampoline",
-        builder.concatenate(builder.string("webidl-js callback trampoline "), tm.inner_field(builder, "name")),
+        builder.concatenate(builder.string("webidl-js callback trampoline "), target_mb.inner_field(builder, "name")),
         [
             entry("signature", builder.field(builder.use("webidl"), "idl_signature_type")),
             entry("dynamic", _dynamic_type(builder)),
-            entry("name", tm.string_type(builder)),
+            entry("name", target_mb.string_type(builder)),
         ],
         lambda other: builder.equal(
-            tm.inner_field(builder, "name"),
-            tm.aspect_call(builder, xx(builder), other, "callback_trampoline_m", "name"),
+            target_mb.inner_field(builder, "name"),
+            target_mb.aspect_call(builder, xx(builder), other, "callback_trampoline_m", "name"),
         ),
         "generator_binding",
         [
             *_generator_lets(builder),
-            *_take(builder, "wasm_function", tm.fail_return(builder)),
-            *_take(builder, "cell", tm.fail_return(builder)),
+            *_take(builder, "wasm_function", target_mb.fail_return(builder)),
+            *_take(builder, "cell", target_mb.fail_return(builder)),
             builder.let(
                 "items",
                 builder.list_new(
@@ -1846,7 +1850,7 @@ def _trampoline_generator(builder, out):
                             entry("none", builder.string_constant("")),
                         ),
                     ),
-                    *_take(builder, "argument_value", tm.fail_return(builder)),
+                    *_take(builder, "argument_value", target_mb.fail_return(builder)),
                     # the presence flags: by the nullish member the value holds
                     builder.if_only(
                         builder.use("optional"),
@@ -2134,7 +2138,7 @@ def _hook_params(builder):
             _signature(builder, "args"),
             "signature_argument",
             builder.sequence(
-                builder.let("index_text", tm.to_string(builder, builder.field(builder.use("index"), "value"))),
+                builder.let("index_text", target_mb.to_string(builder, builder.field(builder.use("index"), "value"))),
                 builder.increment(builder.field(builder.use("index"), "value")),
                 builder.let(
                     "argument_kind", builder.call_method(builder.use("signature_argument"), "kind", builder.tuple())
@@ -2366,7 +2370,7 @@ def _define_statements(builder):
                     builder.use("callback_parameters"),
                     builder.concatenate(
                         builder.string("argument_"),
-                        tm.to_string(builder, builder.field(builder.use("callback_index"), "value")),
+                        target_mb.to_string(builder, builder.field(builder.use("callback_index"), "value")),
                     ),
                 ),
                 builder.increment(builder.field(builder.use("callback_index"), "value")),
@@ -2466,7 +2470,7 @@ def _define_statements(builder):
                 builder.concatenate(builder.string("callback_"), builder.field(builder.use("arg"), "name")),
                 builder.use("callback_parameters"),
                 builder.use("trampoline_type"),
-                tm.construct(
+                target_mb.construct(
                     builder,
                     "callback_trampoline",
                     builder.entry("signature", builder.use("signature")),
@@ -2524,7 +2528,7 @@ def _define_statements(builder):
                     builder.string("destroy"),
                 ),
                 _function_type(builder, [number, number, number], number, throws),
-                tm.construct(
+                target_mb.construct(
                     builder,
                     "callback_hook",
                     builder.entry("dynamic", builder.field(builder.use("arg"), "dynamic")),
@@ -2548,7 +2552,7 @@ def _define_statements(builder):
                 builder.use("function_name"),
                 builder.use("parameter_names"),
                 _host_function_type(builder, builder.use("parameter_types"), builder.use("return_type"), throws_option),
-                tm.construct(
+                target_mb.construct(
                     builder,
                     "member_hook",
                     builder.entry("signature", builder.use("signature")),
@@ -2582,7 +2586,7 @@ def module(builder):
             builder.record(builder.entry("mod", builder.field(builder.use("js"), "mod_t"))),
             builder.option_type_some(_dynamic_type(builder)),
             # a definition function: its statements' compile errors are thrown to the module's top level
-            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.module_builder.option_some_type(target_mb.errors_type(builder)),
             builder.stage(builder.module_builder.sequence(_dynamic_statements(builder))),
         )
     )
@@ -2597,7 +2601,7 @@ def module(builder):
             ),
             builder.option_type_some(builder.module_builder.eval_value()),
             # a definition function: the member functions it compiles throw their compile errors to module code
-            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.module_builder.option_some_type(target_mb.errors_type(builder)),
             builder.stage(body(builder, *_define_statements(builder))),
         )
     )

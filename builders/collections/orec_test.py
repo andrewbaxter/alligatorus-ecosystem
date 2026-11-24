@@ -55,7 +55,7 @@ computes its `ref` for it), so a whole borrow of a plain record with an owned fi
 element views (`own_pref`, the vec steps), not through `as`.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
@@ -221,9 +221,9 @@ def module(builder, mode=APP):
     )
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
                 _lower_use(builder, "ptr_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),

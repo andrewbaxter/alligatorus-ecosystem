@@ -47,8 +47,6 @@ text with no source location), two primitive lists (a unit of any size exports a
 resolves the locations' frames, joins the lines and writes the source map (one segment per framed line) as JSON.
 """
 
-from .. import target_mb as tm
-
 from .. import target_mb
 from ..core import errs, srcmap, values
 from ..target_mb import (
@@ -392,14 +390,14 @@ def _return_value(builder, value):
 def _key_miss(builder, message):
     """Returns the error `message` (the field's key names no member) from a field, together with the errors of its
     receiver's conversion (`_receiver_result`)."""
-    gather = tm.fail_collect(builder, "__key_collector", builder.sequence())
+    gather = target_mb.fail_collect(builder, "__key_collector", builder.sequence())
     return builder.sequence(
-        tm.gather_let(builder, "__key_collector"),
+        target_mb.gather_let(builder, "__key_collector"),
         builder.match_eresult(
             builder.use("value__result"),
             "__receiver_errors",
             builder.sequence(),
-            gather.errs(builder.use("__receiver_errors")),
+            gather.errors(builder.use("__receiver_errors")),
         ),
         gather(message),
         return_method(builder, builder.eresult_errors(code_value_type(builder), builder.use("__key_collector"))),
@@ -435,7 +433,7 @@ def _value_type(builder, xx_, type_):
 
 def _arm_statements(builder, code_value_variable, fail):
     """Appends an arm's statements to `arm_out`, assigning its value (if any) to the result variable, converted to the
-    arms' type (the first valued arm's, `tm.arms_first_valued`; the compiler converted every arm to the landing's
+    arms' type (the first valued arm's, `target_mb.arms_first_valued`; the compiler converted every arm to the landing's
     join already; the type it names for a declaration: `_value_type`), and tracks in `st` whether arms have values and
     whether any falls through; the arm's errors leave by `fail` (a `Fail`: the arm's part).
     """
@@ -448,7 +446,7 @@ def _arm_statements(builder, code_value_variable, fail):
         builder.if_only(
             valued,
             builder.sequence(
-                tm.arms_first_valued(
+                target_mb.arms_first_valued(
                     builder,
                     _value_type(builder, xx(builder), code_value_value_type(builder, builder.use(code_value_variable))),
                     builder.if_only(
@@ -458,7 +456,7 @@ def _arm_statements(builder, code_value_variable, fail):
                 ),
                 builder.let(
                     "arm_value",
-                    tm.unwrap_or(
+                    target_mb.unwrap_or(
                         builder,
                         cast_value(
                             builder,
@@ -491,11 +489,11 @@ def _arm_statements(builder, code_value_variable, fail):
             and_bool(
                 builder, builder.not_(valued), builder.not_(code_value_ended(builder, builder.use(code_value_variable)))
             ),
-            builder.module_builder.set(builder.field(builder.use("st"), "novalue"), tm.bool_true(builder)),
+            builder.module_builder.set(builder.field(builder.use("st"), "novalue"), target_mb.bool_true(builder)),
         ),
         builder.if_only(
             builder.not_(code_value_ended(builder, builder.use(code_value_variable))),
-            builder.module_builder.set(builder.field(builder.use("st"), "ended"), tm.bool_false(builder)),
+            builder.module_builder.set(builder.field(builder.use("st"), "ended"), target_mb.bool_false(builder)),
         ),
     )
 
@@ -533,19 +531,19 @@ def _arms_layout(builder, *preceding, cast_conditions):
     after the statements `preceding` (which also append to `out`, e.g. a match's base code); `cast_conditions`: whether
     each condition is converted to `bool` here (a match's tests) or arrived as one (an if's, by the `condition` hook):
     each later condition nests in the previous `else` (its statements run only there); a valued result is a variable
-    assigned in every arm, typed by the first valued arm (`tm.arms_first_valued`; the compiler converted every arm to
-    the landing's join). Every condition and every arm runs before any failure leaves: their errors leave together (an
-    arm whose first value fails types no result, so a later arm is the first valued one)."""
+    assigned in every arm, typed by the first valued arm (`target_mb.arms_first_valued`; the compiler converted every
+    arm to the landing's join). Every condition and every arm runs before any failure leaves: their errors leave
+    together (an arm whose first value fails types no result, so a later arm is the first valued one)."""
     return body(
         builder,
         builder.let("mod", _current_module(builder)),
         builder.let("out", _instructions_new(builder)),
         *preceding,
-        tm.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
+        target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
         count_let(builder, "arm_count"),
         count_loop(builder, "arm_count", builder.use("arms")),
         builder.let("arm_index", builder.record(builder.entry("v", builder.int_of(0)))),
-        tm.gather_let(builder, "__arm_collector"),
+        target_mb.gather_let(builder, "__arm_collector"),
         builder.foreach(
             builder.use("arms"),
             "arm",
@@ -559,7 +557,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                         (
                             builder.let(
                                 "condition",
-                                tm.unwrap_or(
+                                target_mb.unwrap_or(
                                     builder,
                                     cast_value(
                                         builder,
@@ -568,7 +566,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                                         _bool_type(builder),
                                         builder.field(builder.use("arm"), "condition"),
                                     ),
-                                    tm.fail_collect(
+                                    target_mb.fail_collect(
                                         builder,
                                         "__arm_collector",
                                         builder.module_builder.return_label("__arm_condition"),
@@ -607,7 +605,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                         _arm_statements(
                             builder,
                             "arm_body",
-                            tm.fail_collect(
+                            target_mb.fail_collect(
                                 builder, "__arm_collector", builder.module_builder.return_label("__arm_body")
                             ),
                         ),
@@ -656,7 +654,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                         _arm_statements(
                             builder,
                             "arm_body",
-                            tm.fail_collect(
+                            target_mb.fail_collect(
                                 builder, "__arm_collector", builder.module_builder.return_label("__arm_else")
                             ),
                         ),
@@ -689,8 +687,10 @@ def _arms_layout(builder, *preceding, cast_conditions):
                 ),
             ),
         ),
-        tm.fail_gathered(builder, "__arm_collector", tm.fail_return(builder)),
-        builder.if_only(builder.not_(builder.field(builder.use("else_arm"), "is_some")), tm.arms_no_else(builder)),
+        target_mb.fail_gathered(builder, "__arm_collector", target_mb.fail_return(builder)),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_mb.arms_no_else(builder)
+        ),
         builder.let(
             "depth",
             builder.record(
@@ -729,7 +729,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                 ),
             ),
         ),
-        *tm.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
+        *target_mb.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
         builder.let("all", _instructions_new(builder)),
         push(
             builder,
@@ -808,10 +808,10 @@ def _parameters_type(builder):
 
 def _definition_staged(builder, staged, fail=None):
     """The value of `staged` evaluated as a constant; its errors leave by `fail` (the error result by default)."""
-    return tm.unwrap_or(
+    return target_mb.unwrap_or(
         builder,
         const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged)),
-        fail or tm.fail_return(builder),
+        fail or target_mb.fail_return(builder),
     )
 
 
@@ -819,8 +819,10 @@ def _definition_field(builder, key, fail=None):
     """The definition argument's field `key` (a name, or an expression); its errors leave by `fail` (the error
     result by default)."""
     key_expression = builder.string(key) if isinstance(key, str) else key
-    return tm.unwrap_or(
-        builder, builder.call_method(builder.use("fields"), "get", key_expression), fail or tm.fail_return(builder)
+    return target_mb.unwrap_or(
+        builder,
+        builder.call_method(builder.use("fields"), "get", key_expression),
+        fail or target_mb.fail_return(builder),
     )
 
 
@@ -829,7 +831,7 @@ def _part_bound(builder, collector, label, binds, statements):
     values `statements(fail)` (statements leaving by `fail`) bind to the names of `binds` (`(name, type)` pairs), none
     when the part failed, its errors added to the expr_err list `collector` (`fail_gathered`, then `_part_read`)."""
     record_type = builder.record(*[builder.entry(name, type_) for name, type_ in binds])
-    fail = tm.fail_collect(
+    fail = target_mb.fail_collect(
         builder, collector, builder.module_builder.return_to(label, builder.option_none(record_type))
     )
     return builder.let(
@@ -860,7 +862,9 @@ def _part_plain(builder, collector, label, statements):
     errors added to the expr_err list `collector`."""
     return builder.module_builder.labeled(
         label,
-        builder.sequence(*statements(tm.fail_collect(builder, collector, builder.module_builder.return_label(label)))),
+        builder.sequence(
+            *statements(target_mb.fail_collect(builder, collector, builder.module_builder.return_label(label)))
+        ),
     )
 
 
@@ -916,8 +920,8 @@ def _add_plain(builder, text_object, text):
 
 
 def _symbol_of(builder, hint, identity):
-    """The js symbol of the identity `identity`: `tm.symbol_of` with `$` separators (a valid js identifier)."""
-    return tm.symbol_of(builder, hint, identity, "$")
+    """The js symbol of the identity `identity`: `target_mb.symbol_of` with `$` separators (a valid js identifier)."""
+    return target_mb.symbol_of(builder, hint, identity, "$")
 
 
 def _module_new_statements(builder, identity_expression):
@@ -976,8 +980,9 @@ def _module_new_statements(builder, identity_expression):
     ]
 
 
-# how js compiles a function dependency (`tm.dependency_compile`): a unit is a `js_function`, the symbol a js identifier
-_DEPENDENCY_COMPILE = tm.DependencyCompile(
+# how js compiles a function dependency (`target_mb.dependency_compile`): a unit is a `js_function`, the symbol a js
+# identifier
+_DEPENDENCY_COMPILE = target_mb.DependencyCompile(
     "js_function", "$", lambda builder, field: _module_new_statements(builder, field("id")), lambda builder, field: ()
 )
 
@@ -1193,7 +1198,7 @@ def _reference_implementation(builder, out, object_name, slot):
             ),
         )
 
-    tm.reference_value_implementation(
+    target_mb.reference_value_implementation(
         builder,
         out,
         object_name,
@@ -1222,14 +1227,14 @@ def _set_implementation(builder, out, object_name):
                         code_value_type(builder),
                         (
                             "place",
-                            tm.as_eresult(
+                            target_mb.as_eresult(
                                 builder,
                                 builder.module_builder.labeled(
                                     "__target_place",
                                     builder.sequence(
                                         builder.let(
                                             "__target",
-                                            tm.must_ok(
+                                            target_mb.must_ok(
                                                 builder,
                                                 cast_value(
                                                     builder,
@@ -1248,7 +1253,7 @@ def _set_implementation(builder, out, object_name):
                                                     builder.tuple(),
                                                 )
                                             ),
-                                            tm.fail_error(
+                                            target_mb.fail_error(
                                                 builder,
                                                 loc(builder),
                                                 "js: this value is not a variable, field or element",
@@ -1562,7 +1567,7 @@ def _number_types(builder, out):
                     builder, "(", left, " " + js_operator + " ", right, ")"
                 ),
             )
-        tm.method_fields(
+        target_mb.method_fields(
             builder, out, object_name, [(method_name, "type_conversion_" + method_name) for method_name in conversions]
         )
 
@@ -1588,7 +1593,7 @@ def _conversion_methods(builder, out):
 
     def conversion(operator_name, to_marker, to_description, *statements):
         object_name = "type_conversion_" + operator_name
-        tm.method_type(builder, out, object_name, "js conversion " + operator_name)
+        target_mb.method_type(builder, out, object_name, "js conversion " + operator_name)
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
@@ -1597,7 +1602,7 @@ def _conversion_methods(builder, out):
                     "call",
                     body(
                         builder,
-                        *tm.const_type_argument(builder, "js conversion", argument(builder, "argument"), "to"),
+                        *target_mb.const_type_argument(builder, "js conversion", argument(builder, "argument"), "to"),
                         builder.if_only(
                             builder.not_(has_aspect(builder, xx(builder), builder.use("to"), to_marker)),
                             return_method(
@@ -1619,7 +1624,7 @@ def _conversion_methods(builder, out):
                             code_value_of(
                                 builder,
                                 code_value_code(builder, argument(builder, "function")),
-                                code_value_value(builder, tm.receiver_of(builder)),
+                                code_value_value(builder, target_mb.receiver_of(builder)),
                             ),
                         ),
                         *statements,
@@ -1819,7 +1824,7 @@ def _scalar_types(builder, out):
                     builder,
                     _receiver_result(builder),
                     builder.if_only(
-                        builder.not_(tm.key_equals(builder, argument(builder, "key"), "length")),
+                        builder.not_(target_mb.key_equals(builder, argument(builder, "key"), "length")),
                         _key_miss(builder, "js: a string's only field is length"),
                     ),
                     builder.let("v", unwrap_code_value_method(builder, builder.use("value__result"))),
@@ -1850,14 +1855,16 @@ def _scalar_types(builder, out):
         empty = body(
             builder,
             builder.if_only(
-                builder.not_(builder.field(tm.tuple_types(builder, xx(builder), source_type(builder)), "is_some")),
+                builder.not_(
+                    builder.field(target_mb.tuple_types(builder, xx(builder), source_type(builder)), "is_some")
+                ),
                 return_method(builder, bool_false(builder)),
             ),
             count_let(builder, "element_count"),
             count_loop(
                 builder,
                 "element_count",
-                builder.field(tm.tuple_types(builder, xx(builder), source_type(builder)), "value"),
+                builder.field(target_mb.tuple_types(builder, xx(builder), source_type(builder)), "value"),
             ),
             builder.return_(builder.equal(builder.field(builder.use("element_count"), "v"), number(builder, 0))),
         )
@@ -1957,7 +1964,7 @@ def _any_type(builder, out):
         builder.string_constant("any"),
     )
     _equality_implementations(builder, out, "type_any")
-    tm.named_conversion(
+    target_mb.named_conversion(
         builder,
         out,
         "any_cast_b",
@@ -1970,7 +1977,7 @@ def _any_type(builder, out):
 
 def _host_callable(builder, out, host_name, object_name):
     """`h_fn`/`h_ctor{params, ret, throws}`: a function (constructor) type over host values."""
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         out,
         "js",
@@ -1982,7 +1989,7 @@ def _host_callable(builder, out, host_name, object_name):
         ),
         eval_type(builder),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         host_name,
@@ -2124,7 +2131,7 @@ def _host_type_functions(builder, out):
         out,
         "h_tagged_impl",
         builder.record(builder.entry("ty", eval_type(builder)), builder.entry("variants", _variants_type(builder))),
-        tm.empty_tuple_type(builder),
+        target_mb.empty_tuple_type(builder),
     )
     function_implementation(
         builder,
@@ -2157,7 +2164,7 @@ def _host_type_functions(builder, out):
                     construct(
                         builder,
                         "type_record",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("named", builder.option_some(string_type(builder), argument(builder, "name"))),
                         builder.entry("implemented", bool_false(builder)),
                         builder.entry("keys", builder.list_new(builder.module_builder.types_constkey())),
@@ -2173,7 +2180,7 @@ def _host_type_functions(builder, out):
         out,
         "h_record_impl",
         builder.record(builder.entry("rec", eval_type(builder)), builder.entry("fields", _variants_type(builder))),
-        tm.empty_tuple_type(builder),
+        target_mb.empty_tuple_type(builder),
     )
     function_implementation(
         builder,
@@ -2241,7 +2248,7 @@ def _host_type_functions(builder, out):
                 builder.module_builder.panic(
                     builder.concatenate(
                         builder.string("js h_variant: the tagged union has no variant "),
-                        tm.key_string(builder, argument(builder, "key")),
+                        target_mb.key_string(builder, argument(builder, "key")),
                     )
                 ),
             ),
@@ -2262,7 +2269,7 @@ def _host_type_functions(builder, out):
                     construct(
                         builder,
                         "type_object",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("name", argument(builder, "name")),
                         builder.entry("fields", builder.list_new(_member_type(builder))),
                         builder.entry("methods", builder.list_new(_member_type(builder))),
@@ -2320,7 +2327,7 @@ def _host_type_functions(builder, out):
             builder.entry("fields", builder.list_type(_declared_type(builder))),
             builder.entry("methods", builder.list_type(_declared_type(builder))),
         ),
-        tm.empty_tuple_type(builder),
+        target_mb.empty_tuple_type(builder),
     )
     function_implementation(
         builder,
@@ -2569,7 +2576,7 @@ def _global_type(builder, out):
 
 def _function_dependency_fields(builder):
     return [
-        ("id", tm.unique_type(builder)),
+        ("id", target_mb.unique_type(builder)),
         ("name", string_type(builder)),
         ("params", builder.list_type(string_type(builder))),
         ("ty", eval_type(builder)),
@@ -2684,17 +2691,18 @@ def _function_dependency_type(builder, out):
             ),
         ),
     )
-    tm.dependency_declare_implementation(
+    target_mb.dependency_declare_implementation(
         builder,
         out,
         "function_dependency",
         "js",
         declare_fields=(
             builder.entry(
-                "cell", tm.cell_new(builder, "js_dependency_cell", builder.use("__fid"), argument(builder, "name"))
+                "cell",
+                target_mb.cell_new(builder, "js_dependency_cell", builder.use("__fid"), argument(builder, "name")),
             ),
         ),
-        compile_body=lambda builder, field: tm.dependency_compile(
+        compile_body=lambda builder, field: target_mb.dependency_compile(
             builder,
             _DEPENDENCY_COMPILE,
             field,
@@ -2716,7 +2724,7 @@ TYPED_ARRAYS = [
 
 def _data_dependency_fields(builder):
     return [
-        ("id", tm.unique_type(builder)),
+        ("id", target_mb.unique_type(builder)),
         ("name", string_type(builder)),
         ("ty", eval_type(builder)),
         ("values", builder.list_type(int_type(builder))),
@@ -2746,7 +2754,7 @@ def _data_dependency_type(builder, out):
         ),
         string_type(builder),
     )
-    tm.function_fails(builder, "host_data_dependency_initializer")
+    target_mb.function_fails(builder, "host_data_dependency_initializer")
     known = ", ".join(name for name, _, _ in TYPED_ARRAYS)
     checks = [
         builder.if_only(
@@ -2754,7 +2762,7 @@ def _data_dependency_type(builder, out):
             builder.sequence(
                 builder.module_builder.set(_cell_value(builder, "low"), builder.int_of(low)),
                 builder.module_builder.set(_cell_value(builder, "high"), builder.int_of(high)),
-                builder.module_builder.set(_cell_value(builder, "known"), tm.bool_true(builder)),
+                builder.module_builder.set(_cell_value(builder, "known"), target_mb.bool_true(builder)),
             ),
         )
         for name, low, high in TYPED_ARRAYS
@@ -2767,7 +2775,7 @@ def _data_dependency_type(builder, out):
             builder,
             builder.if_only(
                 builder.not_(has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_object")),
-                tm.fail_error(
+                target_mb.fail_error(
                     builder,
                     loc(builder),
                     builder.concatenate(
@@ -2781,11 +2789,11 @@ def _data_dependency_type(builder, out):
             ),
             _cell(builder, "low", builder.int_of(0)),
             _cell(builder, "high", builder.int_of(0)),
-            _cell(builder, "known", tm.bool_false(builder)),
+            _cell(builder, "known", target_mb.bool_false(builder)),
             *checks,
             builder.if_only(
                 builder.not_(_cell_value(builder, "known")),
-                tm.fail_error(
+                target_mb.fail_error(
                     builder,
                     loc(builder),
                     builder.concatenate(
@@ -2795,7 +2803,7 @@ def _data_dependency_type(builder, out):
                 ),
             ),
             # every value is checked before any failure leaves: the errors of all of them are the use's
-            tm.gather_let(builder, "__value_collector"),
+            target_mb.gather_let(builder, "__value_collector"),
             builder.let("texts", builder.list_new(string_type(builder))),
             builder.foreach(
                 argument(builder, "values"),
@@ -2808,7 +2816,7 @@ def _data_dependency_type(builder, out):
                             builder.module_builder.operator_gt(builder.use("value"), _cell_value(builder, "high")),
                         ),
                         builder.sequence(
-                            *tm.error_push(
+                            *target_mb.error_push(
                                 builder,
                                 "__value_collector",
                                 builder.concatenate(
@@ -2823,7 +2831,7 @@ def _data_dependency_type(builder, out):
                     push(builder, builder.use("texts"), to_string(builder, builder.use("value"))),
                 ),
             ),
-            tm.fail_if_any(builder, builder.use("__value_collector")),
+            target_mb.fail_if_any(builder, builder.use("__value_collector")),
             builder.return_(
                 builder.concatenate(
                     builder.string("new "),
@@ -2882,7 +2890,9 @@ def _data_dependency_type(builder, out):
             ),
             builder.let("mod", _current_module(builder)),
             builder.let("cell", inner_field(builder, "cell")),
-            builder.let("symbol", tm.symbol_of(builder, inner_field(builder, "name"), inner_field(builder, "id"), "$")),
+            builder.let(
+                "symbol", target_mb.symbol_of(builder, inner_field(builder, "name"), inner_field(builder, "id"), "$")
+            ),
             builder.if_only(
                 and_bool(
                     builder,
@@ -2922,7 +2932,7 @@ def _data_dependency_type(builder, out):
                         construct(
                             builder,
                             "js_needs",
-                            builder.entry("id", tm.fresh_unique(builder)),
+                            builder.entry("id", target_mb.fresh_unique(builder)),
                             builder.entry("funcs", builder.list_new(lowered_object_type(builder, "js_function"))),
                             builder.entry("statements", _text_new(builder)),
                             builder.entry("uses", builder.list_new(lowered_object_type(builder, "js_dependency_use"))),
@@ -2948,7 +2958,9 @@ def _data_dependency_type(builder, out):
                             builder.entry("symbol", builder.use("symbol")),
                             builder.entry("name", inner_field(builder, "name")),
                             builder.entry("text", builder.use("__unit_text")),
-                            builder.entry("needs", tm.object_value(builder, "js_needs", builder.use("__unit_needs"))),
+                            builder.entry(
+                                "needs", target_mb.object_value(builder, "js_needs", builder.use("__unit_needs"))
+                            ),
                         ),
                     ),
                     push(
@@ -2957,7 +2969,9 @@ def _data_dependency_type(builder, out):
                         builder.use("__unit"),
                     ),
                     builder.call_method(
-                        builder.use("cell"), "set_unit", tm.object_value(builder, "js_function", builder.use("__unit"))
+                        builder.use("cell"),
+                        "set_unit",
+                        target_mb.object_value(builder, "js_function", builder.use("__unit")),
                     ),
                 ),
             ),
@@ -3028,12 +3042,12 @@ def _data_dependency_type(builder, out):
         body(
             builder,
             builder.return_(
-                tm.lower_wrapper(
+                target_mb.lower_wrapper(
                     builder,
                     builder.module_builder.labeled(
                         "__data_dependency",
                         builder.sequence(
-                            builder.let("__identity", tm.fresh_unique(builder)),
+                            builder.let("__identity", target_mb.fresh_unique(builder)),
                             builder.module_builder.return_to(
                                 "__data_dependency",
                                 construct(
@@ -3045,7 +3059,7 @@ def _data_dependency_type(builder, out):
                                     builder.entry("values", argument(builder, "values")),
                                     builder.entry(
                                         "cell",
-                                        tm.cell_new(
+                                        target_mb.cell_new(
                                             builder,
                                             "js_dependency_cell",
                                             builder.use("__identity"),
@@ -3091,11 +3105,11 @@ def _object_exporter(builder, out):
         collector = "__member_json_collector_" + kind
         whole = "__member_json_whole_" + kind
         part = "__member_json_part_" + kind
-        fail = tm.fail_collect(builder, collector, builder.module_builder.return_label(part))
+        fail = target_mb.fail_collect(builder, collector, builder.module_builder.return_label(part))
         return builder.module_builder.labeled(
             whole,
             builder.sequence(
-                tm.gather_let(builder, collector),
+                target_mb.gather_let(builder, collector),
                 builder.let("__array", builder.list_new(json_type)),
                 builder.foreach(
                     builder.call_method(builder.use("object_type"), kind, builder.tuple()),
@@ -3125,7 +3139,7 @@ def _object_exporter(builder, out):
                             ),
                             builder.let(
                                 "member_artifact",
-                                tm.unwrap_or(
+                                target_mb.unwrap_or(
                                     builder,
                                     interface_call(
                                         builder,
@@ -3229,30 +3243,30 @@ def _object_exporter(builder, out):
                     # constant form's artifact aspect), not of the unique type
                     builder.let(
                         "unique_exporter",
-                        tm.interface_call_no_argument(
+                        target_mb.interface_call_no_argument(
                             builder,
-                            tm.aspect_interface(builder, "artifact"),
+                            target_mb.aspect_interface(builder, "artifact"),
                             "exporter",
                             builder.field(
-                                tm.aspect_lookup(
+                                target_mb.aspect_lookup(
                                     builder,
                                     xx(builder),
-                                    tm.interface_call(
+                                    target_mb.interface_call(
                                         builder,
-                                        tm.aspect_interface(builder, "dynamic_const"),
+                                        target_mb.aspect_interface(builder, "dynamic_const"),
                                         "const_form",
                                         builder.field(
-                                            tm.aspect_lookup(
+                                            target_mb.aspect_lookup(
                                                 builder,
                                                 xx(builder),
-                                                tm.unique_type(builder),
-                                                tm.aspect_interface(builder, "dynamic_const"),
+                                                target_mb.unique_type(builder),
+                                                target_mb.aspect_interface(builder, "dynamic_const"),
                                             ),
                                             "value",
                                         ),
                                         xx(builder),
                                     ),
-                                    tm.aspect_interface(builder, "artifact"),
+                                    target_mb.aspect_interface(builder, "artifact"),
                                 ),
                                 "value",
                             ),
@@ -3476,7 +3490,7 @@ def _object_exporter(builder, out):
                                             ),
                                             object_type,
                                         ),
-                                        tm.unique_type(builder),
+                                        target_mb.unique_type(builder),
                                     ),
                                 ),
                             ),
@@ -3507,7 +3521,7 @@ def _object_exporter(builder, out):
                         ),
                     ),
                     # every member is imported before any failure leaves: the errors of all of them together
-                    tm.gather_let(builder, "__import_member_collector"),
+                    target_mb.gather_let(builder, "__import_member_collector"),
                     *[
                         builder.foreach(
                             builder.call_method(
@@ -3531,7 +3545,7 @@ def _object_exporter(builder, out):
                                     ),
                                     builder.let(
                                         "member_type",
-                                        tm.unwrap_or(
+                                        target_mb.unwrap_or(
                                             builder,
                                             builder.call(
                                                 builder.eval_builtin("artifact_import"),
@@ -3554,7 +3568,7 @@ def _object_exporter(builder, out):
                                                     ),
                                                 ),
                                             ),
-                                            tm.fail_collect(
+                                            target_mb.fail_collect(
                                                 builder,
                                                 "__import_member_collector",
                                                 builder.module_builder.return_label("__import_member_" + kind),
@@ -3636,7 +3650,9 @@ def _declared_type(builder):
 def _member_in(builder, members, key):
     """The member `key` of `members`, known to be there (a checked implementation's)."""
     return builder.field(
-        tm.member_find(builder, members, _member_type(builder), lambda member: _member_key(builder, member), key),
+        target_mb.member_find(
+            builder, members, _member_type(builder), lambda member: _member_key(builder, member), key
+        ),
         "value",
         "m",
     )
@@ -3730,7 +3746,7 @@ def _field_implementation(builder, out, object_name, body_):
 def _tuple_elements(builder, code_value, what):
     """Binds `elems` to the elements of the tuple value `code_value`, else returns an error (the errors of every element
     together)."""
-    return tm.tuple_elements_any(builder, "js: " + what + " must be a tuple", code_value, "elems")
+    return target_mb.tuple_elements_any(builder, "js: " + what + " must be a tuple", code_value, "elems")
 
 
 def _record_fields(builder, label, key, fail):
@@ -3755,7 +3771,7 @@ def _record_fields(builder, label, key, fail):
         builder.let("names", builder.list_new(builder.module_builder.types_constkey())),
         builder.let("by_name", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
         # every field is checked before any failure leaves: the errors of all of them together
-        *tm.parts_each(
+        *target_mb.parts_each(
             builder,
             fail,
             "fields_part",
@@ -3776,9 +3792,9 @@ def _record_fields(builder, label, key, fail):
                     builder.let("field_key", builder.field(builder.use("field_entry"), "key")),
                     builder.let(
                         "field_type_code_value",
-                        tm.unwrap_or(builder, builder.field(builder.use("field_entry"), "value"), part.fail),
+                        target_mb.unwrap_or(builder, builder.field(builder.use("field_entry"), "value"), part.fail),
                     ),
-                    *tm.const_type_argument(
+                    *target_mb.const_type_argument(
                         builder, label, builder.use("field_type_code_value"), "field_type", part.fail
                     ),
                     builder.if_only(
@@ -3833,7 +3849,7 @@ def _record_type(builder, out):
                     ),
                 ),
                 builder.let("descriptions", builder.list_new(string_type(builder))),
-                tm.zip_lists(
+                target_mb.zip_lists(
                     builder,
                     keys,
                     elems,
@@ -3844,7 +3860,7 @@ def _record_type(builder, out):
                         builder,
                         builder.use("descriptions"),
                         builder.concatenate(
-                            tm.key_string(builder, builder.use("description_key")),
+                            target_mb.key_string(builder, builder.use("description_key")),
                             builder.string(": "),
                             type_description(builder, builder.use("description_type")),
                         ),
@@ -3888,7 +3904,8 @@ def _record_type(builder, out):
                 builder.sequence(
                     builder.increment(builder.field(builder.use("source_count"), "v")),
                     builder.let(
-                        "field_type", tm.member_type(builder, keys, elems, builder.field(builder.use("entry"), "key"))
+                        "field_type",
+                        target_mb.member_type(builder, keys, elems, builder.field(builder.use("entry"), "key")),
                     ),
                     builder.if_only(
                         builder.not_(builder.field(builder.use("field_type"), "is_some")),
@@ -3922,16 +3939,16 @@ def _record_type(builder, out):
                 is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("record_parts", tm.composite_parts(builder, argument(builder, "cv"), "record")),
+            builder.let("record_parts", target_mb.composite_parts(builder, argument(builder, "cv"), "record")),
             builder.let("out", _instructions_new(builder)),
             _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
             builder.let("parts", builder.list_new(string_type(builder))),
             # every field is converted before any failure leaves: the errors of all of them together
-            *tm.parts_each(
+            *target_mb.parts_each(
                 builder,
-                tm.fail_return(builder),
+                target_mb.fail_return(builder),
                 "record_convert_field",
-                lambda part: tm.zip_lists(
+                lambda part: target_mb.zip_lists(
                     builder,
                     keys,
                     elems,
@@ -3941,14 +3958,14 @@ def _record_type(builder, out):
                     part.block(
                         builder.let(
                             "field_value",
-                            tm.unwrap_or(
+                            target_mb.unwrap_or(
                                 builder,
                                 cast_value(
                                     builder,
                                     xx(builder),
                                     loc(builder),
                                     builder.use("field_type"),
-                                    tm.unwrap_or(
+                                    target_mb.unwrap_or(
                                         builder,
                                         builder.call_method(
                                             builder.use("record_parts"), "get", builder.use("field_key")
@@ -4001,7 +4018,7 @@ def _record_type(builder, out):
             ),
             builder.if_only(
                 builder.not_(
-                    tm.keys_equal(
+                    target_mb.keys_equal(
                         builder,
                         keys,
                         aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_record", "keys"),
@@ -4009,7 +4026,7 @@ def _record_type(builder, out):
                 ),
                 return_method(builder, bool_false(builder)),
             ),
-            tm.zip_lists(
+            target_mb.zip_lists(
                 builder,
                 elems,
                 aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_record", "elems"),
@@ -4042,7 +4059,7 @@ def _record_type(builder, out):
                     builder.let(
                         "field_types", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))
                     ),
-                    tm.zip_lists(
+                    target_mb.zip_lists(
                         builder,
                         keys,
                         elems,
@@ -4067,7 +4084,7 @@ def _record_type(builder, out):
                     ),
                     builder.let("record_value", reinterpret(builder, argument(builder, "value"), "js_value")),
                     count_let(builder, "record_index"),
-                    tm.zip_lists(
+                    target_mb.zip_lists(
                         builder,
                         keys,
                         elems,
@@ -4148,14 +4165,15 @@ def _record_type(builder, out):
             builder,
             _receiver_result(builder),
             builder.let("key", argument(builder, "key")),
-            builder.let("index", tm.member_index(builder, keys, builder.use("key"))),
-            builder.let("field_type", tm.member_type(builder, keys, elems, builder.use("key"))),
+            builder.let("index", target_mb.member_index(builder, keys, builder.use("key"))),
+            builder.let("field_type", target_mb.member_type(builder, keys, elems, builder.use("key"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("field_type"), "is_some")),
                 _key_miss(
                     builder,
                     builder.concatenate(
-                        builder.string("js: the record has no field "), tm.key_string(builder, builder.use("key"))
+                        builder.string("js: the record has no field "),
+                        target_mb.key_string(builder, builder.use("key")),
                     ),
                 ),
             ),
@@ -4188,7 +4206,9 @@ def _record_type(builder, out):
 
 def _array_at_type(builder, out):
     """`a.at(i)` on a js array: the bound method, its call the element `a[i]` (a place)."""
-    tm.method_type(builder, out, "type_array_at", "js array at", fields=(builder.entry("elem", eval_type(builder)),))
+    target_mb.method_type(
+        builder, out, "type_array_at", "js array at", fields=(builder.entry("elem", eval_type(builder)),)
+    )
     out.append(
         builder.implement_interface(
             builder.use("type_array_at"),
@@ -4202,7 +4222,7 @@ def _array_at_type(builder, out):
                         code_value_of(
                             builder,
                             code_value_code(builder, argument(builder, "function")),
-                            code_value_value(builder, tm.receiver_of(builder)),
+                            code_value_value(builder, target_mb.receiver_of(builder)),
                         ),
                     ),
                     builder.let(
@@ -4258,7 +4278,7 @@ def _array_type(builder, out):
                 is_equal(builder, xx(builder), outer(builder), source_type(builder)),
                 return_method(builder, builder.not_(bool_false(builder))),
             ),
-            builder.let("tuple_types", tm.tuple_types(builder, xx(builder), source_type(builder))),
+            builder.let("tuple_types", target_mb.tuple_types(builder, xx(builder), source_type(builder))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_types"), "is_some")),
                 return_method(builder, bool_false(builder)),
@@ -4286,9 +4306,9 @@ def _array_type(builder, out):
             _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
             builder.let("parts", builder.list_new(string_type(builder))),
             # every element is converted before any failure leaves: the errors of all of them together
-            *tm.parts_each(
+            *target_mb.parts_each(
                 builder,
-                tm.fail_return(builder),
+                target_mb.fail_return(builder),
                 "array_convert_element",
                 lambda part: builder.foreach(
                     builder.use("elems"),
@@ -4296,7 +4316,7 @@ def _array_type(builder, out):
                     part.block(
                         builder.let(
                             "element_value",
-                            tm.unwrap_or(
+                            target_mb.unwrap_or(
                                 builder,
                                 cast_value(
                                     builder, xx(builder), loc(builder), element, builder.use("element_code_value")
@@ -4354,7 +4374,7 @@ def _array_type(builder, out):
             _receiver_result(builder),
             # `a.at(i)`: element `i` (a place); `i` a number, dynamic or constant
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "at"),
+                target_mb.key_equals(builder, argument(builder, "key"), "at"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4383,7 +4403,7 @@ def _array_type(builder, out):
                 ),
             ),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "length"),
+                target_mb.key_equals(builder, argument(builder, "key"), "length"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4403,7 +4423,7 @@ def _array_type(builder, out):
                 ),
             ),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "push"),
+                target_mb.key_equals(builder, argument(builder, "key"), "push"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4424,7 +4444,7 @@ def _array_type(builder, out):
                 ),
             ),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "pop"),
+                target_mb.key_equals(builder, argument(builder, "key"), "pop"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4445,7 +4465,7 @@ def _array_type(builder, out):
                 ),
             ),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "iter"),
+                target_mb.key_equals(builder, argument(builder, "key"), "iter"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4464,7 +4484,8 @@ def _array_type(builder, out):
             _key_miss(
                 builder,
                 builder.concatenate(
-                    builder.string("js: an array has no field "), tm.key_string(builder, argument(builder, "key"))
+                    builder.string("js: an array has no field "),
+                    target_mb.key_string(builder, argument(builder, "key")),
                 ),
             ),
         ),
@@ -4521,7 +4542,7 @@ def _cursor_type(builder, out):
             builder,
             _receiver_result(builder),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "step"),
+                target_mb.key_equals(builder, argument(builder, "key"), "step"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4536,7 +4557,7 @@ def _cursor_type(builder, out):
                 ),
             ),
             builder.if_only(
-                tm.key_equals(builder, argument(builder, "key"), "get"),
+                target_mb.key_equals(builder, argument(builder, "key"), "get"),
                 _return_value(
                     builder,
                     ok_code_value(
@@ -4553,7 +4574,8 @@ def _cursor_type(builder, out):
             _key_miss(
                 builder,
                 builder.concatenate(
-                    builder.string("js: a cursor has no field "), tm.key_string(builder, argument(builder, "key"))
+                    builder.string("js: a cursor has no field "),
+                    target_mb.key_string(builder, argument(builder, "key")),
                 ),
             ),
         ),
@@ -4709,7 +4731,7 @@ def _object_type(builder, out):
                     builder.if_only(
                         builder.not_(
                             builder.field(
-                                tm.member_find(
+                                target_mb.member_find(
                                     builder,
                                     fields,
                                     _member_type(builder),
@@ -4758,9 +4780,9 @@ def _object_type(builder, out):
             _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
             builder.let("parts", builder.list_new(string_type(builder))),
             # every field is converted before any failure leaves: the errors of all of them together
-            *tm.parts_each(
+            *target_mb.parts_each(
                 builder,
-                tm.fail_return(builder),
+                target_mb.fail_return(builder),
                 "object_convert_field",
                 lambda part: builder.foreach(
                     fields,
@@ -4768,14 +4790,14 @@ def _object_type(builder, out):
                     part.block(
                         builder.let(
                             "field_value",
-                            tm.unwrap_or(
+                            target_mb.unwrap_or(
                                 builder,
                                 cast_value(
                                     builder,
                                     xx(builder),
                                     loc(builder),
                                     builder.field(builder.use("field"), "ty"),
-                                    tm.unwrap_or(
+                                    target_mb.unwrap_or(
                                         builder,
                                         builder.call_method(
                                             builder.use("record_parts"),
@@ -4853,7 +4875,7 @@ def _object_type(builder, out):
                 inner_field(builder, "index"),
                 "index_member",
                 builder.if_only(
-                    tm.key_equals(builder, argument(builder, "key"), "at"),
+                    target_mb.key_equals(builder, argument(builder, "key"), "at"),
                     _return_value(
                         builder,
                         ok_code_value(
@@ -4936,12 +4958,12 @@ def _object_type(builder, out):
                     builder.string("js: "),
                     inner_field(builder, "name"),
                     builder.string(" has no member "),
-                    tm.key_string(builder, argument(builder, "key")),
+                    target_mb.key_string(builder, argument(builder, "key")),
                 ),
             ),
         ),
     )
-    accessor(builder, out, "type_object", "id", tm.unique_type(builder))
+    accessor(builder, out, "type_object", "id", target_mb.unique_type(builder))
     accessor(builder, out, "type_object", "name", string_type(builder))
     accessor(builder, out, "type_object", "fields", _members_type(builder))
     accessor(builder, out, "type_object", "methods", _members_type(builder))
@@ -5171,7 +5193,7 @@ def _tagged_type(builder, out):
                     builder,
                     builder.use("__descriptions"),
                     builder.concatenate(
-                        tm.key_string(builder, builder.field(builder.use("__variant"), "key")),
+                        target_mb.key_string(builder, builder.field(builder.use("__variant"), "key")),
                         builder.string(": "),
                         type_description(builder, builder.field(builder.use("__variant"), "ty")),
                     ),
@@ -5256,7 +5278,7 @@ def _tagged_new(builder, named, implemented, variants):
     return construct(
         builder,
         "type_tagged",
-        builder.entry("id", tm.fresh_unique(builder)),
+        builder.entry("id", target_mb.fresh_unique(builder)),
         builder.entry("named", named),
         builder.entry("implemented", implemented),
         builder.entry("variants", variants),
@@ -5277,7 +5299,7 @@ def _variant_type(builder, out):
         marker,
         builder.concatenate(
             builder.string("js variant "),
-            tm.key_string(builder, inner_field(builder, "key")),
+            target_mb.key_string(builder, inner_field(builder, "key")),
             builder.string(" of "),
             type_description(builder, inner_field(builder, "ty")),
         ),
@@ -5359,8 +5381,8 @@ def _empty_callable_type(builder, out, object_name, marker, description, is_equa
         builder.aspect_dispatch(
             lower_use(builder, marker + "_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
         ),
-        tm.no_cast_from(builder),
-        tm.cast_from_panic(builder),
+        target_mb.no_cast_from(builder),
+        target_mb.cast_from_panic(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
         is_equal_,
@@ -5376,7 +5398,7 @@ def _empty_callable_type(builder, out, object_name, marker, description, is_equa
         builder.implement_interface(
             builder.use(object_name),
             builder.module_builder.eval_aspect_bind(),
-            builder.entry("bind", tm.bind_empty(builder, "js_empty_binding")),
+            builder.entry("bind", target_mb.bind_empty(builder, "js_empty_binding")),
         )
     )
 
@@ -5414,7 +5436,7 @@ def _function_call_implementation(
             ),
         ], _js_value(builder, return_type, builder.use("call_result"), True)
 
-    tm.function_call_implementation(
+    target_mb.function_call_implementation(
         builder,
         out,
         object_name,
@@ -5422,13 +5444,13 @@ def _function_call_implementation(
         return_type,
         callee,
         False,
-        insts_new=lambda: _instructions_new(builder),
+        instructions_new=lambda: _instructions_new(builder),
         append_code=lambda out, code: _append_code(builder, out, code),
         code_of=lambda instructions: _code_of(builder, instructions),
-        xmod=lambda: _current_module(builder),
-        val_t=string_type(builder),
-        val_of=lambda code_value: _js_value_expr(builder, code_value),
-        operand=lambda xx_, loc_, module_, type_, code_value: tm.must_ok(
+        current_module=lambda: _current_module(builder),
+        operand_value_type=string_type(builder),
+        operand_value_of=lambda code_value: _js_value_expr(builder, code_value),
+        operand=lambda xx_, loc_, module_, type_, code_value: target_mb.must_ok(
             builder, cast_value(builder, xx_, loc_, type_, code_value)
         ),
         varargs=None,
@@ -5450,7 +5472,7 @@ def _callee_cast(builder, type_):
     `callee` (its code appended), its errors gathered with the arguments'."""
     return (
         [
-            tm.part_option(
+            target_mb.part_option(
                 builder,
                 "__aec",
                 "callee",
@@ -5458,7 +5480,7 @@ def _callee_cast(builder, type_):
                 lambda fail: [
                     builder.let(
                         "callee",
-                        tm.unwrap_or(
+                        target_mb.unwrap_or(
                             builder,
                             cast_value(builder, xx(builder), loc(builder), type_, argument(builder, "function")),
                             fail,
@@ -5468,7 +5490,7 @@ def _callee_cast(builder, type_):
                 ],
             )
         ],
-        [tm.part_value(builder, "callee")],
+        [target_mb.part_value(builder, "callee")],
     )
 
 
@@ -6270,17 +6292,19 @@ def _try_hook(builder):
         builder,
         builder.let("mod", inner_field(builder, "mod")),
         builder.let("join", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
-        tm.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
+        target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
         builder.let("arm_out", _instructions_new(builder)),
         builder.let("try_body", argument(builder, "body")),
         # the body and the catch run before any failure leaves: their errors leave together
-        tm.gather_let(builder, "__try_collector"),
+        target_mb.gather_let(builder, "__try_collector"),
         builder.module_builder.labeled(
             "__try_body_label",
             _arm_statements(
                 builder,
                 "try_body",
-                tm.fail_collect(builder, "__try_collector", builder.module_builder.return_label("__try_body_label")),
+                target_mb.fail_collect(
+                    builder, "__try_collector", builder.module_builder.return_label("__try_body_label")
+                ),
             ),
         ),
         builder.if_only(
@@ -6331,7 +6355,7 @@ def _try_hook(builder):
                     _arm_statements(
                         builder,
                         "catch_body",
-                        tm.fail_collect(
+                        target_mb.fail_collect(
                             builder, "__try_collector", builder.module_builder.return_label("__try_catch_label")
                         ),
                     ),
@@ -6348,13 +6372,13 @@ def _try_hook(builder):
                 ),
             ),
         ),
-        tm.fail_gathered(builder, "__try_collector", tm.fail_return(builder)),
+        target_mb.fail_gathered(builder, "__try_collector", target_mb.fail_return(builder)),
         push(builder, builder.use("arm_out"), _label_instruction(builder, builder.use("join"), loc(builder))),
         builder.if_only(
             builder.field(argument(builder, "finally_normal"), "is_some"),
             _append_code(builder, builder.use("arm_out"), builder.field(argument(builder, "finally_normal"), "value")),
         ),
-        *tm.arms_finish(builder, _code_of(builder, builder.use("arm_out")), "try"),
+        *target_mb.arms_finish(builder, _code_of(builder, builder.use("arm_out")), "try"),
         builder.let("all", _instructions_new(builder)),
         push(
             builder,
@@ -6400,8 +6424,8 @@ def _raise_types(builder, out):
             builder.aspect_dispatch(
                 lower_use(builder, marker + "_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
             ),
-            tm.no_cast_from(builder),
-            tm.cast_from_panic(builder),
+            target_mb.no_cast_from(builder),
+            target_mb.cast_from_panic(builder),
             no_cast_to(builder),
             cast_to_panic(builder),
             body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), marker))),
@@ -6411,7 +6435,7 @@ def _raise_types(builder, out):
             builder.implement_interface(
                 builder.use(object_name),
                 builder.module_builder.eval_aspect_bind(),
-                builder.entry("bind", tm.bind_empty(builder, "js_empty_binding")),
+                builder.entry("bind", target_mb.bind_empty(builder, "js_empty_binding")),
             )
         )
     exception_type = builder.field(xx(builder), "current_exception_type")
@@ -6430,14 +6454,14 @@ def _raise_types(builder, out):
                         code_value_type(builder),
                         (
                             "thrown",
-                            tm.as_eresult(
+                            target_mb.as_eresult(
                                 builder,
                                 builder.module_builder.labeled(
                                     "__thrown_value",
                                     builder.sequence(
                                         builder.if_only(
                                             builder.not_(builder.field(exception_type, "is_some")),
-                                            tm.fail_error(
+                                            target_mb.fail_error(
                                                 builder,
                                                 loc(builder),
                                                 "js throw: the enclosing function declares no exception type",
@@ -6445,7 +6469,7 @@ def _raise_types(builder, out):
                                         ),
                                         builder.module_builder.return_to(
                                             "__thrown_value",
-                                            tm.must_ok(
+                                            target_mb.must_ok(
                                                 builder,
                                                 cast_value(
                                                     builder,
@@ -6545,7 +6569,7 @@ def _current_module_must(builder, xx_):
 def _definition_name(builder, fail=None):
     """In a definition's body: binds `name` to its constant string field `name`, else leaves by `fail` (the error
     result by default)."""
-    fail = fail or tm.fail_return(builder)
+    fail = fail or target_mb.fail_return(builder)
     return [
         builder.let(
             "name_code_value",
@@ -6571,7 +6595,7 @@ def _definition_object(builder, label, fail):
     `fail`."""
     return [
         builder.let("object_code_value", _definition_field(builder, "object", fail)),
-        *tm.const_type_argument(builder, label, builder.use("object_code_value"), "object_type", fail),
+        *target_mb.const_type_argument(builder, label, builder.use("object_code_value"), "object_type", fail),
         builder.if_only(
             builder.not_(has_aspect(builder, xx(builder), builder.use("object_type"), "aspect_object")),
             fail(
@@ -6593,7 +6617,7 @@ def _definition_wrapper(builder, callable_):
     """A definition's result: the lowering wrapper over the callable type object `callable_`."""
     return return_method(
         builder,
-        ok_code_value(builder, _definition_staged(builder, builder.lower(tm.lower_wrapper(builder, callable_)))),
+        ok_code_value(builder, _definition_staged(builder, builder.lower(target_mb.lower_wrapper(builder, callable_)))),
     )
 
 
@@ -6678,9 +6702,9 @@ def _definition_function(builder, out, kind):
                 push(builder, builder.use("variant_keys"), builder.field(builder.use("field_entry"), "key")),
             ),
             # every variant is checked before any failure leaves: the errors of all of them together
-            *tm.parts_each(
+            *target_mb.parts_each(
                 builder,
-                tm.fail_return(builder),
+                target_mb.fail_return(builder),
                 "variant_parts",
                 lambda part: builder.foreach(
                     builder.call(builder.eval_builtin("constkeys_canonical"), builder.use("variant_keys")),
@@ -6689,7 +6713,7 @@ def _definition_function(builder, out, kind):
                         builder.let(
                             "variant_code_value", _definition_field(builder, builder.use("variant_key"), part.fail)
                         ),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js " + kind, builder.use("variant_code_value"), "variant_type", part.fail
                         ),
                         builder.if_only(
@@ -6786,7 +6810,7 @@ def _definition_function(builder, out, kind):
                 ),
                 "candidate_entry",
                 builder.if_only(
-                    tm.key_equals(builder, builder.field(builder.use("candidate_entry"), "key"), "throws"),
+                    target_mb.key_equals(builder, builder.field(builder.use("candidate_entry"), "key"), "throws"),
                     builder.module_builder.set(builder.field(builder.use("has_throws"), "v"), builder.boolean(True)),
                 ),
             ),
@@ -6808,7 +6832,7 @@ def _definition_function(builder, out, kind):
                 ),
             ),
             # every field name is checked, and the field set, before any failure leaves: their errors together
-            tm.gather_let(builder, "__field_collector"),
+            target_mb.gather_let(builder, "__field_collector"),
             builder.foreach(
                 interface_call_no_argument(
                     builder,
@@ -6824,10 +6848,10 @@ def _definition_function(builder, out, kind):
                         builder.sequence(
                             builder.let(
                                 "field_name",
-                                tm.key_name(
+                                target_mb.key_name(
                                     builder,
                                     builder.field(builder.use("field_entry"), "key"),
-                                    tm.fail_collect(
+                                    target_mb.fail_collect(
                                         builder,
                                         "__field_collector",
                                         builder.module_builder.return_label("__field_label"),
@@ -6870,14 +6894,14 @@ def _definition_function(builder, out, kind):
                         )
                     ),
                 ),
-                tm.fail_collect(builder, "__field_collector", builder.sequence())(
+                target_mb.fail_collect(builder, "__field_collector", builder.sequence())(
                     builder.concatenate(
                         builder.string("js definition takes exactly the fields "),
                         builder.join(builder.use("wanted_fields"), ", "),
                     )
                 ),
             ),
-            tm.fail_gathered(builder, "__field_collector", tm.fail_return(builder)),
+            target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
         ]
         if kind in ("fn", "ctor"):
             statements += [
@@ -6885,7 +6909,7 @@ def _definition_function(builder, out, kind):
                 # leaves: their errors together
                 builder.let("parameter_types", builder.list_new(eval_type(builder))),
                 builder.let("thrown_types", builder.list_new(eval_type(builder))),
-                tm.gather_let(builder, "__function_collector"),
+                target_mb.gather_let(builder, "__function_collector"),
                 _part_plain(
                     builder,
                     "__function_collector",
@@ -6894,13 +6918,15 @@ def _definition_function(builder, out, kind):
                         builder.let("parameters_code_value", _definition_field(builder, "params", fail)),
                         builder.let(
                             "parameter_parts",
-                            tm.tuple_parts(builder, xx(builder), loc(builder), builder.use("parameters_code_value")),
+                            target_mb.tuple_parts(
+                                builder, xx(builder), loc(builder), builder.use("parameters_code_value")
+                            ),
                         ),
                         builder.if_only(
                             builder.not_(builder.field(builder.use("parameter_parts"), "is_some")),
                             fail("js fn/ctor params must be a tuple of types"),
                         ),
-                        *tm.parts_each(
+                        *target_mb.parts_each(
                             builder,
                             fail,
                             "parameter_checks",
@@ -6910,9 +6936,9 @@ def _definition_function(builder, out, kind):
                                 part.block(
                                     builder.let(
                                         "parameter_code_value",
-                                        tm.unwrap_or(builder, builder.use("parameter_result"), part.fail),
+                                        target_mb.unwrap_or(builder, builder.use("parameter_result"), part.fail),
                                     ),
-                                    *tm.const_type_argument(
+                                    *target_mb.const_type_argument(
                                         builder,
                                         "js fn/ctor",
                                         builder.use("parameter_code_value"),
@@ -6945,7 +6971,7 @@ def _definition_function(builder, out, kind):
                     [("return_type", eval_type(builder))],
                     lambda fail: [
                         builder.let("return_code_value", _definition_field(builder, "ret", fail)),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js fn/ctor", builder.use("return_code_value"), "return_type", fail
                         ),
                         builder.if_only(
@@ -6977,7 +7003,7 @@ def _definition_function(builder, out, kind):
                         "__function_throws",
                         lambda fail: [
                             builder.let("throws_code_value", _definition_field(builder, "throws", fail)),
-                            *tm.const_type_argument(
+                            *target_mb.const_type_argument(
                                 builder, "js fn/ctor", builder.use("throws_code_value"), "throws_type", fail
                             ),
                             builder.if_only(
@@ -6995,7 +7021,7 @@ def _definition_function(builder, out, kind):
                         ],
                     ),
                 ),
-                tm.fail_gathered(builder, "__function_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__function_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__function_return", [("return_type", eval_type(builder))]),
                 builder.let(
                     "thrown_type",
@@ -7042,7 +7068,7 @@ def _definition_function(builder, out, kind):
         elif kind == "array":
             statements += [
                 builder.let("element_code_value", _definition_field(builder, "elem")),
-                *tm.const_type_argument(builder, "js array", builder.use("element_code_value"), "element_type"),
+                *target_mb.const_type_argument(builder, "js array", builder.use("element_code_value"), "element_type"),
                 builder.if_only(
                     builder.not_(has_aspect(builder, xx(builder), builder.use("element_type"), "aspect_js_type")),
                     return_method(
@@ -7073,13 +7099,13 @@ def _definition_function(builder, out, kind):
             ]
         elif kind == "record":
             statements += [
-                *_record_fields(builder, "js record", "fields", tm.fail_return(builder)),
+                *_record_fields(builder, "js record", "fields", target_mb.fail_return(builder)),
                 builder.let(
                     "record_type",
                     construct(
                         builder,
                         "type_record",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("named", builder.option_none(string_type(builder))),
                         builder.entry("implemented", builder.not_(bool_false(builder))),
                         builder.entry("keys", builder.use("keys")),
@@ -7105,7 +7131,7 @@ def _definition_function(builder, out, kind):
                     construct(
                         builder,
                         "type_record",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("named", builder.option_some(string_type(builder), builder.use("name"))),
                         builder.entry("implemented", bool_false(builder)),
                         builder.entry("keys", builder.list_new(builder.module_builder.types_constkey())),
@@ -7149,7 +7175,9 @@ def _definition_function(builder, out, kind):
         elif kind == "tagged_impl":
             statements += [
                 builder.let("tagged_code_value", _definition_field(builder, "ty")),
-                *tm.const_type_argument(builder, "js tagged_impl", builder.use("tagged_code_value"), "tagged_type"),
+                *target_mb.const_type_argument(
+                    builder, "js tagged_impl", builder.use("tagged_code_value"), "tagged_type"
+                ),
                 builder.if_only(
                     or_bool(
                         builder,
@@ -7163,9 +7191,9 @@ def _definition_function(builder, out, kind):
                         error_code_value(builder, loc(builder), "js tagged_impl ty must be a js.tagged_declare type"),
                     ),
                 ),
-                *_record_fields(builder, "js tagged_impl", "variants", tm.fail_return(builder)),
+                *_record_fields(builder, "js tagged_impl", "variants", target_mb.fail_return(builder)),
                 builder.let("variants", builder.list_new(_variant_entry_type(builder))),
-                tm.zip_lists(
+                target_mb.zip_lists(
                     builder,
                     builder.use("keys"),
                     builder.use("elems"),
@@ -7209,7 +7237,7 @@ def _definition_function(builder, out, kind):
         elif kind == "record_impl":
             statements += [
                 # the record and its fields are checked before any failure leaves: their errors together
-                tm.gather_let(builder, "__record_implementation_collector"),
+                target_mb.gather_let(builder, "__record_implementation_collector"),
                 _part_bound(
                     builder,
                     "__record_implementation_collector",
@@ -7217,7 +7245,7 @@ def _definition_function(builder, out, kind):
                     [("record_type", eval_type(builder))],
                     lambda fail: [
                         builder.let("record_code_value", _definition_field(builder, "rec", fail)),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js record_impl", builder.use("record_code_value"), "record_type", fail
                         ),
                         builder.if_only(
@@ -7233,7 +7261,7 @@ def _definition_function(builder, out, kind):
                     record_binds,
                     lambda fail: _record_fields(builder, "js record_impl", "fields", fail),
                 ),
-                tm.fail_gathered(builder, "__record_implementation_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__record_implementation_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__record_implementation_record", [("record_type", eval_type(builder))]),
                 *_part_read(builder, "__record_implementation_fields", record_binds),
                 builder.call_method(
@@ -7280,7 +7308,7 @@ def _definition_function(builder, out, kind):
                             ),
                         ),
                     ),
-                    *tm.parts_each(
+                    *target_mb.parts_each(
                         builder,
                         fail,
                         kind + "_member_parts",
@@ -7295,7 +7323,7 @@ def _definition_function(builder, out, kind):
                             part.block(
                                 builder.let(
                                     "member_name",
-                                    tm.key_name(
+                                    target_mb.key_name(
                                         builder,
                                         builder.field(builder.use("member_entry"), "key"),
                                         part.fail,
@@ -7304,7 +7332,7 @@ def _definition_function(builder, out, kind):
                                 ),
                                 builder.let(
                                     "member_code_value",
-                                    tm.unwrap_or(
+                                    target_mb.unwrap_or(
                                         builder,
                                         builder.call_method(
                                             builder.use(kind + "_field_values"), "get", builder.use("member_name")
@@ -7312,7 +7340,7 @@ def _definition_function(builder, out, kind):
                                         part.fail,
                                     ),
                                 ),
-                                *tm.const_type_argument(
+                                *target_mb.const_type_argument(
                                     builder, "js members", builder.use("member_code_value"), "member_type", part.fail
                                 ),
                                 builder.if_only(
@@ -7352,7 +7380,7 @@ def _definition_function(builder, out, kind):
                 ]
 
             statements += [
-                tm.gather_let(builder, "__members_collector"),
+                target_mb.gather_let(builder, "__members_collector"),
                 _part_bound(
                     builder,
                     "__members_collector",
@@ -7373,7 +7401,7 @@ def _definition_function(builder, out, kind):
                     )
                     for kind in ["fields", "methods"]
                 ],
-                tm.fail_gathered(builder, "__members_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__members_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__members_object", [("object_type", eval_type(builder))]),
                 _definition_declared_object(builder),
                 *[
@@ -7392,7 +7420,7 @@ def _definition_function(builder, out, kind):
             statements += [
                 # the object and the element type are checked before any failure leaves, then every conflict with
                 # the object's members: their errors together
-                tm.gather_let(builder, "__index_collector"),
+                target_mb.gather_let(builder, "__index_collector"),
                 _part_bound(
                     builder,
                     "__index_collector",
@@ -7407,7 +7435,7 @@ def _definition_function(builder, out, kind):
                     [("element_type", eval_type(builder))],
                     lambda fail: [
                         builder.let("element_code_value", _definition_field(builder, "elem", fail)),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js index", builder.use("element_code_value"), "element_type", fail
                         ),
                         builder.if_only(
@@ -7423,7 +7451,7 @@ def _definition_function(builder, out, kind):
                         ),
                     ],
                 ),
-                tm.fail_gathered(builder, "__index_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__index_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__index_object", [("object_type", eval_type(builder))]),
                 *_part_read(builder, "__index_element", [("element_type", eval_type(builder))]),
                 _definition_declared_object(builder),
@@ -7432,8 +7460,8 @@ def _definition_function(builder, out, kind):
                         builder.call_method(builder.use("declared_object"), kind, builder.tuple()),
                         "existing_member",
                         builder.if_only(
-                            tm.key_equals(builder, _member_key(builder, builder.use("existing_member")), "at"),
-                            *tm.error_push(
+                            target_mb.key_equals(builder, _member_key(builder, builder.use("existing_member")), "at"),
+                            *target_mb.error_push(
                                 builder,
                                 "__index_collector",
                                 builder.concatenate(
@@ -7450,7 +7478,7 @@ def _definition_function(builder, out, kind):
                         ("fields", "has a field named at"),
                     ]
                 ],
-                tm.fail_gathered(builder, "__index_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__index_collector", target_mb.fail_return(builder)),
                 builder.call_method(
                     builder.use("declared_object"),
                     "add_index",
@@ -7470,7 +7498,7 @@ def _definition_function(builder, out, kind):
         elif kind == "method_ref":
             statements += [
                 # the name and the object are checked before any failure leaves: their errors together
-                tm.gather_let(builder, "__method_reference_collector"),
+                target_mb.gather_let(builder, "__method_reference_collector"),
                 _part_bound(
                     builder,
                     "__method_reference_collector",
@@ -7485,13 +7513,13 @@ def _definition_function(builder, out, kind):
                     [("object_type", eval_type(builder))],
                     lambda fail: _definition_object(builder, "js method_ref", fail),
                 ),
-                tm.fail_gathered(builder, "__method_reference_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__method_reference_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__method_reference_name", [("name", string_type(builder))]),
                 *_part_read(builder, "__method_reference_object", [("object_type", eval_type(builder))]),
                 _definition_declared_object(builder),
                 builder.let(
                     "method_found",
-                    tm.member_find(
+                    target_mb.member_find(
                         builder,
                         builder.call_method(builder.use("declared_object"), "methods", builder.tuple()),
                         _member_type(builder),
@@ -7526,14 +7554,14 @@ def _definition_function(builder, out, kind):
                 ),
             ]
         elif kind == "impl":
-            method_fail = tm.fail_collect(
+            method_fail = target_mb.fail_collect(
                 builder, "__implementation_collector", builder.module_builder.return_label("__implementation_label")
             )
             methods_spec = (
                 "keyed",
                 (
-                    "rec",
-                    [("params", ("tuple", "str", string_type(builder))), ("body", "expr")],
+                    "record",
+                    [("params", ("tuple", "string", string_type(builder))), ("body", "expr")],
                 ),
             )
             implementation_parts = [
@@ -7552,7 +7580,7 @@ def _definition_function(builder, out, kind):
                     [("inner_type", eval_type(builder))],
                     lambda fail: [
                         builder.let("inner_code_value", _definition_field(builder, "inner", fail)),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js impl", builder.use("inner_code_value"), "inner_type", fail
                         ),
                         builder.if_only(
@@ -7568,8 +7596,8 @@ def _definition_function(builder, out, kind):
                 ),
                 (
                     "__implementation_methods",
-                    [("method_specs", tm.spec_type(builder, methods_spec))],
-                    lambda fail: tm.const_argument(
+                    [("method_specs", target_mb.spec_type(builder, methods_spec))],
+                    lambda fail: target_mb.const_argument(
                         builder,
                         "js impl",
                         _definition_field(builder, "methods", fail),
@@ -7582,12 +7610,12 @@ def _definition_function(builder, out, kind):
             statements += [
                 # the name, object, inner type and methods are checked before any failure leaves, then the methods
                 # against the object's: each group's errors together
-                tm.gather_let(builder, "__implementation_collector"),
+                target_mb.gather_let(builder, "__implementation_collector"),
                 *[
                     _part_bound(builder, "__implementation_collector", label, binds, statements_)
                     for label, binds, statements_ in implementation_parts
                 ],
-                tm.fail_gathered(builder, "__implementation_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__implementation_collector", target_mb.fail_return(builder)),
                 *[
                     statement
                     for label, binds, _ in implementation_parts
@@ -7603,7 +7631,7 @@ def _definition_function(builder, out, kind):
                             _count(builder, builder.use("method_specs")), _count(builder, builder.use("object_methods"))
                         )
                     ),
-                    tm.fail_collect(builder, "__implementation_collector", builder.sequence())(
+                    target_mb.fail_collect(builder, "__implementation_collector", builder.sequence())(
                         builder.concatenate(
                             builder.string("js impl methods must be exactly the methods of "),
                             type_description(builder, builder.use("object_type")),
@@ -7673,7 +7701,7 @@ def _definition_function(builder, out, kind):
                                 "__parameter_name",
                                 push(builder, builder.use("method_parameters"), builder.use("__parameter_name")),
                             ),
-                            builder.let("method_identity", tm.fresh_unique(builder)),
+                            builder.let("method_identity", target_mb.fresh_unique(builder)),
                             builder.let(
                                 "method_name",
                                 builder.concatenate(
@@ -7684,7 +7712,7 @@ def _definition_function(builder, out, kind):
                             ),
                             builder.let(
                                 "method_cell",
-                                tm.cell_new(
+                                target_mb.cell_new(
                                     builder,
                                     "js_dependency_cell",
                                     builder.use("method_identity"),
@@ -7712,7 +7740,7 @@ def _definition_function(builder, out, kind):
                                 ),
                             ),
                             # the method compiled now, into its cell (its errors are its first use's)
-                            *tm.dependency_compile(
+                            *target_mb.dependency_compile(
                                 builder,
                                 _DEPENDENCY_COMPILE,
                                 lambda field_name: {
@@ -7745,13 +7773,13 @@ def _definition_function(builder, out, kind):
                         ),
                     ),
                 ),
-                tm.fail_gathered(builder, "__implementation_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__implementation_collector", target_mb.fail_return(builder)),
                 builder.let(
                     "implementation_type",
                     construct(
                         builder,
                         "type_implementation",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("name", builder.use("name")),
                         builder.entry("object", builder.use("object_type")),
                         builder.entry("inner", builder.use("inner_type")),
@@ -7774,7 +7802,9 @@ def _definition_function(builder, out, kind):
         elif kind == "impl_new":
             statements += [
                 builder.let("type_code_value", _definition_field(builder, "ty")),
-                *tm.const_type_argument(builder, "js impl_new", builder.use("type_code_value"), "implementation_type"),
+                *target_mb.const_type_argument(
+                    builder, "js impl_new", builder.use("type_code_value"), "implementation_type"
+                ),
                 builder.if_only(
                     builder.not_(
                         has_aspect(builder, xx(builder), builder.use("implementation_type"), "aspect_implementation")
@@ -7801,13 +7831,13 @@ def _definition_function(builder, out, kind):
         elif kind == "variant":
             statements += [
                 # the key and the type are checked before any failure leaves: their errors together
-                tm.gather_let(builder, "__variant_collector"),
+                target_mb.gather_let(builder, "__variant_collector"),
                 _part_bound(
                     builder,
                     "__variant_collector",
                     "__variant_key",
                     [("variant_key", builder.module_builder.types_constkey())],
-                    lambda fail: tm.const_argument(
+                    lambda fail: target_mb.const_argument(
                         builder, "js variant", _definition_field(builder, "key", fail), "key", "variant_key", fail=fail
                     ),
                 ),
@@ -7818,7 +7848,7 @@ def _definition_function(builder, out, kind):
                     [("tagged_type", eval_type(builder))],
                     lambda fail: [
                         builder.let("type_code_value", _definition_field(builder, "ty", fail)),
-                        *tm.const_type_argument(
+                        *target_mb.const_type_argument(
                             builder, "js variant", builder.use("type_code_value"), "tagged_type", fail
                         ),
                         builder.if_only(
@@ -7832,7 +7862,7 @@ def _definition_function(builder, out, kind):
                         ),
                     ],
                 ),
-                tm.fail_gathered(builder, "__variant_collector", tm.fail_return(builder)),
+                target_mb.fail_gathered(builder, "__variant_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__variant_key", [("variant_key", builder.module_builder.types_constkey())]),
                 *_part_read(builder, "__variant_type", [("tagged_type", eval_type(builder))]),
                 builder.let(
@@ -7869,7 +7899,7 @@ def _definition_function(builder, out, kind):
                             builder.concatenate(
                                 type_description(builder, builder.use("tagged_type")),
                                 builder.string(" has no variant "),
-                                tm.key_string(builder, builder.use("variant_key")),
+                                target_mb.key_string(builder, builder.use("variant_key")),
                             ),
                         ),
                     ),
@@ -7896,7 +7926,7 @@ def _definition_function(builder, out, kind):
                     construct(
                         builder,
                         "type_object",
-                        builder.entry("id", tm.fresh_unique(builder)),
+                        builder.entry("id", target_mb.fresh_unique(builder)),
                         builder.entry("name", builder.use("name")),
                         builder.entry("fields", builder.list_new(_member_type(builder))),
                         builder.entry("methods", builder.list_new(_member_type(builder))),
@@ -7929,7 +7959,7 @@ def _declaration_functions(builder, out):
     module_type = builder.field(builder.use("module_object"), "type")
 
     def wrap(name, type_):
-        return tm.lower_wrapper(
+        return target_mb.lower_wrapper(
             builder,
             builder.call(
                 builder.field(builder.lower_use("k"), "js_global_new"),
@@ -7937,7 +7967,7 @@ def _declaration_functions(builder, out):
             ),
         )
 
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         out,
         "js",
@@ -7945,13 +7975,13 @@ def _declaration_functions(builder, out):
         builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder))),
         builder.module_builder.eval_value(),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "global_fn",
         body(builder, builder.return_(wrap(argument(builder, "name"), argument(builder, "ty")))),
     )
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         out,
         "js",
@@ -7963,7 +7993,7 @@ def _declaration_functions(builder, out):
         ),
         builder.module_builder.eval_value(),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "variable_fn",
@@ -7980,7 +8010,7 @@ def _declaration_functions(builder, out):
             builder.return_(wrap(builder.use("variable_name"), argument(builder, "ty"))),
         ),
     )
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         out,
         "js",
@@ -7994,8 +8024,8 @@ def _declaration_functions(builder, out):
         ),
         builder.module_builder.eval_value(),
     )
-    tm.function_module_throws(builder, "func_fn")
-    tm.function_implementation(
+    target_mb.function_module_throws(builder, "func_fn")
+    target_mb.function_implementation(
         builder,
         out,
         "func_fn",
@@ -8025,7 +8055,7 @@ def _declaration_functions(builder, out):
     # for a constructor's type.
     for host_name, object_name in [("h_fn", "type_function"), ("h_ctor", "type_constructor")]:
         _host_callable(builder, out, host_name, object_name)
-    tm.function_definition(
+    target_mb.function_definition(
         builder,
         out,
         "js",
@@ -8040,8 +8070,8 @@ def _declaration_functions(builder, out):
         ),
         builder.module_builder.eval_value(),
     )
-    tm.function_module_throws(builder, "gen_fn")
-    tm.function_implementation(
+    target_mb.function_module_throws(builder, "gen_fn")
+    target_mb.function_implementation(
         builder,
         out,
         "gen_fn",
@@ -8133,13 +8163,13 @@ def module(builder):
     # A function dependency's cell: made when the dependency is declared, holding its unit (a `js_function`, as an
     # `eval.value`) once its body is compiled, or the body's compile errors; a body using the dependency records the
     # cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler.
-    tm.dependency_cell(builder, type_stage, "js_dependency_cell", "js dependency cell")
-    tm.define_record(
+    target_mb.dependency_cell(builder, type_stage, "js_dependency_cell", "js dependency cell")
+    target_mb.define_record(
         builder,
         type_stage,
         "js_dependency_use",
         "js dependency use",
-        [("cell", tm.object_type(builder, "js_dependency_cell")), ("loc", tm.loc_type(builder))],
+        [("cell", target_mb.object_type(builder, "js_dependency_cell")), ("loc", target_mb.loc_type(builder))],
     )
     define_interface(
         builder,
@@ -8161,7 +8191,7 @@ def module(builder):
         "aspect_record",
         builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
         builder.entry("elems", builder.list_type(eval_type(builder))),
-        builder.entry("id", tm.unique_type(builder)),
+        builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("nominal", bool_type(builder)),
     )
     # A method value's form: a member call `recv.name(args)` or a wrapping function `js(recv)` (the numeric
@@ -8200,7 +8230,7 @@ def module(builder):
         builder,
         type_stage,
         "aspect_object",
-        builder.entry("id", tm.unique_type(builder)),
+        builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("name", string_type(builder)),
     )
     define_interface(builder, type_stage, "aspect_union", builder.entry("variants", _variants_type(builder)))
@@ -8209,7 +8239,7 @@ def module(builder):
         type_stage,
         "aspect_tagged",
         builder.entry("variants", _variants_type(builder)),
-        builder.entry("id", tm.unique_type(builder)),
+        builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("nominal", bool_type(builder)),
     )
     define_interface(
@@ -8230,7 +8260,7 @@ def module(builder):
         builder,
         type_stage,
         "aspect_implementation",
-        builder.entry("id", tm.unique_type(builder)),
+        builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("object", eval_type(builder)),
         builder.entry("inner", eval_type(builder)),
         builder.entry("methods", _members_type(builder)),
@@ -8310,7 +8340,7 @@ def module(builder):
     # Module text: the lines and, parallel, the source location each maps to (none for text with no source
     # location; the frame is resolved when the application renders). Two primitive lists: text of any size exports
     # as a few artifacts.
-    tm.define_record(
+    target_mb.define_record(
         builder,
         type_stage,
         "js_text",
@@ -8363,7 +8393,7 @@ def module(builder):
     )
     # A compiled function (a unit): its text (lines and locations), with `needs` (a `js_needs`, as an `eval.value`)
     # from the builder it was compiled in.
-    tm.define_record(
+    target_mb.define_record(
         builder,
         type_stage,
         "js_function",
@@ -8383,21 +8413,21 @@ def module(builder):
         "js_needs",
         "js needs",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("funcs", builder.list_type(object_type(builder, "js_function"))),
             builder.entry("statements", object_type(builder, "js_text")),
             builder.entry("uses", builder.list_type(object_type(builder, "js_dependency_use"))),
         ),
     )
     for field, field_type in [
-        ("id", tm.unique_type(builder)),
+        ("id", target_mb.unique_type(builder)),
         ("funcs", builder.list_type(object_type(builder, "js_function"))),
         ("statements", object_type(builder, "js_text")),
         ("uses", builder.list_type(object_type(builder, "js_dependency_use"))),
     ]:
         accessor(builder, type_stage, "js_needs", field, field_type)
-    # `js_needs.gather`: the needs closure (tm.needs_gather); a dependency used but never implemented fails it.
-    tm.needs_gather(builder, type_stage, "js_needs", "js_function", "js")
+    # `js_needs.gather`: the needs closure (target_mb.needs_gather); a dependency used but never implemented fails it.
+    target_mb.needs_gather(builder, type_stage, "js_needs", "js_function", "js")
     # A `js_module` is a function builder (what a function body compiles into: its counters, labels, and the items it
     # needs) and, for the one made by `js()`, the assembler of the application: `render` collects the units reachable
     # from its `funcs` through their needs and renders them with the module's statements and exports.
@@ -8407,7 +8437,7 @@ def module(builder):
         "js_module",
         "js module",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("counter", int_type(builder)),
             builder.entry("xx", builder.call(builder.module_builder.types_option(), builder.types_expr_context())),
             builder.entry("funcs", builder.list_type(object_type(builder, "js_function"))),
@@ -8495,7 +8525,7 @@ def module(builder):
         "type_record",
         "js record type",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
             builder.entry("implemented", bool_type(builder)),
             builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
@@ -8518,7 +8548,7 @@ def module(builder):
         "type_object",
         "js object type",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("fields", _members_type(builder)),
             builder.entry("methods", _members_type(builder)),
@@ -8540,7 +8570,7 @@ def module(builder):
         "type_tagged",
         "js tagged union type",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
             builder.entry("implemented", bool_type(builder)),
             builder.entry("variants", _variants_type(builder)),
@@ -8575,7 +8605,7 @@ def module(builder):
         "type_implementation",
         "js implementation type",
         builder.record(
-            builder.entry("id", tm.unique_type(builder)),
+            builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("object", eval_type(builder)),
             builder.entry("inner", eval_type(builder)),
@@ -8591,7 +8621,7 @@ def module(builder):
     )
     define_object(builder, type_stage, "js_throw", "js throw", builder.tuple())
     define_object(builder, type_stage, "js_panic", "js panic", builder.tuple())
-    tm.define_empty_binding(builder, type_stage, "js_empty_binding", "js empty value binding")
+    target_mb.define_empty_binding(builder, type_stage, "js_empty_binding", "js empty value binding")
 
     _function_definition(builder, type_stage, "host_instructions", code_type(builder), _instructions_type(builder))
     _function_definition(builder, type_stage, "host_code", _instructions_type(builder), code_type(builder))
@@ -8847,15 +8877,17 @@ def module(builder):
             builder.use("js_value"),
             builder.module_builder.eval_value(),
             builder.entry("type", inner_field(builder, "ty")),
-            builder.entry("artifact_exporter", tm.artifact_exporter_implementation(builder, "js_value")),
+            builder.entry("artifact_exporter", target_mb.artifact_exporter_implementation(builder, "js_value")),
         )
     )
     accessor(builder, type_stage, "js_target", "mod", _js_module_type(builder))
-    accessor(builder, type_stage, "js_module", "id", tm.unique_type(builder))
+    accessor(builder, type_stage, "js_module", "id", target_mb.unique_type(builder))
     accessor(builder, type_stage, "js_module", "funcs", builder.list_type(object_type(builder, "js_function")))
     accessor(builder, type_stage, "js_module", "statements", object_type(builder, "js_text"))
     accessor(builder, type_stage, "js_module", "uses", builder.list_type(object_type(builder, "js_dependency_use")))
-    tm.builder_child(builder, type_stage, "js_module", lambda identity: _module_new_statements(builder, identity))
+    target_mb.builder_child(
+        builder, type_stage, "js_module", lambda identity: _module_new_statements(builder, identity)
+    )
     # `needs()`: this builder's items as a unit's needs (the same lists).
     method(
         builder,
@@ -8873,7 +8905,7 @@ def module(builder):
             builder.entry("uses", inner_field(builder, "uses")),
         ),
     )
-    tm.use_cell_method(builder, type_stage, "js_module", "js_dependency_cell", "js_dependency_use")
+    target_mb.use_cell_method(builder, type_stage, "js_module", "js_dependency_cell", "js_dependency_use")
     accessor(builder, type_stage, "js_binding", "name", string_type(builder))
     type_stage.append(
         builder.implement_interface(builder.use("js_binding"), builder.module_builder.eval_binding_slot())
@@ -9075,7 +9107,7 @@ def module(builder):
                 "entries",
                 builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_binding()),
             ),
-            tm.gather_let(builder, "__parameter_collector"),
+            target_mb.gather_let(builder, "__parameter_collector"),
             builder.foreach(
                 argument(builder, "params"),
                 "parameter",
@@ -9093,7 +9125,7 @@ def module(builder):
                         ),
                         builder.if_only(
                             builder.not_(builder.field(builder.use("parameter_initial_bind"), "is_some")),
-                            tm.fail_collect(
+                            target_mb.fail_collect(
                                 builder,
                                 "__parameter_collector",
                                 builder.module_builder.return_label("__parameter_label"),
@@ -9110,7 +9142,7 @@ def module(builder):
                             "put",
                             builder.tuple(
                                 builder.field(builder.use("parameter"), "name"),
-                                tm.unwrap_or(
+                                target_mb.unwrap_or(
                                     builder,
                                     interface_call(
                                         builder,
@@ -9133,7 +9165,7 @@ def module(builder):
                                             ),
                                         ),
                                     ),
-                                    tm.fail_collect(
+                                    target_mb.fail_collect(
                                         builder,
                                         "__parameter_collector",
                                         builder.module_builder.return_label("__parameter_label"),
@@ -9144,10 +9176,10 @@ def module(builder):
                     ),
                 ),
             ),
-            tm.fail_gathered(
+            target_mb.fail_gathered(
                 builder,
                 "__parameter_collector",
-                tm.fail_eresult(builder, builder.types_expr_context(), argument(builder, "loc")),
+                target_mb.fail_eresult(builder, builder.types_expr_context(), argument(builder, "loc")),
             ),
             builder.let(
                 "scope",
@@ -9219,7 +9251,7 @@ def module(builder):
                     ),
                 ),
             ),
-            tm.function_result_check(
+            target_mb.function_result_check(
                 builder,
                 builder.use("context"),
                 builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body")),
@@ -9245,7 +9277,7 @@ def module(builder):
         eresult_string_type(builder),
         body(
             builder,
-            builder.let("child", builder.call_method(outer(builder), "child", tm.fresh_unique(builder))),
+            builder.let("child", builder.call_method(outer(builder), "child", target_mb.fresh_unique(builder))),
             builder.let(
                 "result",
                 builder.call_method(
@@ -9402,7 +9434,7 @@ def module(builder):
         eresult_string_type(builder),
         body(
             builder,
-            builder.let("child", builder.call_method(outer(builder), "child", tm.fresh_unique(builder))),
+            builder.let("child", builder.call_method(outer(builder), "child", target_mb.fresh_unique(builder))),
             builder.let("module_context", inner_field(builder, "xx", "value")),
             builder.let(
                 "parameters",
@@ -9443,7 +9475,7 @@ def module(builder):
             # each parameter as a reference to it in the function's context yields it (`eval.const_eval` of a staged
             # `scope_use` of its name: the scope entry's binding used through the entry's setter, the path a
             # variable reference in a compiled body takes), so a borrow parameter reaches `gen` tracked
-            builder.let("parameter_parts", tm.parts_new(builder)),
+            builder.let("parameter_parts", target_mb.parts_new(builder)),
             count_let(builder, "parameter_index"),
             builder.foreach(
                 builder.use("parameters"),
@@ -9453,7 +9485,7 @@ def module(builder):
                         builder.use("parameter_parts"),
                         "put",
                         builder.tuple(
-                            tm.index_key(builder, builder.field(builder.use("parameter_index"), "v")),
+                            target_mb.index_key(builder, builder.field(builder.use("parameter_index"), "v")),
                             const_eval_in(
                                 builder,
                                 builder.use("context"),
@@ -9498,7 +9530,7 @@ def module(builder):
                         aspect_of_type(
                             builder,
                             builder.use("context"),
-                            tm.value_type(builder, argument(builder, "gen")),
+                            target_mb.value_type(builder, argument(builder, "gen")),
                             aspect_interface(builder, "function"),
                         ),
                         builder.record(
@@ -9516,7 +9548,7 @@ def module(builder):
                     string_type(builder),
                 ),
             ),
-            tm.function_result_check(
+            target_mb.function_result_check(
                 builder,
                 builder.use("context"),
                 argument(builder, "loc"),
@@ -9687,7 +9719,7 @@ def module(builder):
                     builder.entry("text", builder.use("function_text")),
                     builder.entry(
                         "needs",
-                        tm.object_value(
+                        target_mb.object_value(
                             builder, "js_needs", builder.call_method(outer(builder), "needs", builder.tuple())
                         ),
                     ),
@@ -9784,7 +9816,7 @@ def module(builder):
             # the units reachable from this module's, with the needs they came with (the other builders' module
             # statements come first: a dependency's declared variables precede the module's own); the gather's
             # errors (a dependency never implemented) are the render's
-            *tm.render_gather(builder, "js_needs", "js_function", _render_type(builder)),
+            *target_mb.render_gather(builder, "js_needs", "js_function", _render_type(builder)),
             builder.let("all", _text_new(builder)),
             # A module with exports is an ES module (its scope is private already); otherwise the text is wrapped in
             # a function so its names stay out of the page's global scope.
@@ -9967,7 +9999,7 @@ def module(builder):
             structural_exits(builder)[1],
             # A dynamic value leaving a block is carried to its landing (assigned to the landing's variable); a
             # stand-in (a global) as the value it stands for.
-            tm.exit_value_hook(
+            target_mb.exit_value_hook(
                 builder,
                 lambda code_value: _is_js(builder, xx(builder), code_value),
                 lambda code_value: unwrap_method(
@@ -10177,7 +10209,7 @@ def module(builder):
             builder.module_builder.option_none_type(),
             builder.stage(
                 builder.sequence(
-                    *_module_new_statements(builder, tm.fresh_unique(builder)),
+                    *_module_new_statements(builder, target_mb.fresh_unique(builder)),
                     builder.return_(builder.use("m")),
                 )
             ),
@@ -10243,7 +10275,7 @@ def module(builder):
         host_stage.append(
             builder.let(
                 name,
-                tm.lower_wrapper(
+                target_mb.lower_wrapper(
                     builder, builder.call(builder.field(builder.use("k"), object_name + "_new"), builder.tuple())
                 ),
             )

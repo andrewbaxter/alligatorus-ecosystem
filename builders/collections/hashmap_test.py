@@ -4,7 +4,7 @@ the key in, a present key drops the one passed, lookups take a borrow of the key
 unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
 of failed checks (37)."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import AppTest, opt_ptr_value, typed_func_dep
 from ..memory.counted import adopt_block, malloc_block
 
@@ -39,9 +39,9 @@ def module(builder):
             top.append(builder.let(type_name + "_" + member, builder.field(builder.use(type_name), member)))
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
             ),
             builder.number(0),
@@ -76,7 +76,9 @@ def module(builder):
         top.append(builder.let("blk_" + member, builder.field(builder.use("blk"), member)))
     # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(builder.let("blk_ref_raw", tm.sys_unchecked(builder, builder.use("lifetimes"), builder.use("blk_ref"))))
+    top.append(
+        builder.let("blk_ref_raw", target_mb.sys_unchecked(builder, builder.use("lifetimes"), builder.use("blk_ref")))
+    )
     top.append(
         builder.let("block_set_type", builder.call(builder.field(builder.use("set"), "type"), builder.use("blk_type")))
     )

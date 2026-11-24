@@ -45,7 +45,7 @@ millimetres: 96 dpi). The grid's step is 1, 2 or 5 times a power of ten millimet
 pixels.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..collections import closure as closure_lib, iface as iface_lib
 from ..eco_mb import entry
@@ -1411,10 +1411,10 @@ def module(builder):
         """A double attribute `value` the DOM gave as an option: none when it is NaN (an attribute the device or the
         browser does not have). A valued block: the attribute is read once, then the option is the block's return.
         """
-        return tm.body(
+        return target_mb.body(
             builder,
             builder.let("raw", value),
-            tm.return_method(
+            target_mb.return_method(
                 builder,
                 kit.if_else(
                     kit.ne(use("raw"), use("raw")),

@@ -12,7 +12,7 @@ binding is the binding itself (`keep_mut(integer) = 9` lands); a kept mutable re
 (a store through `keep_mut(pointer).at(0)` is seen through `pointer`).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..llvm.app import AppTest
 from ..root_mode import APP
 from ..target_mb import (
@@ -50,14 +50,14 @@ def _reference(builder, method, *fields):
 
 
 def _unwrap(builder, result):
-    return tm.unwrap_code_value_method(builder, result)
+    return target_mb.unwrap_code_value_method(builder, result)
 
 
 def _constant_seven(builder):
     """The constant int 7 as a code value (the write converts it to the place's type)."""
     return _unwrap(
         builder,
-        tm.const_eval_in(
+        target_mb.const_eval_in(
             builder,
             xx(builder),
             loc(builder),
@@ -80,8 +80,8 @@ def _reference_function(builder, top, name, *statements):
             builder,
             builder.let("argument_value", argument(builder, "argument")),
             builder.if_only(
-                builder.not_(tm.code_value_has_value(builder, builder.use("argument_value"))),
-                tm.return_method(
+                builder.not_(target_mb.code_value_has_value(builder, builder.use("argument_value"))),
+                target_mb.return_method(
                     builder,
                     error_code_value(builder, loc(builder), "reference-test." + name + ": argument has no value"),
                 ),
@@ -97,14 +97,16 @@ def _reference_function(builder, top, name, *statements):
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use("aspect_found"), "is_some")),
-                tm.return_method(
+                target_mb.return_method(
                     builder,
                     error_code_value(
                         builder,
                         loc(builder),
                         builder.concatenate(
                             builder.string("reference-test." + name + ": "),
-                            tm.type_description(builder, code_value_value_type(builder, builder.use("argument_value"))),
+                            target_mb.type_description(
+                                builder, code_value_value_type(builder, builder.use("argument_value"))
+                            ),
                             builder.string(" has no reference aspect"),
                         ),
                     ),
@@ -168,7 +170,7 @@ def _library(builder):
         builder.let("seven", _constant_seven(builder)),
         builder.let(
             "code",
-            tm.unwrap_method(
+            target_mb.unwrap_method(
                 builder,
                 _reference(
                     builder,
@@ -216,18 +218,20 @@ def _checks(builder, check):
         # a kept mutable reference to a pointer reaches the pointee
         builder.let(
             "pointer",
-            tm.convert(
+            target_mb.convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use("key"), builder.tuple()), lower_use("t_pi32")
             ),
         ),
         builder.module_builder.set(
-            tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(3)
+            target_mb.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(3)
         ),
         builder.module_builder.set(
-            tm.pointer_at(builder, builder.call(keep_mut, builder.use("pointer")), builder.number(0)),
+            target_mb.pointer_at(builder, builder.call(keep_mut, builder.use("pointer")), builder.number(0)),
             builder.number(11),
         ),
-        check(builder.equal(tm.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(11))),
+        check(
+            builder.equal(target_mb.pointer_at(builder, builder.use("pointer"), builder.number(0)), builder.number(11))
+        ),
     ]
     return out
 

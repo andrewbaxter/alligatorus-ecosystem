@@ -37,7 +37,7 @@ branches and not others would join. Only the matrix's standard forms are used, s
 target."""
 
 from ..json.json import ops_module
-from ..target_mb import graft, int_const
+from ..target_mb import graft, integer_constant
 from ..eco_mb import SourceBuilder
 from . import spec
 
@@ -272,7 +272,7 @@ class Context:
             return self.module_builder.as_(self.builder.boolean(value), self.type_("bool"))
         if primitive == "f64":
             return self.module_builder.as_(self.builder.number(value), self.type_("f64"))
-        return int_const(self.builder, value, lambda: self.type_(primitive))
+        return integer_constant(self.builder, value, lambda: self.type_(primitive))
 
     def constant_i8(self, value):
         return self.constant(value, "i8")

@@ -175,7 +175,7 @@ def copy_bytes(builder, bind, pointer_expr, length_expr):
 
 
 def codec_spec(builder):
-    return ("obj", builder.lower(builder.field(builder.use("codec"), "type")))
+    return ("object", builder.lower(builder.field(builder.use("codec"), "type")))
 
 
 # --- the codec ---
@@ -2806,7 +2806,7 @@ def sugar(builder, top):
         body(
             builder,
             *arguments(
-                builder, "inarybay_llvm.read", [("codec", codec_spec(builder)), ("prefix", "str"), ("input", None)]
+                builder, "inarybay_llvm.read", [("codec", codec_spec(builder)), ("prefix", "string"), ("input", None)]
             ),
             builder.let("function", builder.call_method(builder.use("codec"), "reader", builder.use("prefix"))),
             return_code(
@@ -2832,12 +2832,10 @@ def sugar(builder, top):
             *arguments(
                 builder,
                 "inarybay_llvm.write",
-                [("codec", codec_spec(builder)), ("prefix", "str"), ("written_value", None)],
+                [("codec", codec_spec(builder)), ("prefix", "string"), ("written_value", None)],
             ),
             builder.let("function", builder.call_method(builder.use("codec"), "writer", builder.use("prefix"))),
-            builder.let(
-                "value_type_written", builder.call_method(builder.use("codec"), "wval", builder.use("prefix"))
-            ),
+            builder.let("value_type_written", builder.call_method(builder.use("codec"), "wval", builder.use("prefix"))),
             return_code(
                 builder,
                 snippet(

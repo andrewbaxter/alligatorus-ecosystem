@@ -35,7 +35,7 @@ record): `fields_parts`, `constructor`, `destroy_body` are the host statements a
 out, make its constructor and its destroy dependency.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..eco_mb import entry
 from ..memory.destructor import (
@@ -233,7 +233,7 @@ def record_handle(builder, statements, description):
         builder,
         builder.let(
             "found_field",
-            tm.member_find(
+            target_mb.member_find(
                 builder,
                 inner_field(builder, "record_fields"),
                 lowered_object_type(builder, "record_field"),
@@ -336,7 +336,7 @@ def store_parts(builder, label):
             part.block(
                 builder.let(
                     "found_field",
-                    tm.member_find(
+                    target_mb.member_find(
                         builder,
                         aspect_call(
                             builder,
@@ -414,9 +414,9 @@ def store_parts(builder, label):
 
     return [
         builder.let("elements", composite_parts(builder, argument(builder, "argument"), "record")),
-        tm.gather_let(builder, "store_errors"),
+        target_mb.gather_let(builder, "store_errors"),
         *[
-            tm.part_option(
+            target_mb.part_option(
                 builder,
                 "store_errors",
                 name,
@@ -427,7 +427,7 @@ def store_parts(builder, label):
                         unwrap_or(
                             builder,
                             builder.call_method(
-                                builder.use("elements"), "get", tm.index_key(builder, builder.int_of(i))
+                                builder.use("elements"), "get", target_mb.index_key(builder, builder.int_of(i))
                             ),
                             fail,
                         ),
@@ -436,9 +436,9 @@ def store_parts(builder, label):
             )
             for i, name in enumerate(["pointer_code_value", "record_code_value"])
         ],
-        tm.fail_gathered(builder, "store_errors", fail_return(builder)),
-        tm.part_value(builder, "pointer_code_value"),
-        tm.part_value(builder, "record_code_value"),
+        target_mb.fail_gathered(builder, "store_errors", fail_return(builder)),
+        target_mb.part_value(builder, "pointer_code_value"),
+        target_mb.part_value(builder, "record_code_value"),
         builder.if_only(
             builder.not_(
                 has_aspect_type(
@@ -456,7 +456,7 @@ def store_parts(builder, label):
         builder.let("codes", builder.list_new(code_type(builder))),
         builder.push(builder.use("codes"), code_value_code(builder, builder.use("pointer_code_value"))),
         # every field is given
-        *tm.parts_each(
+        *target_mb.parts_each(
             builder,
             fail_return(builder),
             "store_given",
@@ -479,7 +479,7 @@ def store_parts(builder, label):
                 ),
             ),
         ),
-        *tm.parts_each(builder, fail_return(builder), "store_fields", fields_loop),
+        *target_mb.parts_each(builder, fail_return(builder), "store_fields", fields_loop),
         return_method(
             builder, ok_code_value(builder, code_value_no_value(builder, codes_sequence(builder, builder.use("codes"))))
         ),
@@ -561,7 +561,7 @@ def drop_parts(builder):
     return [
         builder.let("codes", builder.list_new(code_type(builder))),
         builder.push(builder.use("codes"), code_value_code(builder, argument(builder, "argument"))),
-        *tm.parts_each(
+        *target_mb.parts_each(
             builder,
             fail_return(builder),
             "drop_fields",
@@ -578,9 +578,9 @@ def _pair_parts(builder, label, names):
     constant key, as `key` (both elements are taken before any failure leaves)."""
     return [
         builder.let("elements", composite_parts(builder, argument(builder, "argument"), "record")),
-        tm.gather_let(builder, "pair_errors"),
+        target_mb.gather_let(builder, "pair_errors"),
         *[
-            tm.part_option(
+            target_mb.part_option(
                 builder,
                 "pair_errors",
                 name,
@@ -591,7 +591,7 @@ def _pair_parts(builder, label, names):
                         unwrap_or(
                             builder,
                             builder.call_method(
-                                builder.use("elements"), "get", tm.index_key(builder, builder.int_of(i))
+                                builder.use("elements"), "get", target_mb.index_key(builder, builder.int_of(i))
                             ),
                             fail,
                         ),
@@ -600,8 +600,8 @@ def _pair_parts(builder, label, names):
             )
             for i, name in enumerate(names)
         ],
-        tm.fail_gathered(builder, "pair_errors", fail_return(builder)),
-        *[tm.part_value(builder, name) for name in names],
+        target_mb.fail_gathered(builder, "pair_errors", fail_return(builder)),
+        *[target_mb.part_value(builder, name) for name in names],
         *const_argument(builder, label, builder.use(names[1]), "key", "key"),
     ]
 
@@ -611,7 +611,7 @@ def _field_of_key(builder, label):
     return [
         builder.let(
             "found_field",
-            tm.member_find(
+            target_mb.member_find(
                 builder,
                 aspect_call(
                     builder, xx(builder), inner_field(builder, "record_handle"), "record_handle_m", "record_fields"
@@ -669,7 +669,7 @@ def rest_parts(builder):
         *_pair_parts(builder, "record take", ["handle_code_value", "key_code_value"]),
         builder.let("codes", builder.list_new(code_type(builder))),
         builder.push(builder.use("codes"), code_value_code(builder, builder.use("handle_code_value"))),
-        *tm.parts_each(
+        *target_mb.parts_each(
             builder,
             fail_return(builder),
             "rest_fields",
@@ -968,7 +968,7 @@ def types_of_record_code_value(builder, label, code_value, bind):
             ),
         ),
         builder.let(bind, builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
-        *tm.parts_each(
+        *target_mb.parts_each(
             builder,
             fail_return(builder),
             bind,
@@ -1046,7 +1046,7 @@ def fields_parts(builder, label, type_map, fail):
     parts.append(builder.let("floor_cell", builder.record(entry("value", floor_none(builder)))))
     parts.append(builder.let("record_fields", builder.list_new(lowered_object_type(builder, "record_field"))))
     parts.append(builder.let("stored", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))))
-    parts += tm.parts_each(
+    parts += target_mb.parts_each(
         builder,
         fail,
         "field_parts",
@@ -1245,7 +1245,7 @@ def _owned_result(builder, destroy, take):
         )
         extra.append(("take", builder.use("take_constructor")))
     out.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             *[(field_name, builder.field(builder.use("__owned"), field_name)) for field_name in ["type", "ref", "mut"]],
             ("new", builder.field(builder.use("__owned"), "new")),
@@ -1274,7 +1274,7 @@ def _type(builder, statements):
         "record.type",
         body(builder, *parts),
         result=owner_result(("new", "wrapper"), ("take", "wrapper")),
-        arg=("rec", [("fields", ("keyed", "type"))]),
+        argument_spec=("record", [("fields", ("keyed", "type"))]),
     )
 
 
@@ -1344,7 +1344,7 @@ def _over(builder, statements):
         )
     )
     parts.append(
-        tm.const_result(
+        target_mb.const_result(
             builder,
             ("raw", builder.use("record_handle_type")),
             ("ptr", builder.use("layout_pointer")),
@@ -1361,7 +1361,7 @@ def _over(builder, statements):
         "record.over",
         body(builder, *parts),
         result=(
-            "rec",
+            "record",
             [
                 ("raw", "type"),
                 ("ptr", "type"),
@@ -1371,7 +1371,7 @@ def _over(builder, statements):
                 ("size", "int"),
             ],
         ),
-        arg="type",
+        argument_spec="type",
     )
 
 
@@ -1384,8 +1384,8 @@ def _owning(builder, statements):
     parts = []
     parts += argument_fields(builder, label, "fields")
     parts += host_lets(builder)
-    parts.append(tm.gather_let(builder, "owning_errors"))
-    wrapper_type = tm.bound_type(builder, "wrapper")
+    parts.append(target_mb.gather_let(builder, "owning_errors"))
+    wrapper_type = target_mb.bound_type(builder, "wrapper")
 
     def drop_value(fail):
         return [
@@ -1402,7 +1402,7 @@ def _owning(builder, statements):
                     has_aspect_type(
                         builder,
                         xx(builder),
-                        tm.wrapper_type(builder, builder.use("drop")),
+                        target_mb.wrapper_type(builder, builder.use("drop")),
                         aspect_interface(builder, "function"),
                     )
                 ),
@@ -1410,9 +1410,9 @@ def _owning(builder, statements):
             ),
         ]
 
-    parts.append(tm.part_option(builder, "owning_errors", "drop", wrapper_type, drop_value))
+    parts.append(target_mb.part_option(builder, "owning_errors", "drop", wrapper_type, drop_value))
     # the struct's failures leave with the drop's errors gathered so far
-    struct_failure = tm.fail_collect(
+    struct_failure = target_mb.fail_collect(
         builder,
         "owning_errors",
         return_method(
@@ -1428,8 +1428,8 @@ def _owning(builder, statements):
     )
     parts += types_of_struct(builder, label, builder.use("struct"), "type_map", struct_failure)
     parts += fields_parts(builder, label, builder.use("type_map"), struct_failure)
-    parts.append(tm.fail_gathered(builder, "owning_errors", fail_return(builder)))
-    parts.append(tm.part_value(builder, "drop"))
+    parts.append(target_mb.fail_gathered(builder, "owning_errors", fail_return(builder)))
+    parts.append(target_mb.part_value(builder, "drop"))
     parts.append(builder.let("drop_constructor", constructor(builder, "record_constructor_drop", [])))
     parts.append(builder.let("new_constructor", constructor(builder, "record_constructor_new", [])))
     parts += _owned_result(
@@ -1442,7 +1442,7 @@ def _owning(builder, statements):
         label,
         body(builder, *parts),
         result=owner_result(("new", "wrapper")),
-        arg=("rec", [("struct", "type"), ("drop", "wrapper")]),
+        argument_spec=("record", [("struct", "type"), ("drop", "wrapper")]),
     )
 
 

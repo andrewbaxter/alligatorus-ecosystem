@@ -725,7 +725,7 @@ def _functions(builder):
 
 def module(builder):
     top = []
-    _TARGET.imports(builder, top, heap=True, libs=("slice", "vec", "option", "union"))
+    _TARGET.imports(builder, top, heap=True, libraries=("slice", "vec", "option", "union"))
     top.append(builder.let("sockets", builder.import_local("socket", socket.FILE)))
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
@@ -742,7 +742,7 @@ def client_body(builder):
 
     # the protocol setup: its graph, codec, vecinfos, types and variant handles as host values
     def object_type(*path):
-        return ("obj", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))
+        return ("object", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))
 
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
@@ -755,7 +755,7 @@ def client_body(builder):
         builder,
         "postgres.client",
         builder.field(builder.use("arg"), "argument"),
-        ("rec", spec),
+        ("record", spec),
         "protocol_setup",
         "setup",
     )

@@ -21,7 +21,7 @@ also exits blocks outside it, the function returns which label it left by (0: it
 values first, and the caller branches on it, each branch an exit of its own laid out the same way.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 
 from ..target_mb import (
     argument,
@@ -368,7 +368,7 @@ def define_flow(builder, out, function_definition):
             host_call(builder, "host_string_from_utf8", builder.field(builder.use("state"), "current")),
         ),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_identifiers",
@@ -380,8 +380,8 @@ def define_flow(builder, out, function_definition):
                 builder.record(
                     builder.entry("current", builder.list_new(builder.module_builder.types_byte())),
                     builder.entry("mode", _int(builder, 0)),
-                    builder.entry("member", tm.bool_false(builder)),
-                    builder.entry("dot", tm.bool_false(builder)),
+                    builder.entry("member", target_mb.bool_false(builder)),
+                    builder.entry("dot", target_mb.bool_false(builder)),
                 ),
             ),
             builder.foreach(
@@ -436,7 +436,7 @@ def define_flow(builder, out, function_definition):
                                     builder.field(builder.use("state"), "dot"),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
+                                    builder.field(builder.use("state"), "dot"), target_mb.bool_false(builder)
                                 ),
                             ),
                             builder.if_else(
@@ -446,18 +446,18 @@ def define_flow(builder, out, function_definition):
                                         builder.field(builder.use("state"), "mode"), _int(builder, 2)
                                     ),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
+                                        builder.field(builder.use("state"), "dot"), target_mb.bool_false(builder)
                                     ),
                                 ),
                                 builder.if_else(
                                     builder.equal(character, number(builder, ord("."))),
                                     builder.module_builder.set(
-                                        builder.field(builder.use("state"), "dot"), tm.bool_true(builder)
+                                        builder.field(builder.use("state"), "dot"), target_mb.bool_true(builder)
                                     ),
                                     builder.if_only(
                                         builder.not_(builder.equal(character, number(builder, ord(" ")))),
                                         builder.module_builder.set(
-                                            builder.field(builder.use("state"), "dot"), tm.bool_false(builder)
+                                            builder.field(builder.use("state"), "dot"), target_mb.bool_false(builder)
                                         ),
                                     ),
                                 ),
@@ -470,7 +470,7 @@ def define_flow(builder, out, function_definition):
             builder.return_(builder.use("out")),
         ),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_has",
@@ -481,10 +481,10 @@ def define_flow(builder, out, function_definition):
                 "element",
                 builder.if_only(
                     builder.equal(builder.use("element"), argument(builder, "string")),
-                    return_method(builder, tm.bool_true(builder)),
+                    return_method(builder, target_mb.bool_true(builder)),
                 ),
             ),
-            builder.return_(tm.bool_false(builder)),
+            builder.return_(target_mb.bool_false(builder)),
         ),
     )
 
@@ -498,7 +498,7 @@ def define_flow(builder, out, function_definition):
             push(builder, builder.use(list_name), value),
         )
 
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_structure",
@@ -615,7 +615,7 @@ def define_flow(builder, out, function_definition):
 
     # From the statement `from` on, the landings control passes without running anything (it falls out of `if`
     # branches, not loop bodies) and the statement it stops at (the count at the body's end).
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_walk",
@@ -692,7 +692,7 @@ def define_flow(builder, out, function_definition):
             ),
         ),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_land_at",
@@ -720,7 +720,7 @@ def define_flow(builder, out, function_definition):
     # block lands at the end of the body), `foreign` (it lands outside the body) or `outline`.
     instructions = argument(builder, "instructions")
     structure = argument(builder, "structure")
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_exit_kind",
@@ -797,7 +797,7 @@ def define_flow(builder, out, function_definition):
 
     # The body with its exits laid out (each `tail`, `break`, `continue` or `end`: `end` runs the body's ending
     # `end`) and its landings dropped.
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_lay_out_exits",
@@ -896,7 +896,7 @@ def define_flow(builder, out, function_definition):
             builder.return_(builder.use("out")),
         ),
     )
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_indent",
@@ -923,7 +923,7 @@ def define_flow(builder, out, function_definition):
         ),
     )
     # The lines of a laid out body, indented one level deeper than the function.
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_render",
@@ -966,7 +966,7 @@ def define_flow(builder, out, function_definition):
     # to it whose region, up to an exit of another label, is statements (`s`, `decl`): the site's exit becomes the
     # stub's statements and its exit, the value it stored the declaration of the stub's variable (its landing's
     # type). The body's exits then all leave to block landings, which the layout below reaches by structure.
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_fold",
@@ -1214,7 +1214,7 @@ def define_flow(builder, out, function_definition):
         ),
     )
     # A valued block's result variable, declared where the innermost block enclosing its landing begins.
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_slots",
@@ -1271,7 +1271,7 @@ def define_flow(builder, out, function_definition):
     )
     # The landing of the first block (the innermost: an enclosed block lands first) with an exit to be outlined, -1
     # for none.
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_needs_outline",
@@ -1320,7 +1320,7 @@ def define_flow(builder, out, function_definition):
         ),
     )
     _define_outline(builder, out)
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_resolve",
@@ -1402,7 +1402,7 @@ def _define_outline(builder, out):
             ),
         )
 
-    tm.function_implementation(
+    target_mb.function_implementation(
         builder,
         out,
         "host_flow_outline",

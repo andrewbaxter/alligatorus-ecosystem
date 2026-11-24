@@ -8,7 +8,7 @@ unmatched option destroys its payload when dropped or assigned over, a match wit
 place, `.drop()` destroys it now, and branches that move the payload out (by a match, or taking the value whole) and
 drop the value destroy it once either way. The app exits with the number of failed checks."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..memory.counted import owned_block
 
 from ..root_mode import APP, root_mode_finish
@@ -156,9 +156,9 @@ def owned_checks(builder, lower_use, check, make, empty, make_key, empty_key):
         return builder.module_builder.as_(builder.number(number), lower_use("t_i32"))
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")
             ),
             builder.number(0),
@@ -309,9 +309,9 @@ def _destroy_lets(builder, top, library, count_argument):
     )
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
                 builder.lower(builder.use("ptr_cast")),
                 builder.call(builder.lower(builder.use("count")), builder.tuple()),

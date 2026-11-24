@@ -11,7 +11,7 @@ calls a method on an owned temporary (a fresh vec), which would never be destroy
 app's llvm IR instead of building it.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..root_mode import APP, platform_let, root_mode_finish
 
 EXPECTED_DESTROYS = 14
@@ -68,9 +68,9 @@ def module(builder, mode=APP):
     )
 
     def cell():
-        return tm.pointer_at(
+        return target_mb.pointer_at(
             builder,
-            tm.convert(
+            target_mb.convert(
                 builder,
                 _lower_use(builder, "ptr_cast"),
                 builder.call(_lower_use(builder, "count"), builder.tuple()),
@@ -287,7 +287,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.module_builder.log(),
                 builder.field(
-                    tm.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
+                    target_mb.module_must(builder, builder.call_method_no_argument(builder.use("ll"), "render")), "ir"
                 ),
             )
         )

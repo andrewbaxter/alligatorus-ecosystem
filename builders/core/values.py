@@ -88,7 +88,7 @@ operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host
 `deref_id`, `under_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..target_mb import (
     unwrap_code_value_method,
@@ -734,7 +734,7 @@ def module(builder):
             ),
             # every part and the count are checked before any failure leaves: the errors of all of them are the
             # call's
-            tm.gather_let(builder, "__equal_errors"),
+            target_mb.gather_let(builder, "__equal_errors"),
             builder.let("parts", builder.list_new(code_value_type(builder))),
             builder.foreach(
                 builder.field(builder.use("tuple_parts"), "value"),
@@ -744,10 +744,10 @@ def module(builder):
                     builder.sequence(
                         builder.push(
                             builder.use("parts"),
-                            tm.unwrap_or(
+                            target_mb.unwrap_or(
                                 builder,
                                 builder.use("part_result"),
-                                tm.fail_collect(
+                                target_mb.fail_collect(
                                     builder, "__equal_errors", builder.module_builder.return_label("__equal_part")
                                 ),
                             ),
@@ -761,11 +761,11 @@ def module(builder):
                         builder.field(builder.field(builder.use("tuple_parts"), "value"), "len"), builder.int_of(2)
                     )
                 ),
-                tm.fail_collect(builder, "__equal_errors", builder.sequence())(
+                target_mb.fail_collect(builder, "__equal_errors", builder.sequence())(
                     "values.eq: argument must be a tuple of two values"
                 ),
             ),
-            tm.fail_gathered(builder, "__equal_errors", tm.fail_return(builder)),
+            target_mb.fail_gathered(builder, "__equal_errors", target_mb.fail_return(builder)),
             builder.let("first_value", builder.call_method(builder.use("parts"), "get", builder.int_of(0))),
             builder.let("second_value", builder.call_method(builder.use("parts"), "get", builder.int_of(1))),
             *_plain(builder, "first_value", "first_plain"),

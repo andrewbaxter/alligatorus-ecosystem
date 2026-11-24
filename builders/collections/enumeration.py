@@ -13,7 +13,7 @@ with `match`: the type implements `eval.aspect_union` (one variant per name, eac
 payload), whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked
 for exhaustiveness."""
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
 from ..target_mb import (
@@ -323,7 +323,9 @@ def _objects(builder, statements):
         statements,
         "enumeration_type",
         builder.concatenate(
-            builder.string("enum("), tm.keys_joined(builder, inner_field(builder, "names"), "|"), builder.string(")")
+            builder.string("enum("),
+            target_mb.keys_joined(builder, inner_field(builder, "names"), "|"),
+            builder.string(")"),
         ),
         builder.module_builder.if_of(
             [
@@ -541,7 +543,7 @@ def _objects(builder, statements):
                     builder,
                     builder.let(
                         "variant_index",
-                        tm.member_index(builder, inner_field(builder, "names"), argument(builder, "key")),
+                        target_mb.member_index(builder, inner_field(builder, "names"), argument(builder, "key")),
                     ),
                     builder.if_only(
                         builder.not_(builder.equal(builder.use("variant_index"), builder.int_of(-1))),
@@ -560,7 +562,8 @@ def _objects(builder, statements):
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("enum: no variant "), tm.key_string(builder, argument(builder, "key"))
+                                builder.string("enum: no variant "),
+                                target_mb.key_string(builder, argument(builder, "key")),
                             ),
                         )
                     ),
@@ -688,10 +691,10 @@ def module(builder):
         "enum.type",
         body(builder, *parts),
         result=(
-            "rec",
+            "record",
             [("type", "type"), ("of_index", "wrapper"), ("make", ("keyed", "wrapper"))],
         ),
-        arg=names_specification,
+        argument_spec=names_specification,
     )
     statements.append(builder.finish(builder.use("d")))
     statements.append(builder.return_(builder.record(entry("type", builder.field(builder.use("enum_b"), "func")))))
