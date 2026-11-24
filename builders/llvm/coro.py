@@ -176,6 +176,10 @@ def h_defs(e, x):
                 e.seq(),
                 p("load", push(e, out, p_(e, "ptr"))),
                 p("store", push(e, out, p_(e, "ptr"))),
+                p("atomic_load", push(e, out, p_(e, "ptr"))),
+                p("atomic_store", push(e, out, p_(e, "ptr"))),
+                p("atomicrmw", push(e, out, p_(e, "ptr"))),
+                p("cmpxchg", push(e, out, p_(e, "ptr"))),
             ),
             e.ret(out),
         ),
@@ -201,6 +205,11 @@ def h_defs(e, x):
                 p("conv", refs(p_(e, "a"))),
                 p("load", e.seq()),
                 p("store", refs(p_(e, "val"))),
+                p("atomic_load", e.seq()),
+                p("atomic_store", refs(p_(e, "val"))),
+                p("atomicrmw", refs(p_(e, "val"))),
+                p("cmpxchg", e.seq(refs(p_(e, "cmp")), refs(p_(e, "new")))),
+                p("fence", e.seq()),
                 p("gep", e.seq(push(e, out, p_(e, "ptr")), e.foreach(p_(e, "idx"), "ix", refs(e.v("ix"))))),
                 p("insv", e.seq(_opt_refs_of(e, p_(e, "agg"), out, "ag"), refs(p_(e, "val")))),
                 p("extv", refs(p_(e, "agg"))),
@@ -246,6 +255,11 @@ def h_defs(e, x):
                     p("condbr", none),
                     p("switch", none),
                     p("store", none),
+                    p("atomic_store", none),
+                    p("fence", none),
+                    p("atomic_load", some),
+                    p("atomicrmw", some),
+                    p("cmpxchg", some),
                     p("ret", none),
                     p("trap", none),
                     p("meta", none),
@@ -366,6 +380,53 @@ def h_defs(e, x):
                     p("load", rebuilt("load", p("res", p_(e, "res")), p("ptr", sub_ref(p_(e, "ptr"))))),
                     p("store", rebuilt("store", p("val", sub_lv(p_(e, "val"))), p("ptr", sub_ref(p_(e, "ptr"))))),
                     p(
+                        "atomic_load",
+                        rebuilt(
+                            "atomic_load",
+                            p("res", p_(e, "res")),
+                            p("ptr", sub_ref(p_(e, "ptr"))),
+                            p("ordering", p_(e, "ordering")),
+                            p("align", p_(e, "align")),
+                        ),
+                    ),
+                    p(
+                        "atomic_store",
+                        rebuilt(
+                            "atomic_store",
+                            p("val", sub_lv(p_(e, "val"))),
+                            p("ptr", sub_ref(p_(e, "ptr"))),
+                            p("ordering", p_(e, "ordering")),
+                            p("align", p_(e, "align")),
+                        ),
+                    ),
+                    p(
+                        "atomicrmw",
+                        rebuilt(
+                            "atomicrmw",
+                            p("res", p_(e, "res")),
+                            p("op", p_(e, "op")),
+                            p("ptr", sub_ref(p_(e, "ptr"))),
+                            p("val", sub_lv(p_(e, "val"))),
+                            p("ordering", p_(e, "ordering")),
+                            p("align", p_(e, "align")),
+                        ),
+                    ),
+                    p(
+                        "cmpxchg",
+                        rebuilt(
+                            "cmpxchg",
+                            p("res", p_(e, "res")),
+                            p("agg", p_(e, "agg")),
+                            p("ptr", sub_ref(p_(e, "ptr"))),
+                            p("cmp", sub_lv(p_(e, "cmp"))),
+                            p("new", sub_lv(p_(e, "new"))),
+                            p("success", p_(e, "success")),
+                            p("failure", p_(e, "failure")),
+                            p("align", p_(e, "align")),
+                        ),
+                    ),
+                    p("fence", a(e, "inst")),
+                    p(
                         "gep",
                         rebuilt(
                             "gep",
@@ -482,9 +543,15 @@ def type_defs(e, x):
         return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
 
     def suspension(pre, glue):
-        """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
-        instruction, numbered, with `glue` (a code) its drop glue."""
+        """Host statements of a suspension's call: the live scope checked (values.atz's `suspend_check`: a binding
+        that may not stay live across a suspension, a mutex guard, is refused), then the instructions `pre` (a host
+        list) and the `suspend` instruction, numbered, with `glue` (a code) its drop glue."""
         return [
+            target_mb.unwrap_m(
+                e,
+                e.call(e.lower(e.fld(e.v("values"), "suspend_check")), e.rec(p("xx", xx(e)), p("loc", loc(e)))),
+                e.mb.types_cve(),
+            ),
             e.let("mod", li._xmod(e)),
             e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
             e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), glue)),
@@ -906,6 +973,8 @@ def result_t(e):
         p("new_t", ty(e)),
         p("throws", bool_t(e)),
         p("returns", bool_t(e)),
+        p("params", e.list_type(ty(e))),
+        p("ret", ty(e)),
     )
 
 
@@ -1796,6 +1865,8 @@ def split_tail(e, rt):
                     p("new_t", fn_t(e, e.v("ptypes"), e.v("frame_t"), e.opt_none(ty(e)))),
                     p("throws", e.fld(e.v("throws"), "is_some")),
                     p("returns", e.not_(e.v("is_void"))),
+                    p("params", e.v("ptypes")),
+                    p("ret", e.v("fret")),
                 ),
             )
         ),
@@ -1810,7 +1881,8 @@ CHECKED_PARTS = ["init", "new"]
 
 def co_result_t(e):
     """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
-    throws and returns, where its body is."""
+    throws and returns, its declared parameter types and result type (the language-level types of its `ty`: what a
+    library checking what a frame holds asks about, never the frame struct's own parts), where its body is."""
     return e.rec(
         p("frame_t", ty(e)),
         *[p(part, e.mb.eval_value()) for part in DEP_PARTS],
@@ -1818,6 +1890,8 @@ def co_result_t(e):
         p("call", e.mb.eval_value()),
         p("throws", bool_t(e)),
         p("returns", bool_t(e)),
+        p("params", e.list_type(ty(e))),
+        p("ret", ty(e)),
         p("loc", target_mb.loc_t(e)),
     )
 
@@ -1952,6 +2026,8 @@ def dep_defs(e, x):
                     ),
                     p("throws", e.fld(e.v("r"), "throws")),
                     p("returns", e.fld(e.v("r"), "returns")),
+                    p("params", e.fld(e.v("r"), "params")),
+                    p("ret", e.fld(e.v("r"), "ret")),
                     p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
                 )
             ),
@@ -1961,9 +2037,10 @@ def dep_defs(e, x):
 
 def y_defs(e, y, exported, mod_t):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
-    await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
-    bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is where
-    its body is (what a library checking a coroutine it takes reports errors at)."""
+    await, new, throws, returns, params, ret, loc}` (see the module docstring); `await` is the `await_t` value other
+    coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result,
+    `params` and `ret` its declared parameter and result types, `loc` is where its body is (what a library checking a
+    coroutine it takes reports errors at)."""
     exported.append("suspend")
     y.append(e.let("suspend", lower_wrap(e, lty(e, "lsuspend_t", e.tup()))))
     target_mb.fn_def(
@@ -2035,6 +2112,8 @@ def y_defs(e, y, exported, mod_t):
                     p("new", co_in("new_g")),
                     p("throws", e.fld(e.v("r"), "throws")),
                     p("returns", e.fld(e.v("r"), "returns")),
+                    p("params", e.fld(e.v("r"), "params")),
+                    p("ret", e.fld(e.v("r"), "ret")),
                     p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
                     p(
                         "await",

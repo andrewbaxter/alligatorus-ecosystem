@@ -616,6 +616,7 @@ def _callback_of(e, x):
                 e.rec(
                     p("xx", xx(e)),
                     p("loc", loc(e)),
+                    p("elems", e.list_new(ty(e))),
                     p("under", e.v("trip_t")),
                     p(
                         "destroy",

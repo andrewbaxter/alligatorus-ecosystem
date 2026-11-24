@@ -1449,6 +1449,28 @@ def spec_type(e, spec):
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
+def runtime_xx(e):
+    """Host expression: an expression context for host code running at the module's runtime (module-level code and
+    the definition functions it calls, which are given none): the current evaluation context, an empty scope, the
+    dynamic target. What such code asks of types (aspect lookups) needs one."""
+    vx = e.call(e.eval_builtin("eval_context"), e.tup())
+    return e.call(
+        e.eval_builtin("expr_context"),
+        e.rec(
+            p(
+                "scope",
+                e.call(
+                    e.eval_builtin("scope"),
+                    e.rec(p("vx", vx), p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding()))),
+                ),
+            ),
+            p("target", e.call(e.eval_builtin("target_dynamic"), e.tup())),
+            p("vx", vx),
+            p("exception_type", e.mb.opt_none_type()),
+        ),
+    )
+
+
 def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
     """A const function (`define.const_func`): `body_` runs when the caller compiles, with `arg` = {xx, loc,
     argument} and an eresult(cve) result, so staged code inside it sees the caller's values.
@@ -1481,43 +1503,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
             e.seq(
                 # `arg` for `xx(e)`/`loc(e)` inside the stage: the host's runtime context (a compile-time context is
                 # evaluation-local, never lifted), under the dynamic target, and the call's location lowered in.
-                e.let("__vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-                e.let(
-                    "arg",
-                    e.rec(
-                        p(
-                            "xx",
-                            e.call(
-                                e.eval_builtin("expr_context"),
-                                e.rec(
-                                    p(
-                                        "scope",
-                                        e.call(
-                                            e.eval_builtin("scope"),
-                                            e.rec(
-                                                p("vx", e.v("__vx")),
-                                                p(
-                                                    "entries",
-                                                    e.map_new(
-                                                        e.mb.types_constkey(),
-                                                        e.mb.eval_binding(),
-                                                    ),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                    p(
-                                        "target",
-                                        e.call(e.eval_builtin("target_dynamic"), e.tup()),
-                                    ),
-                                    p("vx", e.v("__vx")),
-                                    p("exception_type", e.mb.opt_none_type()),
-                                ),
-                            ),
-                        ),
-                        p("loc", e.lower(loc(e))),
-                    ),
-                ),
+                e.let("arg", e.rec(p("xx", runtime_xx(e)), p("loc", e.lower(loc(e))))),
                 e.let("__v", graft(e, a(e, "argument"))),
                 # The runtime argument as a constant: lifted by a stage of its own.
                 # Errors here are the host's own at its runtime (module-level code): they are thrown to its top level.
@@ -5571,6 +5557,35 @@ def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
     )
     if hash_stage is not None:
         x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "hash_i"), e.p("hash", hash_stage)))
+
+
+# values.atz's thread aspects (`send`, `sync`, `detach`: each answered by an eresult of `()`, an error refusing).
+THREAD_ASPECTS = ["send", "sync", "detach"]
+
+
+def thread_yes(e):
+    """A thread aspect's answer accepting the value."""
+    return e.eresult_ok(e.tup(), e.tup())
+
+
+def thread_no(e, typ, reason):
+    """A thread aspect's answer refusing the value of type `typ`: the error at the asking location, `reason` (a text
+    expression) after the type."""
+    return e.eresult_err(e.tup(), a(e, "loc"), e.cat(ty_desc(e, typ), e.s(": "), reason))
+
+
+def thread_aspects(e, x, obj, send=None, sync=None, detach=None):
+    """Implements values.atz's thread aspects for the type object `obj`: each of `send`, `sync` and `detach` is None
+    (the value may) or the reason it may not (a text expression, after the type's description); `obj`'s dispatch
+    must name the three ids (`thread_ids`)."""
+    for name, reason in [("send", send), ("sync", sync), ("detach", detach)]:
+        answer = thread_yes(e) if reason is None else thread_no(e, outer(e), reason)
+        x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), name + "_i"), e.p(name, answer)))
+
+
+def thread_ids(e):
+    """The three thread aspect ids, lowered from the module's `values` binding, for a dispatch list."""
+    return [e.lower(e.fld(e.v("values"), name + "_id")) for name in THREAD_ASPECTS]
 
 
 def sip_i64(e, v):

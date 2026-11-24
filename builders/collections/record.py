@@ -897,11 +897,14 @@ def _owned_result(e, destroy, take):
     its destroy body `destroy` (a host stage expression), its borrow types and `new` (`newt`); with `take`, the
     consuming field take over the owned type too (`taket`)."""
     out = [
+        e.let("__ft", e.list_new(ty(e))),
+        e.foreach(e.v("tmap"), "__fe", e.push(e.v("__ft"), e.fld(e.v("__fe"), "value"))),
         e.let(
             "__owned",
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(p("under", e.v("rtt")), p("destroy", destroy), p("new", e.v("newt"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning_elems")),
+                # the record moves (is shared) when every field does
+                e.rec(p("under", e.v("rtt")), p("destroy", destroy), p("new", e.v("newt")), p("elems", e.v("__ft"))),
             ),
         ),
     ]

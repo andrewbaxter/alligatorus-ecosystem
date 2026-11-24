@@ -2653,6 +2653,8 @@ def _lborrow(e, x):
                     e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "under_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
+                # the thread aspects are the borrow's own (below), whatever it is a borrow of
+                *[(e.eq(a(e, "key"), tid), e.opt_some(e.mb.types_aspect(), outer(e))) for tid in tm.thread_ids(e)],
                 # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
@@ -3035,6 +3037,35 @@ def _lborrow(e, x):
             p("escape", escape_refused(e, outer(e))),
         )
     )
+    # The thread aspects (values.atz): a borrow refers to a binding of the function (its root, or the loans of the
+    # value it was reached through), so it never detaches; a mutable borrow moves to another thread when its under
+    # does (the thread then has the only access), a shared one when the under may be shared, and either is shared
+    # between threads when the under is.
+    # (what the borrow refers to: the owned type when it borrows an owned thing, else its under)
+    thread_check = lambda name: e.call(
+        e.lower(e.fld(e.v("values"), name + "_check")),
+        rec_xl(e, p("type", e.if_else(has_owned(e, in_(e, "owned")), e.fld(in_(e, "owned"), "value"), under()))),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "detach_i"),
+            p(
+                "detach",
+                tm.thread_no(
+                    e, outer(e), e.s("a borrow refers to a binding of the function: it may not outlive the function")
+                ),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "send_i"),
+            p("send", e.if_else(is_mut(e, in_(e, "kind")), thread_check("send"), thread_check("sync"))),
+        )
+    )
+    x.append(e.impl_interface(e.v("lborrow"), e.fld(e.v("values"), "sync_i"), p("sync", thread_check("sync"))))
     # A block's result leaving the block (values.atz's `carry_i`): its reservation becomes a borrow of its place at
     # its kind (`promote_m`, checked), registered before the block's bindings drop and held by the carried value
     # under the id its type already names (an `if`/`match` arm is converted to the landing's join first, so it holds

@@ -229,6 +229,10 @@ PUBLIC_EXPORTS = [
 ]
 SYS_EXPORTS = [
     "type",
+    "type_thread",
+    "h_type_thread",
+    "h_type_elems",
+    "h_owning_elems",
     "adopt",
     "owned_of",
     "h_type",
@@ -1098,6 +1102,8 @@ def _obinding_impl(e, x):
 
     # the binding is a root (`root_m`: its own tracker state) and a level holder (`holder_m`: its levels)
     x.append(e.impl_interface(e.v("obinding"), t(e, "root_m"), p("tracked", st())))
+    # the held type (values.atz's `held_i`): what a walk over the live scope asks of a binding
+    x.append(e.impl_interface(e.v("obinding"), e.fld(e.v("values"), "held_i"), p("held_type", in_(e, "owned"))))
     x.append(
         e.impl_interface(
             e.v("obinding"),
@@ -1382,6 +1388,9 @@ def _owned(e, x):
                         p("destroy", in_(e, "destroy")),
                         p("local", in_(e, "local")),
                         p("loans", e.v("arg")),
+                        p("send", in_(e, "send")),
+                        p("sync", in_(e, "sync")),
+                        p("elems", in_(e, "elems")),
                     ),
                     ty(e),
                 ),
@@ -1406,6 +1415,7 @@ def _owned(e, x):
                 lv(e, "owned_m_id"),
                 lv(e, "owner_m_id"),
                 lv(e, "loans_m_id"),
+                *tm.thread_ids(e),
             ],
             type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
         ),
@@ -1463,6 +1473,99 @@ def _owned(e, x):
                 )
             ),
         ),
+    )
+    # The thread aspects (values.atz): `send` and `sync` as the constructor declared them, or derived from the element
+    # types it named (every element must pass the walk; the first refusal is the answer); `detach` when nothing in
+    # the value refers to a binding of a function: its under holds no lifetime level (its floor is none) and the type
+    # holds no loans.
+    for name in ["send", "sync"]:
+        x.append(
+            e.impl_interface(
+                e.v("owned"),
+                e.fld(e.v("values"), name + "_i"),
+                p(
+                    name,
+                    body(
+                        e,
+                        e.if_only(in_(e, name), ret_m(e, tm.thread_yes(e))),
+                        e.if_only(
+                            e.eq(e.fld(in_(e, "elems"), "len"), e.int_of(0)),
+                            ret_m(
+                                e,
+                                tm.thread_no(
+                                    e,
+                                    outer(e),
+                                    e.s(
+                                        "not declared " + name + " by its constructor (destructor.type_thread declares"
+                                        " it; a container derives it from its element types)"
+                                    ),
+                                ),
+                            ),
+                        ),
+                        e.foreach(
+                            in_(e, "elems"),
+                            "__el",
+                            e.seq(
+                                e.let(
+                                    "__er",
+                                    e.call(
+                                        e.lower(e.fld(e.v("values"), name + "_check")),
+                                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("__el"))),
+                                    ),
+                                ),
+                                e.if_only(
+                                    e.match_er(
+                                        e.v("__er"),
+                                        "__ok",
+                                        e.mb.as_(e.b(False), e.mb.types_bool()),
+                                        e.mb.as_(e.b(True), e.mb.types_bool()),
+                                    ),
+                                    ret_m(e, e.v("__er")),
+                                ),
+                            ),
+                        ),
+                        e.ret(tm.thread_yes(e)),
+                    ),
+                ),
+            )
+        )
+    x.append(
+        e.impl_interface(
+            e.v("owned"),
+            e.fld(e.v("values"), "detach_i"),
+            p(
+                "detach",
+                body(
+                    e,
+                    e.let("__fl", _floor_of(e, in_(e, "under"), e.tup())),
+                    e.if_only(
+                        e.fld(e.v("__fl"), "is_some"),
+                        ret_m(
+                            e,
+                            tm.thread_no(
+                                e,
+                                outer(e),
+                                e.cat(
+                                    e.s("holds a level "),
+                                    to_str(e, e.fld(e.fld(e.v("__fl"), "value"), "level")),
+                                    e.s(" reference of a lifetime set: it is tied to the function's bindings"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(e.eq(e.fld(in_(e, "loans"), "len"), e.int_of(0))),
+                        ret_m(
+                            e,
+                            tm.thread_no(
+                                e, outer(e), e.s("holds loans on bindings of the function: it may not outlive them")
+                            ),
+                        ),
+                    ),
+                    e.ret(tm.thread_yes(e)),
+                ),
+            ),
+        )
     )
     bind_wrapping(
         e,
@@ -1653,7 +1756,12 @@ def _olev(e, x):
         e.cat(e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "inner"))),
         dispatch(
             e,
-            [asp_id(e, "bind"), asp_id(e, "initial_bind"), lv(e, "leveled_m_id")],
+            [
+                asp_id(e, "bind"),
+                asp_id(e, "initial_bind"),
+                lv(e, "leveled_m_id"),
+                e.lower(e.fld(e.v("values"), "detach_id")),
+            ],
             type_aspect(e, xx(e), in_(e, "inner"), a(e, "key")),
         ),
         body(
@@ -1720,6 +1828,26 @@ def _olev(e, x):
                 )
             ),
         ),
+    )
+    # A leveled value lives at a level of a function's lifetime set: it never detaches from the function (values.atz's
+    # `detach_i`); `send` and `sync` are the inner owned type's (delegated above).
+    x.append(
+        e.impl_interface(
+            e.v("olev"),
+            e.fld(e.v("values"), "detach_i"),
+            p(
+                "detach",
+                tm.thread_no(
+                    e,
+                    outer(e),
+                    e.cat(
+                        e.s("lives at level "),
+                        to_str(e, in_(e, "level")),
+                        e.s(" of a lifetime set of the function: it may not outlive the function's bindings"),
+                    ),
+                ),
+            ),
+        )
     )
     bind_wrapping(
         e,
@@ -2909,6 +3037,7 @@ def _derive_fns(e, x):
             p("loc", e.types_loc()),
             p("under", ty(e)),
             p("destroy", e.mb.types_expr()),
+            p("elems", e.list_type(ty(e))),
         ),
         e.rec(p("type", ty(e)), p("own", ty(e)), p("ref", ty(e)), p("mut", ty(e))),
     )
@@ -2928,6 +3057,9 @@ def _derive_fns(e, x):
                         p("destroy", e.fld(e.v("arg"), "destroy")),
                         p("local", e.b(False)),
                         p("loans", e.list_new(lv(e, "loan_t"))),
+                        p("send", e.b(False)),
+                        p("sync", e.b(False)),
+                        p("elems", e.fld(e.v("arg"), "elems")),
                     ),
                     e.mb.eval_type(),
                 ),
@@ -2967,14 +3099,30 @@ def _derive_fns(e, x):
 
 def _ctor_fns(e, x):
     """`destructor.type({under, destroy})`: `{type, own, ref, mut}` for the plain type `under` and the staged body
-    `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.owning({under,
+    `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.type_thread({under,
+    destroy, send, sync})` is the same owned type declaring its thread answers (values.atz's `send_i`/`sync_i`:
+    whether a value may move to another thread, whether it may be shared between threads): the declaration is the
+    library author's assertion about what the under holds and the destroy does (as an unsafe impl is), checked by
+    nothing here. `h_type_elems`/`h_owning_elems` (`c_type_elems`, `c_owning_elems`: `{under, destroy[, new],
+    elems}`) derive the answers from the element types `elems` the value holds (a container's): the value moves
+    (is shared) when every element may, never when `elems` is empty. The other constructors declare nothing: false. `destructor.owning({under,
     destroy, new})` yields `new` too: the owning constructor over the constructor type `new` (whose call yields a raw
     `under` value), adopting what it yields, so a collection's `new` yields an owned value. `c_local(T)` is
     `destructor.local`'s: the owned local over the plain type `T` (one that does not drop, checked by
     `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
     `mut` are the plain borrow types over `T`.
     """
-    for name, with_new, local in [("c_type", False, False), ("c_owning", True, False), ("c_local", False, True)]:
+    for name, with_new, local, thread, elems in [
+        ("c_type", False, False, False, False),
+        ("c_type_thread", False, False, True, False),
+        ("c_type_elems", False, False, False, True),
+        ("c_owning", True, False, False, False),
+        ("c_owning_elems", True, False, False, True),
+        ("c_local", False, True, False, False),
+    ]:
+        send = a(e, "send") if thread else e.b(False)
+        sync = a(e, "sync") if thread else e.b(False)
+        elem_types = a(e, "elems") if elems else e.list_new(ty(e))
         if local:
             arg_t = ty(e)
             under = e.v("arg")
@@ -2984,6 +3132,8 @@ def _ctor_fns(e, x):
                 p("under", ty(e)),
                 p("destroy", e.mb.types_expr()),
                 *([p("new", e.mb.eval_value())] if with_new else []),
+                *([p("send", bool_t(e)), p("sync", bool_t(e))] if thread else []),
+                *([p("elems", e.list_type(ty(e)))] if elems else []),
             )
             under = a(e, "under")
             destroy = a(e, "destroy")
@@ -3005,6 +3155,9 @@ def _ctor_fns(e, x):
                             p("destroy", destroy),
                             p("local", e.b(local)),
                             p("loans", e.list_new(lv(e, "loan_t"))),
+                            p("send", send),
+                            p("sync", sync),
+                            p("elems", elem_types),
                         ),
                         e.mb.eval_type(),
                     ),
@@ -3070,6 +3223,15 @@ def _octor(e, x):
         "destructor.type",
         e.v("c_type"),
         ("rec", [("under", "type"), ("destroy", "expr")]),
+        result=tm.owner_result(("own", "type")),
+    )
+    tm.const_factory(
+        e,
+        x,
+        "type_thread_b",
+        "destructor.type_thread",
+        e.v("c_type_thread"),
+        ("rec", [("under", "type"), ("destroy", "expr"), ("send", "bool"), ("sync", "bool")]),
         result=tm.owner_result(("own", "type")),
     )
     tm.const_factory(
@@ -3203,6 +3365,9 @@ def module(e, variant="public"):
             p("destroy", e.mb.types_expr()),
             p("local", bool_t(e)),
             p("loans", e.list_type(e.v("loan_t"))),
+            p("send", bool_t(e)),
+            p("sync", bool_t(e)),
+            p("elems", e.list_type(ty(e))),
         ),
     )
     def_obj(
@@ -3274,6 +3439,10 @@ def module(e, variant="public"):
         e.ret(
             e.rec(
                 p("type", e.fld(e.v("octor_b"), "func")),
+                p("type_thread", e.fld(e.v("type_thread_b"), "func")),
+                p("h_type_thread", e.v("c_type_thread")),
+                p("h_type_elems", e.v("c_type_elems")),
+                p("h_owning_elems", e.v("c_owning_elems")),
                 p("local", e.fld(e.v("local_b"), "func")),
                 p("ref", e.v("c_ref")),
                 p("mut", e.v("c_mut")),

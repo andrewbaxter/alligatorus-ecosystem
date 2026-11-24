@@ -870,7 +870,7 @@ def _setup(e, tg, lay, with_values, out):
         e.let(
             "owned_r",
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.lower(e.fld(e.v("destructor"), "h_owning_elems")),
                 e.rec(
                     p("under", e.v("raw")),
                     p(
@@ -878,6 +878,8 @@ def _setup(e, tg, lay, with_values, out):
                         e.stage(e.call(e.lower(e.v("free_table")), e.v("self"))),
                     ),
                     p("new", e.v("new")),
+                    # the table moves (is shared) when its keys and values do
+                    p("elems", e.list_new(ty(e), e.v("key"), *([e.v("value")] if with_values else []))),
                 ),
             ),
         )

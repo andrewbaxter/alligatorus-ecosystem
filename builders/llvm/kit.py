@@ -96,6 +96,27 @@ class Kit:
         e = self.e
         return e.call(self.llvm("record"), e.rec(*[p(f, e.v(t)) for f, t in fields]))
 
+    def atomic(self, out, name, kind, params, ret, op="", ordering="seq_cst", failure=""):
+        """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over
+        the parameter type bindings `params` and the result type binding `ret`; `op` the rmw operation, `ordering`
+        the memory ordering (`failure` a cmpxchg's on failure)."""
+        e = self.e
+        out.append(
+            e.let(
+                name,
+                e.call(
+                    self.llvm("atomic_fn"),
+                    e.rec(
+                        p("kind", e.s(kind)),
+                        p("op", e.s(op)),
+                        p("ordering", e.s(ordering)),
+                        p("failure", e.s(failure)),
+                        p("ty", self.fn_t(params, ret)),
+                    ),
+                ),
+            )
+        )
+
     def global_(self, out, name, ty):
         """A zeroed global of the type binding `ty`, a dependency bound under `name` (`gptr(name)` its address)."""
         e = self.e
