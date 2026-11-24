@@ -169,6 +169,10 @@ SYS_IMPORTERS = (
 # The modules importing no llvm target, by project: (name, builder module, args).
 FREE = {
     "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
+    "jvm": [
+        ("jvm-classfile.atz", "classfile", ()),
+        ("jvm-classfile-test.atz", "classfile_test", ()),
+    ],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),

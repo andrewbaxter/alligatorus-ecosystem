@@ -1,0 +1,121 @@
+version 65.0
+pool entries 146
+class T
+super java/lang/Object
+  Utf8 83
+  Integer 1
+  Float 1
+  Long 1
+  Double 2
+  Class 13
+  String 3
+  Fieldref 2
+  Methodref 13
+  InterfaceMethodref 1
+  NameAndType 19
+  MethodHandle 3
+  MethodType 1
+  InvokeDynamic 3
+fields
+  BIG J flags 24
+    ConstantValue 9
+      attr bytes same
+  RATE D flags 24
+    ConstantValue 17
+      attr bytes same
+  HALF F flags 24
+    ConstantValue 92
+      attr bytes same
+  LIMIT I flags 24
+    ConstantValue 94
+      attr bytes same
+  counter I flags 8
+methods
+  <init> ()V flags 1
+    Code stack 1 locals 1 bytes 5 handlers 0
+      insns 3: . invokespecial .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  dense (I)I flags 8
+    Code stack 1 locals 1 bytes 46 handlers 0
+      insns 12: . tableswitch bipush . bipush . bipush . bipush . . .
+      insns bytes same
+      LineNumberTable 6
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      StackMapTable frames 5
+        attr bytes same
+      attr bytes same
+  sparse (I)I flags 8
+    Code stack 1 locals 1 bytes 44 handlers 0
+      insns 10: . lookupswitch . . . . . . . .
+      insns bytes same
+      LineNumberTable 5
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      StackMapTable frames 4
+        attr bytes same
+      attr bytes same
+  loop (I)J flags 8
+    Code stack 6 locals 5 bytes 57 handlers 0
+      insns 30: . . . . . . if_icmpge . . . . if_icmpge . . . . . . . . iinc goto wide wide iinc goto . ldc2_w . .
+      insns bytes same
+      LineNumberTable 9
+        attr bytes same
+      LocalVariableTable 4
+        attr bytes same
+      StackMapTable frames 4
+        attr bytes same
+      attr bytes same
+  safe (Ljava/lang/String;)D flags 8
+    Code stack 4 locals 2 bytes 14 handlers 1
+      insns 8: . invokestatic ldc2_w . . . ldc2_w .
+      insns bytes same
+      LineNumberTable 3
+        attr bytes same
+      LocalVariableTable 2
+        attr bytes same
+      StackMapTable frames 1
+        attr bytes same
+      attr bytes same
+  show (ILjava/lang/Object;)Ljava/lang/String; flags 8
+    Code stack 2 locals 3 bytes 23 handlers 0
+      insns 9: invokedynamic . . . invokeinterface . invokestatic invokedynamic .
+      insns bytes same
+      LineNumberTable 2
+        attr bytes same
+      LocalVariableTable 3
+        attr bytes same
+      attr bytes same
+  main ([Ljava/lang/String;)V flags 9
+    Code stack 4 locals 1 bytes 48 handlers 0
+      insns 21: . invokestatic sipush invokestatic . . invokestatic . . putstatic getstatic getstatic . . invokestatic invokestatic ldc invokestatic invokedynamic invokevirtual .
+      insns bytes same
+      LineNumberTable 3
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  lambda$show$0 (I)I flags 4106
+    Code stack 2 locals 1 bytes 4 handlers 0
+      insns 4: . . . .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+class attributes
+  SourceFile T.java
+    attr bytes same
+  BootstrapMethods 3
+    attr bytes same
+  InnerClasses 1
+    attr bytes same
+class bytes same

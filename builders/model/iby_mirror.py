@@ -132,6 +132,8 @@ class Mirror:
         self.enums = []
         self.blk = []
         self.scopes = []
+        # the schema the nodes are made in (`run_multi` binds one per build; `run` the one `<name>_s`)
+        self.schema_var = f"{name}_s"
 
     # --- bindings ---
 
@@ -197,7 +199,7 @@ class Mirror:
         self.scopes = []
         self.blk = []
         if emitting:
-            self.blk.append(self.e.let(f"{self.name}_s", self.ib("schema", self.e.tup())))
+            self.blk.append(self.e.let(self.schema_var, self.ib("schema", self.e.tup())))
         return self
 
     def _emit_model(self):
@@ -252,7 +254,7 @@ class Mirror:
             self.ib(
                 "scope",
                 e.rec(
-                    p("schema", e.v(f"{self.name}_s")),
+                    p("schema", e.v(self.schema_var)),
                     p("id", e.s(id_)),
                     p("prefix", e.s(prefix)),
                     p("read", e.b(read)),
@@ -266,7 +268,7 @@ class Mirror:
 
     def procedure(self, id_):
         e = self.e
-        v = self.let("pr", self.ib("procedure", e.rec(p("schema", e.v(f"{self.name}_s")), p("id", e.s(id_)))))
+        v = self.let("pr", self.ib("procedure", e.rec(p("schema", e.v(self.schema_var)), p("id", e.s(id_)))))
         return Scope(self, v, procedure=True)
 
     def connect(self, a, b):
@@ -919,3 +921,32 @@ def run_parts(m, build):
     m.blk = []
     build(m)
     return head, m.blk
+
+
+def run_multi(m, builds):
+    """`builds`: (suffix, build) pairs, schemas sharing one model (a value one schema's custom node reads with
+    another schema's generated functions must be of the one model). Every build runs once to infer the types, the
+    model is emitted once, then each build's statements are emitted with its schema bound as `<name>_<suffix>_s`.
+    Yields (the model's statements, {suffix: the schema's statements}); `root_type` sees every build's scopes."""
+    records, unions = {}, {}
+    for _, build in builds:
+        build(m.reset(False))
+        for o in m.objs:
+            records[o.type_name] = [(f, o.fields[f].type()) for f in o.order]
+        for en in m.enums:
+            unions.setdefault(en.type_name, en.variant_types())
+    m.reset(True)
+    m.records, m.unions = records, unions
+    m._emit_model()
+    head = m.blk
+    out = {}
+    scopes = []
+    for suffix, build in builds:
+        m.schema_var = f"{m.name}_{suffix}_s"
+        m.reset(True)
+        m.records, m.unions = records, unions
+        build(m)
+        out[suffix] = m.blk
+        scopes += m.scopes
+    m.scopes = scopes
+    return head, out

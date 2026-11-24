@@ -1,0 +1,11 @@
+{
+  "module": "../../code/jvm/jvm-classfile-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "jvm-classfile-test.expected"
+  ]
+}
