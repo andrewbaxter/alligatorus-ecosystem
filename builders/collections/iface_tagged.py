@@ -26,7 +26,7 @@ from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
 from ..memory import lifetimes
-from ..memory.borrows import bind_exports, binding_t, consume_through_cell
+from ..memory.borrows import bind_exports, binding_type, consume_through_cell
 from ..target_mb import (
     TargetLlvm,
     argument,
@@ -337,7 +337,7 @@ def _objects(builder, statements):
                     builder,
                     interface_call(
                         builder,
-                        binding_t(builder),
+                        binding_type(builder),
                         "drop",
                         builder.call_method(builder.use("interface_cell"), "get", builder.tuple()),
                         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),

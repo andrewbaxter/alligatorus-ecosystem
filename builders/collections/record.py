@@ -42,7 +42,7 @@ from ..memory.destructor import (
     refuse_borrow_part,
     floor_none,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
 )
 from ..core import values
 from ..memory import destructor, lifetimes
@@ -290,7 +290,7 @@ def record_handle(builder, statements, description):
         field=field_body,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "record_handle")
+    levels_implementation(builder, statements, "record_handle")
 
 
 def codes_sequence(builder, codes):

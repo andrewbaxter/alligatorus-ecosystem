@@ -23,7 +23,7 @@ from ..memory.destructor import (
     floor_join,
     floor_none,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
     refuse_borrow_part,
 )
 from ..target_mb import (
@@ -475,7 +475,7 @@ def _idmap_handle_type(builder, statements):
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "idmap_handle")
+    levels_implementation(builder, statements, "idmap_handle")
 
     def dependency(kind):
         return builder.lower(builder.use("method_" + kind))

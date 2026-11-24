@@ -42,7 +42,7 @@ from . import destructor
 from ..core import values
 from ..eco_mb import entry
 from ..collections.vec import size_of
-from .destructor import floor_join, floor_none, levels_dispatch, levels_impl, refuse_borrow_part
+from .destructor import floor_join, floor_none, levels_dispatch, levels_implementation, refuse_borrow_part
 from ..target_mb import (
     Fail,
     TargetLlvm,
@@ -346,7 +346,7 @@ def _handle(builder, out, object_name, description, kinds):
         kinds=kinds,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, out, object_name)
+    levels_implementation(builder, out, object_name)
 
     def method_body(kind):
         # the element's place, used through its type's element aspect (host: the code value itself)

@@ -145,9 +145,9 @@ from . import lifetimes
 from .borrows import (
     bind_exports,
     bind_wrapping,
-    binding_t,
+    binding_type,
     binding_use,
-    bk,
+    borrow_kind,
     branch_check,
     cast_held,
     concatenate_in_method,
@@ -162,7 +162,7 @@ from .borrows import (
     field_statements,
     inner_merge,
     inners_let,
-    is_lb_over,
+    is_borrow_type_over,
     is_owner_over,
     is_raw_key,
     kind_equal,
@@ -173,8 +173,8 @@ from .borrows import (
     loans_add,
     loans_release,
     borrow_union_dispatch,
-    rref,
-    rstate_t,
+    root_reference,
+    root_state_type,
     state_copy,
     states_merge,
     must,
@@ -182,21 +182,21 @@ from .borrows import (
     origin_of,
     raw_method,
     record_xx_loc,
-    ref_make_er,
+    reference_make_eresult,
     reference_make_in_method,
     retag,
     retag_in_method,
     retag_use,
     root_drop_eresult,
-    root_drop_m,
+    root_drop_in_method,
     same_set,
     setter_get_inner,
     setter_set,
     setter_set_inner,
     setter_type,
     slot_retagged,
-    tr,
-    use_m,
+    tracker,
+    use_in_method,
     wrap_in_method,
 )
 
@@ -299,7 +299,7 @@ def _host_functions(builder, out):
                     ),
                 ),
             ),
-            builder.let("entries", builder.map_new(builder.module_builder.types_constkey(), binding_t(builder))),
+            builder.let("entries", builder.map_new(builder.module_builder.types_constkey(), binding_type(builder))),
             builder.call_method(
                 builder.use("entries"),
                 "put",
@@ -822,7 +822,7 @@ def _copy_destination(builder, destination):
 
 def _borrow_destination(builder, destination):
     """Whether `destination` is a borrow type over this reference's under or over a type it converts to (an upcast)."""
-    return is_lb_over(builder, _reference_under(builder), destination)
+    return is_borrow_type_over(builder, _reference_under(builder), destination)
 
 
 def _owned_binding(builder, inner, owned, moved, state, id_, levels):
@@ -847,8 +847,8 @@ def _owned_binding_new(builder, inner, owned, result_inner_type):
         inner,
         owned,
         builder.boolean(False),
-        builder.call_method(tr(builder), "state_new", builder.tuple()),
-        builder.call_method(tr(builder), "next_id", builder.tuple()),
+        builder.call_method(tracker(builder), "state_new", builder.tuple()),
+        builder.call_method(tracker(builder), "next_id", builder.tuple()),
         _level_new(builder, owned, result_inner_type),
     )
 
@@ -1129,7 +1129,7 @@ def _levels_release(builder, levels, state, fail):
                     builder.let(
                         "__unstaked",
                         builder.call_method(
-                            tr(builder),
+                            tracker(builder),
                             "unstake",
                             builder.record(entry("state", state), entry("id", builder.use("__held_id"))),
                         ),
@@ -1325,7 +1325,7 @@ def _owned_binding_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned_binding"),
-            binding_t(builder),
+            binding_type(builder),
             entry(
                 "use",
                 builder.sequence(
@@ -1458,7 +1458,7 @@ def _owned_binding_implementation(builder, out):
                                     builder,
                                     interface_call(
                                         builder,
-                                        binding_t(builder),
+                                        binding_type(builder),
                                         "drop",
                                         builder.call_method(builder.use("hold"), "get", builder.tuple()),
                                         record_xx_loc(builder),
@@ -1485,7 +1485,7 @@ def _owned_binding_implementation(builder, out):
                 "fork",
                 _owned_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "owned"),
                     inner_field(builder, "moved"),
                     state_copy(builder, state()),
@@ -1579,12 +1579,12 @@ def _owned_binding_implementation(builder, out):
                         ),
                     ),
                     inner_merge(builder, "__merge_errors"),
-                    target_mb.fail_gathered(builder, "__merge_errors", fail_result(builder, binding_t(builder))),
+                    target_mb.fail_gathered(builder, "__merge_errors", fail_result(builder, binding_type(builder))),
                     target_mb.part_value(builder, "merged_levels"),
                     target_mb.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
-                            binding_t(builder),
+                            binding_type(builder),
                             _owned_binding(
                                 builder,
                                 builder.use("merged"),
@@ -1852,7 +1852,7 @@ def _owned(builder, out):
                                 builder,
                                 inner_field(builder, "under"),
                                 argument(builder, "cv"),
-                                bk(builder, True),
+                                borrow_kind(builder, True),
                                 builder.use("mutable_type"),
                                 code_value_type(builder),
                             ),
@@ -1961,7 +1961,7 @@ def _owned(builder, out):
                             builder,
                             interface_call(
                                 builder,
-                                binding_t(builder),
+                                binding_type(builder),
                                 "drop",
                                 builder.field(builder.use("__temporary_bound"), "binding"),
                                 record_xx_loc(builder),
@@ -2158,9 +2158,9 @@ def _owned_reference(builder, out):
     )
 
     def use_(kind, result_inner_type):
-        return use_m(
+        return use_in_method(
             builder,
-            origin_of(builder, rref(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
+            origin_of(builder, root_reference(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
             empty_path(builder),
             kind,
             builder.option_none(int_type(builder)),
@@ -2180,7 +2180,7 @@ def _owned_reference(builder, out):
                         inner_field(builder, "moved"),
                         return_method(builder, error_code_value(builder, loc(builder), "use of a moved owned value")),
                     ),
-                    builder.let("__use", use_(bk(builder, False), code_value_type(builder))),
+                    builder.let("__use", use_(borrow_kind(builder, False), code_value_type(builder))),
                     builder.return_(
                         ok_code_value(
                             builder,
@@ -2268,8 +2268,10 @@ def _owned_reference(builder, out):
                 borrow_union_dispatch(
                     builder,
                     _reference_under(builder),
-                    bk(builder, True),
-                    origin_of(builder, rref(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
+                    borrow_kind(builder, True),
+                    origin_of(
+                        builder, root_reference(builder, inner_field(builder, "id"), inner_field(builder, "setter"))
+                    ),
                     empty_path(builder),
                     builder.option_none(int_type(builder)),
                     builder.list_new(lower_use(builder, "loan_type")),
@@ -2354,7 +2356,7 @@ def _owned_reference(builder, out):
                             ),
                             unwrap_code_value_method(
                                 builder,
-                                ref_make_er(
+                                reference_make_eresult(
                                     builder,
                                     _reference_under(builder),
                                     argument(builder, "cv"),
@@ -2369,7 +2371,7 @@ def _owned_reference(builder, out):
                                         "__viewed_borrow",
                                         unwrap_code_value_method(
                                             builder,
-                                            ref_make_er(
+                                            reference_make_eresult(
                                                 builder,
                                                 builder.use("destination_under"),
                                                 unwrap_code_value_method(
@@ -2405,13 +2407,17 @@ def _owned_reference(builder, out):
                                     builder.boolean(True),
                                     origin_of(
                                         builder,
-                                        rref(builder, inner_field(builder, "id"), inner_field(builder, "setter")),
+                                        root_reference(
+                                            builder, inner_field(builder, "id"), inner_field(builder, "setter")
+                                        ),
                                     ),
                                     empty_path(builder),
                                     cast_held(
                                         builder,
                                         builder.use("borrow_kind"),
-                                        rref(builder, inner_field(builder, "id"), inner_field(builder, "setter")),
+                                        root_reference(
+                                            builder, inner_field(builder, "id"), inner_field(builder, "setter")
+                                        ),
                                         empty_path(builder),
                                         code_value_type(builder),
                                     ),
@@ -2443,7 +2449,7 @@ def _owned_reference(builder, out):
                             builder, xx(builder), argument(builder, "dest_type"), "level_type_interface", "under"
                         ),
                     ),
-                    builder.let("__use", use_(bk(builder, False), code_value_type(builder))),
+                    builder.let("__use", use_(borrow_kind(builder, False), code_value_type(builder))),
                     *_level_find(
                         builder, inner_field(builder, "level_records"), builder.use("level_set"), "__level_found"
                     ),
@@ -2476,25 +2482,27 @@ def _owned_reference(builder, out):
                         builder.sequence(
                             # the level holds a shared borrow of the binding: no mutable borrow (an assignment
                             # through one) while a reference at this level is alive
-                            builder.let("__held_borrow", builder.call_method(tr(builder), "next_id", builder.tuple())),
+                            builder.let(
+                                "__held_borrow", builder.call_method(tracker(builder), "next_id", builder.tuple())
+                            ),
                             builder.let(
                                 "__held_registration",
                                 unwrap_method(
                                     builder,
                                     builder.call_method(
-                                        tr(builder),
+                                        tracker(builder),
                                         "borrow",
                                         builder.record(
                                             entry("xx", xx(builder)),
                                             entry("loc", loc(builder)),
                                             entry(
                                                 "root",
-                                                rref(
+                                                root_reference(
                                                     builder, inner_field(builder, "id"), inner_field(builder, "setter")
                                                 ),
                                             ),
                                             entry("path", empty_path(builder)),
-                                            entry("kind", bk(builder, False)),
+                                            entry("kind", borrow_kind(builder, False)),
                                             entry("id", builder.use("__held_borrow")),
                                             entry("via", builder.list_new(int_type(builder))),
                                         ),
@@ -2550,16 +2558,16 @@ def _owned_reference(builder, out):
                             is_equal(builder, xx(builder), _reference_under(builder), builder.use("level_under")),
                             unwrap_code_value_method(
                                 builder,
-                                ref_make_er(
+                                reference_make_eresult(
                                     builder,
                                     builder.use("level_under"),
                                     builder.use("reference_value"),
-                                    bk(builder, False),
+                                    borrow_kind(builder, False),
                                 ),
                             ),
                             unwrap_code_value_method(
                                 builder,
-                                ref_make_er(
+                                reference_make_eresult(
                                     builder,
                                     builder.use("level_under"),
                                     unwrap_code_value_method(
@@ -2572,7 +2580,7 @@ def _owned_reference(builder, out):
                                             builder.use("reference_value"),
                                         ),
                                     ),
-                                    bk(builder, False),
+                                    borrow_kind(builder, False),
                                 ),
                             ),
                         ),
@@ -2608,7 +2616,9 @@ def _owned_reference(builder, out):
                                                 builder.option_some(eval_type(builder), inner_field(builder, "owned")),
                                                 builder.option_none(eval_type(builder)),
                                             ),
-                                            rref(builder, inner_field(builder, "id"), inner_field(builder, "setter")),
+                                            root_reference(
+                                                builder, inner_field(builder, "id"), inner_field(builder, "setter")
+                                            ),
                                             code_value_type(builder),
                                         ),
                                     ),
@@ -2623,7 +2633,7 @@ def _owned_reference(builder, out):
             builder.if_only(
                 _copy_destination(builder, argument(builder, "dest_type")),
                 builder.sequence(
-                    builder.let("__use", use_(bk(builder, False), code_value_type(builder))),
+                    builder.let("__use", use_(borrow_kind(builder, False), code_value_type(builder))),
                     builder.let(
                         "copy_value",
                         retag_in_method(
@@ -2691,8 +2701,8 @@ def _owned_reference(builder, out):
         wrap=lambda result: wrap_in_method(
             builder,
             result,
-            bk(builder, True),
-            origin_of(builder, rref(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
+            borrow_kind(builder, True),
+            origin_of(builder, root_reference(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
             empty_path(builder),
             argument(builder, "key"),
             builder.option_none(int_type(builder)),
@@ -2715,7 +2725,8 @@ def _owned_reference(builder, out):
                             _reference_under(builder),
                             argument(builder, "value"),
                             origin_of(
-                                builder, rref(builder, inner_field(builder, "id"), inner_field(builder, "setter"))
+                                builder,
+                                root_reference(builder, inner_field(builder, "id"), inner_field(builder, "setter")),
                             ),
                             empty_path(builder),
                             builder.option_none(int_type(builder)),
@@ -2821,7 +2832,7 @@ def _owned_reference(builder, out):
                     ),
                     builder.let(
                         "__root_drop",
-                        root_drop_m(builder, builder.use("__state"), "reassigned", code_value_type(builder)),
+                        root_drop_in_method(builder, builder.use("__state"), "reassigned", code_value_type(builder)),
                     ),
                     builder.let(
                         "old_destroy_code",
@@ -2972,7 +2983,7 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
         _levels_release(
             builder, builder.use("level_records"), builder.use("moving_state"), fail_result(builder, result_type)
         ),
-        builder.let("__root_drop", root_drop_m(builder, builder.use("moving_state"), "moved", result_type)),
+        builder.let("__root_drop", root_drop_in_method(builder, builder.use("moving_state"), "moved", result_type)),
         builder.let(
             "__moved",
             setter_set(
@@ -3218,7 +3229,7 @@ def levels_dispatch(builder):
     return (builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")), outer(builder))
 
 
-def levels_impl(builder, out, object_name):
+def levels_implementation(builder, out, object_name):
     """Statement: the aggregate type `object_name` implements destructor's `levels_interface` with its `floor` field."""
     out.append(
         builder.implement_interface(
@@ -3803,7 +3814,7 @@ def _constructor_functions(builder, out):
                                 key_name,
                                 borrow_type(
                                     builder,
-                                    bk(builder, kind == "mut"),
+                                    borrow_kind(builder, kind == "mut"),
                                     under,
                                     # an owned local's are the plain borrow types over its under (`lifetimes.ref(T)`
                                     # / `mut(T)`): nothing drops, so assigning through one destroys nothing
@@ -4017,7 +4028,7 @@ def module(builder, variant="public"):
     )
     define_interface(builder, out, "levels_interface", entry("floor", builder.use("floor_type")))
     tracking_fields = [
-        entry("state", rstate_t(builder, module=True)),
+        entry("state", root_state_type(builder, module=True)),
         entry("id", int_type(builder)),
         entry("level_records", builder.use("level_records_type")),
     ]
@@ -4026,7 +4037,7 @@ def module(builder, variant="public"):
         out,
         "owned_reference_interface",
         entry("owned", eval_type(builder)),
-        entry("inner", binding_t(builder)),
+        entry("inner", binding_type(builder)),
         entry("setter", setter_type(builder)),
         entry("moved", bool_type(builder)),
         *tracking_fields,
@@ -4060,7 +4071,7 @@ def module(builder, variant="public"):
         "owned_binding",
         "owned binding",
         builder.record(
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("owned", eval_type(builder)),
             entry("moved", bool_type(builder)),
             *tracking_fields,
@@ -4085,7 +4096,7 @@ def module(builder, variant="public"):
         "owned reference type",
         builder.record(
             entry("owned", eval_type(builder)),
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("setter", setter_type(builder)),
             entry("moved", bool_type(builder)),
             *tracking_fields,
@@ -4113,9 +4124,9 @@ def module(builder, variant="public"):
         builder.record(entry("ref", eval_type(builder)), entry("self", code_value_type(builder))),
     )
     for field_name, field_type in [
-        ("inner", binding_t(builder)),
+        ("inner", binding_type(builder)),
         ("moved", bool_type(builder)),
-        ("state", rstate_t(builder, module=True)),
+        ("state", root_state_type(builder, module=True)),
         ("id", int_type(builder)),
         ("level_records", builder.use("level_records_type")),
         ("owned", eval_type(builder)),

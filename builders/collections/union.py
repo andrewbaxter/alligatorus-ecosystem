@@ -38,7 +38,7 @@ from ..core import elem_view, values
 from ..eco_mb import entry
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
-from ..memory.destructor import floor_none, levels_impl, refuse_borrow_part
+from ..memory.destructor import floor_none, levels_implementation, refuse_borrow_part
 from ..target_mb import (
     bind_value_aspects,
     drop_aspect,
@@ -296,7 +296,7 @@ def _objects(builder, statements):
             *[entry(field_name, inner_field(builder, field_name)) for field_name in BASE],
         )
     )
-    levels_impl(builder, statements, "union_type")
+    levels_implementation(builder, statements, "union_type")
     statements.append(
         builder.implement_interface(
             builder.use("union_type"),

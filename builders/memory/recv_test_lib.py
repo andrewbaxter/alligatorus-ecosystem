@@ -16,7 +16,7 @@ the owned type exists."""
 from ..core import values
 from ..eco_mb import entry
 from ..memory import destructor
-from ..memory.destructor import floor_none, levels_dispatch, levels_impl
+from ..memory.destructor import floor_none, levels_dispatch, levels_implementation
 from ..target_mb import (
     TargetLlvm,
     argument,
@@ -232,7 +232,7 @@ def module(builder):
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, out, "cell_handle")
+    levels_implementation(builder, out, "cell_handle")
 
     def method_body(name):
         if name == "add":

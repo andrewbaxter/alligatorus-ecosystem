@@ -36,7 +36,7 @@ from ..memory.destructor import (
     floor_none,
     floor_join,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
 )
 from ..target_mb import (
     bool_type,
@@ -1194,7 +1194,7 @@ def _table_handle_type(builder, statements, target, layout, with_values):
         kinds={method: KINDS[method] for method in methods},
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "table_handle")
+    levels_implementation(builder, statements, "table_handle")
 
     def dependency(kind):
         return builder.lower(builder.use("clear" if kind == "clear" else "method_" + kind))

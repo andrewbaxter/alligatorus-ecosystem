@@ -2050,7 +2050,9 @@ def module(builder):
                             builder.let("cast_any_raw", _raw_of(builder, builder.option_none(string_type(builder)))),
                             builder.let(
                                 "cast_pointer",
-                                borrows.ref_type(builder, builder.use("cast_any_raw"), borrows.bk(builder, False)),
+                                borrows.ref_type(
+                                    builder, builder.use("cast_any_raw"), borrows.borrow_kind(builder, False)
+                                ),
                             ),
                             builder.let(
                                 "cast_option_types",

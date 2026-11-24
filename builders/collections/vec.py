@@ -42,7 +42,7 @@ from ..memory.destructor import (
     floor_none,
     floor_join,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
 )
 from ..target_mb import (
     bind_value_aspects,
@@ -1027,7 +1027,7 @@ def _vec_handle_type(builder, statements):
         extra_dispatch=[levels_dispatch(builder)],
         place_keys={"data": builder.lower(builder.use("data_key"))},
     )
-    levels_impl(builder, statements, "vec_handle")
+    levels_implementation(builder, statements, "vec_handle")
 
     def dependency(kind):
         dependency_name = "method_" + kind

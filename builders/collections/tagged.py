@@ -19,24 +19,24 @@ the borrows of it."""
 from .. import target_mb
 from ..eco_mb import entry
 from ..memory.borrows import (
-    bk,
+    borrow_kind,
     cast_held,
     drop_value,
     empty_path,
-    is_lb_over,
+    is_borrow_type_over,
     is_owner_over,
     borrow_type,
     borrow_type_field,
-    ref_make_er,
+    reference_make_eresult,
     origin_of,
-    root_drop_m,
-    rref,
-    rstate_t,
+    root_drop_in_method,
+    root_reference,
+    root_state_type,
     slot_retagged,
     state_copy,
     states_merge,
-    tr,
-    use_m,
+    tracker,
+    use_in_method,
 )
 from ..target_mb import (
     drop_aspect_id,
@@ -257,7 +257,9 @@ def _union_binding_with(builder, union_binding, pair, active, moved):
 def _union_binding_origin(builder, union_binding, setter):
     """The provenance of a reference to the union binding `union_binding`: the binding as the root, reached through
     `setter` (the reference's handle)."""
-    return origin_of(builder, rref(builder, builder.call_method(union_binding, "id", builder.tuple()), setter))
+    return origin_of(
+        builder, root_reference(builder, builder.call_method(union_binding, "id", builder.tuple()), setter)
+    )
 
 
 def _union_binding_use(builder, union_binding, kind, return_type):
@@ -265,7 +267,7 @@ def _union_binding_use(builder, union_binding, kind, return_type):
     checked against the borrows of it)."""
     return builder.let(
         "__use",
-        use_m(
+        use_in_method(
             builder,
             _union_binding_origin(builder, union_binding, inner_field(builder, "setter")),
             empty_path(builder),
@@ -453,8 +455,8 @@ def _bound_of(builder, shape, tagged_type, bind_result, bind_result_type):
                             lambda i: builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
                             "moved_none",
                         ),
-                        builder.call_method(tr(builder), "state_new", builder.tuple()),
-                        builder.call_method(tr(builder), "next_id", builder.tuple()),
+                        builder.call_method(tracker(builder), "state_new", builder.tuple()),
+                        builder.call_method(tracker(builder), "next_id", builder.tuple()),
                     ),
                 ),
             ),
@@ -497,7 +499,7 @@ def bound(builder, shape, statements):
             entry("pair", binding_interface),
             entry("active", ints_type),
             entry("moved", bools_type),
-            entry("state", rstate_t(builder, module=True)),
+            entry("state", root_state_type(builder, module=True)),
             entry("id", int_type(builder)),
         ),
     )
@@ -505,7 +507,7 @@ def bound(builder, shape, statements):
     target_mb.accessor(builder, statements, "union_binding", "pair", binding_interface)
     target_mb.accessor(builder, statements, "union_binding", "active", ints_type)
     target_mb.accessor(builder, statements, "union_binding", "moved", bools_type)
-    target_mb.accessor(builder, statements, "union_binding", "state", rstate_t(builder, module=True))
+    target_mb.accessor(builder, statements, "union_binding", "state", root_state_type(builder, module=True))
     target_mb.accessor(builder, statements, "union_binding", "id", int_type(builder))
     statements.append(
         builder.implement_interface(
@@ -738,7 +740,7 @@ def bound(builder, shape, statements):
                     builder,
                     builder.let(
                         "__root_drop",
-                        root_drop_m(
+                        root_drop_in_method(
                             builder, inner_field(builder, "state"), "dropped (union binding)", code_type(builder)
                         ),
                     ),
@@ -966,7 +968,7 @@ def _union_reference_take(builder, shape, return_type):
     tagged_type = inner_field(builder, "tagged_type")
     return [
         *_union_binding_get(builder, return_type),
-        _union_binding_use(builder, builder.use("union_binding"), bk(builder, True), return_type),
+        _union_binding_use(builder, builder.use("union_binding"), borrow_kind(builder, True), return_type),
         _refuse_moved(builder, shape, builder.use("union_binding"), return_type, ": the union can't be taken whole"),
         builder.let(
             "taken_pair_value",
@@ -1255,7 +1257,7 @@ def _bound_ref(builder, shape, statements):
         or_bool(
             builder,
             is_equal(builder, xx(builder), tagged_type, argument(builder, "dest_type")),
-            is_lb_over(builder, tagged_type, argument(builder, "dest_type")),
+            is_borrow_type_over(builder, tagged_type, argument(builder, "dest_type")),
         ),
         body(
             builder,
@@ -1290,7 +1292,7 @@ def _bound_ref(builder, shape, statements):
                 "borrow_value",
                 unwrap_method(
                     builder,
-                    ref_make_er(
+                    reference_make_eresult(
                         builder,
                         builder.use("borrow_under"),
                         builder.if_else(
@@ -1330,7 +1332,7 @@ def _bound_ref(builder, shape, statements):
                     cast_held(
                         builder,
                         builder.use("borrow_kind"),
-                        rref(
+                        root_reference(
                             builder,
                             builder.call_method(union_binding, "id", builder.tuple()),
                             inner_field(builder, "setter"),
@@ -1551,7 +1553,7 @@ def _bound_ref(builder, shape, statements):
                     *_union_binding_get(builder, code_value_type(builder)),
                     builder.let(
                         "__root_drop",
-                        root_drop_m(
+                        root_drop_in_method(
                             builder,
                             builder.call_method(union_binding, "state", builder.tuple()),
                             "reassigned",
@@ -1692,7 +1694,7 @@ def _bound_ref(builder, shape, statements):
                 body(
                     builder,
                     *_union_binding_get(builder, code_value_type(builder)),
-                    _union_binding_use(builder, union_binding, bk(builder, False), code_value_type(builder)),
+                    _union_binding_use(builder, union_binding, borrow_kind(builder, False), code_value_type(builder)),
                     builder.let(
                         "taken_pair_value",
                         _use(
@@ -1736,7 +1738,9 @@ def _bound_ref(builder, shape, statements):
                     _union_binding_use(
                         builder,
                         union_binding,
-                        builder.if_else(builder.use("extracted_drops"), bk(builder, True), bk(builder, False)),
+                        builder.if_else(
+                            builder.use("extracted_drops"), borrow_kind(builder, True), borrow_kind(builder, False)
+                        ),
                         code_value_type(builder),
                     ),
                     builder.if_only(
@@ -1870,7 +1874,7 @@ def _union_drop(builder, shape, statements):
                     *_union_binding_get(builder, code_value_type(builder)),
                     builder.let(
                         "__root_drop",
-                        root_drop_m(
+                        root_drop_in_method(
                             builder,
                             builder.call_method(union_binding, "state", builder.tuple()),
                             "dropped",

@@ -67,7 +67,7 @@ from ..target_mb import (
 )
 from . import borrows, lifetimes
 from .borrows import (
-    binding_t,
+    binding_type,
     binding_use,
     delegate_field,
     dispatch,
@@ -273,7 +273,7 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
     out.append(
         builder.implement_interface(
             builder.use(object_name),
-            binding_t(builder),
+            binding_type(builder),
             entry(
                 "use",
                 retag_use(
@@ -295,13 +295,13 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
             entry(
                 "drop",
                 interface_call(
-                    builder, binding_t(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
+                    builder, binding_type(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
                 ),
             ),
             entry(
                 "fork",
                 make(
-                    target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "holder"),
                 ),
             ),
@@ -309,7 +309,7 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
                 "merge",
                 body(
                     builder,
-                    builder.let("inners", builder.list_new(binding_t(builder))),
+                    builder.let("inners", builder.list_new(binding_type(builder))),
                     builder.foreach(
                         argument(builder, "others"),
                         "other",
@@ -326,17 +326,17 @@ def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, mak
                             builder,
                             interface_call(
                                 builder,
-                                binding_t(builder),
+                                binding_type(builder),
                                 "merge",
                                 inner_field(builder, "inner"),
                                 record_xx_loc(builder, entry("others", builder.use("inners"))),
                             ),
-                            binding_t(builder),
+                            binding_type(builder),
                         ),
                     ),
                     builder.return_(
                         builder.eresult_ok(
-                            binding_t(builder), make(builder.use("merged"), inner_field(builder, "holder"))
+                            binding_type(builder), make(builder.use("merged"), inner_field(builder, "holder"))
                         )
                     ),
                 ),
@@ -529,7 +529,7 @@ def _sealed(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("sealed_binding"),
-            binding_t(builder),
+            binding_type(builder),
             entry(
                 "use",
                 retag_use(
@@ -559,14 +559,14 @@ def _sealed(builder, out):
             entry(
                 "drop",
                 interface_call(
-                    builder, binding_t(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
+                    builder, binding_type(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
                 ),
             ),
             entry(
                 "fork",
                 _sealed_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "sealed"),
                     inner_field(builder, "done"),
                     inner_field(builder, "holder"),
@@ -594,12 +594,12 @@ def _sealed(builder, out):
                     *borrows.inners_let(builder, argument(builder, "others"), "sealed_binding"),
                     borrows.inner_merge(builder, "__merge_collector"),
                     target_mb.fail_gathered(
-                        builder, "__merge_collector", borrows.fail_result(builder, binding_t(builder))
+                        builder, "__merge_collector", borrows.fail_result(builder, binding_type(builder))
                     ),
                     target_mb.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
-                            binding_t(builder),
+                            binding_type(builder),
                             _sealed_binding(
                                 builder,
                                 builder.use("merged"),
@@ -975,7 +975,7 @@ def module(builder):
         out,
         "sealed_reference_interface",
         entry("sealed", eval_type(builder)),
-        entry("inner", binding_t(builder)),
+        entry("inner", binding_type(builder)),
         entry("setter", setter_type(builder)),
         entry("done", bool_type(builder)),
     )
@@ -986,7 +986,7 @@ def module(builder):
         "readonly_binding",
         "read-only binding",
         builder.record(
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("wrap_type", eval_type(builder)),
             entry("holder", bool_type(builder)),
         ),
@@ -1005,7 +1005,7 @@ def module(builder):
         "sealed_binding",
         "sealed binding",
         builder.record(
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("sealed", eval_type(builder)),
             entry("done", bool_type(builder)),
             entry("holder", bool_type(builder)),
@@ -1029,7 +1029,7 @@ def module(builder):
         "sealed reference type",
         builder.record(
             entry("sealed", eval_type(builder)),
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("setter", setter_type(builder)),
             entry("done", bool_type(builder)),
         ),
@@ -1046,13 +1046,13 @@ def module(builder):
             builder.use("readonly_binding"),
             "inner",
             builder.tuple(),
-            builder.option_type_some(binding_t(builder)),
+            builder.option_type_some(binding_type(builder)),
             builder.module_builder.option_none_type(),
             builder.stage(inner_field(builder, "inner")),
         )
     )
     for field, field_type in [
-        ("inner", binding_t(builder)),
+        ("inner", binding_type(builder)),
         ("done", bool_type(builder)),
         ("holder", bool_type(builder)),
     ]:
