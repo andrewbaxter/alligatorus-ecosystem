@@ -41,14 +41,12 @@ from ..target_mb import (
     op_id,
     or_b,
     outer,
-    reinterpret,
     ret_m,
     self_type,
     src_type,
     t,
     ty,
     ty_desc,
-    type_aspect,
     xx,
 )
 from .asm_tables import OP
@@ -102,9 +100,10 @@ BIT_OPS = ["and", "or", "xor", "shl", "shr", "ushr"]
 JVM_OP = {"mod": "rem"}
 CMP_OPS = {"eq": "eq", "ne": "ne", "lt": "lt", "le": "le", "gt": "gt", "ge": "ge"}
 # the java types whose values sit in their slot by value (a mutable reference to such a place cannot be kept)
-SLOT_TYPES = frozenset([obj for obj, *_ in NUMERIC] + ["vt_bool", "vt_string"])
+SLOT_TYPES = frozenset([obj for obj, *_ in NUMERIC] + ["vt_bool", "vt_string", "vt_unit"])
 # the identity markers: a stand-in answers every aspect of the type it names except these
 VT_IDENT = [
+    "vunitt_m",
     "vint_m",
     "vlong_m",
     "vfloat_m",
@@ -149,39 +148,41 @@ def _java_type(
     exporter=None,
     cast_to=None,
 ):
-    """A java value type (see the module docstring); `jdesc` its descriptor expression, `sort` its sort."""
-    self_type(
+    """A java value type (`tm.target_value_type`): `jdesc` its descriptor, `sort` its sort; its storage class is
+    `SLOT_TYPES`."""
+    tm.target_value_type(
         e,
         x,
         obj,
         desc,
-        e.aspect_dispatch(
-            lv(e, "vtype_m_id"),
-            lv(e, marker + "_id"),
-            asp_id(e, "bind"),
-            asp_id(e, "initial_bind"),
-            asp_id(e, "set"),
-            asp_id(e, "reference"),
-            *aspect_ids,
-        ),
+        "vtype_m",
+        [p("desc", jdesc), p("sort", j.n(sort)), p("base", outer(e))],
+        marker,
+        aspect_ids,
         can_cast_from,
         cast_from,
-        *(cast_to or (no_cast_to(e), cast_to_panic(e))),
         is_equal_,
+        marker_fields,
         exporter,
+        cast_to,
+        "vbinding",
+        [
+            lambda e, x, obj: _bind_impl(e, x, j, obj),
+            lambda e, x, obj: _set_impl(e, x, j, obj),
+            # the reference aspect (the value model): a place is a `vval` that can be stored to; a kept reference is
+            # the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
+            lambda e, x, obj: tm.reference_impl_kept(
+                e,
+                x,
+                obj,
+                obj in SLOT_TYPES,
+                "java",
+                "local or field",
+                lambda cv: vv(e, cv),
+                lambda vo: vval(e, outer(e), e.call_m(vo, "src", e.tup()), e.call_m(vo, "temp", e.tup()), False),
+            ),
+        ],
     )
-    x.append(e.impl_interface(e.v(obj), t(e, marker), *[p(k, v) for k, v in marker_fields]))
-    x.append(e.impl_interface(e.v(obj), t(e, "vtype_m"), p("desc", jdesc), p("sort", j.n(sort)), p("base", outer(e))))
-    _bind_impl(e, x, j, obj)
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            e.mb.eval_aspect_initial_bind(),
-            p("initial_bind", e.eresult_ok(e.mb.eval_binding(), reinterpret(e, a(e, "slot"), "vbinding"))),
-        )
-    )
-    _set_impl(e, x, j, obj)
-    _reference_impl(e, x, j, obj, obj in SLOT_TYPES)
 
 
 def _bind_impl(e, x, j, obj):
@@ -282,56 +283,49 @@ def _set_impl(e, x, j, obj):
     )
 
 
-def _reference_impl(e, x, j, obj, slot):
-    def kept():
-        return ok_cve(
-            e,
-            tm.cv_of(
-                e,
-                cve_code(e, a(e, "cv")),
-                vval(
-                    e,
-                    outer(e),
-                    e.call_m(vv(e, a(e, "cv")), "src", e.tup()),
-                    e.call_m(vv(e, a(e, "cv")), "temp", e.tup()),
-                    False,
-                ),
-            ),
-        )
-
-    tm.reference_value_impl(
-        e,
-        x,
-        obj,
-        slot,
-        "java",
-        lambda cv: e.call_m(vv(e, cv), "place", e.tup()),
-        kept,
-        "local or field",
-    )
-
-
 def stand_in_dispatch(e, own_marker, held):
-    """The aspects of a type standing in for the type `held` (a dependency, a static): its own marker, none of the
-    identity markers, and every other aspect of `held`."""
-    ident = e.eq(a(e, "key"), lv(e, VT_IDENT[0] + "_id"))
-    for m in VT_IDENT[1:]:
-        ident = or_b(e, ident, e.eq(a(e, "key"), lv(e, m + "_id")))
-    return e.mb.if_of(
-        [
-            (e.eq(a(e, "key"), lv(e, own_marker + "_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
-            (ident, e.opt_none(e.mb.types_aspect())),
-        ],
-        type_aspect(e, xx(e), held, a(e, "key")),
-    )
+    """The aspects of a type standing in for the type `held` (a dependency, a static): `tm.stand_in_dispatch` over
+    VT_IDENT."""
+    return tm.stand_in_dispatch(e, own_marker, held, VT_IDENT)
 
 
 # --- operations ---
 
 
-def _binop(e, x, j, obj, op_, rty, emit):
+def _binop(e, x, j, obj, op_, rty, emit, numeric=False):
     """`op_` on `obj` values: both operands converted to this type, their loads then `emit(out)` (statements appending
-    the operation), the result stored into a fresh local of type `rty`."""
+    the operation), the result stored into a fresh local of type `rty`. `numeric`: an operand of a wider java
+    numeric type (one this type widens into losslessly) makes it the wider type's operation."""
+    widen = []
+    if numeric:
+        rt = cve_type(e, a(e, "reference"))
+        widen = [
+            e.if_only(
+                tm.and_b(
+                    e,
+                    tm.and_b(e, e.not_(is_equal(e, xx(e), outer(e), rt)), e.not_(is_const(e, xx(e), rt))),
+                    tm.and_b(
+                        e,
+                        e.not_(tm.type_can_cast_from(e, xx(e), loc(e), outer(e), rt)),
+                        tm.and_b(
+                            e, has(e, xx(e), rt, "vtype_m"), tm.type_can_cast_from(e, xx(e), loc(e), rt, outer(e))
+                        ),
+                    ),
+                ),
+                ret_m(
+                    e,
+                    tm.bim(
+                        e,
+                        op_iface(e, op_),
+                        op_,
+                        lookup_v(e, xx(e), rt, op_iface(e, op_)),
+                        e.rec(
+                            p("xx", xx(e)), p("loc", loc(e)), p("base", a(e, "base")), p("reference", a(e, "reference"))
+                        ),
+                    ),
+                ),
+            )
+        ]
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -340,6 +334,7 @@ def _binop(e, x, j, obj, op_, rty, emit):
                 op_,
                 body(
                     e,
+                    *widen,
                     *tm.deferred_m(
                         e,
                         cve_t(e),
@@ -439,25 +434,43 @@ def _num_literal(e, j, obj, sort):
             ),
         )
     if sort == SORT_LONG:
+        # an integer constant's own text (exact: a double holds integers only to 2^53); any other an integral double
         return e.seq(
+            e.let("d", _const_double(e, a(e, "cv"))),
+            e.let("l", e.call_m(d, "trunc", e.mb.types_long())),
             e.let(
                 "exact",
-                e.call(
-                    e.eval_builtin("str_to_long"),
+                e.mb.as_(
                     e.call(
-                        e.eval_builtin("const_numeric_to_str"),
-                        e.rec(p("xx", xx(e)), p("value", cve_value(e, a(e, "cv")))),
+                        e.eval_builtin("str_to_long"),
+                        e.call(
+                            e.eval_builtin("const_numeric_to_str"),
+                            e.rec(p("xx", xx(e)), p("value", cve_value(e, a(e, "cv")))),
+                        ),
                     ),
+                    e.call(e.mb.types_option(), e.mb.types_long()),
                 ),
+            ),
+            e.if_only(
+                tm.and_b(
+                    e,
+                    e.not_(e.fld(e.v("exact"), "is_some")),
+                    e.not_(e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), d)),
+                ),
+                ret_m(e, err_cve(e, loc(e), "java: a long constant must be an integer in the 64-bit range")),
             ),
             ret_m(
                 e,
-                e.match_of(
-                    e.mb.as_(e.v("exact"), e.call(e.mb.types_option(), e.mb.types_long())),
-                    "__l",
-                    None,
-                    p("some", ok_cve(e, cv_of_val(e, cve_code(e, a(e, "cv")), outer(e), j.src("clong", v=e.v("__l"))))),
-                    p("none", err_cve(e, loc(e), "java: a long constant must be an integer in the 64-bit range")),
+                ok_cve(
+                    e,
+                    cv_of_val(
+                        e,
+                        cve_code(e, a(e, "cv")),
+                        outer(e),
+                        j.src(
+                            "clong", v=e.match_of(e.v("exact"), "__x", None, p("some", e.v("__x")), p("none", e.v("l")))
+                        ),
+                    ),
                 ),
             ),
         )
@@ -575,7 +588,9 @@ def numeric_types(e, x, j):
 
         for o in bins:
             jop = prefix + JVM_OP.get(o, o)
-            _binop(e, x, j, obj, o, outer(e), arith(jop, sort == SORT_LONG and o in ("shl", "shr", "ushr")))
+            _binop(
+                e, x, j, obj, o, outer(e), arith(jop, sort == SORT_LONG and o in ("shl", "shr", "ushr")), numeric=True
+            )
         _unop(
             e,
             x,
@@ -612,7 +627,7 @@ def numeric_types(e, x, j):
                 )
         for o, cond in CMP_OPS.items():
             cmp = None if sort == SORT_INT else {SORT_LONG: "lcmp", SORT_FLOAT: "fcmpl", SORT_DOUBLE: "dcmpl"}[sort]
-            _binop(e, x, j, obj, o, bool_t(e), compare(cond, cmp))
+            _binop(e, x, j, obj, o, bool_t(e), compare(cond, cmp), numeric=True)
         convs = ["wrap", "to_float"] if cat == "int" else ["to_float", "trunc"]
         tm.method_fields(e, x, obj, [(m, "vconv_" + m) for m in convs])
 
@@ -939,6 +954,33 @@ def scalar_types(e, x, j):
             ),
         )
     )
+    # `unit`: the one value `()`, an int 0 (a tagged union's variant without a payload takes it)
+    empty_tuple = body(
+        e,
+        e.let("__tt", tm.tuple_types(e, xx(e), src_type(e))),
+        e.if_only(e.not_(e.fld(e.v("__tt"), "is_some")), ret_m(e, dfalse(e))),
+        e.ret(e.eq(e.fld(e.fld(e.v("__tt"), "value"), "len"), e.int_of(0))),
+    )
+    _java_type(
+        e,
+        x,
+        j,
+        "vt_unit",
+        e.s("unit"),
+        "vunitt_m",
+        SORT_INT,
+        e.s("I"),
+        [op_id(e, "eq"), op_id(e, "ne")],
+        body(e, e.ret(or_b(e, is_equal(e, xx(e), outer(e), src_type(e)), empty_tuple))),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.ret(ok_cve(e, cv_of_val(e, cve_code(e, a(e, "cv")), outer(e), j.src("cint", v=e.int_of(0))))),
+        ),
+        body(e, e.ret(has(e, xx(e), a(e, "other"), "vunitt_m"))),
+    )
+    _binop(e, x, j, "vt_unit", "eq", bool_t(e), lambda out: _bool_of_jump(e, j, out, "if_icmpeq"))
+    _binop(e, x, j, "vt_unit", "ne", bool_t(e), lambda out: _bool_of_jump(e, j, out, "if_icmpne"))
     self_type(
         e,
         x,

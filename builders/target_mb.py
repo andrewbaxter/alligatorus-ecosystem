@@ -5157,7 +5157,8 @@ def reference_value_impl(e, x, obj, slot, label, is_place, kept, slot_where):
     (docs/borrows-per-target-2026-11-20.md: reference semantics for objects, value semantics for what sits in a slot):
     a reference to an `obj` place is the place's value (`ref_type` is `obj` itself; the aspect's `is_place` is the
     predicate `is_place(cv)`; `make` the code value `cv` as it is: a value that is not a place, `is_place(cv)` false
-    (a literal, a computed temporary), is the error; `read` the value). `write` reaches the place while the reference is still the place (the type's own set aspect); through a
+    (a literal, a computed temporary), is the error; `read` the value). `write` reaches the place while the
+    reference is still the place (the type's own set aspect); through a
     kept reference it is refused. `materialize` keeps the reference as `kept()` (an eresult(cve): the value, no longer
     the place): a shared reference, and a mutable one to an object reference (`slot` False); a mutable one to a slot
     value (`slot` True) is refused: kept, it would be an independent copy. `label` names the target in errors,
@@ -7413,4 +7414,294 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, parts_of, tuple_iface):
             ),
         ),
         e.ret(a(e, "cv")),
+    )
+
+
+# --- shared by the targets with the value model over an instruction list (js, java) ---
+
+
+def target_value_type(
+    e,
+    x,
+    obj,
+    desc,
+    type_marker,
+    type_fields,
+    marker,
+    aspect_ids,
+    can_cast_from,
+    cast_from,
+    is_equal_,
+    marker_fields,
+    exporter,
+    cast_to,
+    binding_obj,
+    impls,
+):
+    """A target value type: `desc`, its own identity `marker` (implemented with `marker_fields`), the target's type
+    marker `type_marker` (implemented with `type_fields`), `bind`, `initial_bind` (a parameter's slot, a
+    `binding_obj`, is its binding), `set` and the reference aspect (`impls`: the target's `(e, x, obj)` functions
+    implementing bind, set and reference), plus `aspect_ids` (implemented by the caller); `cast_to`: its
+    (`can_cast_to`, `cast_to`) bodies when its values convert to other types."""
+    self_type(
+        e,
+        x,
+        obj,
+        desc,
+        e.aspect_dispatch(
+            lv(e, type_marker + "_id"),
+            lv(e, marker + "_id"),
+            asp_id(e, "bind"),
+            asp_id(e, "initial_bind"),
+            asp_id(e, "set"),
+            asp_id(e, "reference"),
+            *aspect_ids,
+        ),
+        can_cast_from,
+        cast_from,
+        *(cast_to or (no_cast_to(e), cast_to_panic(e))),
+        is_equal_,
+        exporter,
+    )
+    x.append(e.impl_interface(e.v(obj), t(e, marker), *[p(k, v) for k, v in marker_fields]))
+    x.append(e.impl_interface(e.v(obj), t(e, type_marker), *type_fields))
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_initial_bind(),
+            p("initial_bind", e.eresult_ok(e.mb.eval_binding(), reinterpret(e, a(e, "slot"), binding_obj))),
+        )
+    )
+    for impl in impls:
+        impl(e, x, obj)
+
+
+def stand_in_dispatch(e, own_marker, held, idents):
+    """The aspects of a type standing in for the type `held` (a declaration, a dependency): its own marker, none of
+    the identity markers `idents`, and every other aspect of `held`."""
+    ident = e.eq(a(e, "key"), lv(e, idents[0] + "_id"))
+    for m in idents[1:]:
+        ident = or_b(e, ident, e.eq(a(e, "key"), lv(e, m + "_id")))
+    return e.mb.if_of(
+        [
+            (e.eq(a(e, "key"), lv(e, own_marker + "_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
+            (ident, e.opt_none(e.mb.types_aspect())),
+        ],
+        type_aspect(e, xx(e), held, a(e, "key")),
+    )
+
+
+def temp_place_value(e, obj, ty_, key, main, temp, place):
+    """A target value object `obj {ty, <key>, temp, place}`: `main` under `key` (the expression reading the value,
+    where it is); `temp`: a fresh variable of its own (a binding reuses it); `place`: assignable."""
+    temp_ = e.b(temp) if isinstance(temp, bool) else temp
+    place_ = e.b(place) if isinstance(place, bool) else place
+    return mk(e, obj, p("ty", ty_), p(key, main), p("temp", temp_), p("place", place_))
+
+
+def reference_impl_kept(e, x, obj, slot, label, where, val_of, unplace):
+    """The value model's reference aspect for `obj` (`reference_value_impl`): a place is a value whose object
+    (`val_of(cv)`) says so; a kept reference is the same value no longer a place (`unplace(vo)`)."""
+
+    def kept():
+        return ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), unplace(val_of(a(e, "cv")))))
+
+    reference_value_impl(e, x, obj, slot, label, lambda cv: e.call_m(val_of(cv), "place", e.tup()), kept, where)
+
+
+def arm_stmts(e, cv_var, fail, is_target, value_ty_of, store):
+    """Appends an arm's code to `bo` and, for a valued arm, its value converted to the arms' type (the first valued
+    arm's, `arms_first_valued`; `value_ty_of(ty)` the type a declaration's value has) stored into the result by
+    `store(bv)` (statements); tracks the arms' state (`st`)."""
+    valued = cve_has(e, e.v(cv_var))
+    return e.seq(
+        e.if_only(e.not_(valued), append_code(e, e.v("bo"), cve_code(e, e.v(cv_var)))),
+        e.if_only(
+            valued,
+            e.seq(
+                arms_first_valued(
+                    e,
+                    value_ty_of(cve_type(e, e.v(cv_var))),
+                    e.if_only(
+                        e.not_(is_target(e.v(cv_var))), fail("the first valued branch must yield a value of the target")
+                    ),
+                ),
+                e.let(
+                    "bv",
+                    unwrap_or(e, cast_value(e, xx(e), loc(e), e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail),
+                ),
+                append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
+                *store(e.v("bv")),
+            ),
+        ),
+        e.if_only(
+            and_b(e, e.not_(valued), e.not_(cve_ended(e, e.v(cv_var)))),
+            e.mb.set(e.fld(e.v("st"), "novalue"), dtrue(e)),
+        ),
+        e.if_only(e.not_(cve_ended(e, e.v(cv_var))), e.mb.set(e.fld(e.v("st"), "ended"), dfalse(e))),
+    )
+
+
+def fdep_type(e, x, obj, target, marker, cell_obj, fields, dispatch, dep_kind, value_of, sep):
+    """A function dependency type `obj` (`fields`: its `id`, `name`, `params`, `ty`, `cell`), module-free: its
+    values are empties standing in for `ty` (`dispatch`); used in a body, the builder records the cell and it is the
+    symbol by identity (`value_of(ty, sym)`: the target's value object); `c_func_declare`/`c_func_impl` through
+    `dep_declare_impl` compiling with `dep_kind`."""
+    def_obj(e, x, obj, target + " function dependency", e.rec(*[p(f, ft) for f, ft in fields]))
+    x.append(e.impl_interface(e.v(obj), t(e, marker), *[p(f, in_(e, f)) for f, _ in fields]))
+    self_type(
+        e,
+        x,
+        obj,
+        e.cat(e.s(target + " function dependency "), in_(e, "name"), e.s(": "), ty_desc(e, in_(e, "ty"))),
+        dispatch,
+        can_cast_from_self(e),
+        cast_from_self(e),
+        body(
+            e,
+            e.ret(
+                or_b(
+                    e,
+                    is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                    type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.let("mod", target_mod_of(e)),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.call_m(in_(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
+                ret_m(e, e.eresult_errs(cve_t(e), e.call_m(in_(e, "cell"), "errs", e.tup()))),
+            ),
+            e.call_m(e.v("mod"), "use_cell", e.rec(p("cell", in_(e, "cell")), p("loc", loc(e)))),
+            e.let("sym", sym_of(e, in_(e, "name"), in_(e, "id"), sep)),
+            e.ret(
+                cast_value(
+                    e,
+                    xx(e),
+                    loc(e),
+                    a(e, "dest_type"),
+                    cv_of(e, cve_code(e, a(e, "cv")), value_of(in_(e, "ty"), e.v("sym"))),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), marker),
+                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), marker, "id")),
+                )
+            ),
+        ),
+    )
+    dep_declare_impl(
+        e,
+        x,
+        obj,
+        target,
+        declare_fields=(p("cell", cell_new(e, cell_obj, e.v("__fid"), a(e, "name"))),),
+        compile_body=lambda e, field: dep_compile(
+            e, dep_kind, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+        ),
+    )
+
+
+def raise_types(e, x, target, prefix, binding_obj, throw_call, panic_call):
+    """`throw` and `panic` of a target: callable types whose value is `()` cast to them (`<prefix>throw`,
+    `<prefix>panic`; markers `<prefix>throw_m`, `<prefix>panic_m`), with the function aspects `throw_call` and
+    `panic_call` (bodies)."""
+    for obj, desc in [(prefix + "throw", target + " throw"), (prefix + "panic", target + " panic")]:
+        marker = obj + "_m"
+        self_type(
+            e,
+            x,
+            obj,
+            e.s(desc),
+            e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
+            no_cast_from(e),
+            cast_from_panic(e),
+            no_cast_to(e),
+            cast_to_panic(e),
+            body(e, e.ret(has(e, xx(e), a(e, "other"), marker))),
+        )
+        x.append(e.impl_interface(e.v(obj), t(e, marker)))
+        x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding_obj))))
+    for obj, call in [(prefix + "throw", throw_call), (prefix + "panic", panic_call)]:
+        x.append(
+            e.impl_interface(
+                e.v(obj),
+                asp_iface(e, "function"),
+                p("call", call),
+                p("exception_type", e.option_type_lowered_none()),
+            )
+        )
+
+
+def target_mod_of(e):
+    """The module of the target in the context (its `mod` method), for a type's aspect body: `xx.target` is this
+    target's (the type is one of its)."""
+    return e.call_m(
+        e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx(e), "target"), e.lower(e.v("target_obj_t")))), "mod", e.tup()
+    )
+
+
+def if_arms(e, layout):
+    """The `if` hook over a target's `layout(e, *pre, cast_conditions)` (a structured arms layout over `arms`, a list
+    of `{condition, body}`, and `els`, the optional else body)."""
+    return layout(
+        e,
+        e.let("arms", e.list_new(e.rec(p("condition", cve_t(e)), p("body", cve_t(e))))),
+        e.foreach(
+            a(e, "conditions"),
+            "cb",
+            push(
+                e,
+                e.v("arms"),
+                e.rec(p("condition", e.fld(e.v("cb"), "condition")), p("body", e.fld(e.v("cb"), "body"))),
+            ),
+        ),
+        e.let("els", a(e, "else")),
+        cast_conditions=False,
+    )
+
+
+def match_arms(e, layout, label):
+    """`match` over a target's `layout` (as `if_arms`): the base's code once (appended to `out`), then the cases'
+    tags (each test a bool); the else arm is the fallback or, without one, the last case."""
+    fb = a(e, "fallback")
+    return layout(
+        e,
+        e.if_only(
+            e.not_(cve_has(e, a(e, "base"))), ret_m(e, err_cve(e, loc(e), label + ": match: the value has no value"))
+        ),
+        append_code(e, e.v("out"), cve_code(e, a(e, "base"))),
+        e.let("arms", e.list_new(e.rec(p("condition", cve_t(e)), p("body", cve_t(e))))),
+        count_let(e, "ncase"),
+        count_loop(e, "ncase", a(e, "cases")),
+        e.let("elsm", e.map_new(str_(e), cve_t(e))),
+        e.let("ci0", e.rec(p("v", e.int_of(0)))),
+        e.foreach(
+            a(e, "cases"),
+            "cs",
+            e.seq(
+                e.incr(e.fld(e.v("ci0"), "v")),
+                e.if_else(
+                    and_b(e, e.not_(e.fld(fb, "is_some")), e.eq(e.fld(e.v("ci0"), "v"), e.fld(e.v("ncase"), "v"))),
+                    e.call_m(e.v("elsm"), "put", e.tup(e.s("else"), e.fld(e.v("cs"), "body"))),
+                    push(
+                        e,
+                        e.v("arms"),
+                        e.rec(p("condition", e.fld(e.v("cs"), "test")), p("body", e.fld(e.v("cs"), "body"))),
+                    ),
+                ),
+            ),
+        ),
+        e.let(
+            "els", e.if_else(e.fld(fb, "is_some"), fb, e.opt_some(cve_t(e), e.call_m(e.v("elsm"), "get", e.s("else"))))
+        ),
+        cast_conditions=True,
     )

@@ -68,6 +68,7 @@ from .java_core import (
     default_init,
     desc_of,
     empty_needs,
+    needs_of,
     hf,
     hf_rec,
     host_functions,
@@ -108,6 +109,7 @@ TYPE_EXPORTS = [(d, obj) for obj, d, *_ in NUMERIC] + [
     ("bool", "vt_bool"),
     ("string", "vt_string"),
     ("void", "vt_void"),
+    ("unit", "vt_unit"),
 ]
 
 
@@ -717,13 +719,7 @@ def _impl_definition(e, x, j, define, arg):
                     ),
                     e.lower(e.v("vclass_r_t")),
                 ),
-                mk(
-                    e,
-                    "vneeds",
-                    p("id", tm.fresh_unique(e)),
-                    p("funcs", e.list_new(lt(e, "vunit"))),
-                    p("uses", e.v("__uses")),
-                ),
+                needs_of(e, e.v("__uses")),
             ),
         ),
         _ret_type(
@@ -866,13 +862,13 @@ def mod_methods(e, x, j):
         body(
             e,
             e.foreach(
-                in_(e, "funcs"),
+                in_(e, "tunits"),
                 "u",
                 e.if_only(
                     e.eq(e.call_m(e.v("u"), "sym", e.tup()), e.call_m(e.v("arg"), "sym", e.tup())), ret_m(e, e.tup())
                 ),
             ),
-            tm.push(e, in_(e, "funcs"), e.v("arg")),
+            tm.push(e, in_(e, "tunits"), e.v("arg")),
             e.ret(e.tup()),
         ),
     )
@@ -885,7 +881,14 @@ def mod_methods(e, x, j):
         "needs",
         e.tup(),
         t(e, "vneeds"),
-        mk(e, "vneeds", p("id", in_(e, "id")), p("funcs", in_(e, "funcs")), p("uses", in_(e, "uses"))),
+        mk(
+            e,
+            "vneeds",
+            p("id", in_(e, "id")),
+            p("funcs", in_(e, "funcs")),
+            p("tunits", in_(e, "tunits")),
+            p("uses", in_(e, "uses")),
+        ),
     )
     params_t = e.list_type(e.v("vparam_r_t"))
     # `context({params, exc, base})`: the expression context a body compiles in: the parameters bound to the first
@@ -1368,6 +1371,7 @@ def module(e):
     for name in ["vfield", "vmethod", "vclass", "vslot", "vlabel", "vparam"]:
         x.append(e.let(name + "_r_t", L.T(name)))
     objects(e, L, j, x)
+    x.append(e.let("target_obj_t", t(e, "vtarget")))  # the target's type, named for target_mb's shared helpers
     host_functions(e, L, j, x)
     types_x(e, x, j)
     decls_x(e, x, j)

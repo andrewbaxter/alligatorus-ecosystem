@@ -8,6 +8,7 @@ it: the frames, the stack depths and the locals the assembler computed must hold
 from ..eco_mb import p
 from ..model import inarybay_dynamic
 from . import asm, jar
+from .test_util import exec_
 
 MAJOR = 65  # Java 21
 FAR = 17000  # pairs of iconst_0/pop: 34000 bytes, past a 16-bit branch
@@ -16,7 +17,6 @@ FAR = 17000  # pairs of iconst_0/pop: 34000 bytes, past a 16-bit branch
 def module(e):
     int_t = e.mb.types_int()
     str_t = e.mb.types_string()
-    arr_t = e.call(e.mb.types_array(), e.mb.types_byte())
     asm_ = lambda *fs: e.fld(e.v("asm"), *fs)  # noqa: E731
     op = lambda name: e.fld(e.v("ops"), name)  # noqa: E731
     acc = lambda *names: _sum(e, [e.fld(e.v("access"), n) for n in names])  # noqa: E731
@@ -237,18 +237,6 @@ def module(e):
         ),
     ]
 
-    def exec_(command, args, files):
-        return e.call(
-            e.mb.builtin("exec"),
-            e.rec(
-                p("command", e.s(command)),
-                p("args", e.str_list(*[e.s(x) for x in args])),
-                p("env", e.map_new(str_t, str_t)),
-                p("files", e.map_new(str_t, arr_t, *[p(name, value) for name, value in files])),
-                p("success_codes", e.opt_none(e.list_type(int_t))),
-            ),
-        )
-
     body = [
         e.let(
             "c",
@@ -274,7 +262,7 @@ def module(e):
         e.let("arr_list", e.list_new(e.mb.types_byte())),
         e.foreach(e.v("bytes"), "b", e.push(e.v("arr_list"), e.call_m(e.v("b"), "wrap", e.mb.types_byte()))),
         e.let("arr", e.call(e.eval_builtin("bytes_from_list"), e.v("arr_list"))),
-        e.let("run", exec_("java", ["-cp", ".", "Main"], [("Main.class", e.v("arr"))])),
+        e.let("run", exec_(e, "java", ["-cp", ".", "Main"], [("Main.class", e.v("arr"))])),
         e.if_only(
             e.not_(e.eq(e.call_m0(e.v("run"), "exit_code"), e.int_of(0))),
             e.mb.panic(e.cat(e.s("java failed: "), e.call_m0(e.v("run"), "stderr"))),

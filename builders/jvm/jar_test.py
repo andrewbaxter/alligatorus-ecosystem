@@ -5,6 +5,7 @@ tests/jvm/jvm-jar-test.att runs: the shell line before the archive must leave it
 from ..eco_mb import p
 from ..model import inarybay_dynamic
 from . import jar
+from .test_util import check, exec_
 
 JAVA = r"""
 public class Hello {
@@ -17,31 +18,10 @@ public class Hello {
 
 def module(e):
     ub = e.mb.builtin("types", "ubyte")
-    int_t = e.mb.types_int()
-    str_t = e.mb.types_string()
-    arr_t = e.call(e.mb.types_array(), e.mb.types_byte())
-
-    def exec_(command, args, files):
-        return e.call(
-            e.mb.builtin("exec"),
-            e.rec(
-                p("command", e.s(command)),
-                p("args", e.str_list(*[e.s(a) for a in args])),
-                p("env", e.map_new(str_t, str_t)),
-                p("files", e.map_new(str_t, arr_t, *[p(name, value) for name, value in files])),
-                p("success_codes", e.opt_none(e.list_type(int_t))),
-            ),
-        )
-
-    def check(run, what):
-        return e.if_only(
-            e.not_(e.eq(e.call_m0(run, "exit_code"), e.int_of(0))),
-            e.mb.panic(e.cat(e.s(what + " failed: "), e.call_m0(run, "stderr"))),
-        )
 
     body = [
-        e.let("r", exec_("javac", ["Hello.java"], [("Hello.java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))])),
-        check(e.v("r"), "javac"),
+        e.let("r", exec_(e, "javac", ["Hello.java"], [("Hello.java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))])),
+        check(e, e.v("r"), "javac"),
         e.let("f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("Hello.class"))),
         e.let("raw", e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))))),
         e.let("bytes", e.list_new(ub)),
@@ -73,8 +53,8 @@ def module(e):
             e.push(e.v("app_list"), e.call_m(e.v("b"), "wrap", e.mb.types_byte())),
         ),
         e.let("app_arr", e.call(e.eval_builtin("bytes_from_list"), e.v("app_list"))),
-        e.let("run", exec_("java", ["-jar", "app.jar", "one", "two"], [("app.jar", e.v("app_arr"))])),
-        check(e.v("run"), "java -jar"),
+        e.let("run", exec_(e, "java", ["-jar", "app.jar", "one", "two"], [("app.jar", e.v("app_arr"))])),
+        check(e, e.v("run"), "java -jar"),
         e.call(e.mb.log(), e.cat(e.s("java -jar: "), e.call_m0(e.v("run"), "stdout"))),
         e.ret(e.call(e.fld(e.v("jar"), "app"), e.v("args"))),
     ]

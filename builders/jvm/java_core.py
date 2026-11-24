@@ -42,6 +42,7 @@ from ..target_mb import (
 )
 from . import asm as asm_mod
 from . import jar as jar_mod
+from .asm import A
 from .asm_tables import ACCESS, OP
 
 TARGET = "java"
@@ -121,36 +122,19 @@ VSRC_KINDS = {
 }
 
 
-class J:
-    """Shorthands for the java target's builders."""
+class J(A):
+    """Shorthands for the java target's builders: the assembler builder's (`A`: types, lists, arithmetic) plus the
+    symbolic instructions and value sources."""
 
     def __init__(self, e, L):
-        self.e = e
-        self.L = L
-        self.int = L.int_t()
-        self.long = L.long_t()
-        self.str = L.str_t()
-        self.bool = L.bool_t()
-        self.ub = L.ubyte_t()
-        self.us = e.mb.builtin("types", "ushort")
-        self.ui = e.mb.builtin("types", "uint")
-        self.ul = e.mb.builtin("types", "ulong")
-        self.bytes = L.ubytes_t()
-        self.ints = e.list_type(self.int)
+        super().__init__(e, L)
+        # map values are boxed
+        self.int_box = e.mb.types_int_box()
 
     def ty(self, name):
-        return {
-            "int": self.int,
-            "long": self.long,
-            "str": self.str,
-            "bool": self.bool,
-            "uint": self.ui,
-            "ulong": self.ul,
-            "opt_str": self.L.opt_t(self.str),
-        }[name]
-
-    def n(self, x):
-        return self.e.int_of(x)
+        if name == "opt_str":
+            return self.L.opt_t(self.str)
+        return super().ty(name)
 
     def insn(self, kind, **fields):
         """A symbolic instruction value (in a body)."""
@@ -183,48 +167,8 @@ class J:
     def type_op(self, name, cls):
         return self.insn("type_op", opcode=self.n(OP[name]), name=cls)
 
-    def match(self, value, key, arms, fallback):
-        e = self.e
-        return e.mb.match_of(value, e.s(key), [(e.s(tag), expr) for tag, expr in arms], fallback)
-
     def s(self, text):
         return self.e.s(text)
-
-    def get(self, list_, i):
-        return self.e.call_m(list_, "get", i)
-
-    def set_at(self, list_, i, v):
-        return self.e.call_m(list_, "set", self.e.tup(i, v))
-
-    def length(self, list_):
-        return self.e.fld(list_, "len")
-
-    def add(self, x, y):
-        return self.e.mb.operator_add(x, y)
-
-    def sub(self, x, y):
-        return self.e.mb.operator_sub(x, y)
-
-    def lt(self, x, y):
-        return self.e.mb.operator_lt(x, y)
-
-    def gt(self, x, y):
-        return self.e.mb.operator_gt(x, y)
-
-    def ge(self, x, y):
-        return self.e.mb.operator_ge(x, y)
-
-    def le(self, x, y):
-        return self.e.mb.operator_le(x, y)
-
-    def band(self, x, y):
-        return self.e.mb.operator_and(x, y)
-
-    def set(self, place, v):
-        return self.e.mb.set(place, v)
-
-    def inner(self, *fs):
-        return self.e.fld(self.e.v("inner"), *fs)
 
 
 def insts_new(e):
@@ -232,11 +176,9 @@ def insts_new(e):
 
 
 def vval(e, ty_, src, temp=False, place=False):
-    """A java value: its type and where it is. `temp`: a fresh local of its own (a binding reuses it); `place`: it
-    can be assigned to (a local binding, a field)."""
-    temp_ = e.b(temp) if isinstance(temp, bool) else temp
-    place_ = e.b(place) if isinstance(place, bool) else place
-    return mk(e, "vval", p("ty", ty_), p("src", src), p("temp", temp_), p("place", place_))
+    """A java value: its type and where it is (`src`). `temp`: a fresh local of its own (a binding reuses it);
+    `place`: it can be assigned to (a local binding, a field)."""
+    return tm.temp_place_value(e, "vval", ty_, "src", src, temp, place)
 
 
 def vv(e, cve_tp):
@@ -393,7 +335,18 @@ def records(e, L, j, x):
 def objects(e, L, j, x):
     """`vcode`, `vval`, `vbinding`, `vcell`, `vdepuse`, `vunit`, `vneeds`, `vmod`, `vtarget`."""
     tm.def_iface(e, x, "vtype_m", p("desc", str_(e)), p("sort", int_t(e)), p("base", ty(e)))
-    for m in ["vint_m", "vlong_m", "vfloat_m", "vdouble_m", "vbool_m", "vbyte_m", "vshort_m", "vstring_m", "vvoid_m"]:
+    for m in [
+        "vint_m",
+        "vlong_m",
+        "vfloat_m",
+        "vdouble_m",
+        "vbool_m",
+        "vbyte_m",
+        "vshort_m",
+        "vstring_m",
+        "vvoid_m",
+        "vunitt_m",
+    ]:
         tm.def_iface(e, x, m)
     tm.def_iface(
         e, x, "vfn_m", p("params", e.list_type(ty(e))), p("ret", ty(e)), p("throws", e.call(e.mb.types_option(), ty(e)))
@@ -484,15 +437,21 @@ def objects(e, L, j, x):
         x,
         "vneeds",
         "java needs",
-        e.rec(p("id", tm.unique_t(e)), p("funcs", e.list_type(t(e, "vunit"))), p("uses", e.list_type(t(e, "vdepuse")))),
+        e.rec(
+            p("id", tm.unique_t(e)),
+            p("funcs", e.list_type(t(e, "vunit"))),
+            p("tunits", e.list_type(t(e, "vunit"))),
+            p("uses", e.list_type(t(e, "vdepuse"))),
+        ),
     )
     for fld, fty in [
         ("id", tm.unique_t(e)),
         ("funcs", e.list_type(t(e, "vunit"))),
+        ("tunits", e.list_type(t(e, "vunit"))),
         ("uses", e.list_type(t(e, "vdepuse"))),
     ]:
         accessor(e, x, "vneeds", fld, fty)
-    tm.needs_gather(e, x, "vneeds", "vunit", TARGET)
+    _needs_gather(e, L, j, x)
     # the function builder: counters, locals, labels, the landings' slots, the units and cells it uses
     def_obj(
         e,
@@ -505,6 +464,7 @@ def objects(e, L, j, x):
             p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
             p("locals", j.int),
             p("funcs", e.list_type(t(e, "vunit"))),
+            p("tunits", e.list_type(t(e, "vunit"))),
             p("uses", e.list_type(t(e, "vdepuse"))),
             p("labels", e.list_type(L.T("vlabel"))),
             p("exits", e.list_type(L.T("vslot"))),
@@ -530,6 +490,7 @@ def objects(e, L, j, x):
         ("vt_bool", "java bool type"),
         ("vt_string", "java string type"),
         ("vt_void", "java void type"),
+        ("vt_unit", "java unit type"),
         ("vthrow", "java throw"),
         ("vpanic", "java panic"),
     ]:
@@ -642,6 +603,7 @@ def mod_new_stmts(e, id_expr):
                 p("xx", e.opt_none(e.types_expr_context())),
                 p("locals", e.int_of(0)),
                 p("funcs", e.list_new(lt(e, "vunit"))),
+                p("tunits", e.list_new(lt(e, "vunit"))),
                 p("uses", e.list_new(lt(e, "vdepuse"))),
                 p("labels", e.list_new(e.lower(e.v("vlabel_r_t")))),
                 p("exits", e.list_new(e.lower(e.v("vslot_r_t")))),
@@ -1280,17 +1242,7 @@ def _runtime_units(e, L, j, x):
                         p("bytes", hf(e, "h_class_bytes", spec)),
                         p(
                             "needs",
-                            tm.obj_value(
-                                e,
-                                "vneeds",
-                                mk(
-                                    e,
-                                    "vneeds",
-                                    p("id", tm.fresh_unique(e)),
-                                    p("funcs", e.list_new(lt(e, "vunit"))),
-                                    p("uses", e.list_new(lt(e, "vdepuse"))),
-                                ),
-                            ),
+                            tm.obj_value(e, "vneeds", empty_needs(e)),
                         ),
                     ),
                 )
@@ -1323,12 +1275,129 @@ def unit_of(e, j, sym, spec, needs):
 
 
 def empty_needs(e):
+    return needs_of(e, e.list_new(lt(e, "vdepuse")))
+
+
+def needs_of(e, uses):
+    """A `vneeds` with no units and the dependency uses `uses` (an implementation class: its methods)."""
     return mk(
         e,
         "vneeds",
         p("id", tm.fresh_unique(e)),
         p("funcs", e.list_new(lt(e, "vunit"))),
-        p("uses", e.list_new(lt(e, "vdepuse"))),
+        p("tunits", e.list_new(lt(e, "vunit"))),
+        p("uses", uses),
+    )
+
+
+def _needs_gather(e, L, j, x):
+    """`gather{seen, ns, units}` on `vneeds`: these needs and, transitively, every needs reachable through the units'
+    needs and the used cells' units, once each (`seen` by id); the units met in `units`, each class once (by name):
+    the builder's own function units, the type classes it uses (with their needs: an implementation's methods), and
+    the units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors
+    of a body that failed to compile (kept on its cell)."""
+
+    def push_errs(errs):
+        return e.foreach(errs, "__ce", e.push(e.v("__gc"), e.v("__ce")))
+
+    def gather_into(needs):
+        return e.match_er(e.call_m(needs, "gather", e.v("arg")), "__g", e.seq(), push_errs(e.v("__g")))
+
+    def take_unit(u):
+        """The unit `u` into `units` unless a class of its name is there."""
+        return e.seq(
+            e.let("__dup", e.rec(p("v", tm.dfalse(e)))),
+            e.foreach(
+                a(e, "units"),
+                "__u1",
+                e.if_only(
+                    e.eq(e.call_m(e.v("__u1"), "sym", e.tup()), e.call_m(u, "sym", e.tup())),
+                    e.mb.set(e.fld(e.v("__dup"), "v"), e.b(True)),
+                ),
+            ),
+            e.if_only(e.not_(e.fld(e.v("__dup"), "v")), tm.push(e, a(e, "units"), u)),
+        )
+
+    method(
+        e,
+        x,
+        "vneeds",
+        "gather",
+        e.rec(
+            p("seen", e.list_type(tm.unique_t(e))),
+            p("ns", e.list_type(t(e, "vneeds"))),
+            p("units", e.list_type(t(e, "vunit"))),
+        ),
+        tm.unit_er_t(e),
+        body(
+            e,
+            e.let("hit", e.rec(p("v", tm.dfalse(e)))),
+            e.foreach(
+                a(e, "seen"),
+                "s0",
+                e.if_only(e.eq(e.v("s0"), in_(e, "id")), e.mb.set(e.fld(e.v("hit"), "v"), e.b(True))),
+            ),
+            e.if_only(e.fld(e.v("hit"), "v"), ret_m(e, e.eresult_ok(e.tup(), e.tup()))),
+            tm.push(e, a(e, "seen"), in_(e, "id")),
+            tm.push(e, a(e, "ns"), outer(e)),
+            tm.gather_let(e, "__gc"),
+            e.foreach(
+                in_(e, "funcs"),
+                "u0",
+                e.seq(
+                    e.let("un", tm.value_obj(e, "vneeds", e.call_m(e.v("u0"), "needs", e.tup()))),
+                    e.if_only(e.eq(e.call_m(e.v("un"), "id", e.tup()), in_(e, "id")), take_unit(e.v("u0"))),
+                    gather_into(e.v("un")),
+                ),
+            ),
+            e.foreach(
+                in_(e, "tunits"),
+                "t0",
+                e.seq(
+                    take_unit(e.v("t0")),
+                    gather_into(tm.value_obj(e, "vneeds", e.call_m(e.v("t0"), "needs", e.tup()))),
+                ),
+            ),
+            e.foreach(
+                in_(e, "uses"),
+                "c0",
+                e.seq(
+                    e.let("cell", e.call_m(e.v("c0"), "cell", e.tup())),
+                    e.match_of(
+                        e.call_m(e.v("cell"), "unit", e.tup()),
+                        "uv",
+                        None,
+                        p(
+                            "none",
+                            e.if_else(
+                                e.eq(e.fld(e.call_m(e.v("cell"), "errs", e.tup()), "len"), e.int_of(0)),
+                                tm._err_out(
+                                    e,
+                                    e.call_m(e.v("c0"), "loc", e.tup()),
+                                    e.cat(
+                                        e.s("java: function dependency "),
+                                        e.call_m(e.v("cell"), "name", e.tup()),
+                                        e.s(" is used but never implemented"),
+                                    ),
+                                    push_errs,
+                                ),
+                                push_errs(e.call_m(e.v("cell"), "errs", e.tup())),
+                            ),
+                        ),
+                        p(
+                            "some",
+                            gather_into(
+                                tm.value_obj(
+                                    e, "vneeds", e.call_m(tm.value_obj(e, "vunit", e.v("uv")), "needs", e.tup())
+                                )
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            tm.fail_gathered(e, "__gc", tm.Fail(None, lambda errs: ret_m(e, e.eresult_errs(e.tup(), errs)), True)),
+            e.ret(e.eresult_ok(e.tup(), e.tup())),
+        ),
     )
 
 
@@ -1375,6 +1444,7 @@ __all__ = [
     "default_init",
     "unit_of",
     "empty_needs",
+    "needs_of",
     "asm_mod",
     "jar_mod",
 ]

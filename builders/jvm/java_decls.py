@@ -152,71 +152,19 @@ def fdep_fields(e):
 
 
 def fdep_type(e, x, j):
-    fields = fdep_fields(e)
-    def_obj(e, x, "vfdep", "java function dependency", e.rec(*[p(f, ft) for f, ft in fields]))
-    x.append(e.impl_interface(e.v("vfdep"), t(e, "vfdep_m"), *[p(f, in_(e, f)) for f, _ in fields]))
-    self_type(
-        e,
-        x,
-        "vfdep",
-        e.cat(e.s("java function dependency "), in_(e, "name"), e.s(": "), ty_desc(e, in_(e, "ty"))),
-        stand_in_dispatch(e, "vfdep_m", in_(e, "ty")),
-        tm.can_cast_from_self(e),
-        tm.cast_from_self(e),
-        body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                    type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
-            e.let("mod", xmod(e)),
-            e.if_only(
-                e.not_(e.eq(e.fld(e.call_m(in_(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
-                ret_m(e, e.eresult_errs(cve_t(e), e.call_m(in_(e, "cell"), "errs", e.tup()))),
-            ),
-            e.call_m(e.v("mod"), "use_cell", e.rec(p("cell", in_(e, "cell")), p("loc", loc(e)))),
-            e.ret(
-                cast_value(
-                    e,
-                    xx(e),
-                    loc(e),
-                    a(e, "dest_type"),
-                    cv_of_val(
-                        e,
-                        cve_code(e, a(e, "cv")),
-                        in_(e, "ty"),
-                        j.src("sym", name=tm.sym_of(e, in_(e, "name"), in_(e, "id"), "$")),
-                    ),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "vfdep_m"),
-                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "vfdep_m", "id")),
-                )
-            ),
-        ),
-    )
-    tm.dep_declare_impl(
+    """`vfdep{id, name, params, ty, cell}`: a function dependency (`tm.fdep_type`); its value is its class's symbol."""
+    tm.fdep_type(
         e,
         x,
         "vfdep",
         "java",
-        declare_fields=(p("cell", tm.cell_new(e, "vcell", e.v("__fid"), a(e, "name"))),),
-        compile_body=lambda e, field: tm.dep_compile(
-            e, DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
-        ),
+        "vfdep_m",
+        "vcell",
+        fdep_fields(e),
+        stand_in_dispatch(e, "vfdep_m", in_(e, "ty")),
+        DEP,
+        lambda ty_, sym: vval(e, ty_, j.src("sym", name=sym)),
+        "$",
     )
 
 
@@ -1274,100 +1222,64 @@ def inew_type(e, x, j):
 
 def raise_types(e, x, j):
     """`throw(v)`: the value, converted to the function's exception type, boxed into an `AtThrown`, moves along the
-    exception destination (the landing's label, or `athrow` out of the function); `panic(message)` throws an `AtPanic`.
-    """
-    for obj, marker, desc in [("vthrow", "vthrow_m", "java throw"), ("vpanic", "vpanic_m", "java panic")]:
-        self_type(
-            e,
-            x,
-            obj,
-            e.s(desc),
-            e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
-            tm.no_cast_from(e),
-            tm.cast_from_panic(e),
-            no_cast_to(e),
-            cast_to_panic(e),
-            body(e, e.ret(has(e, xx(e), a(e, "other"), marker))),
-        )
-        x.append(e.impl_interface(e.v(obj), t(e, marker)))
-        x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", tm.bind_empty(e, "vebinding"))))
+    exception destination (the landing's label, or `athrow` out of the function); `panic(message)` throws an
+    `AtPanic` (`tm.raise_types`)."""
     exc = e.fld(xx(e), "current_exception_type")
-    x.append(
-        e.impl_interface(
-            e.v("vthrow"),
-            asp_iface(e, "function"),
-            p(
-                "call",
-                body(
+    throw_call = body(
+        e,
+        *tm.deferred_m(
+            e,
+            cve_t(e),
+            (
+                "v",
+                tm.as_er(
                     e,
-                    *tm.deferred_m(
-                        e,
-                        cve_t(e),
-                        (
-                            "v",
-                            tm.as_er(
-                                e,
-                                e.mb.labeled(
-                                    "__thv",
-                                    e.seq(
-                                        e.if_only(
-                                            e.not_(e.fld(exc, "is_some")),
-                                            tm.fail_err(
-                                                e,
-                                                loc(e),
-                                                "java throw: the enclosing function declares no exception type",
-                                            ),
-                                        ),
-                                        e.mb.return_to(
-                                            "__thv",
-                                            tm.must_ok(
-                                                e, cast_value(e, xx(e), loc(e), e.fld(exc, "value"), a(e, "argument"))
-                                            ),
-                                        ),
-                                    ),
+                    e.mb.labeled(
+                        "__thv",
+                        e.seq(
+                            e.if_only(
+                                e.not_(e.fld(exc, "is_some")),
+                                tm.fail_err(
+                                    e,
+                                    loc(e),
+                                    "java throw: the enclosing function declares no exception type",
                                 ),
-                                cve_t(e),
+                            ),
+                            e.mb.return_to(
+                                "__thv",
+                                tm.must_ok(e, cast_value(e, xx(e), loc(e), e.fld(exc, "value"), a(e, "argument"))),
                             ),
                         ),
-                        ("dest", e.call(e.eval_builtin("exc_dest"), e.rec(p("xx", xx(e)), p("loc", loc(e))))),
                     ),
-                    e.let("mod", xmod(e)),
-                    e.let("out", insts_new(e)),
-                    append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    *wrap_thrown(e, j, e.v("out"), e.v("v")),
-                    exc_transfer(e, j, e.v("out"), e.v("dest"), e.v("mod")),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
+                    cve_t(e),
                 ),
             ),
-            p("exception_type", e.option_type_lowered_none()),
-        )
+            ("dest", e.call(e.eval_builtin("exc_dest"), e.rec(p("xx", xx(e)), p("loc", loc(e))))),
+        ),
+        e.let("mod", xmod(e)),
+        e.let("out", insts_new(e)),
+        append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+        *wrap_thrown(e, j, e.v("out"), e.v("v")),
+        exc_transfer(e, j, e.v("out"), e.v("dest"), e.v("mod")),
+        e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
     )
-    x.append(
-        e.impl_interface(
-            e.v("vpanic"),
-            asp_iface(e, "function"),
-            p(
-                "call",
-                body(
-                    e,
-                    e.let("v", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), string_t(e), a(e, "argument")))),
-                    e.let("out", insts_new(e)),
-                    append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    tm.push(e, e.v("out"), j.type_op("new", e.s(PANIC))),
-                    tm.push(e, e.v("out"), j.op("dup")),
-                    load(e, e.v("out"), e.v("v")),
-                    tm.push(
-                        e,
-                        e.v("out"),
-                        j.invoke("invokespecial", e.s(PANIC), e.s("<init>"), e.s("(Ljava/lang/String;)V")),
-                    ),
-                    tm.push(e, e.v("out"), j.op("athrow")),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
-                ),
-            ),
-            p("exception_type", e.option_type_lowered_none()),
-        )
+    panic_call = body(
+        e,
+        e.let("v", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), string_t(e), a(e, "argument")))),
+        e.let("out", insts_new(e)),
+        append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+        tm.push(e, e.v("out"), j.type_op("new", e.s(PANIC))),
+        tm.push(e, e.v("out"), j.op("dup")),
+        load(e, e.v("out"), e.v("v")),
+        tm.push(
+            e,
+            e.v("out"),
+            j.invoke("invokespecial", e.s(PANIC), e.s("<init>"), e.s("(Ljava/lang/String;)V")),
+        ),
+        tm.push(e, e.v("out"), j.op("athrow")),
+        e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
     )
+    tm.raise_types(e, x, "java", "v", "vebinding", throw_call, panic_call)
 
 
 def wrap_thrown(e, j, out, cv):

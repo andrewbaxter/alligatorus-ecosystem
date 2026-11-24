@@ -11,13 +11,10 @@ from ..eco_mb import p
 from ..target_mb import (
     a,
     acc,
-    and_b,
     body,
     cast_value,
     code_none,
     code_t,
-    count_let,
-    count_loop,
     cv_no,
     cve_code,
     cve_ended,
@@ -68,38 +65,21 @@ def _exit_local(e, key, typ, mod=None):
 
 def _arm_stmts(e, j, cv_var, fail):
     """Appends an arm's code to `bo` and, for a valued arm, the store of its value into the result local (allocated
-    by the first valued arm, typed by it); tracks the arms' state (`st`)."""
-    valued = cve_has(e, e.v(cv_var))
-    return e.seq(
-        e.if_only(e.not_(valued), append_code(e, e.v("bo"), cve_code(e, e.v(cv_var)))),
-        e.if_only(
-            valued,
-            e.seq(
-                tm.arms_first_valued(
-                    e,
-                    value_ty(e, xx(e), cve_type(e, e.v(cv_var))),
-                    e.if_only(
-                        e.not_(is_java(e, xx(e), e.v(cv_var))), fail("the first valued branch must yield a java value")
-                    ),
-                    e.mb.set(
-                        e.fld(e.v("st"), "res"),
-                        fresh_local(e, e.v("mod"), value_ty(e, xx(e), cve_type(e, e.v(cv_var)))),
-                    ),
-                ),
-                e.let(
-                    "bv",
-                    tm.unwrap_or(e, cast_value(e, xx(e), loc(e), e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail),
-                ),
-                append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
-                load(e, e.v("bo"), e.v("bv")),
-                store_into(e, e.v("bo"), e.fld(e.v("st"), "res"), e.fld(e.v("st"), "ty", "value")),
+    by the first valued arm, typed by it): `tm.arm_stmts`."""
+    return tm.arm_stmts(
+        e,
+        cv_var,
+        fail,
+        lambda cv: is_java(e, xx(e), cv),
+        lambda ty_: value_ty(e, xx(e), ty_),
+        lambda bv: [
+            e.if_only(
+                e.mb.operator_lt(e.fld(e.v("st"), "res"), e.int_of(0)),
+                e.mb.set(e.fld(e.v("st"), "res"), fresh_local(e, e.v("mod"), e.fld(e.v("st"), "ty", "value"))),
             ),
-        ),
-        e.if_only(
-            and_b(e, e.not_(valued), e.not_(cve_ended(e, e.v(cv_var)))),
-            e.mb.set(e.fld(e.v("st"), "novalue"), tm.dtrue(e)),
-        ),
-        e.if_only(e.not_(cve_ended(e, e.v(cv_var))), e.mb.set(e.fld(e.v("st"), "ended"), tm.dfalse(e))),
+            load(e, e.v("bo"), bv),
+            store_into(e, e.v("bo"), e.fld(e.v("st"), "res"), e.fld(e.v("st"), "ty", "value")),
+        ],
     )
 
 
@@ -181,58 +161,12 @@ def _arms_layout(e, j, *pre, cast_conditions):
 
 
 def if_hook(e, j):
-    return _arms_layout(
-        e,
-        j,
-        e.let("arms", e.list_new(e.rec(p("condition", cve_t(e)), p("body", cve_t(e))))),
-        e.foreach(
-            a(e, "conditions"),
-            "cb",
-            tm.push(
-                e,
-                e.v("arms"),
-                e.rec(p("condition", e.fld(e.v("cb"), "condition")), p("body", e.fld(e.v("cb"), "body"))),
-            ),
-        ),
-        e.let("els", a(e, "else")),
-        cast_conditions=False,
-    )
+    return tm.if_arms(e, lambda e, *pre, cast_conditions: _arms_layout(e, j, *pre, cast_conditions=cast_conditions))
 
 
 def match_hook(e, j):
-    fb = a(e, "fallback")
-    return _arms_layout(
-        e,
-        j,
-        e.if_only(
-            e.not_(cve_has(e, a(e, "base"))), ret_m(e, err_cve(e, loc(e), "java: match: the value has no value"))
-        ),
-        append_code(e, e.v("out"), cve_code(e, a(e, "base"))),
-        e.let("arms", e.list_new(e.rec(p("condition", cve_t(e)), p("body", cve_t(e))))),
-        count_let(e, "ncase"),
-        count_loop(e, "ncase", a(e, "cases")),
-        e.let("elsm", e.map_new(e.mb.types_string(), cve_t(e))),
-        e.let("ci0", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            a(e, "cases"),
-            "cs",
-            e.seq(
-                e.incr(e.fld(e.v("ci0"), "v")),
-                e.if_else(
-                    and_b(e, e.not_(e.fld(fb, "is_some")), e.eq(e.fld(e.v("ci0"), "v"), e.fld(e.v("ncase"), "v"))),
-                    e.call_m(e.v("elsm"), "put", e.tup(e.s("else"), e.fld(e.v("cs"), "body"))),
-                    tm.push(
-                        e,
-                        e.v("arms"),
-                        e.rec(p("condition", e.fld(e.v("cs"), "test")), p("body", e.fld(e.v("cs"), "body"))),
-                    ),
-                ),
-            ),
-        ),
-        e.let(
-            "els", e.if_else(e.fld(fb, "is_some"), fb, e.opt_some(cve_t(e), e.call_m(e.v("elsm"), "get", e.s("else"))))
-        ),
-        cast_conditions=True,
+    return tm.match_arms(
+        e, lambda e, *pre, cast_conditions: _arms_layout(e, j, *pre, cast_conditions=cast_conditions), "java"
     )
 
 
