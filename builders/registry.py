@@ -174,6 +174,8 @@ FREE = {
         ("jvm-classfile-test.atz", "classfile_test", ()),
         ("jvm-jar.atz", "jar", ()),
         ("jvm-jar-test.atz", "jar_test", ()),
+        ("jvm-asm.atz", "asm", ()),
+        ("jvm-asm-test.atz", "asm_test", ()),
     ],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),

@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/jvm-asm-test.atz",
+  "mode": "run",
+  "stdout": "45\n20\n-1\n2\n0\n3\n-1\n0\n10\n1234567890124\nx=7!\n11\n",
+  "status": 0
+}
