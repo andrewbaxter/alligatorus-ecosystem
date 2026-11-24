@@ -87,8 +87,8 @@ def module(builder):
                     entry("type_" + handle, builder.call_method(builder.use("graph"), "type", builder.use(handle)))
                     for handle in handles
                 ],
-                entry("constructor_circle", builder.call_method(builder.use("graph"), "ctor", variant(0))),
-                entry("constructor_empty", builder.call_method(builder.use("graph"), "ctor", variant(2))),
+                entry("constructor_circle", builder.call_method(builder.use("graph"), "constructor", variant(0))),
+                entry("constructor_empty", builder.call_method(builder.use("graph"), "constructor", variant(2))),
                 entry("points", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 0))),
                 entry("name_option", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 1))),
                 entry("tags", builder.call_method(builder.use("graph"), "map", field_ref("polygon", 2))),

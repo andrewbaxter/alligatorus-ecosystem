@@ -34,14 +34,14 @@ empty composite has no llvm value), so its value is `values.zero(g.type(handle))
 
 On a graph `graph`:
 - `graph.model(())` is the model; `graph.type(handle)` the type of a declared type; `graph.union_of(variant)` the union
-  of a variant; `graph.ctor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable over the
-  payload, `()` for a variant carrying nothing); `graph.boxed(handle)`, `graph.box(handle)` as above;
+  of a variant; `graph.constructor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable
+  over the payload, `()` for a variant carrying nothing); `graph.boxed(handle)`, `graph.box(handle)` as above;
 - `graph.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
 - `graph.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `graph.list(ref)`
   the `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
-  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `optinfo` of an option ref (`type()`,
-  `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the `mapinfo` of a map ref
-  (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
+  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_info` of an option ref
+  (`type()`, `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the `map_info` of a
+  map ref (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
 - refs the model does not have (a generator's own: a list of a field's type) are made by the host functions
   `type_of({xx, loc, graph, ref})`, `list_of(...)`, `option_of(...)` and `map_of(...)` (failing: eresults), which
   make a collection type the first time a ref needs it, in the caller's context (`xx`), and keep it in the graph.
@@ -111,7 +111,7 @@ COLLECTION_INFO_OBJECTS = {
         ("mut", "eval_type"),
         ("new", "types_lower_empty"),
     ],
-    "optinfo": [
+    "option_info": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -119,7 +119,7 @@ COLLECTION_INFO_OBJECTS = {
         ("none", "types_lower_empty"),
         ("of", "types_lower_empty"),
     ],
-    "mapinfo": [
+    "map_info": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -132,8 +132,8 @@ COLLECTION_INFO_OBJECTS = {
 # (a `LIBRARIES` binding) and the info object made of the result.
 COLLECTIONS = [
     ("list_of", "lists", "list", ["elem"], "vec", "vecinfo"),
-    ("option_of", "options", "option", ["elem"], "option", "optinfo"),
-    ("map_of", "maps", "map", ["key", "value"], "map", "mapinfo"),
+    ("option_of", "options", "option", ["elem"], "option", "option_info"),
+    ("map_of", "maps", "map", ["key", "value"], "map", "map_info"),
 ]
 
 # The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an info object, or
@@ -150,8 +150,8 @@ GRAPH_MAPS = [
     ("box_constructors", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
-    ("options", "types_string", "optinfo"),
-    ("maps", "types_string", "mapinfo"),
+    ("options", "types_string", "option_info"),
+    ("maps", "types_string", "map_info"),
 ]
 
 
@@ -322,7 +322,7 @@ def _graph_object(builder, top):
             "the variant",
         ),
         (
-            "ctor",
+            "constructor",
             _themodel(builder, "variant", "type"),
             "constructors",
             builder.module_builder.types_lower_empty(),
@@ -379,8 +379,8 @@ def _graph_object(builder, top):
     for name, map_name, result_type in [
         ("type_of", "refs", builder.module_builder.eval_type()),
         ("list", "lists", object_type(builder, "vecinfo")),
-        ("option", "options", object_type(builder, "optinfo")),
-        ("map", "maps", object_type(builder, "mapinfo")),
+        ("option", "options", object_type(builder, "option_info")),
+        ("map", "maps", object_type(builder, "map_info")),
     ]:
         _method(
             builder,
@@ -520,7 +520,7 @@ def _ref_functions(builder, top):
     # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
     # value as the type itself (inarybay-llvm's slots: the value a pass makes, boxed only when a field, payload or
     # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
-    option_types, option_values = _info_parts("optinfo")
+    option_types, option_values = _info_parts("option_info")
     set_function(
         builder,
         top,
@@ -532,7 +532,7 @@ def _ref_functions(builder, top):
             entry("graph", object_type(builder, "graph")),
             entry("type", builder.module_builder.eval_type()),
         ),
-        object_type(builder, "optinfo"),
+        object_type(builder, "option_info"),
         builder.sequence(
             builder.let("__element", argument(builder, "type")),
             *_macro(
@@ -544,7 +544,7 @@ def _ref_functions(builder, top):
                 option_types,
                 option_values,
             ),
-            builder.return_(_info_new(builder, "optinfo", "collection")),
+            builder.return_(_info_new(builder, "option_info", "collection")),
         ),
         fails=True,
         declare=False,
@@ -1231,7 +1231,9 @@ def _make(builder, top):
                 "variant",
             ),
             builder.let("__payload", builder.call_method(builder.use("__tuple"), "get", builder.int_of(2))),
-            builder.let("__constructor", builder.call_method(builder.use("__graph"), "ctor", builder.use("__variant"))),
+            builder.let(
+                "__constructor", builder.call_method(builder.use("__graph"), "constructor", builder.use("__variant"))
+            ),
             builder.let(
                 "__union_type", builder.call_method(builder.use("__graph"), "union_of", builder.use("__variant"))
             ),

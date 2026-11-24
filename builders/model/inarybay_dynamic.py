@@ -5,21 +5,23 @@ model's dynamic data structures (themodel-dynamic.atz).
 name) validates the schema and yields a codec: a definition set of generated functions, finished before `build`
 returns. For every top-level scope with `read`, `read_<prefix>(reader)` reads the scope's root from a `reader`
 (below) and yields its value; with `write`, `write_<prefix>((writer, value))` writes it; every procedure gets
-`proc_read_<id>({reader, offset, <params>})` -> {value, offset} and `proc_write_<id>({writer, value, <params>})`.
-They throw `error.type`: `{kind, node, offset}`, `node` the id of the failing node, `offset` the byte offset
-where it started reading (none for a write error), `kind` a union (`error.kind_type`) of what failed, each variant
-carrying what that failure knows (inarybay_dyn_rt.ERROR_KINDS): `eof {needed}`, `unterminated`, `before_start
-{distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed, len}`, `not_found` when reading;
-`range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`, `region {len, room}` when
-writing; `custom {detail}` a custom node's function's own failure (`error.custom({node, offset, detail})` makes
-one). Errors hold no text: `error.text(err)` describes one, `error.kind_name(kind)` names its kind.
+`procedure_read_<id>({reader, offset, <parameters>})` -> {value, offset} and `procedure_write_<id>({writer, value,
+<parameters>})`. They throw `error.type`: `{kind, node, offset}`, `node` the id of the failing node, `offset` the
+byte offset where it started reading (none for a write error), `kind` a union (`error.kind_type`) of what failed,
+each variant carrying what that failure knows (inarybay_dyn_rt.ERROR_KINDS): `eof {needed}`, `unterminated`,
+`before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed, length}`,
+`not_found` when reading; `range {value, bits}`, `length {length, expected}`, `count {length, expected}`,
+`inconsistent`, `region {length, room}` when writing; `custom {detail}` a custom node's function's own failure
+(`error.custom({node, offset, detail})` makes one). Errors hold no text: `error.text(err)` describes one,
+`error.kind_name(kind)` names its kind.
 
-`reader.new({bytes, pos, end_tail})` reads a `list(ubyte)` from `pos` (`end_tail` 0): `r.read(n)` -> option of the
-bytes (none at the end, nothing consumed), `r.read_all(())`, `r.read_delimited(delim)` -> option, `r.at_eof(())`,
-`r.pos(())`, `r.seek(pos)`, `r.len(())`, `r.data(())`; `writer.new({out})` collects one (`w.write(bytes)`,
-`w.bytes(())`, `w.len(())`). The constant functions `read((codec, prefix, bytes))` -> value and `write((codec,
-prefix, value))` -> bytes run the reader or writer of the top-level scope with the prefix `prefix` over a byte list
-(`codec` a constant: lowered into the caller's code; the prefix a constant string); both throw `error.type`.
+`reader.new({bytes, position, end_tail})` reads a `list(ubyte)` from `position` (`end_tail` 0): `r.read(n)` ->
+option of the bytes (none at the end, nothing consumed), `r.read_all(())`, `r.read_delimited(delim)` -> option,
+`r.at_eof(())`, `r.position(())`, `r.seek(position)`, `r.length(())`, `r.data(())`; `writer.new({out})` collects one
+(`w.write(bytes)`, `w.bytes(())`, `w.length(())`). The constant functions `read((codec, prefix, bytes))` -> value
+and `write((codec, prefix, value))` -> bytes run the reader or writer of the top-level scope with the prefix
+`prefix` over a byte list (`codec` a constant: lowered into the caller's code; the prefix a constant string); both
+throw `error.type`.
 
 Custom nodes' functions (target functions, called by the generated code) take one record; `ctx` is `ctx.type`
 `{node, offset, writing}` (for errors), `inputs`/`context` the value of the node's single input (context input),

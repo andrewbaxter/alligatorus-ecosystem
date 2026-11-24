@@ -746,11 +746,11 @@ def build(builder, top):
             builder.call(builder.lower(builder.use("collect")), builder.tuple(codec, builder.use("schema_scope"))),
         ),
         builder.foreach(
-            builder.field(builder.use("schema"), "procs"),
+            builder.field(builder.use("schema"), "procedures"),
             "schema_scope",
             builder.call(builder.lower(builder.use("collect")), builder.tuple(codec, builder.use("schema_scope"))),
         ),
-        # each net's types (a serial range's bytes or bits are its ref's type, as `ptype_ref` maps them)
+        # each net's types (a serial range's bytes or bits are its ref's type, as `port_type_ref` maps them)
         builder.foreach(
             builder.call_method_no_argument(codec, "nets"),
             "__net_entry",
@@ -767,7 +767,7 @@ def build(builder, top):
                             "__reference",
                             inarybay_call(
                                 builder,
-                                "ptype_ref",
+                                "port_type_ref",
                                 builder.call_method(
                                     builder.field(builder.use("__net"), "type"), "get", builder.int_of(0)
                                 ),
@@ -927,7 +927,7 @@ def build(builder, top):
         # and given its body after (`h_func_impl`, whose misuse is caught below).
         builder.sequence(
             builder.foreach(
-                builder.field(builder.use("schema"), "procs"),
+                builder.field(builder.use("schema"), "procedures"),
                 "schema_scope",
                 builder.sequence(
                     builder.let("root_type", root_type(builder.use("schema_scope"))),
@@ -943,7 +943,7 @@ def build(builder, top):
                     builder.let("parameter_names", builder.list_new(builder.module_builder.types_string())),
                     builder.let("parameter_types", builder.list_new(builder.module_builder.eval_type())),
                     builder.foreach(
-                        builder.field(builder.use("schema_scope"), "params"),
+                        builder.field(builder.use("schema_scope"), "parameters"),
                         "parameter_port",
                         builder.sequence(
                             builder.let(
@@ -1087,9 +1087,11 @@ def build(builder, top):
                     ),
                 ),
                 builder.match_of(
-                    builder.field(builder.use("schema_scope"), "config"),
+                    builder.field(builder.use("schema_scope"), "configuration"),
                     "configuration",
-                    builder.module_builder.panic(builder.string("inarybay-llvm: a top level scope without a config")),
+                    builder.module_builder.panic(
+                        builder.string("inarybay-llvm: a top level scope without a configuration")
+                    ),
                     entry(
                         "some",
                         builder.sequence(
@@ -1158,7 +1160,7 @@ def build(builder, top):
         builder.module_builder.try_catch_finally(
             builder.sequence(
                 builder.foreach(
-                    builder.field(builder.use("schema"), "procs"),
+                    builder.field(builder.use("schema"), "procedures"),
                     "schema_scope",
                     builder.sequence(
                         builder.call(
@@ -1268,7 +1270,7 @@ def scopes(builder, top):
                                 "fixed_range",
                                 builder.module_builder.set(
                                     builder.field(builder.use("__length_box"), "v"),
-                                    builder.field(builder.use("__node_kind"), "len"),
+                                    builder.field(builder.use("__node_kind"), "length"),
                                 ),
                             ),
                         ),
@@ -1638,7 +1640,7 @@ def is_byte_vec(builder, net):
     return builder.match_of(
         builder.call_method_no_argument(
             inarybay_call(
-                builder, "ptype_ref", builder.call_method(builder.field(net, "type"), "get", builder.int_of(0))
+                builder, "port_type_ref", builder.call_method(builder.field(net, "type"), "get", builder.int_of(0))
             ),
             "view",
         ),
@@ -1871,7 +1873,7 @@ def values(builder, top):
         """Host lets for a range-held net (`store_payload` its store's payload): the segment's state key
         `segment_state_key`, its position key `position_slot_key` and segment key `segment_slot_key`."""
         return [
-            builder.let("segment", builder.field(store_payload, "seg")),
+            builder.let("segment", builder.field(store_payload, "segment")),
             builder.let(
                 "segment_state_key",
                 state_key(builder, builder.field(builder.field(builder.use("segment"), "scope"), "uid")),
@@ -1929,7 +1931,7 @@ def values(builder, top):
     def slice_value(write):
         return [
             builder.let("start", builder.field(builder.use("__s"), "start")),
-            builder.let("length", builder.field(builder.use("__s"), "len")),
+            builder.let("length", builder.field(builder.use("__s"), "length")),
             return_code(
                 builder,
                 snippet(
@@ -1959,7 +1961,7 @@ def values(builder, top):
         return [
             builder.let("start_bit", builder.field(builder.use("__s"), "start_bit")),
             builder.let("bit_count", builder.field(builder.use("__s"), "bits")),
-            builder.let("most_significant_first", builder.field(builder.use("__s"), "msb")),
+            builder.let("most_significant_first", builder.field(builder.use("__s"), "most_significant_bit_first")),
             return_code(
                 builder,
                 snippet(
@@ -2347,7 +2349,7 @@ def values(builder, top):
                 builder.sequence(
                     *segment_lets(builder.use("__s")),
                     builder.let("start", builder.field(builder.use("__s"), "start")),
-                    builder.let("length", builder.field(builder.use("__s"), "len")),
+                    builder.let("length", builder.field(builder.use("__s"), "length")),
                     # writing into the segment's buffer; reading, the range's bytes are where they are
                     (
                         return_code(
@@ -2371,7 +2373,7 @@ def values(builder, top):
                                             builder,
                                             "length",
                                             [
-                                                ("len", builder.field(builder.use("__segment_value"), "len")),
+                                                ("length", builder.field(builder.use("__segment_value"), "len")),
                                                 ("expected", usize(builder, lower_use(builder, "length"))),
                                             ],
                                         ),
@@ -2402,7 +2404,9 @@ def values(builder, top):
                     *segment_lets(builder.use("__s")),
                     builder.let("start_bit", builder.field(builder.use("__s"), "start_bit")),
                     builder.let("bit_count", builder.field(builder.use("__s"), "bits")),
-                    builder.let("most_significant_first", builder.field(builder.use("__s"), "msb")),
+                    builder.let(
+                        "most_significant_first", builder.field(builder.use("__s"), "most_significant_bit_first")
+                    ),
                     (
                         return_code(
                             builder,
@@ -2540,7 +2544,7 @@ def values(builder, top):
                 "ref",
                 inarybay_call(
                     builder,
-                    "ptype_ref",
+                    "port_type_ref",
                     builder.call_method(builder.field(builder.use("net"), "type"), "get", builder.int_of(0)),
                 ),
             ),

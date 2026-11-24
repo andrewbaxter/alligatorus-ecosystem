@@ -143,8 +143,8 @@ def codec_object(builder, library, top):
         ("ports", builder.map_type(constkey_type, inarybay_type("port"))),
         ("readers", value_map_type),
         ("writers", value_map_type),
-        ("preads", value_map_type),
-        ("pwrites", value_map_type),
+        ("procedure_reads", value_map_type),
+        ("procedure_writes", value_map_type),
     ]
     top.append(builder.let("codec", builder.define_object(builder.use("d"), "inarybay codec")))
     top.append(
@@ -233,16 +233,16 @@ def codec_object(builder, library, top):
         lookup("writers", builder.use("arg"), "the prefix"),
     )
     method(
-        "pread",
+        "procedure_read",
         inarybay_type("scope"),
         builder.module_builder.eval_value(),
-        lookup("preads", builder.field(builder.use("arg"), "uid"), "the procedure"),
+        lookup("procedure_reads", builder.field(builder.use("arg"), "uid"), "the procedure"),
     )
     method(
-        "pwrite",
+        "procedure_write",
         inarybay_type("scope"),
         builder.module_builder.eval_value(),
-        lookup("pwrites", builder.field(builder.use("arg"), "uid"), "the procedure"),
+        lookup("procedure_writes", builder.field(builder.use("arg"), "uid"), "the procedure"),
     )
 
 
@@ -266,7 +266,7 @@ def host(builder, library, top):
         builder.module_builder.eval_type(),
         builder.sequence(
             builder.let("__port_type", library.first(builder.field(library.argument_element(1), "type"))),
-            builder.return_(type_of(inarybay_call(builder, "ptype_ref", builder.use("__port_type")))),
+            builder.return_(type_of(inarybay_call(builder, "port_type_ref", builder.use("__port_type")))),
         ),
     )
     # slot_key((kind, uid)): a state field's key: "net" a net, "segment" a segment, "result" a write result, + the uid
@@ -401,7 +401,7 @@ def host(builder, library, top):
                 ),
             ),
             builder.foreach(
-                builder.field(library.argument_element(1), "params"),
+                builder.field(library.argument_element(1), "parameters"),
                 "__parameter",
                 builder.call_method(
                     builder.use("__field_types"),
@@ -515,16 +515,22 @@ def values(builder, library, top):
                     builder.let(
                         "owner_state",
                         _state_of(
-                            builder, library, "scope", builder.field(builder.use("__store"), "seg", "scope"), "state"
+                            builder,
+                            library,
+                            "scope",
+                            builder.field(builder.use("__store"), "segment", "scope"),
+                            "state",
                         ),
                     ),
-                    builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "seg", "uid"))),
+                    builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "segment", "uid"))),
                     builder.let("start", builder.field(builder.use("__store"), "start")),
-                    builder.let("length", builder.field(builder.use("__store"), "len")),
+                    builder.let("length", builder.field(builder.use("__store"), "length")),
                     builder.if_else(
                         library.and_(
                             builder.equal(builder.use("start"), builder.int_of(0)),
-                            builder.equal(builder.use("length"), builder.field(builder.use("__store"), "seg_len")),
+                            builder.equal(
+                                builder.use("length"), builder.field(builder.use("__store"), "segment_length")
+                            ),
                         ),
                         return_code(
                             builder,
@@ -565,13 +571,20 @@ def values(builder, library, top):
                     builder.let(
                         "owner_state",
                         _state_of(
-                            builder, library, "scope", builder.field(builder.use("__store"), "seg", "scope"), "state"
+                            builder,
+                            library,
+                            "scope",
+                            builder.field(builder.use("__store"), "segment", "scope"),
+                            "state",
                         ),
                     ),
-                    builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "seg", "uid"))),
+                    builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "segment", "uid"))),
                     builder.let("start_bit", builder.field(builder.use("__store"), "start_bit")),
                     builder.let("bit_count", builder.field(builder.use("__store"), "bits")),
-                    builder.let("msb", builder.field(builder.use("__store"), "msb")),
+                    builder.let(
+                        "most_significant_bit_first",
+                        builder.field(builder.use("__store"), "most_significant_bit_first"),
+                    ),
                     return_code(
                         builder,
                         snippet(
@@ -588,7 +601,7 @@ def values(builder, library, top):
                                     ),
                                     lower_use(builder, "start_bit"),
                                     lower_use(builder, "bit_count"),
-                                    lower_use(builder, "msb"),
+                                    lower_use(builder, "most_significant_bit_first"),
                                 ),
                                 "wrap",
                                 lower_use(builder, "value_type"),
@@ -645,12 +658,12 @@ def values(builder, library, top):
                 builder.let(
                     "owner_state",
                     _state_of(
-                        builder, library, "scope", builder.field(builder.use("__store"), "seg", "scope"), "state"
+                        builder, library, "scope", builder.field(builder.use("__store"), "segment", "scope"), "state"
                     ),
                 ),
-                builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "seg", "uid"))),
+                builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "segment", "uid"))),
                 builder.let("start", builder.field(builder.use("__store"), "start")),
-                builder.let("length", builder.field(builder.use("__store"), "len")),
+                builder.let("length", builder.field(builder.use("__store"), "length")),
                 return_code(
                     builder,
                     snippet(
@@ -662,7 +675,10 @@ def values(builder, library, top):
                                     builder,
                                     library,
                                     "length",
-                                    [("len", builder.field(value, "len")), ("expected", lower_use(builder, "length"))],
+                                    [
+                                        ("length", builder.field(value, "len")),
+                                        ("expected", lower_use(builder, "length")),
+                                    ],
                                 ),
                             ),
                             dynamic_call(
@@ -688,13 +704,15 @@ def values(builder, library, top):
                 builder.let(
                     "owner_state",
                     _state_of(
-                        builder, library, "scope", builder.field(builder.use("__store"), "seg", "scope"), "state"
+                        builder, library, "scope", builder.field(builder.use("__store"), "segment", "scope"), "state"
                     ),
                 ),
-                builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "seg", "uid"))),
+                builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "segment", "uid"))),
                 builder.let("start_bit", builder.field(builder.use("__store"), "start_bit")),
                 builder.let("bit_count", builder.field(builder.use("__store"), "bits")),
-                builder.let("msb", builder.field(builder.use("__store"), "msb")),
+                builder.let(
+                    "most_significant_bit_first", builder.field(builder.use("__store"), "most_significant_bit_first")
+                ),
                 return_code(
                     builder,
                     snippet(
@@ -710,7 +728,7 @@ def values(builder, library, top):
                             ),
                             lower_use(builder, "start_bit"),
                             lower_use(builder, "bit_count"),
-                            lower_use(builder, "msb"),
+                            lower_use(builder, "most_significant_bit_first"),
                             builder.call_method(value, "wrap", builder.module_builder.types_long()),
                         ),
                     ),
@@ -800,7 +818,7 @@ def values(builder, library, top):
             ),
             builder.let("net", builder.call_method(builder.use("codec"), "net_by", builder.use("net_key"))),
             builder.let(
-                "ref", inarybay_call(builder, "ptype_ref", library.first(builder.field(builder.use("net"), "type")))
+                "ref", inarybay_call(builder, "port_type_ref", library.first(builder.field(builder.use("net"), "type")))
             ),
             builder.match_of(
                 builder.call_method_no_argument(builder.use("ref"), "view"),

@@ -87,7 +87,7 @@ def by_constant_value(builder, constant_value, build, block=None):
     yields `build`'s value."""
 
     def arm(kind):
-        bind = builder.let("constant_payload", builder.field(builder.use("__constant_value"), "v"))
+        bind = builder.let("constant_payload", builder.field(builder.use("__constant_value"), "value"))
         if block is None:
             return builder.sequence(bind, build(kind))
         return block("__constant_block", bind, build(kind))

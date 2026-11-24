@@ -28,13 +28,13 @@ ERROR_KINDS = {
     "tag": [],
     "utf8": [],
     "mismatch": [],
-    "unconsumed": [("consumed", "type_usize"), ("len", "type_usize")],
+    "unconsumed": [("consumed", "type_usize"), ("length", "type_usize")],
     "not_found": [],
     "range": [("value", "type_i64"), ("bits", "type_i32")],
-    "length": [("len", "type_usize"), ("expected", "type_usize")],
-    "count": [("len", "type_usize"), ("expected", "type_usize")],
+    "length": [("length", "type_usize"), ("expected", "type_usize")],
+    "count": [("length", "type_usize"), ("expected", "type_usize")],
     "inconsistent": [],
-    "region": [("len", "type_usize"), ("room", "type_usize")],
+    "region": [("length", "type_usize"), ("room", "type_usize")],
     "custom": [("detail", "type_pointer_u8")],
 }
 
@@ -51,7 +51,12 @@ SIGNATURES = {
         "type_void",
     ),
     "inarybay_bits_get": (
-        [("pointer", "type_pointer_u8"), ("start", "type_usize"), ("length", "type_usize"), ("msb", "type_i1")],
+        [
+            ("pointer", "type_pointer_u8"),
+            ("start", "type_usize"),
+            ("length", "type_usize"),
+            ("most_significant_bit_first", "type_i1"),
+        ],
         "type_u64",
     ),
     "inarybay_bits_set": (
@@ -59,7 +64,7 @@ SIGNATURES = {
             ("pointer", "type_pointer_u8"),
             ("start", "type_usize"),
             ("length", "type_usize"),
-            ("msb", "type_i1"),
+            ("most_significant_bit_first", "type_i1"),
             ("value", "type_u64"),
         ],
         "type_void",
@@ -350,9 +355,9 @@ def _bodies(builder):
         return builder.if_else(builder.use("big"), rank, subtract(subtract(count, rank), builder.number(1)))
 
     def bit_shift(position):
-        """The shift of bit `position` within its byte: from the top (msb-first) or the bottom."""
+        """The shift of bit `position` within its byte: from the top (most significant bit first) or the bottom."""
         return builder.if_else(
-            builder.use("msb"),
+            builder.use("most_significant_bit_first"),
             subtract(builder.number(7), module_builder.operator_mod(position, builder.number(8))),
             module_builder.operator_mod(position, builder.number(8)),
         )
@@ -494,9 +499,9 @@ def _bodies(builder):
                 _increment(builder, "i"),
             ),
         ),
-        # n bits from bit `start`: msb-first, bit 0 is the most significant bit of byte 0 and the value is
-        # assembled most significant bit first (network order); otherwise bit 0 is the least significant bit of
-        # byte 0 and bit i of the value is bit start + i
+        # n bits from bit `start`: most significant bit first, bit 0 is the most significant bit of byte 0 and the
+        # value is assembled most significant bit first (network order); otherwise bit 0 is the least significant bit
+        # of byte 0 and bit i of the value is bit start + i
         "inarybay_bits_get": body(
             builder,
             builder.let("value", _constant(builder, 0, "type_u64")),
@@ -519,7 +524,7 @@ def _bodies(builder):
                 module_builder.set(
                     value,
                     builder.if_else(
-                        builder.use("msb"),
+                        builder.use("most_significant_bit_first"),
                         or_(shift_left(value, builder.number(1)), builder.use("bit")),
                         or_(value, shift_left(builder.use("bit"), _wrap(builder, index, "type_u64"))),
                     ),
@@ -544,7 +549,7 @@ def _bodies(builder):
                             _wrap(
                                 builder,
                                 builder.if_else(
-                                    builder.use("msb"),
+                                    builder.use("most_significant_bit_first"),
                                     subtract(subtract(builder.use("length"), builder.number(1)), index),
                                     index,
                                 ),

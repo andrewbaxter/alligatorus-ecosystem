@@ -448,7 +448,7 @@ class Enum(Node):
         return self._output
 
     def _tag_value(self, value):
-        """A tag literal as a constv (`tag_int`, `tag_bool`, `tag_str`, `tag_bytes`)."""
+        """A tag literal as a constv (`tag_int`, `tag_bool`, `tag_string`, `tag_bytes`)."""
         return tag_value(self.mirror, value)
 
     def variant(self, id_, name, tag):
@@ -539,7 +539,7 @@ def tag_value(mirror, value):
             "tag_int", builder.module_builder.as_(builder.number(value), builder.module_builder.types_long())
         )
     if isinstance(value, str):
-        return mirror.inarybay_call("tag_str", builder.string(value))
+        return mirror.inarybay_call("tag_string", builder.string(value))
     if isinstance(value, (bytes, bytearray)):
         ubyte = builder.module_builder.builtin("types", "ubyte")
         return mirror.inarybay_call(

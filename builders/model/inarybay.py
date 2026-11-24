@@ -43,7 +43,7 @@ it, and hold no double underscore):
   connected to `tag` (an int, a bool, text or bytes); `variant({enum_, id, variant, tag})` -> scope (the variant's
   payload is the scope's root), `variant_unit({enum_, variant, tag})` (a variant carrying nothing),
   `default({enum_, id, variant})` -> {scope, tag}: the variant for any other tag, `tag` a port of the tag's value
-  inside it (connect it so the tag is written back); tags are `tag_int(long)`, `tag_bool(bool)`, `tag_str(text)`,
+  inside it (connect it so the tag is written back); tags are `tag_int(long)`, `tag_bool(bool)`, `tag_string(text)`,
   `tag_bytes(bytes)`; every variant of the union must be covered;
 - `option({scope, id})` -> {present, output, element}: the element read when the bool on `present` is true,
   yielding an option (present derived from the value when writing);
@@ -91,8 +91,9 @@ order their code runs in a pass (each after its dependencies, serial nodes in st
 possible); `assign_mode((port, write))` what a producing port does (1 stores, 0 nothing: a higher priority producer
 wins, 2 checks against the stored value); `owner(net)` the scope holding a net's value; `nested(node)` a node's
 nested scopes; `is_stream_root(scope)`, `stream_root(scope)`, `needs_seek(scope)`, `seeks_from_end(scope)` the
-streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`, `ptype_ref(port_type)`,
-`ptype_text(port_type)` types; `schema_text(schema)` a description, one line per scope and an indented one per node.
+streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`,
+`port_type_ref(port_type)`, `port_type_text(port_type)` types; `schema_text(schema)` a description, one line per
+scope and an indented one per node.
 """
 
 from ..eco_mb import entry
@@ -118,8 +119,8 @@ ANALYSIS = [
     "resolved_type",
     "port_type",
     "root_port",
-    "ptype_ref",
-    "ptype_text",
+    "port_type_ref",
+    "port_type_text",
     "net_of",
     "port_named",
     "port_full_name",
@@ -133,7 +134,20 @@ ANALYSIS = [
     "schema_text",
 ]
 
-TYPES = ["schema", "scope", "node", "port", "net", "range", "variant", "default", "sub", "objfield", "param", "parent"]
+TYPES = [
+    "schema",
+    "scope",
+    "node",
+    "port",
+    "net",
+    "range",
+    "variant",
+    "default",
+    "sub_range",
+    "object_field",
+    "param",
+    "parent",
+]
 
 
 def module(builder):

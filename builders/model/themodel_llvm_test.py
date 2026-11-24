@@ -61,7 +61,7 @@ def module(builder):
         top.append(
             builder.let(
                 "constructor_" + name.removeprefix("variant_"),
-                builder.call_method(builder.use("graph"), "ctor", builder.use(name)),
+                builder.call_method(builder.use("graph"), "constructor", builder.use(name)),
             )
         )
     top.append(builder.let("points", builder.call_method(builder.use("graph"), "list", field_ref("polygon", 0))))

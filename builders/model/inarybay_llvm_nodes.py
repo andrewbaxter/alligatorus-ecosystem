@@ -179,7 +179,7 @@ def _type_lets(builder, port_binding, bind):
             bind + "_ref",
             inarybay_call(
                 builder,
-                "ptype_ref",
+                "port_type_ref",
                 builder.call_method(builder.field(builder.use(bind + "_net"), "type"), "get", builder.int_of(0)),
             ),
         ),
@@ -447,7 +447,7 @@ def _element_lets(builder, element_expr, binding="element"):
             binding + "_ref",
             inarybay_call(
                 builder,
-                "ptype_ref",
+                "port_type_ref",
                 builder.call_method(
                     builder.field(builder.use(binding + "_root_net"), "type"), "get", builder.int_of(0)
                 ),
@@ -535,7 +535,8 @@ def literal_function(builder, top):
                 "str",
                 builder.foreach(
                     builder.call(
-                        builder.module_builder.eval_str_utf8(), builder.field(builder.use("__literal_constant"), "v")
+                        builder.module_builder.eval_str_utf8(),
+                        builder.field(builder.use("__literal_constant"), "value"),
                     ),
                     "__string_byte",
                     builder.push(
@@ -547,7 +548,8 @@ def literal_function(builder, top):
             entry(
                 "bytes",
                 builder.module_builder.set(
-                    builder.field(builder.use("literal"), "v"), builder.field(builder.use("__literal_constant"), "v")
+                    builder.field(builder.use("literal"), "v"),
+                    builder.field(builder.use("__literal_constant"), "value"),
                 ),
             ),
         )
@@ -1088,7 +1090,7 @@ def _read_arms(builder):
         (
             "fixed_range",
             builder.sequence(
-                builder.let("length", builder.field(node_kind, "len")),
+                builder.let("length", builder.field(node_kind, "length")),
                 return_snippet(
                     _eof_check(builder, usize(builder, lower_use(builder, "length"))),
                     builder.module_builder.set(
@@ -1868,7 +1870,7 @@ def _sized_read(builder):
                                 throw(
                                     builder,
                                     "unconsumed",
-                                    [("consumed", builder.use("__consumed")), ("len", builder.use("__n"))],
+                                    [("consumed", builder.use("__consumed")), ("length", builder.use("__n"))],
                                     builder.use("__segment_start"),
                                 ),
                             ),
@@ -2052,7 +2054,7 @@ def _scan_read(builder, node_kind):
                                         ),
                                     ),
                                     (
-                                        "len",
+                                        "length",
                                         builder.module_builder.operator_sub(
                                             builder.use("__end"), builder.use("__at_position")
                                         ),
@@ -2262,11 +2264,11 @@ def _int(builder, node_kind, write):
             builder.module_builder.panic(builder.string("inarybay-llvm: an int's input must be bytes or bits")),
             entry(
                 "bytes",
-                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "n")), code(True)),
+                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "count")), code(True)),
             ),
             entry(
                 "bits",
-                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "n")), code(False)),
+                builder.sequence(builder.let("size", builder.field(builder.use("__int_type"), "count")), code(False)),
             ),
         ),
     )
@@ -2325,7 +2327,9 @@ def _float(builder, node_kind, write):
             entry(
                 "bytes",
                 builder.if_else(
-                    builder.equal(builder.field(builder.use("__float_type"), "n"), builder.int_of(4)), code(4), code(8)
+                    builder.equal(builder.field(builder.use("__float_type"), "count"), builder.int_of(4)),
+                    code(4),
+                    code(8),
                 ),
             ),
         ),
@@ -2770,7 +2774,7 @@ def _array_write(builder, node_kind):
                                     builder,
                                     "count",
                                     [
-                                        ("len", builder.use("__array_length")),
+                                        ("length", builder.use("__array_length")),
                                         ("expected", usize(builder, lower_use(builder, "count"))),
                                     ],
                                 ),
@@ -3037,7 +3041,7 @@ def _stream_arms(builder):
         return throw(
             builder,
             "region",
-            [("len", builder.field(field(builder, state(builder), "segment_slot_key"), "len")), ("room", room)],
+            [("length", builder.field(field(builder, state(builder), "segment_slot_key"), "len")), ("room", room)],
         )
 
     arms += [
@@ -3370,7 +3374,9 @@ def function_arguments(builder, top):
                                             builder,
                                             builder.lower(
                                                 builder.call_method(
-                                                    builder.use("codec_graph"), "ctor", builder.use("__model_variant")
+                                                    builder.use("codec_graph"),
+                                                    "constructor",
+                                                    builder.use("__model_variant"),
                                                 )
                                             ),
                                         ),
@@ -3397,7 +3403,7 @@ def function_arguments(builder, top):
                         "__model_ref",
                         inarybay_call(
                             builder,
-                            "ptype_ref",
+                            "port_type_ref",
                             builder.call_method(
                                 builder.field(inarybay_call(builder, "net_of", builder.use("__model_part")), "type"),
                                 "get",
@@ -3455,7 +3461,7 @@ def function_arguments(builder, top):
             ),
             builder.let("parameter_index", builder.int_of(first)),
             builder.foreach(
-                builder.field(builder.use("procedure"), "params"),
+                builder.field(builder.use("procedure"), "parameters"),
                 "parameter_port",
                 builder.sequence(
                     builder.let(
@@ -3547,7 +3553,7 @@ def function_arguments(builder, top):
                 *parameters(1, True),
                 builder.if_only(
                     builder.equal(
-                        builder.field(builder.field(builder.use("procedure"), "params"), "len"), builder.int_of(0)
+                        builder.field(builder.field(builder.use("procedure"), "parameters"), "len"), builder.int_of(0)
                     ),
                     return_code(builder, value),
                 ),

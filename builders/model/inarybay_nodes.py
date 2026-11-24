@@ -55,7 +55,7 @@ EXPORTED = [
     "connect",
     "tag_int",
     "tag_bool",
-    "tag_str",
+    "tag_string",
     "tag_bytes",
 ]
 
@@ -136,9 +136,9 @@ def functions(builder, library, top):
                 library.make(
                     "schema",
                     entry("uid", library.fresh_unique()),
-                    entry("seq", library.new_list(library.int_type(), builder.int_of(0))),
+                    entry("sequence", library.new_list(library.int_type(), builder.int_of(0))),
                     entry("tops", library.new_list(library.body_record_type("scope"))),
-                    entry("procs", library.new_list(library.body_record_type("scope"))),
+                    entry("procedures", library.new_list(library.body_record_type("scope"))),
                 )
             )
         ),
@@ -159,7 +159,7 @@ def functions(builder, library, top):
                 argument("schema", "tops"),
                 "__existing",
                 builder.match_of(
-                    builder.field(builder.use("__existing"), "config"),
+                    builder.field(builder.use("__existing"), "configuration"),
                     "__configuration",
                     None,
                     entry(
@@ -183,15 +183,15 @@ def functions(builder, library, top):
                     argument("schema"),
                     argument("id"),
                     library.some(
-                        library.body_record_type("config"),
+                        library.body_record_type("configuration"),
                         library.make(
-                            "config",
+                            "configuration",
                             entry("prefix", argument("prefix")),
                             entry("read", argument("read")),
                             entry("write", argument("write")),
                         ),
                     ),
-                    argument("schema", "seq"),
+                    argument("schema", "sequence"),
                 ),
             ),
             builder.push(argument("schema", "tops"), builder.use("__scope")),
@@ -205,7 +205,7 @@ def functions(builder, library, top):
         scope_type,
         builder.sequence(
             builder.foreach(
-                argument("schema", "procs"),
+                argument("schema", "procedures"),
                 "__existing",
                 builder.if_only(
                     builder.equal(builder.field(builder.use("__existing"), "id"), argument("id")),
@@ -218,12 +218,12 @@ def functions(builder, library, top):
                     "new_scope",
                     argument("schema"),
                     argument("id"),
-                    library.none(library.body_record_type("config")),
-                    argument("schema", "seq"),
+                    library.none(library.body_record_type("configuration")),
+                    argument("schema", "sequence"),
                 ),
             ),
             builder.module_builder.set(builder.field(builder.use("__scope"), "procedure"), library.true()),
-            builder.push(argument("schema", "procs"), builder.use("__scope")),
+            builder.push(argument("schema", "procedures"), builder.use("__scope")),
             builder.return_(builder.use("__scope")),
         ),
     )
@@ -242,7 +242,7 @@ def functions(builder, library, top):
                 ),
             ),
             builder.foreach(
-                argument("scope", "params"),
+                argument("scope", "parameters"),
                 "__parameter",
                 builder.if_only(
                     builder.equal(builder.field(builder.use("__parameter"), "name"), argument("name")),
@@ -281,7 +281,7 @@ def functions(builder, library, top):
                 ),
             ),
             builder.push(
-                argument("scope", "params"),
+                argument("scope", "parameters"),
                 library.make("param", entry("name", argument("name")), entry("port", builder.use("__port"))),
             ),
             builder.return_(builder.use("__port")),
@@ -293,7 +293,11 @@ def functions(builder, library, top):
     library.define_function(
         top,
         "make_range",
-        record_type(entry("node", node_type), entry("cursor", library.int_type()), entry("msb", library.bool_type())),
+        record_type(
+            entry("node", node_type),
+            entry("cursor", library.int_type()),
+            entry("most_significant_bit_first", library.bool_type()),
+        ),
         range_type,
         builder.sequence(
             builder.return_(
@@ -301,7 +305,7 @@ def functions(builder, library, top):
                     "range",
                     entry("node", argument("node")),
                     entry("cursor", library.new_list(library.int_type(), argument("cursor"))),
-                    entry("msb", argument("msb")),
+                    entry("most_significant_bit_first", argument("most_significant_bit_first")),
                 )
             )
         ),
@@ -320,7 +324,7 @@ def functions(builder, library, top):
                     argument("scope"),
                     argument("id"),
                     True,
-                    kind(builder, library, "fixed_range", entry("len", argument("bytes"))),
+                    kind(builder, library, "fixed_range", entry("length", argument("bytes"))),
                 ),
             ),
             builder.return_(
@@ -329,7 +333,7 @@ def functions(builder, library, top):
                     builder.record(
                         entry("node", builder.use("__node")),
                         entry("cursor", builder.int_of(0)),
-                        entry("msb", library.false()),
+                        entry("most_significant_bit_first", library.false()),
                     ),
                 )
             ),
@@ -337,7 +341,7 @@ def functions(builder, library, top):
     )
     # sub_port({range, start, bytes, bits}): a port onto the range's bits from `start` (bits from the range's
     # start), `bytes` bytes and `bits` bits long: a fixed byte array when byte-aligned whole bytes, else a bit field
-    segment_length = builder.field(builder.use("__fixed_range"), "len")
+    segment_length = builder.field(builder.use("__fixed_range"), "length")
     library.define_function(
         top,
         "sub_port",
@@ -412,7 +416,7 @@ def functions(builder, library, top):
                     library.block(
                         "__bytes_block",
                         builder.let(
-                            "__port_type", port_type_value(builder, library, "bytes", entry("n", argument("bytes")))
+                            "__port_type", port_type_value(builder, library, "bytes", entry("count", argument("bytes")))
                         ),
                         _new_port(
                             builder,
@@ -426,10 +430,10 @@ def functions(builder, library, top):
                                 builder,
                                 library,
                                 "slice",
-                                entry("seg", builder.use("__node")),
-                                entry("seg_len", segment_length),
+                                entry("segment", builder.use("__node")),
+                                entry("segment_length", segment_length),
                                 entry("start", builder.use("__start_byte")),
-                                entry("len", argument("bytes")),
+                                entry("length", argument("bytes")),
                             ),
                         ),
                     ),
@@ -447,7 +451,7 @@ def functions(builder, library, top):
                         ),
                         builder.let(
                             "__port_type",
-                            port_type_value(builder, library, "bits", entry("n", builder.use("__length"))),
+                            port_type_value(builder, library, "bits", entry("count", builder.use("__length"))),
                         ),
                         _new_port(
                             builder,
@@ -461,10 +465,10 @@ def functions(builder, library, top):
                                 builder,
                                 library,
                                 "bits",
-                                entry("seg", builder.use("__node")),
+                                entry("segment", builder.use("__node")),
                                 entry("start_bit", argument("start")),
                                 entry("bits", builder.use("__length")),
-                                entry("msb", argument("range", "msb")),
+                                entry("most_significant_bit_first", argument("range", "most_significant_bit_first")),
                             ),
                         ),
                     ),
@@ -473,9 +477,9 @@ def functions(builder, library, top):
             builder.push(
                 builder.field(builder.use("__node"), "sub_ranges"),
                 library.make(
-                    "sub",
+                    "sub_range",
                     entry("start", argument("start")),
-                    entry("len", builder.use("__length")),
+                    entry("length", builder.use("__length")),
                     entry("port", builder.use("__port")),
                 ),
             ),
@@ -494,7 +498,7 @@ def functions(builder, library, top):
                     builder.field(builder.use("arg"), "node", "kind"),
                     "__kind",
                     library.panic(builder.string("not a fixed range")),
-                    entry("fixed_range", builder.field(builder.use("__kind"), "len")),
+                    entry("fixed_range", builder.field(builder.use("__kind"), "length")),
                 ),
             ),
             builder.return_(
@@ -508,7 +512,7 @@ def functions(builder, library, top):
                                 builder.record(
                                     entry("node", builder.field(builder.use("arg"), "node")),
                                     entry("cursor", builder.int_of(0)),
-                                    entry("msb", library.false()),
+                                    entry("most_significant_bit_first", library.false()),
                                 ),
                             ),
                         ),
@@ -532,7 +536,7 @@ def functions(builder, library, top):
                     builder.record(
                         entry("node", builder.field(builder.use("arg"), "node")),
                         entry("cursor", library.first(builder.field(builder.use("arg"), "cursor"))),
-                        entry("msb", library.true()),
+                        entry("most_significant_bit_first", library.true()),
                     ),
                 )
             )
@@ -770,8 +774,8 @@ def functions(builder, library, top):
                     "new_scope",
                     builder.field(library.argument_element(0), "schema"),
                     builder.concatenate(library.argument_element(1), builder.string("__scope")),
-                    library.none(library.body_record_type("config")),
-                    builder.field(library.argument_element(0), "seq"),
+                    library.none(library.body_record_type("configuration")),
+                    builder.field(library.argument_element(0), "sequence"),
                 )
             )
         ),
@@ -1414,7 +1418,7 @@ def functions(builder, library, top):
                 "__parameter_ports", builder.record(entry("value", library.new_list(library.body_record_type("port"))))
             ),
             builder.foreach(
-                builder.field(builder.use("__procedure"), "params"),
+                builder.field(builder.use("__procedure"), "parameters"),
                 "__parameter",
                 builder.if_only(
                     builder.equal(builder.field(builder.use("__parameter"), "name"), argument("name")),
@@ -1847,10 +1851,10 @@ def functions(builder, library, top):
                     entry(
                         "bytes",
                         builder.if_else(
-                            builder.equal(builder.field(builder.use("__port_type"), "n"), builder.int_of(4)),
+                            builder.equal(builder.field(builder.use("__port_type"), "count"), builder.int_of(4)),
                             builder.int_of(32),
                             builder.if_else(
-                                builder.equal(builder.field(builder.use("__port_type"), "n"), builder.int_of(8)),
+                                builder.equal(builder.field(builder.use("__port_type"), "count"), builder.int_of(8)),
                                 builder.int_of(64),
                                 builder.int_of(0),
                             ),
@@ -1862,7 +1866,7 @@ def functions(builder, library, top):
                 builder.equal(builder.use("__bits"), builder.int_of(0)),
                 library.panic(
                     builder.string("unsupported float input type "),
-                    library.call("ptype_text", library.first(builder.use("__serial_type"))),
+                    library.call("port_type_text", library.first(builder.use("__serial_type"))),
                     builder.string(", must be 4 or 8 bytes"),
                 ),
             ),
@@ -2037,7 +2041,7 @@ def functions(builder, library, top):
             ),
             builder.push(
                 argument("obj", "fields"),
-                library.make("objfield", entry("field", argument("field")), entry("port", builder.use("__port"))),
+                library.make("object_field", entry("field", argument("field")), entry("port", builder.use("__port"))),
             ),
             builder.return_(builder.use("__port")),
         ),
@@ -2079,7 +2083,7 @@ def functions(builder, library, top):
     for name, tag, tag_type in [
         ("tag_int", "int", library.long_type()),
         ("tag_bool", "bool", library.bool_type()),
-        ("tag_str", "str", library.string_type()),
+        ("tag_string", "str", library.string_type()),
     ]:
         library.define_function(
             top,
@@ -2089,7 +2093,7 @@ def functions(builder, library, top):
             builder.sequence(
                 builder.return_(
                     library.union_value(
-                        "constant_value", tag, library.make("constant_value_" + tag, entry("v", builder.use("arg")))
+                        "constant_value", tag, library.make("constant_value_" + tag, entry("value", builder.use("arg")))
                     )
                 )
             ),
@@ -2102,7 +2106,7 @@ def functions(builder, library, top):
         builder.sequence(
             builder.return_(
                 library.union_value(
-                    "constant_value", "bytes", library.make("constant_value_bytes", entry("v", builder.use("arg")))
+                    "constant_value", "bytes", library.make("constant_value_bytes", entry("value", builder.use("arg")))
                 )
             )
         ),

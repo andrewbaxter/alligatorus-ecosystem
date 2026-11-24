@@ -100,7 +100,9 @@ def functions(builder, library, top):
                                 # insert by the first port's creation sequence
                                 builder.let(
                                     "__sequence",
-                                    builder.field(library.first(builder.field(builder.use("__net"), "ports")), "seq"),
+                                    builder.field(
+                                        library.first(builder.field(builder.use("__net"), "ports")), "sequence"
+                                    ),
                                 ),
                                 builder.push(builder.use("__nets"), builder.use("__net")),
                                 builder.let(
@@ -126,7 +128,7 @@ def functions(builder, library, top):
                                                         "ports",
                                                     )
                                                 ),
-                                                "seq",
+                                                "sequence",
                                             ),
                                             builder.use("__sequence"),
                                         ),
@@ -890,8 +892,8 @@ def _validation(builder, library, top):
                     builder.if_only(
                         builder.not_(
                             builder.equal(
-                                library.length(builder.field(builder.use("__tag_value"), "v")),
-                                builder.field(builder.use("__tag_type"), "n"),
+                                library.length(builder.field(builder.use("__tag_value"), "value")),
+                                builder.field(builder.use("__tag_type"), "count"),
                             )
                         ),
                         tag_mismatch,
@@ -986,7 +988,7 @@ def _validation(builder, library, top):
                             builder.equal(
                                 builder.call(
                                     builder.lower(builder.field(builder.use("themodel"), "ref_text")),
-                                    library.call("ptype_ref", builder.use("__root_type")),
+                                    library.call("port_type_ref", builder.use("__root_type")),
                                 ),
                                 builder.call(
                                     builder.lower(builder.field(builder.use("themodel"), "ref_text")),
@@ -1003,7 +1005,7 @@ def _validation(builder, library, top):
                                 builder.use("__payload_type"),
                             ),
                             builder.string(" but its scope's root is "),
-                            library.call("ptype_text", builder.use("__root_type")),
+                            library.call("port_type_text", builder.use("__root_type")),
                         ),
                     ),
                 ),
@@ -1056,14 +1058,14 @@ def _validation(builder, library, top):
                                             builder.field(builder.use("__first_sub_range"), "start"),
                                             builder.module_builder.operator_add(
                                                 builder.field(builder.use("__second_sub_range"), "start"),
-                                                builder.field(builder.use("__second_sub_range"), "len"),
+                                                builder.field(builder.use("__second_sub_range"), "length"),
                                             ),
                                         ),
                                         builder.module_builder.operator_lt(
                                             builder.field(builder.use("__second_sub_range"), "start"),
                                             builder.module_builder.operator_add(
                                                 builder.field(builder.use("__first_sub_range"), "start"),
-                                                builder.field(builder.use("__first_sub_range"), "len"),
+                                                builder.field(builder.use("__first_sub_range"), "length"),
                                             ),
                                         ),
                                     ),
@@ -1231,7 +1233,7 @@ def _validation(builder, library, top):
             entry(
                 "call",
                 builder.foreach(
-                    builder.field(builder.field(builder.use("__kind"), "procedure"), "params"),
+                    builder.field(builder.field(builder.use("__kind"), "procedure"), "parameters"),
                     "__parameter",
                     builder.sequence(
                         *library.any_(
@@ -1301,16 +1303,18 @@ def _validation(builder, library, top):
                 builder.field(builder.use("arg"), "tops"), "__scope", library.call("validate", builder.use("__scope"))
             ),
             builder.foreach(
-                builder.field(builder.use("arg"), "procs"), "__scope", library.call("validate", builder.use("__scope"))
+                builder.field(builder.use("arg"), "procedures"),
+                "__scope",
+                library.call("validate", builder.use("__scope")),
             ),
             builder.foreach(
-                builder.field(builder.use("arg"), "procs"),
+                builder.field(builder.use("arg"), "procedures"),
                 "__procedure",
                 builder.foreach(
                     builder.field(builder.use("arg"), "tops"),
                     "__scope",
                     builder.match_of(
-                        builder.field(builder.use("__scope"), "config"),
+                        builder.field(builder.use("__scope"), "configuration"),
                         "__configuration",
                         None,
                         entry(
@@ -1431,7 +1435,7 @@ def _text(builder, library, top):
                 library.call("scope_text", builder.use("__scope"), builder.string(""), builder.use("__lines")),
             ),
             builder.foreach(
-                builder.field(builder.use("arg"), "procs"),
+                builder.field(builder.use("arg"), "procedures"),
                 "__scope",
                 library.call(
                     "scope_text", builder.use("__scope"), builder.string("procedure "), builder.use("__lines")

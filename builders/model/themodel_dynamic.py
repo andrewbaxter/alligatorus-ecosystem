@@ -13,7 +13,7 @@ nothing); the set is finished before `build` returns. On a graph `graph`:
   `map((K, V))` with K and V boxed where primitive (`types.int_box` and kin: what the dynamic target's maps hold),
   so a map's values are unboxed by `as` when read;
 - `graph.boxed(ref)` the boxed form of a ref's type (the type itself when it is not a primitive);
-- `graph.ctor(variant)` the constructor of a union variant, a value (`eval.value`) a generator calls through its
+- `graph.constructor(variant)` the constructor of a union variant, a value (`eval.value`) a generator calls through its
   function aspect; `graph.union_of(variant)` the variant's union type.
 
 `typeof(x)` is the constant function yielding the type of the value `x` (for naming a builtin object's type, which
@@ -149,7 +149,7 @@ def _graph_object(builder, top):
         builder,
         top,
         "graph",
-        "ctor",
+        "constructor",
         _themodel(builder, "variant", "type"),
         builder.module_builder.eval_value(),
         lookup_in("constructors", builder.call_method_no_argument(builder.use("arg"), "id"), "the variant"),
@@ -530,7 +530,7 @@ def union_statements(builder, graph, variant, payload, bind):
     union value of the variant `variant` (a variant handle) of the graph `graph` over the payload code value `payload`:
     the variant's constructor called through its function aspect, the result cast to the variant's union type."""
     return [
-        builder.let(bind + "_constructor", builder.call_method(graph, "ctor", variant)),
+        builder.let(bind + "_constructor", builder.call_method(graph, "constructor", variant)),
         builder.let(
             bind + "_function_aspect",
             aspect_lookup(

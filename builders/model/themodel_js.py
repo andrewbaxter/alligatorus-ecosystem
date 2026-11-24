@@ -17,8 +17,8 @@ other and themselves. On a graph `graph`:
   `entries` the function `Array.from` over it (its entries as an array of `entry`, a record of the key at 0 and the
   value at 1: the js pair `[key, value]`); map keys must be bools, ints, floats or strings (a js Map compares any other
   key by identity, not by value: such a model is refused);
-- `graph.ctor(variant)` the constructor of a union variant (a declaration value: lowered into a body it is callable over
-  the payload, `()` for a variant without one), `graph.variant_type(variant)` its callable type,
+- `graph.constructor(variant)` the constructor of a union variant (a declaration value: lowered into a body it is
+  callable over the payload, `()` for a variant without one), `graph.variant_type(variant)` its callable type,
   `graph.union_of(variant)` the variant's union type.
 
 `make((graph, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `graph` and
@@ -302,7 +302,7 @@ def _graph_object(builder, top):
         builder,
         top,
         "graph",
-        "ctor",
+        "constructor",
         _themodel(builder, "variant", "type"),
         builder.module_builder.eval_value(),
         builder.sequence(

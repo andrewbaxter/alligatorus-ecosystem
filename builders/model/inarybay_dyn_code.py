@@ -66,7 +66,9 @@ def _new_writer(builder, library):
 def _new_reader(builder, bytes_):
     return builder.call(
         up(builder, builder.field(builder.use("reader"), "new")),
-        builder.record(entry("bytes", bytes_), entry("pos", builder.int_of(0)), entry("end_tail", builder.int_of(0))),
+        builder.record(
+            entry("bytes", bytes_), entry("position", builder.int_of(0)), entry("end_tail", builder.int_of(0))
+        ),
     )
 
 
@@ -175,7 +177,7 @@ def scopes(builder, library, top):
                     entry(
                         "fixed_range",
                         builder.sequence(
-                            builder.let("__length", builder.field(builder.use("__kind_payload"), "len")),
+                            builder.let("__length", builder.field(builder.use("__kind_payload"), "length")),
                             put(
                                 library.call(
                                     "slot_key", builder.string("segment"), builder.field(builder.use("__node"), "uid")

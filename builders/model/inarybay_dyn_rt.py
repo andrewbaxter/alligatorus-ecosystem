@@ -61,13 +61,13 @@ ERROR_KINDS = {
     "tag": [],
     "utf8": [],
     "mismatch": [],
-    "unconsumed": [("consumed", "int"), ("len", "int")],
+    "unconsumed": [("consumed", "int"), ("length", "int")],
     "not_found": [],
     "range": [("value", "long"), ("bits", "int")],
-    "length": [("len", "int"), ("expected", "int")],
-    "count": [("len", "int"), ("expected", "int")],
+    "length": [("length", "int"), ("expected", "int")],
+    "count": [("length", "int"), ("expected", "int")],
     "inconsistent": [],
-    "region": [("len", "int"), ("room", "int")],
+    "region": [("length", "int"), ("room", "int")],
     "custom": [("detail", "str")],
 }
 
@@ -112,14 +112,14 @@ def records(builder, library, top):
         "varint",
         entry("status", library.int_type()),
         entry("value", library.long_type()),
-        entry("len", library.int_type()),
+        entry("length", library.int_type()),
     )
     # a region written out of sequence: at `pos` from the start, or `pos` before the end (`end`)
     library.implement(
         top,
         "fixup",
         entry("end", library.bool_type()),
-        entry("pos", library.int_type()),
+        entry("position", library.int_type()),
         entry("bytes", library.ubytes_type()),
     )
 
@@ -134,7 +134,7 @@ def objects(builder, library, top):
             builder.use("reader"),
             builder.record(
                 entry("bytes", library.ubytes_type()),
-                entry("pos", library.int_type()),
+                entry("position", library.int_type()),
                 entry("end_tail", library.int_type()),
             ),
         )
@@ -147,7 +147,7 @@ def objects(builder, library, top):
     def inner(*keys):
         return builder.field(builder.use("inner"), *keys)
 
-    position, data = inner("pos"), inner("bytes")
+    position, data = inner("position"), inner("bytes")
 
     def method(object_name, name, argument_type, result_type, body_):
         return_option = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
@@ -250,10 +250,10 @@ def objects(builder, library, top):
         library.bool_type(),
         builder.sequence(builder.return_(builder.module_builder.operator_ge(position, library.length(data)))),
     )
-    method("reader", "pos", builder.tuple(), library.int_type(), builder.sequence(builder.return_(position)))
+    method("reader", "position", builder.tuple(), library.int_type(), builder.sequence(builder.return_(position)))
     method("reader", "seek", library.int_type(), None, builder.module_builder.set(position, builder.use("arg")))
     method(
-        "reader", "len", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(data)))
+        "reader", "length", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(data)))
     )
     method("reader", "data", builder.tuple(), library.ubytes_type(), builder.sequence(builder.return_(data)))
     # the largest distance from the end of any end-relative region read so far (a sized region must end its
@@ -280,7 +280,9 @@ def objects(builder, library, top):
         builder.foreach(builder.use("arg"), "__byte", builder.push(out, builder.use("__byte"))),
     )
     method("writer", "bytes", builder.tuple(), library.ubytes_type(), builder.sequence(builder.return_(out)))
-    method("writer", "len", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(out))))
+    method(
+        "writer", "length", builder.tuple(), library.int_type(), builder.sequence(builder.return_(library.length(out)))
+    )
 
 
 def functions(builder, library, top):
@@ -468,9 +470,10 @@ def functions(builder, library, top):
         ),
     )
 
-    # bits_get((seg, start, len, msb)) -> long: `len` bits from bit `start`; msb-first, bit 0 is the most
-    # significant bit of byte 0 and the value is assembled most significant bit first (network order); otherwise
-    # bit 0 is the least significant bit of byte 0 and bit i of the value is bit start + i
+    # bits_get((segment, start, length, most_significant_bit_first)) -> long: `length` bits from bit `start`; most
+    # significant bit first, bit 0 is the most significant bit of byte 0 and the value is assembled most significant
+    # bit first (network order); otherwise bit 0 is the least significant bit of byte 0 and bit i of the value is bit
+    # start + i
     def bit_at(i):
         return builder.module_builder.operator_and(
             builder.module_builder.operator_ushr(
@@ -525,7 +528,8 @@ def functions(builder, library, top):
             builder.return_(builder.use("__value")),
         ),
     )
-    # bits_set((seg, start, len, msb, value)): the low `len` bits of `value` into the field (bits outside it kept)
+    # bits_set((segment, start, length, most_significant_bit_first, value)): the low `length` bits of `value` into
+    # the field (bits outside it kept)
     library.define_function(
         top,
         "bits_set",
@@ -757,7 +761,7 @@ def functions(builder, library, top):
                                     builder.record(
                                         entry("status", builder.int_of(1)),
                                         entry("value", _long(builder, 0)),
-                                        entry("len", builder.use("__length")),
+                                        entry("length", builder.use("__length")),
                                     ),
                                     varint_type,
                                 ),
@@ -776,7 +780,7 @@ def functions(builder, library, top):
                             builder.record(
                                 entry("status", builder.int_of(2)),
                                 entry("value", _long(builder, 0)),
-                                entry("len", builder.use("__length")),
+                                entry("length", builder.use("__length")),
                             ),
                             varint_type,
                         ),
@@ -806,7 +810,7 @@ def functions(builder, library, top):
                             builder.record(
                                 entry("status", builder.int_of(0)),
                                 entry("value", builder.use("__value")),
-                                entry("len", builder.use("__length")),
+                                entry("length", builder.use("__length")),
                             ),
                             varint_type,
                         ),
@@ -820,7 +824,7 @@ def functions(builder, library, top):
                             builder.record(
                                 entry("status", builder.int_of(2)),
                                 entry("value", _long(builder, 0)),
-                                entry("len", builder.use("__length")),
+                                entry("length", builder.use("__length")),
                             ),
                             varint_type,
                         ),
@@ -833,7 +837,7 @@ def functions(builder, library, top):
                     builder.record(
                         entry("status", builder.int_of(2)),
                         entry("value", _long(builder, 0)),
-                        entry("len", builder.use("__length")),
+                        entry("length", builder.use("__length")),
                     ),
                     varint_type,
                 ),
@@ -939,14 +943,17 @@ def functions(builder, library, top):
                         builder.field(builder.use("__fixup"), "end"),
                         builder.if_only(
                             builder.module_builder.operator_gt(
-                                builder.field(builder.use("__fixup"), "pos"), builder.field(builder.use("__tail"), "v")
+                                builder.field(builder.use("__fixup"), "position"),
+                                builder.field(builder.use("__tail"), "v"),
                             ),
                             builder.module_builder.set(
-                                builder.field(builder.use("__tail"), "v"), builder.field(builder.use("__fixup"), "pos")
+                                builder.field(builder.use("__tail"), "v"),
+                                builder.field(builder.use("__fixup"), "position"),
                             ),
                         ),
                         place(
-                            builder.field(builder.use("__fixup"), "pos"), builder.field(builder.use("__fixup"), "bytes")
+                            builder.field(builder.use("__fixup"), "position"),
+                            builder.field(builder.use("__fixup"), "bytes"),
                         ),
                     ),
                 ),
@@ -974,7 +981,7 @@ def functions(builder, library, top):
                         builder.field(builder.use("__fixup"), "end"),
                         place(
                             builder.module_builder.operator_sub(
-                                builder.use("__extended_length"), builder.field(builder.use("__fixup"), "pos")
+                                builder.use("__extended_length"), builder.field(builder.use("__fixup"), "position")
                             ),
                             builder.field(builder.use("__fixup"), "bytes"),
                         ),
@@ -1023,7 +1030,7 @@ def functions(builder, library, top):
             builder.string("region not fully consumed: "),
             builder.to_string(builder.field(kind_payload, "consumed")),
             builder.string(" of "),
-            builder.to_string(builder.field(kind_payload, "len")),
+            builder.to_string(builder.field(kind_payload, "length")),
             builder.string(" bytes read"),
         ],
         "not_found": [builder.string("no valid match for the signature near the end")],
@@ -1036,20 +1043,20 @@ def functions(builder, library, top):
         ],
         "length": [
             builder.string("a fixed byte field given "),
-            builder.to_string(builder.field(kind_payload, "len")),
+            builder.to_string(builder.field(kind_payload, "length")),
             builder.string(" bytes, not "),
             builder.to_string(builder.field(kind_payload, "expected")),
         ],
         "count": [
             builder.string("the array has "),
-            builder.to_string(builder.field(kind_payload, "len")),
+            builder.to_string(builder.field(kind_payload, "length")),
             builder.string(" elements but the format requires exactly "),
             builder.to_string(builder.field(kind_payload, "expected")),
         ],
         "inconsistent": [builder.string("a derived value is inconsistent with the one produced first")],
         "region": [
             builder.string("the region is "),
-            builder.to_string(builder.field(kind_payload, "len")),
+            builder.to_string(builder.field(kind_payload, "length")),
             builder.string(" bytes but has room for "),
             builder.to_string(builder.field(kind_payload, "room")),
         ],

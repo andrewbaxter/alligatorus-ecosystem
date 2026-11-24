@@ -160,7 +160,7 @@ def tops(builder, library, top):
             ),
             builder.let("codes", library.new_list(code_type(builder))),
             builder.foreach(
-                builder.field(builder.use("scope"), "params"),
+                builder.field(builder.use("scope"), "parameters"),
                 "parameter",
                 builder.sequence(
                     builder.let(
@@ -454,7 +454,7 @@ def build(builder, library, top):
     def all_tops(body_):
         return builder.sequence(
             builder.foreach(builder.field(library.argument("schema"), "tops"), "schema_scope", body_),
-            builder.foreach(builder.field(library.argument("schema"), "procs"), "schema_scope", body_),
+            builder.foreach(builder.field(library.argument("schema"), "procedures"), "schema_scope", body_),
         )
 
     def is_custom(node):
@@ -550,8 +550,8 @@ def build(builder, library, top):
                         ),
                         entry("readers", value_map),
                         entry("writers", value_map),
-                        entry("preads", value_map),
-                        entry("pwrites", value_map),
+                        entry("procedure_reads", value_map),
+                        entry("procedure_writes", value_map),
                     ),
                 ),
             ),
@@ -786,8 +786,8 @@ def build(builder, library, top):
                     builder.let(
                         "configuration",
                         library.unwrap(
-                            builder.field(builder.use("schema_scope"), "config"),
-                            builder.string("a top level scope without a config"),
+                            builder.field(builder.use("schema_scope"), "configuration"),
+                            builder.string("a top level scope without a configuration"),
                         ),
                     ),
                     builder.if_only(
@@ -839,7 +839,7 @@ def build(builder, library, top):
                 ),
             ),
             builder.foreach(
-                builder.field(library.argument("schema"), "procs"),
+                builder.field(library.argument("schema"), "procedures"),
                 "schema_scope",
                 builder.sequence(
                     builder.let(
@@ -848,12 +848,12 @@ def build(builder, library, top):
                             builder.use("codec_definitions"),
                             "func",
                             builder.concatenate(
-                                builder.string("proc_read_"), builder.field(builder.use("schema_scope"), "id")
+                                builder.string("procedure_read_"), builder.field(builder.use("schema_scope"), "id")
                             ),
                         ),
                     ),
                     put(
-                        builder.call_method_no_argument(builder.use("built_codec"), "preads"),
+                        builder.call_method_no_argument(builder.use("built_codec"), "procedure_reads"),
                         builder.field(builder.use("schema_scope"), "uid"),
                         builder.field(builder.use("function_declaration"), "func"),
                     ),
@@ -866,12 +866,12 @@ def build(builder, library, top):
                             builder.use("codec_definitions"),
                             "func",
                             builder.concatenate(
-                                builder.string("proc_write_"), builder.field(builder.use("schema_scope"), "id")
+                                builder.string("procedure_write_"), builder.field(builder.use("schema_scope"), "id")
                             ),
                         ),
                     ),
                     put(
-                        builder.call_method_no_argument(builder.use("built_codec"), "pwrites"),
+                        builder.call_method_no_argument(builder.use("built_codec"), "procedure_writes"),
                         builder.field(builder.use("schema_scope"), "uid"),
                         builder.field(builder.use("write_function_declaration"), "func"),
                     ),
@@ -1003,7 +1003,7 @@ def read_write(builder, library, top):
                             up(builder, builder.field(builder.use("reader"), "new")),
                             builder.record(
                                 entry("bytes", graft(builder, builder.use("bytes"))),
-                                entry("pos", builder.int_of(0)),
+                                entry("position", builder.int_of(0)),
                                 entry("end_tail", builder.int_of(0)),
                             ),
                         ),
