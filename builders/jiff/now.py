@@ -10,7 +10,7 @@ rules for that platform (which the reading's variant names):
   `clock_gettime(CLOCK_REALTIME)`), `nanos(i64)` (llvm on wasi: WASI's `clock_time_get(realtime)`, an unsigned
   64-bit count as the i64 of its bits) or
   `millis(f64)` (js: `Date.now()`, which jiff's `js` feature converts as `system_time_of_reading` does).
-- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buf)`, an owned copy (llvm: `getenv`'s;
+- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buffer)`, an owned copy (llvm: `getenv`'s;
   js: `process.env.TZ` as UTF-8).
 - `system_zone_default()`: where the platform keeps its own zone (jiff's `sys::get`): `path(text)` (llvm on linux,
   Unix: the file `/etc/localtime`, read as `system_read`), `name(text)` (js:
@@ -47,10 +47,10 @@ import subprocess
 import tempfile
 
 from ..registry import TRIPLE_LINUX, TRIPLE_WASI
-from .spec import I64_MAX, I64_MIN, NANOS_PER_SEC, enum, error, fn, kit_fn, option, struct
+from .spec import I64_MAX, I64_MIN, NANOSECONDS_PER_SECOND, enum, error, function, kit_function, option, struct
 from .system import SYSTEM_TIME
 from .text import SINK, TEXT
-from .timestamp import TS
+from .timestamp import TIMESTAMP
 from .tz import TIME_ZONE
 from .tzif import BYTES
 from .zoned import ZONED
@@ -58,344 +58,431 @@ from .zoned import ZONED
 KITS = ["llvm", "js"]
 
 CLOCK = enum("system_clock_reading", ("timespec", SYSTEM_TIME), ("nanos", "i64"), ("millis", "f64"))
-ENV = enum("system_env_reading", "unset", ("value", "bytes_buf"))
+ENVIRONMENT = enum("system_env_reading", "unset", ("value", "bytes_buffer"))
 DEFAULT = enum("system_zone_default_kind", "none", ("path", TEXT), ("name", TEXT))
-O_BYTES_BUF = option("bytes_buf")
-O_TIME_ZONE = option(TIME_ZONE)
-O_I64 = option("i64")
-O_CLOCK = option(CLOCK)
-O_SYSTEM_TIME = option(SYSTEM_TIME)
+OPTION_BYTES_BUFFER = option("bytes_buffer")
+OPTION_TIME_ZONE = option(TIME_ZONE)
+OPTION_I64 = option("i64")
+OPTION_CLOCK = option(CLOCK)
+OPTION_SYSTEM_TIME = option(SYSTEM_TIME)
 # jiff's cached system time zone (tz/system/mod.rs `Cache`): the zone and its expiration, a monotonic instant (as a
 # system time: the seconds and nanoseconds of the platform's monotonic clock) or none, always expired
-CACHE = struct("system_cache", ("tz", TIME_ZONE), ("expiration", O_SYSTEM_TIME))
-O_CACHE = option(CACHE)
+CACHE = struct("system_cache", ("tz", TIME_ZONE), ("expiration", OPTION_SYSTEM_TIME))
+OPTION_CACHE = option(CACHE)
 # jiff's `TTL`: the seconds a cached zone stays valid
 TTL_SECONDS = 5 * 60
 
-kit_fn("system_clock", [], CLOCK)
-kit_fn("system_monotonic", [], O_CLOCK)
-kit_fn("system_cache_take", [], O_CACHE)
-kit_fn("system_cache_replace", [("entry", CACHE)], O_CACHE)
-kit_fn("system_env_tz", [], ENV)
-kit_fn("system_zone_default", [], DEFAULT)
-kit_fn("system_read_link", [("path", TEXT)], O_BYTES_BUF)
-kit_fn("system_read_file", [("path", TEXT)], O_BYTES_BUF)
+kit_function("system_clock", [], CLOCK)
+kit_function("system_monotonic", [], OPTION_CLOCK)
+kit_function("system_cache_take", [], OPTION_CACHE)
+kit_function("system_cache_replace", [("entry", CACHE)], OPTION_CACHE)
+kit_function("system_env_tz", [], ENVIRONMENT)
+kit_function("system_zone_default", [], DEFAULT)
+kit_function("system_read_link", [("path", TEXT)], OPTION_BYTES_BUFFER)
+kit_function("system_read_file", [("path", TEXT)], OPTION_BYTES_BUFFER)
 
 error("tz_system_failed_env_tz_as_tzif")
 error("tz_system_failed_posix_tz_and_utf8")
 error("tz_system_failed_system_time_zone")
 
 
-def _udivmod(c, q, r, bits, d):
-    """Binds the i64 locals `q`, `r` to the quotient and remainder of the unsigned 64-bit value of the i64 `bits()`
-    (a thunk) by `d` (0 < d < 2^31): with the top bit set, the value is `bits - i64::MIN + 2^63`, and 2^63 is
-    `d * (2^63 / d) + 2^63 % d`."""
-    big_q, big_r = 2**63 // d, 2**63 % d
-    low = lambda: c.sub(bits(), c.k64(I64_MIN))  # noqa: E731
+def _unsigned_divide_remainder(context, quotient, remainder, bits, divisor):
+    """Binds the i64 locals `quotient`, `remainder` to the quotient and remainder of the unsigned 64-bit value of
+    the i64 `bits()` (a thunk) by `divisor` (0 < divisor < 2^31): with the top bit set, the value is
+    `bits - i64::MIN + 2^63`, and 2^63 is `divisor * (2^63 / divisor) + 2^63 % divisor`."""
+    high_quotient, high_remainder = 2**63 // divisor, 2**63 % divisor
+
+    def low():
+        return context.subtract(bits(), context.constant_i64(I64_MIN))
+
     return [
-        c.let(q, c.div(bits(), c.k64(d))),
-        c.let(r, c.rem(bits(), c.k64(d))),
-        c.if_(
-            c.lt(bits(), c.k64(0)),
-            c.seq(
-                c.set(c.v(r), c.add(c.rem(low(), c.k64(d)), c.k64(big_r))),
-                c.set(c.v(q), c.add(c.add(c.div(low(), c.k64(d)), c.k64(big_q)), c.div(c.v(r), c.k64(d)))),
-                c.set(c.v(r), c.rem(c.v(r), c.k64(d))),
+        context.let(quotient, context.divide(bits(), context.constant_i64(divisor))),
+        context.let(remainder, context.remainder(bits(), context.constant_i64(divisor))),
+        context.if_(
+            context.less(bits(), context.constant_i64(0)),
+            context.sequence(
+                context.set(
+                    context.use(remainder),
+                    context.add(
+                        context.remainder(low(), context.constant_i64(divisor)), context.constant_i64(high_remainder)
+                    ),
+                ),
+                context.set(
+                    context.use(quotient),
+                    context.add(
+                        context.add(
+                            context.divide(low(), context.constant_i64(divisor)), context.constant_i64(high_quotient)
+                        ),
+                        context.divide(context.use(remainder), context.constant_i64(divisor)),
+                    ),
+                ),
+                context.set(
+                    context.use(remainder), context.remainder(context.use(remainder), context.constant_i64(divisor))
+                ),
             ),
         ),
     ]
 
 
-def _epoch_plus(c, secs, nanos):
-    """Returns the Unix epoch plus the duration of the i64 locals `secs` and `nanos` (0 to 999,999,999)."""
-    return c.ret(c.new(SYSTEM_TIME, seconds=c.v(secs), nanoseconds=c.wrap(c.v(nanos), "i32")))
+def _epoch_plus(context, seconds, nanoseconds):
+    """Returns the Unix epoch plus the duration of the i64 locals `seconds` and `nanoseconds` (0 to
+    999,999,999)."""
+    return context.return_(
+        context.new(
+            SYSTEM_TIME, seconds=context.use(seconds), nanoseconds=context.wrap(context.use(nanoseconds), "i32")
+        )
+    )
 
 
-def _epoch_offset(c, positive, secs, nanos):
-    """Returns the Unix epoch plus (`positive()`) or minus the duration of the i64 locals `secs` (at most 2^63 / 1000)
-    and `nanos` (0 to 999,999,999): a `timespec` keeps the nanoseconds non-negative."""
-    v = c.v
-    plus = _epoch_plus(c, secs, nanos)
-    minus = c.if_(
-        c.eq(v(nanos), c.k64(0)),
-        c.ret(c.new(SYSTEM_TIME, seconds=c.neg(v(secs)), nanoseconds=c.k32(0))),
-        c.ret(
-            c.new(
+def _epoch_offset(context, positive, seconds, nanoseconds):
+    """Returns the Unix epoch plus (`positive()`) or minus the duration of the i64 locals `seconds` (at most 2^63 /
+    1000) and `nanoseconds` (0 to 999,999,999): a `timespec` keeps the nanoseconds non-negative."""
+    use = context.use
+    plus = _epoch_plus(context, seconds, nanoseconds)
+    minus = context.if_(
+        context.equal(use(nanoseconds), context.constant_i64(0)),
+        context.return_(
+            context.new(SYSTEM_TIME, seconds=context.negate(use(seconds)), nanoseconds=context.constant_i32(0))
+        ),
+        context.return_(
+            context.new(
                 SYSTEM_TIME,
-                seconds=c.sub(c.neg(v(secs)), c.k64(1)),
-                nanoseconds=c.wrap(c.sub(c.k64(NANOS_PER_SEC), v(nanos)), "i32"),
+                seconds=context.subtract(context.negate(use(seconds)), context.constant_i64(1)),
+                nanoseconds=context.wrap(
+                    context.subtract(context.constant_i64(NANOSECONDS_PER_SECOND), use(nanoseconds)), "i32"
+                ),
             )
         ),
     )
-    return c.if_(positive(), plus, minus)
+    return context.if_(positive(), plus, minus)
 
 
-@fn("system_time_of_reading", [("reading", CLOCK)], SYSTEM_TIME)
-def system_time_of_reading(c):
+@function("system_time_of_reading", [("reading", CLOCK)], SYSTEM_TIME)
+def system_time_of_reading(context):
     """The system time of a clock reading: a `timespec` is one; wasi's nanoseconds are `UNIX_EPOCH +
     Duration::from_nanos(n)` (unsigned); js's milliseconds are jiff's `js` conversion: the sign (`is_sign_positive`:
     -0 is negative, NaN positive), the magnitude as a `u64` (Rust's saturating `as`: NaN 0, past `u64::MAX` the
     maximum), `Duration::from_millis`, then the epoch plus or minus it."""
-    v = c.v
-    two63 = 2.0**63
-    nanos = c.seq(
-        *_udivmod(c, "s", "n", lambda: v("x"), NANOS_PER_SEC),
-        _epoch_plus(c, "s", "n"),
+    use = context.use
+    two_to_63 = 2.0**63
+    nanos_arm = context.sequence(
+        *_unsigned_divide_remainder(context, "seconds", "nanoseconds", lambda: use("payload"), NANOSECONDS_PER_SECOND),
+        _epoch_plus(context, "seconds", "nanoseconds"),
     )
     # the magnitude's bits (a u64 as an i64): below 2^63 truncated, then the top half, then saturated
-    bits = c.if_(
-        c.ne(v("abs"), v("abs")),
-        c.set(v("bits"), c.k64(0)),
-        c.if_(
-            c.ge(v("abs"), c.k(2.0**64, "f64")),
-            c.set(v("bits"), c.k64(-1)),
-            c.if_(
-                c.ge(v("abs"), c.k(two63, "f64")),
-                c.set(v("bits"), c.add(c.trunc(c.sub(v("abs"), c.k(two63, "f64")), "i64"), c.k64(I64_MIN))),
-                c.set(v("bits"), c.trunc(v("abs"), "i64")),
+    bits = context.if_(
+        context.not_equal(use("magnitude"), use("magnitude")),
+        context.set(use("bits"), context.constant_i64(0)),
+        context.if_(
+            context.greater_or_equal(use("magnitude"), context.constant(2.0**64, "f64")),
+            context.set(use("bits"), context.constant_i64(-1)),
+            context.if_(
+                context.greater_or_equal(use("magnitude"), context.constant(two_to_63, "f64")),
+                context.set(
+                    use("bits"),
+                    context.add(
+                        context.truncate(context.subtract(use("magnitude"), context.constant(two_to_63, "f64")), "i64"),
+                        context.constant_i64(I64_MIN),
+                    ),
+                ),
+                context.set(use("bits"), context.truncate(use("magnitude"), "i64")),
             ),
         ),
     )
     # `is_sign_positive`: not below zero and not -0 (1 / -0 is negative infinity); NaN is positive
-    positive = c.or_(
-        c.gt(v("x"), c.k(0.0, "f64")),
-        c.or_(
-            c.ne(v("x"), v("x")),
-            c.and_(c.eq(v("x"), c.k(0.0, "f64")), c.gt(c.div(c.k(1.0, "f64"), v("x")), c.k(0.0, "f64"))),
+    positive = context.or_(
+        context.greater(use("payload"), context.constant(0.0, "f64")),
+        context.or_(
+            context.not_equal(use("payload"), use("payload")),
+            context.and_(
+                context.equal(use("payload"), context.constant(0.0, "f64")),
+                context.greater(
+                    context.divide(context.constant(1.0, "f64"), use("payload")), context.constant(0.0, "f64")
+                ),
+            ),
         ),
     )
-    millis = c.seq(
-        c.let("positive", positive),
-        c.let("abs", c.if_(c.lt(v("x"), c.k(0.0, "f64")), c.neg(v("x")), v("x"))),
-        c.let("bits", c.k64(0)),
+    millis_arm = context.sequence(
+        context.let("positive", positive),
+        context.let(
+            "magnitude",
+            context.if_(
+                context.less(use("payload"), context.constant(0.0, "f64")),
+                context.negate(use("payload")),
+                use("payload"),
+            ),
+        ),
+        context.let("bits", context.constant_i64(0)),
         bits,
-        *_udivmod(c, "s", "ms", lambda: v("bits"), 1000),
-        c.let("n", c.mul(v("ms"), c.k64(1_000_000))),
-        _epoch_offset(c, lambda: v("positive"), "s", "n"),
+        *_unsigned_divide_remainder(context, "seconds", "milliseconds", lambda: use("bits"), 1000),
+        context.let("nanoseconds", context.multiply(use("milliseconds"), context.constant_i64(1_000_000))),
+        _epoch_offset(context, lambda: use("positive"), "seconds", "nanoseconds"),
     )
-    return c.match(c.p("reading"), [("timespec", c.ret(v("x"))), ("nanos", nanos), ("millis", millis)], bind="x")
+    return context.match(
+        context.parameter("reading"),
+        [("timespec", context.return_(use("payload"))), ("nanos", nanos_arm), ("millis", millis_arm)],
+        bind="payload",
+    )
 
 
-@fn("system_time_now", [], SYSTEM_TIME, calls=["system_clock", "system_time_of_reading"])
-def system_time_now(c):
+@function("system_time_now", [], SYSTEM_TIME, calls=["system_clock", "system_time_of_reading"])
+def system_time_now(context):
     """jiff's `now::system_time()`: the platform's clock."""
-    return c.ret(c.call("system_time_of_reading", c.call("system_clock")))
+    return context.return_(context.call("system_time_of_reading", context.call("system_clock")))
 
 
-@fn("timestamp_now", [], TS, fallible=True, calls=["system_time_now", "timestamp_try_from_system_time"])
-def timestamp_now(c):
-    return c.ret(c.call("timestamp_try_from_system_time", c.call("system_time_now")))
+@function("timestamp_now", [], TIMESTAMP, fallible=True, calls=["system_time_now", "timestamp_try_from_system_time"])
+def timestamp_now(context):
+    return context.return_(context.call("timestamp_try_from_system_time", context.call("system_time_now")))
 
 
-@fn(
+@function(
     "zoned_try_from_system_time",
     [("system_time", SYSTEM_TIME)],
     ZONED,
     fallible=True,
     calls=["timestamp_try_from_system_time", "time_zone_system", "zoned_new"],
 )
-def zoned_try_from_system_time(c):
+def zoned_try_from_system_time(context):
     """`TryFrom<SystemTime> for Zoned`: in the system time zone."""
-    return c.seq(
-        c.let("ts", c.call("timestamp_try_from_system_time", c.p("system_time"))),
-        c.ret(c.call("zoned_new", c.v("ts"), c.call("time_zone_system"))),
+    return context.sequence(
+        context.let("timestamp", context.call("timestamp_try_from_system_time", context.parameter("system_time"))),
+        context.return_(context.call("zoned_new", context.use("timestamp"), context.call("time_zone_system"))),
     )
 
 
-@fn("zoned_now", [], ZONED, fallible=True, calls=["system_time_now", "zoned_try_from_system_time"])
-def zoned_now(c):
-    return c.ret(c.call("zoned_try_from_system_time", c.call("system_time_now")))
+@function("zoned_now", [], ZONED, fallible=True, calls=["system_time_now", "zoned_try_from_system_time"])
+def zoned_now(context):
+    return context.return_(context.call("zoned_try_from_system_time", context.call("system_time_now")))
 
 
-@fn("system_rfind_zoneinfo", [("t", TEXT)], O_I64, calls=["text_len", "text_byte"])
-def system_rfind_zoneinfo(c):
-    """The index of the last `zoneinfo/` in `t` (Rust's `rfind`), none without one."""
-    v = c.v
+@function("system_rfind_zoneinfo", [("text", TEXT)], OPTION_I64, calls=["text_length", "text_byte"])
+def system_rfind_zoneinfo(context):
+    """The index of the last `zoneinfo/` in `text` (Rust's `rfind`), none without one."""
+    use = context.use
     needle = "zoneinfo/"
     matches = None
-    for k, ch in enumerate(needle):
-        m = c.eq(c.call("text_byte", c.p("t"), c.add(v("i"), c.k64(k))), c.k32(ord(ch)))
-        matches = m if matches is None else c.and_(matches, m)
-    return c.seq(
-        c.let("i", c.sub(c.call("text_len", c.p("t")), c.k64(len(needle)))),
-        c.loop(
-            "find",
-            c.if_(c.lt(v("i"), c.k64(0)), c.brk("find")),
-            c.if_(matches, c.ret(c.some(O_I64, v("i")))),
-            c.set(v("i"), c.sub(v("i"), c.k64(1))),
+    for offset, character in enumerate(needle):
+        matched = context.equal(
+            context.call("text_byte", context.parameter("text"), context.add(use("i"), context.constant_i64(offset))),
+            context.constant_i32(ord(character)),
+        )
+        matches = matched if matches is None else context.and_(matches, matched)
+    return context.sequence(
+        context.let(
+            "i",
+            context.subtract(context.call("text_length", context.parameter("text")), context.constant_i64(len(needle))),
         ),
-        c.ret(c.none(O_I64)),
+        context.loop(
+            "find",
+            context.if_(context.less(use("i"), context.constant_i64(0)), context.break_("find")),
+            context.if_(matches, context.return_(context.some(OPTION_I64, use("i")))),
+            context.set(use("i"), context.subtract(use("i"), context.constant_i64(1))),
+        ),
+        context.return_(context.none(OPTION_I64)),
     )
 
 
-def _db_get(c, name, found, missing):
+def _database_get(context, name, found, missing):
     """`tz::db().get(name())`: `found` (statements over the local `tz`) when found, else `missing`."""
-    call = c.builder.call(c.op("f_time_zone_database_get"), c.builder.tuple(c.call("tz_db"), name()))
-    return c.match(call, [("ok", found), ("err", missing)], bind="tz")
+    call = context.builder.call(
+        context.operation("function_time_zone_database_get"), context.builder.tuple(context.call("tz_db"), name())
+    )
+    return context.match(call, [("ok", found), ("err", missing)], bind="tz")
 
 
-@fn(
+@function(
     "system_read",
     [("path", TEXT)],
-    O_TIME_ZONE,
+    OPTION_TIME_ZONE,
     calls=[
         "system_read_link",
         "system_read_file",
-        "bytes_buf_bytes",
-        "bytes_len",
+        "bytes_buffer_bytes",
+        "bytes_length",
         "bytes_text",
         "tzif_utf8_valid",
         "system_rfind_zoneinfo",
-        "text_len",
-        "text_sub",
+        "text_length",
+        "text_slice",
         "tz_db",
         "time_zone_database_get",
         "time_zone_tzif_system",
     ],
 )
-def system_read(c):
+def system_read(context):
     """jiff's Unix `sys::read(db, path)`: a link whose target (UTF-8) has a `zoneinfo/` names the zone after it in
     the database; else the file's TZif data is an unnamed zone; none when neither works (the platform's kit reads
     no link where jiff doesn't, and no file where it can't). The buffers read are viewed (`target`, `data`) while
     they live: a zone made from them owns copies."""
-    v = c.v
-    n = lambda: c.call("bytes_len", v("target"))  # noqa: E731
-    named = c.if_(
-        c.call("tzif_utf8_valid", v("target"), c.k64(0), n()),
-        c.seq(
-            c.let("name", c.call("bytes_text", v("target"), c.k64(0), n())),
-            c.match(
-                c.call("system_rfind_zoneinfo", v("name")),
+    use = context.use
+
+    def length():
+        return context.call("bytes_length", use("target"))
+
+    named = context.if_(
+        context.call("tzif_utf8_valid", use("target"), context.constant_i64(0), length()),
+        context.sequence(
+            context.let("name", context.call("bytes_text", use("target"), context.constant_i64(0), length())),
+            context.match(
+                context.call("system_rfind_zoneinfo", use("name")),
                 [
                     (
                         "some",
-                        _db_get(
-                            c,
-                            lambda: c.call(
-                                "text_sub", v("name"), c.add(v("pos"), c.k64(9)), c.call("text_len", v("name"))
+                        _database_get(
+                            context,
+                            lambda: context.call(
+                                "text_slice",
+                                use("name"),
+                                context.add(use("zoneinfo_index"), context.constant_i64(9)),
+                                context.call("text_length", use("name")),
                             ),
-                            c.ret(c.some(O_TIME_ZONE, v("tz"))),
-                            c.seq(),
+                            context.return_(context.some(OPTION_TIME_ZONE, use("tz"))),
+                            context.sequence(),
                         ),
                     ),
-                    ("none", c.seq()),
+                    ("none", context.sequence()),
                 ],
-                bind="pos",
+                bind="zoneinfo_index",
             ),
         ),
     )
-    unnamed = c.builder.call(c.op("f_time_zone_tzif_system"), v("data"))
-    viewed = lambda name, then: c.seq(c.let(name, c.call("bytes_buf_bytes", v(name + "_buf"))), then)  # noqa: E731
-    return c.seq(
-        c.match(
-            c.call("system_read_link", c.p("path")),
-            [("some", viewed("target", named)), ("none", c.seq())],
-            bind="target_buf",
+    unnamed = context.builder.call(context.operation("function_time_zone_tzif_system"), use("data"))
+
+    def viewed(name, then):
+        return context.sequence(context.let(name, context.call("bytes_buffer_bytes", use(name + "_buffer"))), then)
+
+    return context.sequence(
+        context.match(
+            context.call("system_read_link", context.parameter("path")),
+            [("some", viewed("target", named)), ("none", context.sequence())],
+            bind="target_buffer",
         ),
-        c.match(
-            c.call("system_read_file", c.p("path")),
+        context.match(
+            context.call("system_read_file", context.parameter("path")),
             [
                 (
                     "some",
                     viewed(
                         "data",
-                        c.match(
+                        context.match(
                             unnamed,
-                            [("ok", c.ret(c.some(O_TIME_ZONE, v("tz")))), ("err", c.ret(c.none(O_TIME_ZONE)))],
+                            [
+                                ("ok", context.return_(context.some(OPTION_TIME_ZONE, use("tz")))),
+                                ("err", context.return_(context.none(OPTION_TIME_ZONE))),
+                            ],
                             bind="tz",
                         ),
                     ),
                 ),
-                ("none", c.ret(c.none(O_TIME_ZONE))),
+                ("none", context.return_(context.none(OPTION_TIME_ZONE))),
             ],
-            bind="data_buf",
+            bind="data_buffer",
         ),
     )
 
 
-@fn(
+@function(
     "system_env_tz_zone",
     [("value", BYTES)],
     TIME_ZONE,
     fallible=True,
     calls=[
-        "bytes_len",
+        "bytes_length",
         "bytes_text",
         "tzif_utf8_valid",
         "tz_env_parse",
         "time_zone_posix",
         "time_zone_utc",
         "system_rfind_zoneinfo",
-        "text_len",
-        "text_sub",
+        "text_length",
+        "text_slice",
         "tz_db",
         "time_zone_database_get",
         "system_read",
     ],
 )
-def system_env_tz_zone(c):
+def system_env_tz_zone(context):
     """jiff's `get_env_tz` of a set `TZ` value."""
-    v = c.v
-    n = lambda: c.call("bytes_len", c.p("value"))  # noqa: E731
-    parsed = c.builder.call(c.op("f_tz_env_parse"), c.p("value"))
-    name_of_value = c.if_(
-        c.call("tzif_utf8_valid", c.p("value"), c.k64(0), n()),
-        c.yield_("name", c.call("bytes_text", c.p("value"), c.k64(0), n())),
-        c.fail("tz_system_failed_posix_tz_and_utf8"),
+    use = context.use
+
+    def length():
+        return context.call("bytes_length", context.parameter("value"))
+
+    parsed = context.builder.call(context.operation("function_tz_env_parse"), context.parameter("value"))
+    name_of_value = context.if_(
+        context.call("tzif_utf8_valid", context.parameter("value"), context.constant_i64(0), length()),
+        context.yield_(
+            "name", context.call("bytes_text", context.parameter("value"), context.constant_i64(0), length())
+        ),
+        context.fail("tz_system_failed_posix_tz_and_utf8"),
     )
     # jiff's `TimeZone::posix` of the rule: the zone owns a copy of the text
-    env = c.ret(c.call("time_zone_posix", c.call("bytes_text", c.p("value"), c.k64(0), n())))
-    read = c.match(
-        c.call("system_read", v("name")),
-        [("some", c.ret(v("read"))), ("none", c.fail("tz_system_failed_env_tz_as_tzif"))],
+    rule_zone = context.return_(
+        context.call(
+            "time_zone_posix", context.call("bytes_text", context.parameter("value"), context.constant_i64(0), length())
+        )
+    )
+    read = context.match(
+        context.call("system_read", use("name")),
+        [("some", context.return_(use("read"))), ("none", context.fail("tz_system_failed_env_tz_as_tzif"))],
         bind="read",
     )
     # the name (or path) to look up: an implementation's, or the whole value when it is no rule
-    name = c.block(
+    name = context.block(
         "name",
-        c.match(
+        context.match(
             parsed,
             [
                 (
                     "ok",
-                    c.match(v("env"), [("rule", env), ("implementation", c.yield_("name", v("k")))], bind="k"),
+                    context.match(
+                        use("tz_env"),
+                        [("rule", rule_zone), ("implementation", context.yield_("name", use("implementation_name")))],
+                        bind="implementation_name",
+                    ),
                 ),
                 ("err", name_of_value),
             ],
-            bind="env",
+            bind="tz_env",
         ),
     )
-    return c.seq(
-        c.if_(c.eq(n(), c.k64(0)), c.ret(c.call("time_zone_utc"))),
-        c.let("name", name),
-        c.match(
-            c.call("system_rfind_zoneinfo", v("name")),
+    return context.sequence(
+        context.if_(context.equal(length(), context.constant_i64(0)), context.return_(context.call("time_zone_utc"))),
+        context.let("name", name),
+        context.match(
+            context.call("system_rfind_zoneinfo", use("name")),
             [
                 (
                     "some",
-                    _db_get(
-                        c,
-                        lambda: c.call("text_sub", v("name"), c.add(v("pos"), c.k64(9)), c.call("text_len", v("name"))),
-                        c.ret(v("tz")),
-                        c.seq(),
+                    _database_get(
+                        context,
+                        lambda: context.call(
+                            "text_slice",
+                            use("name"),
+                            context.add(use("zoneinfo_index"), context.constant_i64(9)),
+                            context.call("text_length", use("name")),
+                        ),
+                        context.return_(use("tz")),
+                        context.sequence(),
                     ),
                 ),
-                ("none", _db_get(c, lambda: v("name"), c.ret(v("tz")), c.seq())),
+                ("none", _database_get(context, lambda: use("name"), context.return_(use("tz")), context.sequence())),
             ],
-            bind="pos",
+            bind="zoneinfo_index",
         ),
         read,
     )
 
 
-@fn(
+@function(
     "system_get_force",
     [],
     TIME_ZONE,
     fallible=True,
     calls=[
         "system_env_tz",
-        "bytes_buf_bytes",
+        "bytes_buffer_bytes",
         "system_env_tz_zone",
         "system_zone_default",
         "system_read",
@@ -403,98 +490,120 @@ def system_env_tz_zone(c):
         "time_zone_database_get",
     ],
 )
-def system_get_force(c):
+def system_get_force(context):
     """jiff's `tz::system::get_force`: `TZ` when set (its value viewed while it lives), else the platform's zone
     (never cached)."""
-    v = c.v
-    from_env = lambda value: c.ret(c.call("system_env_tz_zone", c.call("bytes_buf_bytes", value)))  # noqa: E731
-    platform = c.match(
-        c.call("system_zone_default"),
+    use = context.use
+
+    def from_environment(value):
+        return context.return_(context.call("system_env_tz_zone", context.call("bytes_buffer_bytes", value)))
+
+    platform = context.match(
+        context.call("system_zone_default"),
         [
-            ("none", c.seq()),
+            ("none", context.sequence()),
             (
                 "path",
-                c.match(c.call("system_read", v("d")), [("some", c.ret(v("z"))), ("none", c.seq())], bind="z"),
+                context.match(
+                    context.call("system_read", use("zone_default")),
+                    [("some", context.return_(use("zone"))), ("none", context.sequence())],
+                    bind="zone",
+                ),
             ),
-            ("name", _db_get(c, lambda: v("d"), c.ret(v("tz")), c.seq())),
+            (
+                "name",
+                _database_get(context, lambda: use("zone_default"), context.return_(use("tz")), context.sequence()),
+            ),
         ],
-        bind="d",
+        bind="zone_default",
     )
-    return c.seq(
-        c.match(
-            c.call("system_env_tz"),
+    return context.sequence(
+        context.match(
+            context.call("system_env_tz"),
             [
-                ("unset", c.seq()),
-                ("value", from_env(v("r"))),
+                ("unset", context.sequence()),
+                ("value", from_environment(use("reading"))),
             ],
-            bind="r",
+            bind="reading",
         ),
         platform,
-        c.fail("tz_system_failed_system_time_zone"),
+        context.fail("tz_system_failed_system_time_zone"),
     )
 
 
-def _later(c, a, b):
-    """Whether the system time `a()` is after `b()` (both thunks; Rust's `Instant` `>`)."""
-    return c.or_(
-        c.gt(c.get(a(), "seconds"), c.get(b(), "seconds")),
-        c.and_(
-            c.eq(c.get(a(), "seconds"), c.get(b(), "seconds")),
-            c.gt(c.get(a(), "nanoseconds"), c.get(b(), "nanoseconds")),
+def _later(context, first, second):
+    """Whether the system time `first()` is after `second()` (both thunks; Rust's `Instant` `>`)."""
+    return context.or_(
+        context.greater(context.get(first(), "seconds"), context.get(second(), "seconds")),
+        context.and_(
+            context.equal(context.get(first(), "seconds"), context.get(second(), "seconds")),
+            context.greater(context.get(first(), "nanoseconds"), context.get(second(), "nanoseconds")),
         ),
     )
 
 
-@fn("system_expiration_after", [], O_SYSTEM_TIME, calls=["system_monotonic", "system_time_of_reading"])
-def system_expiration_after(c):
+@function("system_expiration_after", [], OPTION_SYSTEM_TIME, calls=["system_monotonic", "system_time_of_reading"])
+def system_expiration_after(context):
     """jiff's `Expiration::after(TTL)`: the monotonic clock's instant plus the TTL (`checked_add`), none without a
     monotonic clock or past its range (an `Instant` is a `timespec`: the seconds overflow)."""
-    v = c.v
-    later = c.seq(
-        c.let("now", c.call("system_time_of_reading", v("r"))),
-        c.if_(
-            c.gt(c.get(v("now"), "seconds"), c.k64(I64_MAX - TTL_SECONDS)),
-            c.ret(c.none(O_SYSTEM_TIME)),
-            c.ret(
-                c.some(
-                    O_SYSTEM_TIME,
-                    c.new(
+    use = context.use
+    later = context.sequence(
+        context.let("now", context.call("system_time_of_reading", use("reading"))),
+        context.if_(
+            context.greater(context.get(use("now"), "seconds"), context.constant_i64(I64_MAX - TTL_SECONDS)),
+            context.return_(context.none(OPTION_SYSTEM_TIME)),
+            context.return_(
+                context.some(
+                    OPTION_SYSTEM_TIME,
+                    context.new(
                         SYSTEM_TIME,
-                        seconds=c.add(c.get(v("now"), "seconds"), c.k64(TTL_SECONDS)),
-                        nanoseconds=c.get(v("now"), "nanoseconds"),
+                        seconds=context.add(context.get(use("now"), "seconds"), context.constant_i64(TTL_SECONDS)),
+                        nanoseconds=context.get(use("now"), "nanoseconds"),
                     ),
                 )
             ),
         ),
     )
-    return c.match(c.call("system_monotonic"), [("some", later), ("none", c.ret(c.none(O_SYSTEM_TIME)))], bind="r")
+    return context.match(
+        context.call("system_monotonic"),
+        [("some", later), ("none", context.return_(context.none(OPTION_SYSTEM_TIME)))],
+        bind="reading",
+    )
 
 
-@fn(
+@function(
     "system_expiration_is_expired",
-    [("expiration", O_SYSTEM_TIME)],
+    [("expiration", OPTION_SYSTEM_TIME)],
     "bool",
     calls=["system_monotonic", "system_time_of_reading"],
 )
-def system_expiration_is_expired(c):
+def system_expiration_is_expired(context):
     """jiff's `Expiration::is_expired`: none is expired, as is any instant without a monotonic clock; else whether
     the clock is past it."""
-    v = c.v
-    reading = c.match(
-        c.call("system_monotonic"),
+    use = context.use
+    reading = context.match(
+        context.call("system_monotonic"),
         [
             (
                 "some",
-                c.ret(_later(c, lambda: c.call("system_time_of_reading", v("r")), lambda: v("t"))),
+                context.return_(
+                    _later(
+                        context, lambda: context.call("system_time_of_reading", use("reading")), lambda: use("instant")
+                    )
+                ),
             ),
-            ("none", c.ret(c.k(True, "bool"))),
+            ("none", context.return_(context.constant(True, "bool"))),
         ],
-        bind="r",
+        bind="reading",
     )
-    return c.match(c.p("expiration"), [("some", reading), ("none", c.ret(c.k(True, "bool")))], bind="t")
+    return context.match(
+        context.parameter("expiration"),
+        [("some", reading), ("none", context.return_(context.constant(True, "bool")))],
+        bind="instant",
+    )
 
 
-@fn(
+@function(
     "time_zone_try_system",
     [],
     TIME_ZONE,
@@ -508,33 +617,41 @@ def system_expiration_is_expired(c):
         "system_expiration_after",
     ],
 )
-def time_zone_try_system(c):
+def time_zone_try_system(context):
     """`TimeZone::try_system`, jiff's `tz::system::get`: a clone of the cached zone while it hasn't expired (the
     entry taken out and put back; an expired one dropped), else `get_force`'s, a clone of it cached for the TTL (a
     failure is not cached)."""
-    v = c.v
-    cached = c.if_(
-        c.not_(c.call("system_expiration_is_expired", c.get(v("cache"), "expiration"))),
-        c.seq(
-            c.let("tz", c.call("time_zone_clone", c.get(v("cache"), "tz"))),
-            c.let("emptied", c.call("system_cache_replace", v("cache"))),
-            c.ret(v("tz")),
+    use = context.use
+    cached = context.if_(
+        context.not_(context.call("system_expiration_is_expired", context.get(use("cache"), "expiration"))),
+        context.sequence(
+            context.let("tz", context.call("time_zone_clone", context.get(use("cache"), "tz"))),
+            context.let("emptied", context.call("system_cache_replace", use("cache"))),
+            context.return_(use("tz")),
         ),
     )
-    entry = c.new(CACHE, tz=c.call("time_zone_clone", v("tz")), expiration=c.call("system_expiration_after"))
-    return c.seq(
-        c.match(c.call("system_cache_take"), [("some", cached), ("none", c.seq())], bind="cache"),
-        c.let("tz", c.call("system_get_force")),
-        c.let("replaced", c.call("system_cache_replace", entry)),
-        c.ret(v("tz")),
+    entry = context.new(
+        CACHE, tz=context.call("time_zone_clone", use("tz")), expiration=context.call("system_expiration_after")
+    )
+    return context.sequence(
+        context.match(
+            context.call("system_cache_take"), [("some", cached), ("none", context.sequence())], bind="cache"
+        ),
+        context.let("tz", context.call("system_get_force")),
+        context.let("replaced", context.call("system_cache_replace", entry)),
+        context.return_(use("tz")),
     )
 
 
-@fn("time_zone_system", [], TIME_ZONE, calls=["time_zone_try_system", "time_zone_unknown"])
-def time_zone_system(c):
+@function("time_zone_system", [], TIME_ZONE, calls=["time_zone_try_system", "time_zone_unknown"])
+def time_zone_system(context):
     """`TimeZone::system`: the system time zone, else the unknown zone."""
-    tried = c.builder.call(c.op("f_time_zone_try_system"), c.builder.tuple())
-    return c.match(tried, [("ok", c.ret(c.v("tz"))), ("err", c.ret(c.call("time_zone_unknown")))], bind="tz")
+    tried = context.builder.call(context.operation("function_time_zone_try_system"), context.builder.tuple())
+    return context.match(
+        tried,
+        [("ok", context.return_(context.use("tz"))), ("err", context.return_(context.call("time_zone_unknown")))],
+        bind="tz",
+    )
 
 
 # The errors `time_zone_try_system` can return (the report names them).
@@ -547,9 +664,9 @@ SYSTEM_ERRORS = [
 REPORT_SECONDS = [0, 1_700_000_000, 1_720_000_000]
 
 
-@fn(
+@function(
     "system_report",
-    [("w", SINK)],
+    [("sink", SINK)],
     "i64",
     calls=[
         "text_print",
@@ -564,59 +681,88 @@ REPORT_SECONDS = [0, 1_700_000_000, 1_720_000_000]
         "timestamp_to_string",
         "zoned_now",
         "zoned_to_string",
-        "sink_len",
+        "sink_length",
     ],
 )
-def system_report(c):
+def system_report(context):
     """What the platform gives (the check apps' output, tests/jiff/jiff-now.py), one line each:
     `try_system ok <zone> <offset at each of REPORT_SECONDS>` or `try_system err <error>`, `system <zone>`,
     `monotonic some|none`, `now <timestamp>` and `zoned <zoned>` (or `err`); a zone is printed as jiff's
     `print_time_zone` (an unnamed one as `!unnamed`)."""
-    v, builder = c.v, c.builder
+    use, builder = context.use, context.builder
 
-    def lit(text):
-        return c.seq(c.call("text_print", c.text_k(text), c.p("w")), c.seq())
-
-    def zone(tz):
-        printed = builder.call(
-            c.op("f_datetime_printer_time_zone_to_string"), builder.tuple(c.call("datetime_printer_new"), tz, c.p("w"))
+    def literal(text):
+        return context.sequence(
+            context.call("text_print", context.text_constant(text), context.parameter("sink")), context.sequence()
         )
-        return c.match(printed, [("ok", c.seq()), ("err", lit("!unnamed"))], bind="printed")
+
+    def zone(time_zone):
+        printed = builder.call(
+            context.operation("function_datetime_printer_time_zone_to_string"),
+            builder.tuple(context.call("datetime_printer_new"), time_zone, context.parameter("sink")),
+        )
+        return context.match(printed, [("ok", context.sequence()), ("err", literal("!unnamed"))], bind="printed")
 
     def offsets():
         out = []
-        for n in REPORT_SECONDS:
-            ts = c.new(TS, second=c.k64(n), nanosecond=c.k32(0))
-            out.append(lit(" "))
-            out.append(c.seq(c.call("offset_print", c.call("time_zone_to_offset", v("tz"), ts), c.p("w")), c.seq()))
+        for seconds in REPORT_SECONDS:
+            timestamp = context.new(TIMESTAMP, second=context.constant_i64(seconds), nanosecond=context.constant_i32(0))
+            out.append(literal(" "))
+            out.append(
+                context.sequence(
+                    context.call(
+                        "offset_print",
+                        context.call("time_zone_to_offset", use("tz"), timestamp),
+                        context.parameter("sink"),
+                    ),
+                    context.sequence(),
+                )
+            )
         return out
 
-    error = builder.match_of(v("tz"), "variant", lit("other"), *[(name, lit(name)) for name in SYSTEM_ERRORS])
-    tried = builder.call(c.op("f_time_zone_try_system"), builder.tuple())
+    error = builder.match_of(use("tz"), "variant", literal("other"), *[(name, literal(name)) for name in SYSTEM_ERRORS])
+    tried = builder.call(context.operation("function_time_zone_try_system"), builder.tuple())
 
-    def printed_or_err(fallible, printer):
-        made = builder.call(c.op("f_" + fallible), builder.tuple())
-        return c.match(made, [("ok", c.seq(c.call(printer, v("x"), c.p("w")), c.seq())), ("err", lit("err"))], bind="x")
+    def printed_or_error(fallible, printer):
+        made = builder.call(context.operation("function_" + fallible), builder.tuple())
+        return context.match(
+            made,
+            [
+                (
+                    "ok",
+                    context.sequence(
+                        context.call(printer, use("value"), context.parameter("sink")), context.sequence()
+                    ),
+                ),
+                ("err", literal("err")),
+            ],
+            bind="value",
+        )
 
-    monotonic = c.match(c.call("system_monotonic"), [("some", lit("some")), ("none", lit("none"))], bind="r")
-    return c.seq(
-        lit("try_system "),
-        c.match(
+    monotonic = context.match(
+        context.call("system_monotonic"), [("some", literal("some")), ("none", literal("none"))], bind="reading"
+    )
+    return context.sequence(
+        literal("try_system "),
+        context.match(
             tried,
-            [("ok", c.seq(lit("ok "), zone(v("tz")), *offsets())), ("err", c.seq(lit("err "), error))],
+            [
+                ("ok", context.sequence(literal("ok "), zone(use("tz")), *offsets())),
+                ("err", context.sequence(literal("err "), error)),
+            ],
             bind="tz",
         ),
-        lit("\nsystem "),
-        c.let("system", c.call("time_zone_system")),
-        zone(v("system")),
-        lit("\nmonotonic "),
+        literal("\nsystem "),
+        context.let("system", context.call("time_zone_system")),
+        zone(use("system")),
+        literal("\nmonotonic "),
         monotonic,
-        lit("\nnow "),
-        printed_or_err("timestamp_now", "timestamp_to_string"),
-        lit("\nzoned "),
-        printed_or_err("zoned_now", "zoned_to_string"),
-        lit("\n"),
-        c.ret(c.call("sink_len", c.p("w"))),
+        literal("\nnow "),
+        printed_or_error("timestamp_now", "timestamp_to_string"),
+        literal("\nzoned "),
+        printed_or_error("zoned_now", "zoned_to_string"),
+        literal("\n"),
+        context.return_(context.call("sink_length", context.parameter("sink"))),
     )
 
 
@@ -632,7 +778,7 @@ CASES = []
 # then unknown (js has no file system); `("skip",)`: no run (wasmtime passes text only). An unset `TZ` reads the
 # machine's own zone, which the check computes where it runs (jiff-now.py `unset_expect`) from the oracle's report
 # of every database zone (`_now_zones`).
-ENV_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
+ENVIRONMENT_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
 NOW_TZ = [
     ("empty", "", {}),
     ("name", "America/New_York", {}),
@@ -643,10 +789,10 @@ NOW_TZ = [
     ("colon_zoneinfo_path", ":/usr/share/zoneinfo/Asia/Kolkata", {}),
     ("missing_name", "Not/A_Zone", {}),
     ("missing_path", ":/nonexistent/zone/file", {}),
-    ("file", "{dir}/unnamed", {"js": ENV_AS_TZIF}),
-    ("colon_file", ":{dir}/unnamed", {"js": ENV_AS_TZIF}),
-    ("link_zoneinfo", "{dir}/link", {TRIPLE_WASI: ("as", "{dir}/unnamed"), "js": ENV_AS_TZIF}),
-    ("link_file", "{dir}/link_unnamed", {"js": ENV_AS_TZIF}),
+    ("file", "{dir}/unnamed", {"js": ENVIRONMENT_AS_TZIF}),
+    ("colon_file", ":{dir}/unnamed", {"js": ENVIRONMENT_AS_TZIF}),
+    ("link_zoneinfo", "{dir}/link", {TRIPLE_WASI: ("as", "{dir}/unnamed"), "js": ENVIRONMENT_AS_TZIF}),
+    ("link_file", "{dir}/link_unnamed", {"js": ENVIRONMENT_AS_TZIF}),
     ("bad_utf8", b"\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
     ("colon_bad_utf8", b":\xff", {TRIPLE_WASI: ("skip",), "js": ("lossy",)}),
 ]
@@ -663,7 +809,7 @@ _ERROR_TEXTS = [
     ("tz_system_failed_posix_tz_and_utf8", "as either a POSIX time zone transition string or as valid UTF-8"),
     ("tz_system_failed_system_time_zone", "failed to find system time zone"),
 ]
-_NOW_RS = r"""use jiff::fmt::temporal::DateTimePrinter;
+_NOW_RUST = r"""use jiff::fmt::temporal::DateTimePrinter;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use std::io::BufRead;
@@ -718,12 +864,12 @@ ZONED_AT = 1_700_000_000
 
 def now_scratch(directory, fixture_bytes):
     """Writes NOW_FILES and NOW_LINKS into `directory` (`fixture_bytes(name)`: a fixture's bytes)."""
-    d = pathlib.Path(directory)
-    for rel, fx in NOW_FILES.items():
-        (d / rel).parent.mkdir(parents=True, exist_ok=True)
-        (d / rel).write_bytes(fixture_bytes(fx))
-    for rel, target in NOW_LINKS.items():
-        os.symlink(target, d / rel)
+    directory_path = pathlib.Path(directory)
+    for relative, fixture in NOW_FILES.items():
+        (directory_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (directory_path / relative).write_bytes(fixture_bytes(fixture))
+    for relative, target in NOW_LINKS.items():
+        os.symlink(target, directory_path / relative)
 
 
 def _now_value(value, directory):
@@ -732,8 +878,8 @@ def _now_value(value, directory):
     return raw.replace(b"{dir}", str(directory).encode())
 
 
-def _now_run(exe, value, directory):
-    done = subprocess.run([exe], env={b"TZ": _now_value(value, directory)}, capture_output=True, check=True)
+def _now_run(executable, value, directory):
+    done = subprocess.run([executable], env={b"TZ": _now_value(value, directory)}, capture_output=True, check=True)
     lines = dict(line.split(" ", 1) for line in done.stdout.decode().splitlines())
     tried = lines["try_system"]
     if tried.startswith("err "):
@@ -742,7 +888,7 @@ def _now_run(exe, value, directory):
     return {"try_system": tried, "system": lines["system"], "zoned_at": lines["zoned_at"]}, lines["unknown_zoned_at"]
 
 
-def _now_zones(exe):
+def _now_zones(executable):
     """The report of every database zone (the expected file's `zones`; the zic oracle's TZif data of each name,
     zic_db_expected.json, as the bundled database holds it; `UTC` and `Etc/Unknown` jiff's special zones): by name,
     its offsets at REPORT_SECONDS (the text after the zone in `try_system ok`) and its text at ZONED_AT."""
@@ -750,9 +896,9 @@ def _now_zones(exe):
 
     lines = [name + " " + data for name, _, data in json.loads(EXPECTED.read_text())] + ["Etc/Unknown "]
     names = [line.split(" ", 1)[0] for line in lines]
-    assert "UTC" in names and len(set(n.lower() for n in names)) == len(names)
+    assert "UTC" in names and len(set(name.lower() for name in names)) == len(names)
     done = subprocess.run(
-        [exe, "zones"], input="\n".join(lines) + "\n", env={}, capture_output=True, text=True, check=True
+        [executable, "zones"], input="\n".join(lines) + "\n", env={}, capture_output=True, text=True, check=True
     )
     zones = {}
     for line in done.stdout.splitlines():
@@ -770,43 +916,45 @@ def oracle_python(cases, directory):
     from .tz import FAT
 
     assert not cases
-    d = pathlib.Path(directory).resolve()
-    project = d / "now"
+    directory_path = pathlib.Path(directory).resolve()
+    project = directory_path / "now"
     (project / "src").mkdir(parents=True, exist_ok=True)
     (project / "Cargo.toml").write_text(CARGO_TOML.replace('name = "jiff-oracle"', 'name = "jiff-now-oracle"'))
-    rs = _NOW_RS.replace("SECONDS", ", ".join(str(n) for n in REPORT_SECONDS)).replace("ZONED_AT", str(ZONED_AT))
-    (project / "src" / "main.rs").write_text(rs)
-    target = d / "target"
+    rust_source = _NOW_RUST.replace("SECONDS", ", ".join(str(seconds) for seconds in REPORT_SECONDS)).replace(
+        "ZONED_AT", str(ZONED_AT)
+    )
+    (project / "src" / "main.rs").write_text(rust_source)
+    target = directory_path / "target"
     subprocess.run(
         ["cargo", "build", "--offline", "-q", "--release"],
         cwd=project,
         check=True,
         env={**os.environ, "CARGO_TARGET_DIR": str(target)},
     )
-    exe = str(target / "release" / "jiff-now-oracle")
+    executable = str(target / "release" / "jiff-now-oracle")
     runs = []
     unknown = None
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
-        now_scratch(tmp, lambda fx: bytes(FAT[fx][1]))
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
+        now_scratch(scratch, lambda fixture: bytes(FAT[fixture][1]))
         for label, value, rules in NOW_TZ:
-            own, unknown = _now_run(exe, value, tmp)
+            own, unknown = _now_run(executable, value, scratch)
             expect = {}
-            for t in NOW_TARGETS:
-                rule = rules.get(t)
+            for target_name in NOW_TARGETS:
+                rule = rules.get(target_name)
                 if rule is None:
-                    expect[t] = own
+                    expect[target_name] = own
                 elif rule[0] == "as":
-                    expect[t] = _now_run(exe, rule[1], tmp)[0]
+                    expect[target_name] = _now_run(executable, rule[1], scratch)[0]
                 elif rule[0] == "lossy":
-                    expect[t] = _now_run(exe, value.decode("utf-8", "replace"), tmp)[0]
+                    expect[target_name] = _now_run(executable, value.decode("utf-8", "replace"), scratch)[0]
                 elif rule[0] == "err":
-                    expect[t] = {"try_system": "err " + rule[1], "system": "Etc/Unknown", "zoned_at": unknown}
+                    expect[target_name] = {"try_system": "err " + rule[1], "system": "Etc/Unknown", "zoned_at": unknown}
                 else:
                     assert rule == ("skip",), rule
-                    expect[t] = None
+                    expect[target_name] = None
             tz = {"hex": value.hex()} if isinstance(value, bytes) else {"text": value}
             runs.append({"label": label, "tz": tz, "expect": expect})
-    fixtures = {fx: bytes(FAT[fx][1]).hex() for fx in sorted(set(NOW_FILES.values()))}
+    fixtures = {fixture: bytes(FAT[fixture][1]).hex() for fixture in sorted(set(NOW_FILES.values()))}
     out = {
         "zoned_at": ZONED_AT,
         "report_seconds": REPORT_SECONDS,
@@ -815,6 +963,6 @@ def oracle_python(cases, directory):
         "links": NOW_LINKS,
         "fixtures": fixtures,
         "runs": runs,
-        "zones": _now_zones(exe),
+        "zones": _now_zones(executable),
     }
     return [], {NOW_EXPECTED: json.dumps(out, indent=1) + "\n"}

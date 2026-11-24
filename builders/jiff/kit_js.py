@@ -5,17 +5,17 @@ without a payload takes `undefined`).
 
 Exports, by the spec's names (spec.py): every function (a function dependency, declared then
 implemented, taking its parameters as a tuple, one as itself; a fallible one returns its result union), every
-struct's type, every enum (`{type, <variant>...}`, payload-less variants), `e` and the result unions `r_<ty>`
+struct's type, every enum (`{type, <variant>...}`, payload-less variants), `error` and the result unions `result_<ty>`
 (`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string: the result
-union `r_text`, the error `text_invalid_utf8` when the bytes are not UTF-8).
+union `result_text`, the error `text_invalid_utf8` when the bytes are not UTF-8).
 
 Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`; binary data, `bytes`, is a
-`Uint8Array` too, taken as itself by the exported functions) and a `sink` the object
-`JiffSink`, a growable byte buffer (`items`, a `Uint8Array` doubling when full, and `n`, the bytes used). The exported
-form of a function taking a `text` takes a js string instead (a `TextEncoder` encodes); that of a printer has no sink
-parameter and returns the string it printed (a `TextDecoder` decodes: a printer writes UTF-8 only). A `text` result,
-and a `text` inside a struct, stays a `Uint8Array`: `text_to_string` decodes it with a fatal `TextDecoder`, its
-`TypeError` on bytes that are not UTF-8 caught as the error. The kit's sink functions are not exported.
+`Uint8Array` too, taken as itself by the exported functions) and a `sink` the object `JiffSink`, a growable byte buffer
+(`items`, a `Uint8Array` doubling when full, and `count`, the bytes used). The exported form of a function taking a
+`text` takes a js string instead (a `TextEncoder` encodes); that of a printer has no sink parameter and returns the
+string it printed (a `TextDecoder` decodes: a printer writes UTF-8 only). A `text` result, and a `text` inside a struct,
+stays a `Uint8Array`: `text_to_string` decodes it with a fatal `TextDecoder`, its `TypeError` on bytes that are not
+UTF-8 caught as the error. The kit's sink functions are not exported.
 
 The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
 (`js.data_dep`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the TZif
@@ -30,17 +30,17 @@ FILE = "jiff-js.atz"
 # the kit's name (spec.KITS)
 KIT = "js"
 
-# A bigint is unbounded: it is the i128 too (spec.REPRS).
-REPR = "native"
+# A bigint is unbounded: it is the i128 too (spec.REPRESENTATIONS).
+REPRESENTATION = "native"
 
 
 def _js(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def prim_name(prim):
+def primitive_name(primitive):
     """js's type of an abstract prim: its bool, `number` for the float, `bigint` for every int."""
-    return {"bool": "bool", "f64": "number"}.get(prim, "bigint")
+    return {"bool": "bool", "f64": "number"}.get(primitive, "bigint")
 
 
 SINK_CAPACITY = 16
@@ -49,120 +49,124 @@ SINK_CAPACITY = 16
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
-    def __init__(self, builder, f):
+    def __init__(self, builder, function):
         self.builder = builder
-        self.f = f
+        self.body_function = function
 
-    def _lo(self, name):
+    def _lower_use(self, name):
         return self.builder.lower(self.builder.use(name))
 
-    def prim(self, prim):
-        if spec.is_kit_type(prim):
-            return self._lo("t_" + prim)
-        return self.builder.lower(_js(self.builder, prim_name(prim)))
+    def primitive(self, primitive):
+        if spec.is_kit_type(primitive):
+            return self._lower_use("type_" + primitive)
+        return self.builder.lower(_js(self.builder, primitive_name(primitive)))
 
     def struct(self, name):
-        return self._lo("s_" + name)
+        return self._lower_use("struct_" + name)
 
-    def ref_type(self, ty):
+    def ref_type(self, type_):
         """A borrow is the value (spec.ref_: memory is managed)."""
-        return kit.ty_of(self, ty)
+        return kit.type_of(self, type_)
 
     def shared_type(self, name):
         """A counted struct is the struct (spec.shared_: memory is managed)."""
         return self.struct(name)
 
     def union(self, name):
-        return self._lo("u_" + name)
+        return self._lower_use("union_" + name)
 
     def enum_type(self, name):
-        return self._lo("ut_n_" + name)
+        return self._lower_use("union_type_enum_" + name)
 
-    def option(self, ty):
-        return self._lo("u_o_" + ty)
+    def option(self, type_):
+        return self._lower_use("union_option_" + type_)
 
-    def option_type(self, ty):
-        return self._lo("ut_o_" + ty)
+    def option_type(self, type_):
+        return self._lower_use("union_type_option_" + type_)
 
-    def fn(self, name):
-        return self._lo("fn_" + name)
+    def function(self, name):
+        return self._lower_use("function_" + name)
 
-    def param(self, name):
+    def parameter(self, name):
         return self.builder.use(name)
 
-    def text_const(self, value):
+    def text_constant(self, value):
         """The text of the string `value` (`text_from_string`: a `TextEncoder`'s encoding)."""
         return self.builder.call(
-            self._lo("text_from_string"),
+            self._lower_use("text_from_string"),
             self.builder.module_builder.as_(
                 self.builder.string(value), self.builder.lower(_js(self.builder, "string"))
             ),
         )
 
     def core(self, area):
-        return self._lo("jiff_" + area)
+        return self._lower_use("jiff_" + area)
 
 
 class TopBody:
     def __init__(self, builder):
         self.builder = builder
 
-    def prim(self, prim):
-        if spec.is_kit_type(prim):
-            return self.builder.use("t_" + prim)
-        return _js(self.builder, prim_name(prim))
+    def primitive(self, primitive):
+        if spec.is_kit_type(primitive):
+            return self.builder.use("type_" + primitive)
+        return _js(self.builder, primitive_name(primitive))
 
     def struct(self, name):
-        return self.builder.use("s_" + name)
+        return self.builder.use("struct_" + name)
 
-    def ref_type(self, ty):
-        return kit.ty_of(self, ty)
+    def ref_type(self, type_):
+        return kit.type_of(self, type_)
 
     def shared_type(self, name):
         return self.struct(name)
 
     def enum_type(self, name):
-        return self.builder.use("ut_n_" + name)
+        return self.builder.use("union_type_enum_" + name)
 
-    def option_type(self, ty):
-        return self.builder.use("ut_o_" + ty)
-
-
-def _fn_t(builder, params, ret):
-    """js's function type (kit.fn_t of js-es2020.atz's)."""
-    return kit.fn_t(builder, "js", params, ret)
+    def option_type(self, type_):
+        return self.builder.use("union_type_option_" + type_)
 
 
-def _union(builder, x, tb, name, variants):
-    """The js.tagged union `name`: `ut_<name>` its type, `u_<name>` its op value."""
+def _function_type(builder, parameters, return_type):
+    """js's function type (kit.function_type of js-es2020.atz's)."""
+    return kit.function_type(builder, "js", parameters, return_type)
+
+
+def _union(builder, statements, top, name, variants):
+    """The js.tagged union `name`: `union_type_<name>` its type, `union_<name>` its op value."""
     payloads = []
     for variant, payload in variants:
         if payload is None:
-            ty = _js(builder, "undefined")
-        elif payload == "e":
-            ty = builder.use("ut_e")
+            type_ = _js(builder, "undefined")
+        elif payload == "error":
+            type_ = builder.use("union_type_error")
         elif payload == kit.STRING:
-            ty = _js(builder, "string")
+            type_ = _js(builder, "string")
         else:
-            ty = kit.ty_of(tb, payload)
-        payloads.append(entry(variant, ty))
-    x.append(builder.let("ut_" + name, builder.call(_js(builder, "tagged"), builder.record(*payloads))))
-    ctors = [
+            type_ = kit.type_of(top, payload)
+        payloads.append(entry(variant, type_))
+    statements.append(
+        builder.let("union_type_" + name, builder.call(_js(builder, "tagged"), builder.record(*payloads)))
+    )
+    constructors = [
         entry(
             variant,
             builder.call(
                 _js(builder, "variant"),
-                builder.record(entry("ty", builder.use("ut_" + name)), entry("key", builder.string(variant))),
+                builder.record(entry("ty", builder.use("union_type_" + name)), entry("key", builder.string(variant))),
             ),
         )
         for variant, _ in variants
     ]
-    x.append(builder.let("u_" + name, builder.record(entry("type", builder.use("ut_" + name)), *ctors)))
+    statements.append(
+        builder.let("union_" + name, builder.record(entry("type", builder.use("union_type_" + name)), *constructors))
+    )
 
 
-def _object(builder, x, bind, name, fields, methods):
+def _object(builder, statements, bind, name, fields, methods):
     """The declared js object type `bind` named `name`: `fields` and `methods` ({name: type expression})."""
-    x.append(
+    statements.append(
         builder.let(bind, builder.call(_js(builder, "object"), builder.record(entry("name", builder.string(name)))))
     )
     members = [
@@ -170,73 +174,77 @@ def _object(builder, x, bind, name, fields, methods):
         entry("fields", builder.record(*fields)),
         entry("methods", builder.record(*methods)),
     ]
-    x.append(builder.call(_js(builder, "members"), builder.record(*members)))
+    statements.append(builder.call(_js(builder, "members"), builder.record(*members)))
 
 
-def _text_decls(builder, x):
-    """The text types (`t_text`, `t_sink`), `TextEncoder` and `TextDecoder` (`enc_t`, `enc_new`, `dec_t`,
-    `dec_new`) and the `Uint8Array` constructor `u8_new`."""
-    x.append(builder.let("t_text", builder.field(_js(builder, "uint8array"), "type")))
-    x.append(builder.let("u8_new", builder.field(_js(builder, "uint8array"), "new")))
+def _text_declarations(builder, statements):
+    """The text types (`type_text`, `type_sink`), `TextEncoder` and `TextDecoder` (`type_encoder`, `encoder_new`,
+    `type_decoder`, `decoder_new`) and the `Uint8Array` constructor `uint8array_new`."""
+    statements.append(builder.let("type_text", builder.field(_js(builder, "uint8array"), "type")))
+    statements.append(builder.let("uint8array_new", builder.field(_js(builder, "uint8array"), "new")))
     # binary data (spec.KIT_TYPES `bytes`) is a `Uint8Array` too
-    x.append(builder.let("t_bytes", builder.field(_js(builder, "uint8array"), "type")))
-    # the owned buffers (spec.BUF_TYPES) are the texts and bytes themselves: memory is managed
-    x.append(builder.let("t_text_buf", builder.use("t_text")))
-    x.append(builder.let("t_bytes_buf", builder.use("t_bytes")))
+    statements.append(builder.let("type_bytes", builder.field(_js(builder, "uint8array"), "type")))
+    # the owned buffers (spec.BUFFER_TYPES) are the texts and bytes themselves: memory is managed
+    statements.append(builder.let("type_text_buffer", builder.use("type_text")))
+    statements.append(builder.let("type_bytes_buffer", builder.use("type_bytes")))
     _object(
         builder,
-        x,
-        "enc_t",
+        statements,
+        "type_encoder",
         "TextEncoder",
         [],
-        [entry("encode", _fn_t(builder, [_js(builder, "string")], builder.use("t_text")))],
+        [entry("encode", _function_type(builder, [_js(builder, "string")], builder.use("type_text")))],
     )
     _object(
         builder,
-        x,
-        "dec_t",
+        statements,
+        "type_decoder",
         "TextDecoder",
         [],
-        [entry("decode", _fn_t(builder, [builder.use("t_text")], _js(builder, "string")))],
+        [entry("decode", _function_type(builder, [builder.use("type_text")], _js(builder, "string")))],
     )
-    for bind, name, ty in [("enc_new", "TextEncoder", "enc_t"), ("dec_new", "TextDecoder", "dec_t")]:
-        ctor = builder.call(
-            _js(builder, "ctor"), builder.record(entry("params", builder.tuple()), entry("ret", builder.use(ty)))
+    for bind, name, type_ in [
+        ("encoder_new", "TextEncoder", "type_encoder"),
+        ("decoder_new", "TextDecoder", "type_decoder"),
+    ]:
+        constructor = builder.call(
+            _js(builder, "ctor"), builder.record(entry("params", builder.tuple()), entry("ret", builder.use(type_)))
         )
-        x.append(
+        statements.append(
             builder.let(
                 bind,
                 builder.call(
-                    _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("ty", ctor))
+                    _js(builder, "global_fn"),
+                    builder.record(entry("name", builder.string(name)), entry("ty", constructor)),
                 ),
             )
         )
     _object(
         builder,
-        x,
-        "t_sink",
+        statements,
+        "type_sink",
         "JiffSink",
-        [entry("items", builder.use("t_text")), entry("n", _js(builder, "number"))],
+        [entry("items", builder.use("type_text")), entry("count", _js(builder, "number"))],
         [],
     )
 
 
-def _tzdb_decls(builder, x):
-    """The record type `t_tzdb` (`Jiff_tzdb`) of the bundled time zone database."""
-    x.append(
+def _tzdb_declarations(builder, statements):
+    """The record type `type_tzdb` (`Jiff_tzdb`) of the bundled time zone database."""
+    statements.append(
         builder.let(
-            "t_tzdb",
+            "type_tzdb",
             builder.call(_js(builder, "record_declare"), builder.record(entry("name", builder.string("Jiff_tzdb")))),
         )
     )
     fields = builder.record(
-        entry("names", builder.use("t_text")),
-        entry("data", builder.use("t_bytes")),
+        entry("names", builder.use("type_text")),
+        entry("data", builder.use("type_bytes")),
         entry("index", builder.field(_js(builder, "int32array"), "type")),
     )
-    x.append(
+    statements.append(
         builder.call(
-            _js(builder, "record_impl"), builder.record(entry("rec", builder.use("t_tzdb")), entry("fields", fields))
+            _js(builder, "record_impl"), builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields))
         )
     )
 
@@ -250,28 +258,28 @@ TZDB_DATA = [
 ]
 
 
-def _tzdb_data(builder, x):
+def _tzdb_data(builder, statements):
     """The bundled database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dep`
-    (`<list>_dep`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
-    x += tzdb_module.lists(builder)
+    (`<list>_dependency`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
+    statements += tzdb_module.lists(builder)
     for _, values, array in TZDB_DATA:
-        dep = builder.record(
+        dependency = builder.record(
             entry("name", builder.string("jiff_" + values)),
             entry("ty", builder.field(_js(builder, array), "type")),
             entry("values", builder.use(values)),
         )
-        x.append(builder.let(values + "_dep", builder.call(_js(builder, "data_dep"), dep)))
+        statements.append(builder.let(values + "_dependency", builder.call(_js(builder, "data_dep"), dependency)))
 
 
-def _dep(builder, x, bind, name, params, ty, code):
+def _dependency(builder, statements, bind, name, parameter_names, type_, code):
     """The js function dependency `bind` (declared, then given the staged body `code`)."""
     declared = builder.record(
         entry("name", builder.string(name)),
-        entry("params", builder.tuple(*[builder.string(n) for n in params])),
-        entry("ty", ty),
+        entry("params", builder.tuple(*[builder.string(name) for name in parameter_names])),
+        entry("ty", type_),
     )
-    x.append(builder.let(bind, builder.call(_js(builder, "func_declare"), declared)))
-    x.append(
+    statements.append(builder.let(bind, builder.call(_js(builder, "func_declare"), declared)))
+    statements.append(
         builder.let(
             bind,
             builder.call(
@@ -282,198 +290,234 @@ def _dep(builder, x, bind, name, params, ty, code):
     )
 
 
-def _num(builder, value):
+def _number(builder, value):
     return builder.module_builder.as_(builder.number(value), builder.lower(_js(builder, "number")))
 
 
-def _to_number(builder, x):
-    return builder.call_method(x, "to_float", builder.lower(_js(builder, "number")))
+def _to_number(builder, value):
+    return builder.call_method(value, "to_float", builder.lower(_js(builder, "number")))
 
 
-def _to_bigint(builder, x):
-    return builder.call_method(x, "trunc", builder.lower(_js(builder, "bigint")))
+def _to_bigint(builder, value):
+    return builder.call_method(value, "trunc", builder.lower(_js(builder, "bigint")))
 
 
 def _decode(builder, bytes_):
-    return builder.call_method(builder.call(builder.lower(builder.use("dec_new")), builder.tuple()), "decode", bytes_)
-
-
-def _text_deps(builder, x):
-    """`text_from_string`, `sink_new` (an empty sink) and `sink_text` (a sink's bytes as a string)."""
-    string, text, sink = _js(builder, "string"), builder.use("t_text"), builder.use("t_sink")
-    encode = builder.call_method(
-        builder.call(builder.lower(builder.use("enc_new")), builder.tuple()), "encode", builder.use("s")
+    return builder.call_method(
+        builder.call(builder.lower(builder.use("decoder_new")), builder.tuple()), "decode", bytes_
     )
-    _dep(
+
+
+def _text_dependencies(builder, statements):
+    """`text_from_string`, `sink_new` (an empty sink) and `sink_text` (a sink's bytes as a string)."""
+    string, text, sink = _js(builder, "string"), builder.use("type_text"), builder.use("type_sink")
+    encode = builder.call_method(
+        builder.call(builder.lower(builder.use("encoder_new")), builder.tuple()), "encode", builder.use("string")
+    )
+    _dependency(
         builder,
-        x,
+        statements,
         "text_from_string",
         "jiff_text_from_string",
-        ["s"],
-        _fn_t(builder, [string], text),
+        ["string"],
+        _function_type(builder, [string], text),
         builder.sequence(builder.return_(encode)),
     )
     fresh = builder.record(
-        entry("items", builder.call(builder.lower(builder.use("u8_new")), _num(builder, SINK_CAPACITY))),
-        entry("n", _num(builder, 0)),
+        entry("items", builder.call(builder.lower(builder.use("uint8array_new")), _number(builder, SINK_CAPACITY))),
+        entry("count", _number(builder, 0)),
     )
-    _dep(
+    _dependency(
         builder,
-        x,
+        statements,
         "sink_new",
         "jiff_sink_new",
         [],
-        _fn_t(builder, [], sink),
+        _function_type(builder, [], sink),
         builder.sequence(builder.return_(builder.module_builder.as_(fresh, builder.lower(sink)))),
     )
     used = builder.call_method(
-        builder.field(builder.use("w"), "items"),
+        builder.field(builder.use("sink"), "items"),
         "subarray",
-        builder.tuple(_num(builder, 0), builder.field(builder.use("w"), "n")),
+        builder.tuple(_number(builder, 0), builder.field(builder.use("sink"), "count")),
     )
-    _dep(
+    _dependency(
         builder,
-        x,
+        statements,
         "sink_text",
         "jiff_sink_text",
-        ["w"],
-        _fn_t(builder, [builder.use("t_sink")], _js(builder, "string")),
+        ["sink"],
+        _function_type(builder, [builder.use("type_sink")], _js(builder, "string")),
         builder.sequence(builder.return_(_decode(builder, used))),
     )
 
 
-def _text_to_string(builder, x):
+def _text_to_string(builder, statements):
     """`text_to_string` (after the unions): a text's string in the result union spec.PRINTER_RESULT, decoded by a
     `TextDecoder("utf-8", {fatal: true})` (`TextDecoderFatal`: its `decode` throws a `TypeError` on bytes that are
     not UTF-8, caught as the error `text_invalid_utf8`)."""
-    string, mb = _js(builder, "string"), builder.module_builder
-    _object(builder, x, "type_error_t", "TypeError", [], [])
-    _object(builder, x, "dec_opts_t", "TextDecoderOptions", [entry("fatal", _js(builder, "bool"))], [])
-    decode_t = builder.call(
+    string, module_builder = _js(builder, "string"), builder.module_builder
+    _object(builder, statements, "type_type_error", "TypeError", [], [])
+    _object(
+        builder, statements, "type_decoder_options", "TextDecoderOptions", [entry("fatal", _js(builder, "bool"))], []
+    )
+    decode_type = builder.call(
         _js(builder, "fn"),
         builder.record(
-            entry("params", builder.tuple(builder.use("t_text"))),
+            entry("params", builder.tuple(builder.use("type_text"))),
             entry("ret", string),
-            entry("throws", builder.use("type_error_t")),
+            entry("throws", builder.use("type_type_error")),
         ),
     )
-    _object(builder, x, "dec_fatal_t", "TextDecoderFatal", [], [entry("decode", decode_t)])
-    ctor = builder.call(
+    _object(builder, statements, "type_decoder_fatal", "TextDecoderFatal", [], [entry("decode", decode_type)])
+    constructor = builder.call(
         _js(builder, "ctor"),
         builder.record(
-            entry("params", builder.tuple(string, builder.use("dec_opts_t"))), entry("ret", builder.use("dec_fatal_t"))
+            entry("params", builder.tuple(string, builder.use("type_decoder_options"))),
+            entry("ret", builder.use("type_decoder_fatal")),
         ),
     )
-    x.append(
+    statements.append(
         builder.let(
-            "dec_fatal_new",
+            "decoder_fatal_new",
             builder.call(
                 _js(builder, "global_fn"),
-                builder.record(entry("name", builder.string("TextDecoder")), entry("ty", ctor)),
+                builder.record(entry("name", builder.string("TextDecoder")), entry("ty", constructor)),
             ),
         )
     )
-    r = lambda: builder.lower(builder.use("u_" + spec.PRINTER_RESULT))  # noqa: E731
-    errs = lambda: builder.lower(builder.use("u_e"))  # noqa: E731
-    opts = mb.as_(
-        builder.record(entry("fatal", mb.as_(builder.boolean(True), builder.lower(_js(builder, "bool"))))),
-        builder.lower(builder.use("dec_opts_t")),
+    printer_result = lambda: builder.lower(builder.use("union_" + spec.PRINTER_RESULT))  # noqa: E731
+    error_union = lambda: builder.lower(builder.use("union_error"))  # noqa: E731
+    options = module_builder.as_(
+        builder.record(entry("fatal", module_builder.as_(builder.boolean(True), builder.lower(_js(builder, "bool"))))),
+        builder.lower(builder.use("type_decoder_options")),
     )
     decoder = builder.call(
-        builder.lower(builder.use("dec_fatal_new")),
-        builder.tuple(mb.as_(builder.string("utf-8"), builder.lower(string)), opts),
+        builder.lower(builder.use("decoder_fatal_new")),
+        builder.tuple(module_builder.as_(builder.string("utf-8"), builder.lower(string)), options),
     )
-    decoded = builder.call_method(decoder, "decode", builder.use("t"))
-    invalid = mb.as_(
-        builder.call(builder.field(errs(), "text_invalid_utf8"), builder.tuple()), builder.field(errs(), "type")
+    decoded = builder.call_method(decoder, "decode", builder.use("text"))
+    invalid = module_builder.as_(
+        builder.call(builder.field(error_union(), "text_invalid_utf8"), builder.tuple()),
+        builder.field(error_union(), "type"),
     )
-    converted = mb.try_catch_finally(
-        mb.as_(builder.call(builder.field(r(), "ok"), decoded), builder.field(r(), "type")),
+    converted = module_builder.try_catch_finally(
+        module_builder.as_(
+            builder.call(builder.field(printer_result(), "ok"), decoded), builder.field(printer_result(), "type")
+        ),
         (
             "__invalid",
-            builder.lower(builder.use("type_error_t")),
-            mb.as_(builder.call(builder.field(r(), "err"), invalid), builder.field(r(), "type")),
+            builder.lower(builder.use("type_type_error")),
+            module_builder.as_(
+                builder.call(builder.field(printer_result(), "err"), invalid), builder.field(printer_result(), "type")
+            ),
         ),
         None,
     )
-    ty = _fn_t(builder, [builder.use("t_text")], builder.use("ut_" + spec.PRINTER_RESULT))
-    _dep(builder, x, "text_to_string", "jiff_text_to_string", ["t"], ty, builder.sequence(builder.return_(converted)))
+    type_ = _function_type(builder, [builder.use("type_text")], builder.use("union_type_" + spec.PRINTER_RESULT))
+    _dependency(
+        builder,
+        statements,
+        "text_to_string",
+        "jiff_text_to_string",
+        ["text"],
+        type_,
+        builder.sequence(builder.return_(converted)),
+    )
 
 
-def _kit_body(builder, f):
+def _kit_body(builder, function):
     """The body (statements) of the kit function `f` (text.py): a text is a `Uint8Array`, a sink a `JiffSink`."""
-    v, mb = builder.use, builder.module_builder
-    items, n = builder.field(v("w"), "items"), builder.field(v("w"), "n")
+    use, module_builder = builder.use, builder.module_builder
+    items, count = builder.field(use("sink"), "items"), builder.field(use("sink"), "count")
 
     def grow():
         """Doubles the sink's bytes when they are full."""
-        items_ = builder.field(v("w"), "items")
+        items_ = builder.field(use("sink"), "items")
         grown = builder.call(
-            builder.lower(v("u8_new")), mb.operator_mul(builder.field(items_, "length"), _num(builder, 2))
+            builder.lower(use("uint8array_new")),
+            module_builder.operator_mul(builder.field(items_, "length"), _number(builder, 2)),
         )
         return builder.if_only(
-            builder.equal(builder.field(v("w"), "n"), builder.field(builder.field(v("w"), "items"), "length")),
+            builder.equal(
+                builder.field(use("sink"), "count"), builder.field(builder.field(use("sink"), "items"), "length")
+            ),
             builder.sequence(
                 builder.let("grown", grown),
-                builder.call_method(v("grown"), "set", builder.tuple(builder.field(v("w"), "items"), _num(builder, 0))),
-                mb.set(builder.field(v("w"), "items"), v("grown")),
+                builder.call_method(
+                    use("grown"), "set", builder.tuple(builder.field(use("sink"), "items"), _number(builder, 0))
+                ),
+                module_builder.set(builder.field(use("sink"), "items"), use("grown")),
             ),
         )
 
-    def length(t):
-        return [builder.return_(_to_bigint(builder, builder.field(v(t), "length")))]
+    def length(parameter_name):
+        return [builder.return_(_to_bigint(builder, builder.field(use(parameter_name), "length")))]
 
-    def tzdb_at(k):
+    def tzdb_at(offset):
         """The name `i`'s entry `k` in a `tzdb`'s index (kit.tzdb_entry)."""
         return builder.call_method(
-            builder.field(v("db"), "index"),
+            builder.field(use("database"), "index"),
             "at",
-            kit.tzdb_entry(builder, _to_number(builder, v("i")), k, lambda n: _num(builder, n)),
+            kit.tzdb_entry(builder, _to_number(builder, use("index")), offset, lambda value: _number(builder, value)),
         )
 
-    def tzdb_view(field, k):
+    def tzdb_view(field, offset):
         return [
             builder.return_(
                 builder.call_method(
-                    builder.field(v("db"), field), "subarray", builder.tuple(tzdb_at(k), tzdb_at(k + 1))
+                    builder.field(use("database"), field),
+                    "subarray",
+                    builder.tuple(tzdb_at(offset), tzdb_at(offset + 1)),
                 )
             )
         ]
 
-    def byte(t):
-        return [builder.return_(_to_bigint(builder, builder.call_method(v(t), "at", _to_number(builder, v("i")))))]
+    def byte(parameter_name):
+        return [
+            builder.return_(
+                _to_bigint(builder, builder.call_method(use(parameter_name), "at", _to_number(builder, use("index"))))
+            )
+        ]
 
-    def sub(t):
+    def subarray(parameter_name):
         return [
             builder.return_(
                 builder.call_method(
-                    v(t), "subarray", builder.tuple(_to_number(builder, v("start")), _to_number(builder, v("end")))
+                    use(parameter_name),
+                    "subarray",
+                    builder.tuple(_to_number(builder, use("start")), _to_number(builder, use("end"))),
                 )
             )
         ]
 
     bodies = {
-        "text_len": lambda: length("t"),
-        "text_byte": lambda: byte("t"),
-        "text_sub": lambda: sub("t"),
-        "bytes_len": lambda: length("b"),
-        "bytes_byte": lambda: byte("b"),
-        "bytes_text": lambda: sub("b"),
-        "bytes_sub": lambda: sub("b"),
+        "text_length": lambda: length("text"),
+        "text_byte": lambda: byte("text"),
+        "text_slice": lambda: subarray("text"),
+        "bytes_length": lambda: length("bytes"),
+        "bytes_byte": lambda: byte("bytes"),
+        "bytes_text": lambda: subarray("bytes"),
+        "bytes_slice": lambda: subarray("bytes"),
         "sink_push": lambda: [
             grow(),
-            mb.set(builder.call_method(items, "at", builder.field(v("w"), "n")), _to_number(builder, v("b"))),
-            mb.set(n, mb.operator_add(builder.field(v("w"), "n"), _num(builder, 1))),
-            builder.return_(_to_bigint(builder, builder.field(v("w"), "n"))),
+            module_builder.set(
+                builder.call_method(items, "at", builder.field(use("sink"), "count")), _to_number(builder, use("byte"))
+            ),
+            module_builder.set(
+                count, module_builder.operator_add(builder.field(use("sink"), "count"), _number(builder, 1))
+            ),
+            builder.return_(_to_bigint(builder, builder.field(use("sink"), "count"))),
         ],
-        "sink_len": lambda: [builder.return_(_to_bigint(builder, builder.field(v("w"), "n")))],
+        "sink_length": lambda: [builder.return_(_to_bigint(builder, builder.field(use("sink"), "count")))],
         # the bundled time zone database (`_tzdb_data`): `index` holds four per name
-        "tzdb_len": lambda: [
+        "tzdb_length": lambda: [
             builder.return_(
                 _to_bigint(
                     builder,
-                    mb.operator_div(
-                        builder.field(builder.field(v("db"), "index"), "length"), _num(builder, kit.TZDB_STRIDE)
+                    module_builder.operator_div(
+                        builder.field(builder.field(use("database"), "index"), "length"),
+                        _number(builder, kit.TZDB_STRIDE),
                     ),
                 )
             )
@@ -481,7 +525,10 @@ def _kit_body(builder, f):
         "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
         "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
         **kit.managed_bodies(
-            builder, lambda x: [builder.return_(x)], lambda name: builder.lower(builder.use("s_" + name)), v
+            builder,
+            lambda value: [builder.return_(value)],
+            lambda name: builder.lower(builder.use("struct_" + name)),
+            use,
         ),
         # the record of the kit's data (`_tzdb_data`), each dependency taken as its typed array (a record literal
         # converts values of its field types only)
@@ -493,50 +540,54 @@ def _kit_body(builder, f):
                             entry(
                                 field,
                                 builder.module_builder.as_(
-                                    builder.lower(builder.use(values + "_dep")),
+                                    builder.lower(builder.use(values + "_dependency")),
                                     builder.lower(builder.field(_js(builder, array), "type")),
                                 ),
                             )
                             for field, values, array in TZDB_DATA
                         ]
                     ),
-                    builder.lower(builder.use("t_tzdb")),
+                    builder.lower(builder.use("type_tzdb")),
                 )
             )
         ],
     }
     if _has_system():
-        bodies.update(now_js.bodies(builder, Body(builder, f)))
-    assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
-    return bodies[f.name]()
+        bodies.update(now_js.bodies(builder, Body(builder, function)))
+    assert sorted(bodies) == sorted(
+        function.name for function in spec.functions_for(KIT) if spec.is_kit_function(function)
+    ), sorted(bodies)
+    return bodies[function.name]()
 
 
 def _has_system():
     """Whether the kit builds the now area (now.py: its kit functions are node's, now_js.py)."""
-    return any(f.name == "system_clock" for f in spec.fns_for(KIT))
+    return any(function.name == "system_clock" for function in spec.functions_for(KIT))
 
 
-def _public_ty(tb, ty):
+def _public_type(top, type_):
     """The type of the parameter type `ty` in an exported form: a js string for a `text`."""
-    return _js(tb.builder, "string") if ty == "text" else kit.ty_of(tb, ty)
+    return _js(top.builder, "string") if type_ == "text" else kit.type_of(top, type_)
 
 
-def _public_body(builder, body, f):
+def _public_body(builder, body, function):
     """The exported form of `f` (`kit.public`): its `text` parameters encoded, a fresh sink for a printer, the printed
     text decoded."""
-    args = []
-    for name, ty in f.params:
-        if ty == "text":
-            args.append(builder.call(builder.lower(builder.use("text_from_string")), builder.use(name)))
-        elif ty == "sink":
-            args.append(builder.use("sink"))
+    arguments = []
+    for name, type_ in function.parameters:
+        if type_ == "text":
+            arguments.append(builder.call(builder.lower(builder.use("text_from_string")), builder.use(name)))
+        elif type_ == "sink":
+            arguments.append(builder.use("sink"))
         else:
-            args.append(builder.use(name))
-    call = builder.call(body.fn(f.name), args[0] if len(args) == 1 else builder.tuple(*args))
-    if spec.is_printer(f):
+            arguments.append(builder.use(name))
+    call = builder.call(
+        body.function(function.name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+    )
+    if spec.is_printer(function):
         fresh = builder.let("sink", builder.call(builder.lower(builder.use("sink_new")), builder.tuple()))
         text = builder.call(builder.lower(builder.use("sink_text")), builder.use("sink"))
-        if not f.fallible:
+        if not function.fallible:
             return builder.sequence(fresh, call, builder.return_(text))
 
         printed = kit.printer_result(builder, lambda: body.union(spec.PRINTER_RESULT), call, text)
@@ -545,92 +596,117 @@ def _public_body(builder, body, f):
 
 
 def module(builder):
-    tb = TopBody(builder)
-    x = [*kit.core_imports(builder, KIT), builder.let("js", builder.import_local("js", "js-es2020.atz"))]
-    _text_decls(builder, x)
-    _tzdb_decls(builder, x)
-    _text_deps(builder, x)
-    for s in spec.structs_for(REPR, KIT):
-        x.append(
+    top = TopBody(builder)
+    statements = [*kit.core_imports(builder, KIT), builder.let("js", builder.import_local("js", "js-es2020.atz"))]
+    _text_declarations(builder, statements)
+    _tzdb_declarations(builder, statements)
+    _text_dependencies(builder, statements)
+    for struct in spec.structs_for(REPRESENTATION, KIT):
+        statements.append(
             builder.let(
-                "s_" + s.name,
+                "struct_" + struct.name,
                 builder.call(
-                    _js(builder, "record_declare"), builder.record(entry("name", builder.string("Jiff_" + s.name)))
+                    _js(builder, "record_declare"), builder.record(entry("name", builder.string("Jiff_" + struct.name)))
                 ),
             )
         )
     for name, variants in kit.enums(KIT):
-        _union(builder, x, tb, name, variants)
+        _union(builder, statements, top, name, variants)
     # an option is the js.tagged union of `some` and `none`
-    for ty in spec.options_for(KIT):
-        _union(builder, x, tb, "o_" + ty, [("some", ty), ("none", None)])
-    for s in spec.structs_for(REPR, KIT):
-        fields = builder.record(*[entry(n, kit.ty_of(tb, ty)) for n, ty in s.fields])
-        x.append(
+    for type_ in spec.options_for(KIT):
+        _union(builder, statements, top, "option_" + type_, [("some", type_), ("none", None)])
+    for struct in spec.structs_for(REPRESENTATION, KIT):
+        fields = builder.record(*[entry(name, kit.type_of(top, type_)) for name, type_ in struct.fields])
+        statements.append(
             builder.call(
                 _js(builder, "record_impl"),
-                builder.record(entry("rec", builder.use("s_" + s.name)), entry("fields", fields)),
+                builder.record(entry("rec", builder.use("struct_" + struct.name)), entry("fields", fields)),
             )
         )
     for name, variants in kit.unions(KIT):
-        _union(builder, x, tb, name, variants)
-    _text_to_string(builder, x)
+        _union(builder, statements, top, name, variants)
+    _text_to_string(builder, statements)
     if _has_system():
-        now_js.decls(builder, x, _object)
-    for f in spec.fns_for(KIT):
-        ret = builder.use("ut_" + spec.result_name(f.ret)) if f.fallible else kit.ty_of(tb, f.ret)
-        x.append(
+        now_js.declarations(builder, statements, _object)
+    for function in spec.functions_for(KIT):
+        return_type = (
+            builder.use("union_type_" + spec.result_name(function.return_type))
+            if function.fallible
+            else kit.type_of(top, function.return_type)
+        )
+        statements.append(
             builder.let(
-                "fn_" + f.name,
+                "function_" + function.name,
                 builder.call(
                     _js(builder, "func_declare"),
                     builder.record(
-                        entry("name", builder.string("jiff_" + f.name)),
-                        entry("params", builder.tuple(*[builder.string(n) for n, _ in f.params])),
-                        entry("ty", _fn_t(builder, [kit.ty_of(tb, ty) for _, ty in f.params], ret)),
+                        entry("name", builder.string("jiff_" + function.name)),
+                        entry("params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
+                        entry(
+                            "ty",
+                            _function_type(
+                                builder, [kit.type_of(top, type_) for _, type_ in function.parameters], return_type
+                            ),
+                        ),
                     ),
                 ),
             )
         )
-    _tzdb_data(builder, x)
-    for f in spec.fns_for(KIT):
-        if spec.is_kit_fn(f):
-            code = builder.sequence(*_kit_body(builder, f))
+    _tzdb_data(builder, statements)
+    for function in spec.functions_for(KIT):
+        if spec.is_kit_function(function):
+            code = builder.sequence(*_kit_body(builder, function))
         else:
-            code = builder.sequence(builder.return_(kit.core_call(builder, Body(builder, f), f, REPR)))
-        x.append(
+            code = builder.sequence(
+                builder.return_(kit.core_call(builder, Body(builder, function), function, REPRESENTATION))
+            )
+        statements.append(
             builder.let(
-                "fn_" + f.name,
+                "function_" + function.name,
                 builder.call(
                     _js(builder, "func_impl"),
-                    builder.record(entry("dep", builder.use("fn_" + f.name)), entry("body", builder.stage(code))),
+                    builder.record(
+                        entry("dep", builder.use("function_" + function.name)), entry("body", builder.stage(code))
+                    ),
                 ),
             )
         )
-    public = [f for f in spec.fns_for(KIT) if kit.exported(f)]
-    for f in public:
-        if not kit.public(f):
+    public = [function for function in spec.functions_for(KIT) if kit.exported(function)]
+    for function in public:
+        if not kit.public(function):
             continue
-        params = [(n, ty) for n, ty in f.params if ty != "sink"]
-        ret = _js(builder, "string") if spec.is_printer(f) else kit.ty_of(tb, f.ret)
-        if f.fallible:
-            ret = builder.use("ut_" + (spec.PRINTER_RESULT if spec.is_printer(f) else spec.result_name(f.ret)))
-        ty = _fn_t(builder, [_public_ty(tb, t_) for _, t_ in params], ret)
-        _dep(
-            builder,
-            x,
-            "fnp_" + f.name,
-            "jiff_" + f.name + "_str",
-            [n for n, _ in params],
-            ty,
-            _public_body(builder, Body(builder, f), f),
+        parameters = [(name, type_) for name, type_ in function.parameters if type_ != "sink"]
+        return_type = _js(builder, "string") if spec.is_printer(function) else kit.type_of(top, function.return_type)
+        if function.fallible:
+            return_type = builder.use(
+                "union_type_"
+                + (spec.PRINTER_RESULT if spec.is_printer(function) else spec.result_name(function.return_type))
+            )
+        type_ = _function_type(
+            builder, [_public_type(top, parameter_type) for _, parameter_type in parameters], return_type
         )
-    exports = [builder.entry(f.name, builder.use(("fnp_" if kit.public(f) else "fn_") + f.name)) for f in public]
-    exports += [entry(n, builder.use(n)) for n in ["text_from_string", "text_to_string"]]
-    exports += [entry("tzdb", builder.use("t_tzdb"))]
-    exports += [entry(s.name, builder.use("s_" + s.name)) for s in spec.structs_for(REPR, KIT)]
-    exports += [entry(n.name, builder.use("u_n_" + n.name)) for n in spec.enums_for(KIT)]
-    exports += [entry(name, builder.use("u_" + name)) for name, _ in kit.unions(KIT)]
-    exports += [entry("o_" + ty, builder.use("u_o_" + ty)) for ty in spec.options_for(KIT)]
-    x.append(builder.return_(builder.record(*exports)))
-    return x
+        _dependency(
+            builder,
+            statements,
+            "function_public_" + function.name,
+            "jiff_" + function.name + "_string",
+            [name for name, _ in parameters],
+            type_,
+            _public_body(builder, Body(builder, function), function),
+        )
+    exports = [
+        builder.entry(
+            function.name, builder.use(("function_public_" if kit.public(function) else "function_") + function.name)
+        )
+        for function in public
+    ]
+    exports += [entry(name, builder.use(name)) for name in ["text_from_string", "text_to_string"]]
+    exports += [entry("tzdb", builder.use("type_tzdb"))]
+    exports += [
+        entry(struct.name, builder.use("struct_" + struct.name)) for struct in spec.structs_for(REPRESENTATION, KIT)
+    ]
+    exports += [entry(enum.name, builder.use("union_enum_" + enum.name)) for enum in spec.enums_for(KIT)]
+    exports += [entry(name, builder.use("union_" + name)) for name, _ in kit.unions(KIT)]
+    exports += [entry("option_" + type_, builder.use("union_option_" + type_)) for type_ in spec.options_for(KIT)]
+    statements.append(builder.return_(builder.record(*exports)))
+    return statements

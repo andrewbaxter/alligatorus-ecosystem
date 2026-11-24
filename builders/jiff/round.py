@@ -17,16 +17,26 @@ fallible here (`unit_duration_variable`)."""
 
 import re
 
-from . import duration as d
+from . import duration as duration_area
 from .civil import DATETIME, TIME, builder_setter, date
-from .spec import NANOS_PER_CIVIL_DAY, NANOS_PER_SEC, SECS_PER_CIVIL_DAY, Case, enum, error, fn, fn_named, struct
-from .time import dt, time
-from .timestamp import TS, ts
+from .spec import (
+    NANOSECONDS_PER_CIVIL_DAY,
+    NANOSECONDS_PER_SECOND,
+    SECONDS_PER_CIVIL_DAY,
+    Case,
+    enum,
+    error,
+    function,
+    function_named,
+    struct,
+)
+from .time import datetime_value, time
+from .timestamp import TIMESTAMP, ts
 
 UNITS = ["nanosecond", "microsecond", "millisecond", "second", "minute", "hour", "day", "week", "month", "year"]
 UNIT = enum("unit", *UNITS)
-RANK = {u: i for i, u in enumerate(UNITS)}
-PLURAL = {u: u + "s" for u in UNITS}
+RANK = {unit: i for i, unit in enumerate(UNITS)}
+PLURAL = {unit: unit + "s" for unit in UNITS}
 
 MODES = ["ceil", "floor", "expand", "trunc", "half_ceil", "half_floor", "half_expand", "half_trunc", "half_even"]
 ROUND_MODE = enum("round_mode", *MODES)
@@ -60,7 +70,14 @@ MAX_INCREMENT = 1_000_000_000
 # jiff's `MustDivide` limits, by unit rank (round.rs)
 LIMITS_TIME = [1000, 1000, 1000, 60, 60, 24]
 LIMITS_DATETIME = LIMITS_TIME + [2]
-MAXIMUMS_TIMESTAMP = [NANOS_PER_CIVIL_DAY, NANOS_PER_CIVIL_DAY // 1000, NANOS_PER_CIVIL_DAY // 10**6, 86400, 1440, 24]
+MAXIMUMS_TIMESTAMP = [
+    NANOSECONDS_PER_CIVIL_DAY,
+    NANOSECONDS_PER_CIVIL_DAY // 1000,
+    NANOSECONDS_PER_CIVIL_DAY // 10**6,
+    86400,
+    1440,
+    24,
+]
 
 UNIT_DURATIONS = {
     "nanosecond": (0, 1),
@@ -69,161 +86,261 @@ UNIT_DURATIONS = {
     "second": (1, 0),
     "minute": (60, 0),
     "hour": (3600, 0),
-    "day": (SECS_PER_CIVIL_DAY, 0),
-    "week": (7 * SECS_PER_CIVIL_DAY, 0),
+    "day": (SECONDS_PER_CIVIL_DAY, 0),
+    "week": (7 * SECONDS_PER_CIVIL_DAY, 0),
 }
 
 # the int128.py functions of the nanosecond conversions (`sd_nanos`, `sd_from_nanos`)
-I128_CALLS = ["i128_from_i64", "i128_to_i64", "i128_add", "i128_mul", "i128_div", "i128_rem"]
+I128_CALLS = ["i128_from_i64", "i128_to_i64", "i128_add", "i128_multiply", "i128_divide", "i128_remainder"]
 
 
-def call_result(c, name, *args):
-    """The call of the fallible function `name` (one of `f.calls`) as its result union, unmatched (Ctx.call returns
-    an error at once; this lets the caller give it jiff's context)."""
-    assert name in c.f.calls and fn_named(name).fallible, (c.f.name, name)
-    return c.builder.call(c.op("f_" + name), args[0] if len(args) == 1 else c.builder.tuple(*args))
+def call_result(context, name, *args):
+    """The call of the fallible function `name` (one of `context.function.calls`) as its result union, unmatched
+    (`Context.call` returns an error at once; this lets the caller give it jiff's context)."""
+    assert name in context.function.calls and function_named(name).fallible, (context.function.name, name)
+    return context.builder.call(
+        context.operation("function_" + name), args[0] if len(args) == 1 else context.builder.tuple(*args)
+    )
 
 
-def rank(c, unit):
-    return c.call("unit_rank", unit)
+def rank(context, unit):
+    return context.call("unit_rank", unit)
 
 
-def unit_max(c, a, b):
-    """The larger of the units `a()` and `b()` (thunks; `unit_rank` in the calls): the first arm cast to the unit
-    (`a()` may be read through a borrow)."""
-    return c.if_(c.ge(rank(c, a()), rank(c, b())), c.builder.module_builder.as_(a(), c.ty(UNIT)), b())
+def unit_max(context, left, right):
+    """The larger of the units `left()` and `right()` (thunks; `unit_rank` in the calls): the first arm cast to the
+    unit (`left()` may be read through a borrow)."""
+    return context.if_(
+        context.greater_or_equal(rank(context, left()), rank(context, right())),
+        context.builder.module_builder.as_(left(), context.type_(UNIT)),
+        right(),
+    )
 
 
-def k128(c, n):
-    return c.call("i128_from_i64", c.k(n, "i64"))
+def constant_i128(context, value):
+    return context.call("i128_from_i64", context.constant(value, "i64"))
 
 
-def sd_nanos(c, sd):
-    """The i128 nanoseconds of the signed duration `sd()` (a thunk): `SignedDuration::as_nanos`."""
-    secs = c.call("i128_mul", c.call("i128_from_i64", c.get(sd(), "secs")), k128(c, NANOS_PER_SEC))
-    return c.call("i128_add", secs, c.call("i128_from_i64", c.wrap(c.get(sd(), "nanos"), "i64")))
+def signed_duration_as_nanos(context, duration):
+    """The i128 nanoseconds of the signed duration `duration()` (a thunk): `SignedDuration::as_nanos`."""
+    secs = context.call(
+        "i128_multiply",
+        context.call("i128_from_i64", context.get(duration(), "secs")),
+        constant_i128(context, NANOSECONDS_PER_SECOND),
+    )
+    return context.call(
+        "i128_add", secs, context.call("i128_from_i64", context.wrap(context.get(duration(), "nanos"), "i64"))
+    )
 
 
-def sd_from_nanos(c, nanos, out_of_range, done):
-    """`SignedDuration::try_from_nanos_i128` of `nanos()` (a thunk): `done(sd)`, or `out_of_range()` when its seconds
-    overflow an i64 (the remainder always fits: its `none` arm is the same exit, never taken)."""
-    return c.match(
-        c.call("i128_to_i64", c.call("i128_div", nanos(), k128(c, NANOS_PER_SEC))),
+def signed_duration_from_nanos(context, nanos, out_of_range, done):
+    """`SignedDuration::try_from_nanos_i128` of `nanos()` (a thunk): `done(duration)`, or `out_of_range()` when its
+    seconds overflow an i64 (the remainder always fits: its `none` arm is the same exit, never taken)."""
+    return context.match(
+        context.call(
+            "i128_to_i64", context.call("i128_divide", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND))
+        ),
         [
             (
                 "some",
-                c.match(
-                    c.call("i128_to_i64", c.call("i128_rem", nanos(), k128(c, NANOS_PER_SEC))),
+                context.match(
+                    context.call(
+                        "i128_to_i64",
+                        context.call("i128_remainder", nanos(), constant_i128(context, NANOSECONDS_PER_SECOND)),
+                    ),
                     [
-                        ("some", done(d.sd_value(c, c.v("__secs"), c.wrap(c.v("__sub"), "i32")))),
+                        (
+                            "some",
+                            done(
+                                duration_area.signed_duration_value(
+                                    context, context.use("__seconds"), context.wrap(context.use("__subsecond"), "i32")
+                                )
+                            ),
+                        ),
                         ("none", out_of_range()),
                     ],
-                    bind="__sub",
+                    bind="__subsecond",
                 ),
             ),
             ("none", out_of_range()),
         ],
-        bind="__secs",
+        bind="__seconds",
     )
 
 
 # --- units ---
 
 
-@fn("unit_rank", [("unit", UNIT)], "i8")
-def unit_rank(c):
-    return c.ret(c.match(c.p("unit"), [(u, c.k(RANK[u], "i8")) for u in UNITS]))
+@function("unit_rank", [("unit", UNIT)], "i8")
+def unit_rank(context):
+    return context.return_(
+        context.match(context.parameter("unit"), [(unit, context.constant(RANK[unit], "i8")) for unit in UNITS])
+    )
 
 
-@fn("unit_duration", [("unit", UNIT)], d.SD, fallible=True)
-def unit_duration(c):
-    arms = [(u, c.ret(d.sd_value(c, c.k64(s), c.k32(n)))) for u, (s, n) in UNIT_DURATIONS.items()]
-    arms += [(u, c.fail("unit_duration_variable", c.p("unit"))) for u in ["month", "year"]]
-    return c.match(c.p("unit"), arms)
+@function("unit_duration", [("unit", UNIT)], duration_area.SIGNED_DURATION, fallible=True)
+def unit_duration(context):
+    arms = [
+        (
+            unit,
+            context.return_(
+                duration_area.signed_duration_value(
+                    context, context.constant_i64(seconds), context.constant_i32(nanoseconds)
+                )
+            ),
+        )
+        for unit, (seconds, nanoseconds) in UNIT_DURATIONS.items()
+    ]
+    arms += [(unit, context.fail("unit_duration_variable", context.parameter("unit"))) for unit in ["month", "year"]]
+    return context.match(context.parameter("unit"), arms)
 
 
 # --- rounding ---
 
 
-@fn(
+@function(
     "round_mode_round_by_i128",
     [("mode", ROUND_MODE), ("quantity", "i128"), ("increment", "i128")],
     "i128",
-    calls=["i128_from_i64", "i128_add", "i128_mul", "i128_div", "i128_rem", "i128_neg", "i128_eq", "i128_lt"],
+    calls=[
+        "i128_from_i64",
+        "i128_add",
+        "i128_multiply",
+        "i128_divide",
+        "i128_remainder",
+        "i128_negate",
+        "i128_equal",
+        "i128_less",
+    ],
 )
-def round_mode_round_by_i128(c):
+def round_mode_round_by_i128(context):
     """jiff's `RoundMode::round_by_i128` (`increment` >= 1)."""
-    q, inc = (lambda: c.p("quantity")), (lambda: c.p("increment"))
-    rem, quot = (lambda: c.v("rem")), (lambda: c.v("quot"))
-    neg, tie, nearer = (lambda: c.v("neg")), (lambda: c.v("tie")), (lambda: c.v("nearer"))
-    yes = lambda: c.k(True, "bool")  # noqa: E731
-    odd = lambda: c.not_(c.call("i128_eq", c.call("i128_rem", quot(), k128(c, 2)), k128(c, 0)))  # noqa: E731
+    quantity, increment = (lambda: context.parameter("quantity")), (lambda: context.parameter("increment"))
+    remainder, quotient = (lambda: context.use("remainder")), (lambda: context.use("quotient"))
+    negative, tie, nearer = (
+        (lambda: context.use("negative")),
+        (lambda: context.use("tie")),
+        (lambda: context.use("nearer")),
+    )
+    yes = lambda: context.constant(True, "bool")  # noqa: E731
+
+    def odd():
+        return context.not_(
+            context.call(
+                "i128_equal",
+                context.call("i128_remainder", quotient(), constant_i128(context, 2)),
+                constant_i128(context, 0),
+            )
+        )
+
     bump = {
-        "ceil": lambda: c.not_(neg()),
-        "floor": neg,
+        "ceil": lambda: context.not_(negative()),
+        "floor": negative,
         "expand": yes,
-        "trunc": lambda: c.k(False, "bool"),
-        "half_ceil": lambda: c.or_(nearer(), c.and_(tie(), c.not_(neg()))),
-        "half_floor": lambda: c.or_(nearer(), c.and_(tie(), neg())),
-        "half_expand": lambda: c.or_(nearer(), tie()),
+        "trunc": lambda: context.constant(False, "bool"),
+        "half_ceil": lambda: context.or_(nearer(), context.and_(tie(), context.not_(negative()))),
+        "half_floor": lambda: context.or_(nearer(), context.and_(tie(), negative())),
+        "half_expand": lambda: context.or_(nearer(), tie()),
         "half_trunc": nearer,
-        "half_even": lambda: c.or_(nearer(), c.and_(tie(), odd())),
+        "half_even": lambda: context.or_(nearer(), context.and_(tie(), odd())),
     }
-    return c.seq(
-        c.let("quot", c.call("i128_div", q(), inc())),
-        c.let("rem", c.call("i128_rem", q(), inc())),
-        c.if_(c.call("i128_eq", rem(), k128(c, 0)), c.ret(q())),
-        c.let("neg", c.call("i128_lt", rem(), k128(c, 0))),
-        c.let("twice", c.call("i128_add", rem(), rem())),
-        c.let("tb", c.if_(neg(), c.call("i128_neg", c.v("twice")), c.v("twice"))),
-        c.let("tie", c.call("i128_eq", c.v("tb"), inc())),
-        c.let("nearer", c.call("i128_lt", inc(), c.v("tb"))),
-        c.if_(
-            c.match(c.p("mode"), [(m, bump[m]()) for m in MODES]),
-            c.set(quot(), c.call("i128_add", quot(), c.if_(neg(), k128(c, -1), k128(c, 1)))),
+    return context.sequence(
+        context.let("quotient", context.call("i128_divide", quantity(), increment())),
+        context.let("remainder", context.call("i128_remainder", quantity(), increment())),
+        context.if_(context.call("i128_equal", remainder(), constant_i128(context, 0)), context.return_(quantity())),
+        context.let("negative", context.call("i128_less", remainder(), constant_i128(context, 0))),
+        context.let("twice", context.call("i128_add", remainder(), remainder())),
+        context.let(
+            "twice_magnitude",
+            context.if_(negative(), context.call("i128_negate", context.use("twice")), context.use("twice")),
         ),
-        c.ret(c.call("i128_mul", quot(), inc())),
+        context.let("tie", context.call("i128_equal", context.use("twice_magnitude"), increment())),
+        context.let("nearer", context.call("i128_less", increment(), context.use("twice_magnitude"))),
+        context.if_(
+            context.match(context.parameter("mode"), [(mode, bump[mode]()) for mode in MODES]),
+            context.set(
+                quotient(),
+                context.call(
+                    "i128_add",
+                    quotient(),
+                    context.if_(negative(), constant_i128(context, -1), constant_i128(context, 1)),
+                ),
+            ),
+        ),
+        context.return_(context.call("i128_multiply", quotient(), increment())),
     )
 
 
-@fn(
+@function(
     "round_mode_round_by_duration",
-    [("mode", ROUND_MODE), ("quantity", d.SD), ("increment", d.SD)],
-    d.SD,
+    [("mode", ROUND_MODE), ("quantity", duration_area.SIGNED_DURATION), ("increment", duration_area.SIGNED_DURATION)],
+    duration_area.SIGNED_DURATION,
     fallible=True,
     calls=I128_CALLS + ["round_mode_round_by_i128"],
 )
-def round_mode_round_by_duration(c):
+def round_mode_round_by_duration(context):
     """jiff's `RoundMode::round_by_duration` (`increment` positive)."""
-    rounded = c.call(
+    rounded = context.call(
         "round_mode_round_by_i128",
-        c.p("mode"),
-        sd_nanos(c, lambda: c.p("quantity")),
-        sd_nanos(c, lambda: c.p("increment")),
+        context.parameter("mode"),
+        signed_duration_as_nanos(context, lambda: context.parameter("quantity")),
+        signed_duration_as_nanos(context, lambda: context.parameter("increment")),
     )
-    return c.seq(
-        c.let("rounded", rounded),
-        sd_from_nanos(c, lambda: c.v("rounded"), lambda: c.fail_bounds("signed_duration_seconds"), c.ret),
+    return context.sequence(
+        context.let("rounded", rounded),
+        signed_duration_from_nanos(
+            context,
+            lambda: context.use("rounded"),
+            lambda: context.fail_bounds("signed_duration_seconds"),
+            context.return_,
+        ),
     )
 
 
-@fn(
+@function(
     "round_increment_round",
-    [("increment", INCREMENT), ("mode", ROUND_MODE), ("quantity", d.SD)],
-    d.SD,
+    [("increment", INCREMENT), ("mode", ROUND_MODE), ("quantity", duration_area.SIGNED_DURATION)],
+    duration_area.SIGNED_DURATION,
     fallible=True,
     calls=["unit_duration", "round_mode_round_by_duration"],
 )
-def round_increment_round(c):
+def round_increment_round(context):
     """jiff's `Increment::round`: the quantity rounded to `value * unit.duration()`."""
-    k = lambda n: c.k(n, "i64")  # noqa: E731
-    return c.seq(
-        c.let("dur", c.call("unit_duration", c.get(c.p("increment"), "unit"))),
-        c.let("value", c.wrap(c.get(c.p("increment"), "value"), "i64")),
-        c.let("total", c.mul(c.wrap(c.get(c.v("dur"), "nanos"), "i64"), c.v("value"))),
-        c.let("secs", c.add(c.mul(c.get(c.v("dur"), "secs"), c.v("value")), c.div(c.v("total"), k(NANOS_PER_SEC)))),
-        c.let("inc", d.sd_value(c, c.v("secs"), c.wrap(c.rem(c.v("total"), k(NANOS_PER_SEC)), "i32"))),
-        c.ret(c.call("round_mode_round_by_duration", c.p("mode"), c.p("quantity"), c.v("inc"))),
+    constant = lambda value: context.constant(value, "i64")  # noqa: E731
+    return context.sequence(
+        context.let(
+            "unit_duration", context.call("unit_duration", context.get(context.parameter("increment"), "unit"))
+        ),
+        context.let("value", context.wrap(context.get(context.parameter("increment"), "value"), "i64")),
+        context.let(
+            "total",
+            context.multiply(
+                context.wrap(context.get(context.use("unit_duration"), "nanos"), "i64"), context.use("value")
+            ),
+        ),
+        context.let(
+            "seconds",
+            context.add(
+                context.multiply(context.get(context.use("unit_duration"), "secs"), context.use("value")),
+                context.divide(context.use("total"), constant(NANOSECONDS_PER_SECOND)),
+            ),
+        ),
+        context.let(
+            "increment_duration",
+            duration_area.signed_duration_value(
+                context,
+                context.use("seconds"),
+                context.wrap(context.remainder(context.use("total"), constant(NANOSECONDS_PER_SECOND)), "i32"),
+            ),
+        ),
+        context.return_(
+            context.call(
+                "round_mode_round_by_duration",
+                context.parameter("mode"),
+                context.parameter("quantity"),
+                context.use("increment_duration"),
+            )
+        ),
     )
 
 
@@ -232,67 +349,97 @@ def round_increment_round(c):
 INCREMENT_PARAMS = [("unit", UNIT), ("value", "i64")]
 
 
-def _target(c, target):
-    return c.enum(ROUND_TARGET, target)
+def _target(context, target):
+    return context.enum(ROUND_TARGET, target)
 
 
-def _increment_ok(c):
-    return c.ret(c.new(INCREMENT, unit=c.p("unit"), value=c.wrap(c.p("value"), "i32")))
-
-
-def _increment_checked(c, target):
-    """Fails unless the increment lies within 1..=1_000_000_000 (`b::Increment32::check`)."""
-    v = lambda: c.p("value")  # noqa: E731
-    out = c.or_(c.lt(v(), c.k(1, "i64")), c.gt(v(), c.k(MAX_INCREMENT, "i64")))
-    return c.if_(out, c.fail("round_increment_bounds", _target(c, target)))
-
-
-def _divides(c, target, unit, must, inclusive):
-    """`for_limits`/`for_maximums` of one unit: the increment below (or up to, `inclusive`) `must` and dividing it."""
-    v = lambda: c.p("value")  # noqa: E731
-    below = c.le(v(), c.k(must, "i64")) if inclusive else c.lt(v(), c.k(must, "i64"))
-    divides = c.eq(c.rem(c.k(must, "i64"), v()), c.k(0, "i64"))
-    payload = c.new(ROUND_DIVIDE, target=_target(c, target), unit=c.enum(UNIT, unit), must_divide=c.k(must, "i64"))
-    return c.seq(
-        _increment_checked(c, target),
-        c.if_(c.and_(below, divides), _increment_ok(c)),
-        c.fail("round_increment_divide", payload),
+def _increment_ok(context):
+    return context.return_(
+        context.new(INCREMENT, unit=context.parameter("unit"), value=context.wrap(context.parameter("value"), "i32"))
     )
 
 
-def _unsupported(c, target):
-    return c.fail("round_unit_unsupported", c.new(ROUND_UNIT, target=_target(c, target), unit=c.p("unit")))
+def _increment_checked(context, target):
+    """Fails unless the increment lies within 1..=1_000_000_000 (`b::Increment32::check`)."""
+    value = lambda: context.parameter("value")  # noqa: E731
+    out = context.or_(
+        context.less(value(), context.constant(1, "i64")),
+        context.greater(value(), context.constant(MAX_INCREMENT, "i64")),
+    )
+    return context.if_(out, context.fail("round_increment_bounds", _target(context, target)))
 
 
-def _limits_arms(c, target, limits, inclusive, beyond=None):
+def _divides(context, target, unit, must, inclusive):
+    """`for_limits`/`for_maximums` of one unit: the increment below (or up to, `inclusive`) `must` and dividing it."""
+    value = lambda: context.parameter("value")  # noqa: E731
+    below = (
+        context.less_or_equal(value(), context.constant(must, "i64"))
+        if inclusive
+        else context.less(value(), context.constant(must, "i64"))
+    )
+    divides = context.equal(context.remainder(context.constant(must, "i64"), value()), context.constant(0, "i64"))
+    payload = context.new(
+        ROUND_DIVIDE,
+        target=_target(context, target),
+        unit=context.enum(UNIT, unit),
+        must_divide=context.constant(must, "i64"),
+    )
+    return context.sequence(
+        _increment_checked(context, target),
+        context.if_(context.and_(below, divides), _increment_ok(context)),
+        context.fail("round_increment_divide", payload),
+    )
+
+
+def _unsupported(context, target):
+    return context.fail(
+        "round_unit_unsupported",
+        context.new(ROUND_UNIT, target=_target(context, target), unit=context.parameter("unit")),
+    )
+
+
+def _limits_arms(context, target, limits, inclusive, beyond=None):
     """The arms (one per unit) of a validation by `limits` (by rank); a unit past them is unsupported, or
     `beyond(unit)` (statements)."""
     arms = []
-    for u in UNITS:
-        if RANK[u] < len(limits):
-            arms.append((u, _divides(c, target, u, limits[RANK[u]], inclusive)))
+    for unit in UNITS:
+        if RANK[unit] < len(limits):
+            arms.append((unit, _divides(context, target, unit, limits[RANK[unit]], inclusive)))
         else:
-            arms.append((u, _unsupported(c, target) if beyond is None else beyond(u)))
+            arms.append((unit, _unsupported(context, target) if beyond is None else beyond(unit)))
     return arms
 
 
-def _increment_fn(target, limits, inclusive, beyond=None):
-    @fn("round_increment_for_" + target, INCREMENT_PARAMS, INCREMENT, fallible=True)
-    def for_target(c):
-        return c.match(c.p("unit"), _limits_arms(c, target, limits, inclusive, beyond and (lambda u: beyond(c, u))))
+def _increment_function(target, limits, inclusive, beyond=None):
+    @function("round_increment_for_" + target, INCREMENT_PARAMS, INCREMENT, fallible=True)
+    def for_target(context):
+        return context.match(
+            context.parameter("unit"),
+            _limits_arms(context, target, limits, inclusive, beyond and (lambda unit: beyond(context, unit))),
+        )
 
 
-_increment_fn("span", LIMITS_TIME, False, lambda c, u: c.seq(_increment_checked(c, "span"), _increment_ok(c)))
-_increment_fn("datetime", LIMITS_DATETIME, False)
-_increment_fn("time", LIMITS_TIME, False)
-_increment_fn("timestamp", MAXIMUMS_TIMESTAMP, True)
+_increment_function(
+    "span",
+    LIMITS_TIME,
+    False,
+    lambda context, unit: context.sequence(_increment_checked(context, "span"), _increment_ok(context)),
+)
+_increment_function("datetime", LIMITS_DATETIME, False)
+_increment_function("time", LIMITS_TIME, False)
+_increment_function("timestamp", MAXIMUMS_TIMESTAMP, True)
 
 
-@fn("round_increment_for_signed_duration", INCREMENT_PARAMS, INCREMENT, fallible=True)
-def round_increment_for_signed_duration(c):
-    calendar = lambda: c.fail("round_signed_duration_calendar_unit", c.p("unit"))  # noqa: E731
-    checked = lambda: c.seq(_increment_checked(c, "signed_duration"), _increment_ok(c))  # noqa: E731
-    return c.match(c.p("unit"), [(u, calendar() if RANK[u] > RANK["hour"] else checked()) for u in UNITS])
+@function("round_increment_for_signed_duration", INCREMENT_PARAMS, INCREMENT, fallible=True)
+def round_increment_for_signed_duration(context):
+    calendar = lambda: context.fail("round_signed_duration_calendar_unit", context.parameter("unit"))  # noqa: E731
+
+    def checked():
+        return context.sequence(_increment_checked(context, "signed_duration"), _increment_ok(context))
+
+    return context.match(
+        context.parameter("unit"), [(unit, calendar() if RANK[unit] > RANK["hour"] else checked()) for unit in UNITS]
+    )
 
 
 # --- the builders and the `round` methods ---
@@ -311,67 +458,88 @@ def builder_name(target):
     return target + "_round_builder"
 
 
-def builder_default(c, struct_name, **more):
+def builder_default(context, struct_name, **more):
     """jiff's `*Round::new()`: rounding to the nanosecond, `HalfExpand`, an increment of 1."""
-    fields = dict(smallest=c.enum(UNIT, "nanosecond"), mode=c.enum(ROUND_MODE, "half_expand"))
-    return c.new(struct_name, increment=c.k(1, "i64"), **fields, **more)
+    fields = dict(smallest=context.enum(UNIT, "nanosecond"), mode=context.enum(ROUND_MODE, "half_expand"))
+    return context.new(struct_name, increment=context.constant(1, "i64"), **fields, **more)
 
 
 def builder_setters(prefix, struct_name):
     """The setters `<prefix>_smallest`, `_mode` and `_increment` of a rounding builder."""
-    for name, ty in BUILDER_FIELDS:
-        builder_setter(prefix + "_" + name, struct_name, [(name, ty)], {name: lambda c, n=name: c.p(n)})
+    for name, type_ in BUILDER_FIELDS:
+        builder_setter(
+            prefix + "_" + name,
+            struct_name,
+            [(name, type_)],
+            {name: lambda context, field=name: context.parameter(field)},
+        )
 
 
 def _builder(target):
-    s = struct(builder_name(target), *BUILDER_FIELDS)
+    struct_name = struct(builder_name(target), *BUILDER_FIELDS)
 
-    @fn(target + "_round_new", [], s)
-    def new(c):
-        return c.ret(builder_default(c, s))
+    @function(target + "_round_new", [], struct_name)
+    def new(context):
+        return context.return_(builder_default(context, struct_name))
 
-    builder_setters(target + "_round", s)
-
-
-for _t, _ in BUILDERS:
-    _builder(_t)
+    builder_setters(target + "_round", struct_name)
 
 
-def _options(c):
-    return lambda field: c.get(c.p("options"), field)
+for _rounded_type, _ in BUILDERS:
+    _builder(_rounded_type)
 
 
-def _increment(c, target):
-    o = _options(c)
-    return c.let("inc", c.call("round_increment_for_" + target, o("smallest"), o("increment")))
+def _options(context):
+    return lambda field: context.get(context.parameter("options"), field)
 
 
-def _rounded(c, quantity):
-    return c.let("rounded", c.call("round_increment_round", c.v("inc"), _options(c)("mode"), quantity))
+def _increment(context, target):
+    options = _options(context)
+    return context.let(
+        "validated_increment", context.call("round_increment_for_" + target, options("smallest"), options("increment"))
+    )
 
 
-@fn(
+def _rounded(context, quantity):
+    return context.let(
+        "rounded",
+        context.call("round_increment_round", context.use("validated_increment"), _options(context)("mode"), quantity),
+    )
+
+
+@function(
     "signed_duration_round",
-    [("duration", d.SD), ("options", builder_name("signed_duration"))],
-    d.SD,
+    [("duration", duration_area.SIGNED_DURATION), ("options", builder_name("signed_duration"))],
+    duration_area.SIGNED_DURATION,
     fallible=True,
     calls=["round_increment_for_signed_duration", "round_increment_round"],
 )
-def signed_duration_round(c):
-    o = _options(c)
-    result = call_result(c, "round_increment_round", c.v("inc"), o("mode"), c.p("duration"))
-    return c.seq(
-        _increment(c, "signed_duration"),
-        c.match(
-            result, [("ok", c.ret(c.v("r"))), ("err", c.fail("round_signed_duration_overflowed", o("smallest")))], "r"
+def signed_duration_round(context):
+    options = _options(context)
+    result = call_result(
+        context,
+        "round_increment_round",
+        context.use("validated_increment"),
+        options("mode"),
+        context.parameter("duration"),
+    )
+    return context.sequence(
+        _increment(context, "signed_duration"),
+        context.match(
+            result,
+            [
+                ("ok", context.return_(context.use("rounded"))),
+                ("err", context.fail("round_signed_duration_overflowed", options("smallest"))),
+            ],
+            "rounded",
         ),
     )
 
 
-@fn(
+@function(
     "timestamp_round",
-    [("timestamp", TS), ("options", builder_name("timestamp"))],
-    TS,
+    [("timestamp", TIMESTAMP), ("options", builder_name("timestamp"))],
+    TIMESTAMP,
     fallible=True,
     calls=[
         "round_increment_for_timestamp",
@@ -380,20 +548,23 @@ def signed_duration_round(c):
         "timestamp_from_duration",
     ],
 )
-def timestamp_round(c):
-    return c.seq(
-        _increment(c, "timestamp"),
-        _rounded(c, c.call("timestamp_as_duration", c.p("timestamp"))),
-        c.ret(c.call("timestamp_from_duration", c.v("rounded"))),
+def timestamp_round(context):
+    return context.sequence(
+        _increment(context, "timestamp"),
+        _rounded(context, context.call("timestamp_as_duration", context.parameter("timestamp"))),
+        context.return_(context.call("timestamp_from_duration", context.use("rounded"))),
     )
 
 
-def _time_nanos(c, sd):
-    """The i64 nanoseconds of the signed duration `sd()` (a thunk) within a civil day."""
-    return c.add(c.mul(c.get(sd(), "secs"), c.k64(NANOS_PER_SEC)), c.wrap(c.get(sd(), "nanos"), "i64"))
+def _time_nanos(context, duration):
+    """The i64 nanoseconds of the signed duration `duration()` (a thunk) within a civil day."""
+    return context.add(
+        context.multiply(context.get(duration(), "secs"), context.constant_i64(NANOSECONDS_PER_SECOND)),
+        context.wrap(context.get(duration(), "nanos"), "i64"),
+    )
 
 
-@fn(
+@function(
     "time_round",
     [("time", TIME), ("options", builder_name("time"))],
     TIME,
@@ -407,18 +578,21 @@ def _time_nanos(c, sd):
         "time_nanosecond_to_time",
     ],
 )
-def time_round(c):
-    r = lambda: c.v("rounded")  # noqa: E731
-    nanos = c.call("signed_duration_from_nanos", c.call("time_to_nanosecond", c.p("time")))
-    return c.seq(
-        _increment(c, "time"),
-        _rounded(c, nanos),
-        c.if_(c.eq(c.get(r(), "secs"), c.k64(SECS_PER_CIVIL_DAY)), c.ret(c.call("time_min"))),
-        c.ret(c.call("time_nanosecond_to_time", _time_nanos(c, r))),
+def time_round(context):
+    rounded = lambda: context.use("rounded")  # noqa: E731
+    nanos = context.call("signed_duration_from_nanos", context.call("time_to_nanosecond", context.parameter("time")))
+    return context.sequence(
+        _increment(context, "time"),
+        _rounded(context, nanos),
+        context.if_(
+            context.equal(context.get(rounded(), "secs"), context.constant_i64(SECONDS_PER_CIVIL_DAY)),
+            context.return_(context.call("time_min")),
+        ),
+        context.return_(context.call("time_nanosecond_to_time", _time_nanos(context, rounded))),
     )
 
 
-@fn(
+@function(
     "datetime_round",
     [("datetime", DATETIME), ("options", builder_name("datetime"))],
     DATETIME,
@@ -434,37 +608,63 @@ def time_round(c):
         "datetime_from_parts",
     ],
 )
-def datetime_round(c):
+def datetime_round(context):
     """jiff's `DateTimeRound::round`, whose rounded days take the sign of the year (0 in year 0)."""
-    o = _options(c)
-    k = lambda n: c.k64(n)  # noqa: E731
-    r = lambda: c.v("rounded")  # noqa: E731
-    dt_ = lambda *f: c.get(c.p("datetime"), *f)  # noqa: E731
-    year = lambda: dt_("date", "year")  # noqa: E731
-    sign = c.if_(c.gt(year(), c.k(0, "i16")), k(1), c.if_(c.lt(year(), c.k(0, "i16")), k(-1), k(0)))
-    nanos = c.call("signed_duration_from_nanos", c.call("time_to_nanosecond", dt_("time")))
-    added = call_result(
-        c, "date_checked_add_days", c.call("date_first_of_month", dt_("date")), c.wrap(c.v("days_len"), "i32")
+    options = _options(context)
+    constant = lambda value: context.constant_i64(value)  # noqa: E731
+    rounded = lambda: context.use("rounded")  # noqa: E731
+    datetime_field = lambda *fields: context.get(context.parameter("datetime"), *fields)  # noqa: E731
+    year = lambda: datetime_field("date", "year")  # noqa: E731
+    sign = context.if_(
+        context.greater(year(), context.constant(0, "i16")),
+        constant(1),
+        context.if_(context.less(year(), context.constant(0, "i16")), constant(-1), constant(0)),
     )
-    return c.seq(
-        c.if_(
-            c.and_(
-                c.match(o("smallest"), [(u, c.k(u == "nanosecond", "bool")) for u in UNITS]),
-                c.eq(o("increment"), k(1)),
+    nanos = context.call("signed_duration_from_nanos", context.call("time_to_nanosecond", datetime_field("time")))
+    added = call_result(
+        context,
+        "date_checked_add_days",
+        context.call("date_first_of_month", datetime_field("date")),
+        context.wrap(context.use("days_from_first"), "i32"),
+    )
+    return context.sequence(
+        context.if_(
+            context.and_(
+                context.match(
+                    options("smallest"), [(unit, context.constant(unit == "nanosecond", "bool")) for unit in UNITS]
+                ),
+                context.equal(options("increment"), constant(1)),
             ),
-            c.ret(c.p("datetime")),
+            context.return_(context.parameter("datetime")),
         ),
-        _increment(c, "datetime"),
-        _rounded(c, nanos),
-        c.let("days", c.mul(sign, c.div(c.get(r(), "secs"), k(SECS_PER_CIVIL_DAY)))),
-        c.let("rem", d.sd_value(c, c.rem(c.get(r(), "secs"), k(SECS_PER_CIVIL_DAY)), c.get(r(), "nanos"))),
-        c.let("time", c.call("time_nanosecond_to_time", _time_nanos(c, lambda: c.v("rem")))),
-        c.let("days_len", c.add(c.sub(c.wrap(dt_("date", "day"), "i64"), k(1)), c.v("days"))),
-        c.match(
+        _increment(context, "datetime"),
+        _rounded(context, nanos),
+        context.let(
+            "days",
+            context.multiply(sign, context.divide(context.get(rounded(), "secs"), constant(SECONDS_PER_CIVIL_DAY))),
+        ),
+        context.let(
+            "time_remainder",
+            duration_area.signed_duration_value(
+                context,
+                context.remainder(context.get(rounded(), "secs"), constant(SECONDS_PER_CIVIL_DAY)),
+                context.get(rounded(), "nanos"),
+            ),
+        ),
+        context.let(
+            "time", context.call("time_nanosecond_to_time", _time_nanos(context, lambda: context.use("time_remainder")))
+        ),
+        context.let(
+            "days_from_first",
+            context.add(
+                context.subtract(context.wrap(datetime_field("date", "day"), "i64"), constant(1)), context.use("days")
+            ),
+        ),
+        context.match(
             added,
             [
-                ("ok", c.ret(c.call("datetime_from_parts", c.v("date"), c.v("time")))),
-                ("err", c.fail("date_add_days_failed")),
+                ("ok", context.return_(context.call("datetime_from_parts", context.use("date"), context.use("time")))),
+                ("err", context.fail("date_add_days_failed")),
             ],
             "date",
         ),
@@ -476,22 +676,22 @@ def datetime_round(c):
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function, *args):
+    CASES.append(Case(function, list(args)))
 
 
 def increment(unit, value):
     return {"unit": unit, "value": value}
 
 
-def builder(smallest="nanosecond", mode="half_expand", inc=1):
-    return {"smallest": smallest, "mode": mode, "increment": inc}
+def builder(smallest="nanosecond", mode="half_expand", increment=1):
+    return {"smallest": smallest, "mode": mode, "increment": increment}
 
 
-for _u in UNITS:
-    case("unit_rank", _u)
-for _u in UNIT_DURATIONS:
-    case("unit_duration", _u)
+for _unit in UNITS:
+    case("unit_rank", _unit)
+for _unit in UNIT_DURATIONS:
+    case("unit_duration", _unit)
 
 # (quantity, increment) pairs of `round_by_i128` for every mode: zero, ties (odd and even quotients), nearer and
 # farther remainders of both signs, exact multiples, an increment of 1 and quantities beyond an i64
@@ -509,14 +709,24 @@ QUANTITIES = [
     (10**20 + 5 * 10**9, 10**10),
     (-(10**20) - 15 * 10**9, 10**10),
 ]
-for _m in MODES:
-    for _q, _inc in QUANTITIES:
-        case("round_mode_round_by_i128", _m, _q, _inc)
-for _m in MODES:
-    for _q, _inc in [(d.sd(1, 500_000_000), d.sd(1)), (d.sd(-7, -250_000_000), d.sd(0, 500_000_000))]:
-        case("round_mode_round_by_duration", _m, _q, _inc)
-for _q, _inc in [(d.sd(-90061, -1), d.sd(3600)), (d.SD_MAX, d.sd(0, 1)), (d.sd(-1, -1), d.sd(604800))]:
-    case("round_mode_round_by_duration", "half_even", _q, _inc)
+for _mode in MODES:
+    for _quantity, _increment_value in QUANTITIES:
+        case("round_mode_round_by_i128", _mode, _quantity, _increment_value)
+for _mode in MODES:
+    for _quantity, _increment_value in [
+        (duration_area.signed_duration_argument(1, 500_000_000), duration_area.signed_duration_argument(1)),
+        (
+            duration_area.signed_duration_argument(-7, -250_000_000),
+            duration_area.signed_duration_argument(0, 500_000_000),
+        ),
+    ]:
+        case("round_mode_round_by_duration", _mode, _quantity, _increment_value)
+for _quantity, _increment_value in [
+    (duration_area.signed_duration_argument(-90061, -1), duration_area.signed_duration_argument(3600)),
+    (duration_area.SIGNED_DURATION_MAX, duration_area.signed_duration_argument(0, 1)),
+    (duration_area.signed_duration_argument(-1, -1), duration_area.signed_duration_argument(604800)),
+]:
+    case("round_mode_round_by_duration", "half_even", _quantity, _increment_value)
 
 # increments per unit: 1, the range's errors (0, past the maximum), and for each unit a non-divisor, a divisor and
 # its limit (`MustDivide`'s)
@@ -540,32 +750,34 @@ INCREMENT_TIMESTAMP = {
     "second": [86400, 1440],
     "minute": [1440, 1441],
 }
-for _t in ["span", "datetime", "time", "timestamp", "signed_duration"]:
-    for _u in UNITS:
-        for _v in (
-            INCREMENT_COMMON + INCREMENT_BY_UNIT[_u] + (INCREMENT_TIMESTAMP.get(_u, []) if _t == "timestamp" else [])
+for _rounded_type in ["span", "datetime", "time", "timestamp", "signed_duration"]:
+    for _unit in UNITS:
+        for _value in (
+            INCREMENT_COMMON
+            + INCREMENT_BY_UNIT[_unit]
+            + (INCREMENT_TIMESTAMP.get(_unit, []) if _rounded_type == "timestamp" else [])
         ):
-            case("round_increment_for_" + _t, _u, _v)
+            case("round_increment_for_" + _rounded_type, _unit, _value)
 case("round_increment_for_span", "nanosecond", -1)
-for _t in ["span", "signed_duration"]:
-    for _u in ["day", "week", "month", "year"]:
-        case("round_increment_for_" + _t, _u, MAX_INCREMENT)
+for _rounded_type in ["span", "signed_duration"]:
+    for _unit in ["day", "week", "month", "year"]:
+        case("round_increment_for_" + _rounded_type, _unit, MAX_INCREMENT)
 
-for _inc, _m, _q in [
-    (increment("nanosecond", 1), "half_expand", d.sd(5, 5)),
-    (increment("microsecond", 250), "ceil", d.sd(-3, -123_456_789)),
-    (increment("second", 30), "half_even", d.sd(45)),
-    (increment("hour", 6), "floor", d.sd(-1)),
-    (increment("hour", 1000), "expand", d.sd(1)),
+for _increment_value, _mode, _quantity in [
+    (increment("nanosecond", 1), "half_expand", duration_area.signed_duration_argument(5, 5)),
+    (increment("microsecond", 250), "ceil", duration_area.signed_duration_argument(-3, -123_456_789)),
+    (increment("second", 30), "half_even", duration_area.signed_duration_argument(45)),
+    (increment("hour", 6), "floor", duration_area.signed_duration_argument(-1)),
+    (increment("hour", 1000), "expand", duration_area.signed_duration_argument(1)),
 ]:
-    case("round_increment_round", _inc, _m, _q)
+    case("round_increment_round", _increment_value, _mode, _quantity)
 
-for _t, _ in BUILDERS:
-    case(_t + "_round_new")
-    for _b in [builder(), builder("hour", "trunc", 3)]:
-        case(_t + "_round_smallest", _b, "minute")
-        case(_t + "_round_mode", _b, "half_even")
-        case(_t + "_round_increment", _b, 15)
+for _rounded_type, _ in BUILDERS:
+    case(_rounded_type + "_round_new")
+    for _rounding in [builder(), builder("hour", "trunc", 3)]:
+        case(_rounded_type + "_round_smallest", _rounding, "minute")
+        case(_rounded_type + "_round_mode", _rounding, "half_even")
+        case(_rounded_type + "_round_increment", _rounding, 15)
 
 # the roundings applied to every value
 ROUNDINGS = [
@@ -589,15 +801,22 @@ ROUNDINGS_ONCE = [
 ]
 
 
-def _roundings(fn, values, more=(), first_more=()):
-    for i, v in enumerate(values):
-        for b in ROUNDINGS + list(more) + (ROUNDINGS_ONCE + list(first_more) if i == 0 else []):
-            case(fn, v, b)
+def _roundings(function, values, more=(), first_more=()):
+    for i, value in enumerate(values):
+        for rounding in ROUNDINGS + list(more) + (ROUNDINGS_ONCE + list(first_more) if i == 0 else []):
+            case(function, value, rounding)
 
 
 _roundings(
     "signed_duration_round",
-    [d.sd(90061, 500_000_000), d.sd(0), d.sd(-90061, -500_000_000), d.sd(7200), d.SD_MAX, d.SD_MIN],
+    [
+        duration_area.signed_duration_argument(90061, 500_000_000),
+        duration_area.signed_duration_argument(0),
+        duration_area.signed_duration_argument(-90061, -500_000_000),
+        duration_area.signed_duration_argument(7200),
+        duration_area.SIGNED_DURATION_MAX,
+        duration_area.SIGNED_DURATION_MIN,
+    ],
     first_more=[builder("hour", "expand", MAX_INCREMENT)],
 )
 _roundings(
@@ -612,12 +831,12 @@ _roundings(
 _roundings(
     "datetime_round",
     [
-        dt(date(2024, 2, 29), time(12, 30, 45, 123_456_789)),
-        dt(date(2024, 12, 31), time(23, 59, 59, 999_999_999)),
-        dt(date(9999, 12, 31), time(23, 59, 59, 999_999_999)),
-        dt(date(-5, 3, 1), time(18, 0, 0, 0)),
-        dt(date(0, 6, 30), time(12, 0, 0, 0)),
-        dt(date(-9999, 1, 1), time(13, 0, 0, 0)),
+        datetime_value(date(2024, 2, 29), time(12, 30, 45, 123_456_789)),
+        datetime_value(date(2024, 12, 31), time(23, 59, 59, 999_999_999)),
+        datetime_value(date(9999, 12, 31), time(23, 59, 59, 999_999_999)),
+        datetime_value(date(-5, 3, 1), time(18, 0, 0, 0)),
+        datetime_value(date(0, 6, 30), time(12, 0, 0, 0)),
+        datetime_value(date(-9999, 1, 1), time(13, 0, 0, 0)),
     ],
     more=[builder("day", "ceil")],
     first_more=[builder("day", "floor", 2), builder("day", "half_even")],
@@ -626,13 +845,13 @@ _roundings(
 
 # --- the oracle (oracle.py) ---
 
-RUST_UNITS = {u: u.capitalize() for u in UNITS}
-RUST_MODES = {m: "".join(p.capitalize() for p in m.split("_")) for m in MODES}
+RUST_UNITS = {unit: unit.capitalize() for unit in UNITS}
+RUST_MODES = {mode: "".join(part.capitalize() for part in mode.split("_")) for mode in MODES}
 
 
-def rust_builder(name, b, more=""):
+def rust_builder(name, options, more=""):
     return "{}::new().smallest(jiff::Unit::{}).mode(jiff::RoundMode::{}).increment({}){}".format(
-        name, RUST_UNITS[b["smallest"]], RUST_MODES[b["mode"]], b["increment"], more
+        name, RUST_UNITS[options["smallest"]], RUST_MODES[options["mode"]], options["increment"], more
     )
 
 
@@ -661,18 +880,21 @@ ORACLE = {
 }
 # the builders' argument prefixes (ORACLE_ARGS)
 BUILDER_PREFIX = {"signed_duration": "SR", "timestamp": "TSR", "time": "TR", "datetime": "DTR"}
-for _t, _name in BUILDERS:
-    _p = "{" + BUILDER_PREFIX[_t] + "0}"
-    ORACLE[_t + "_round_new"] = _name + "::new()"
-    ORACLE[_t + "_round_smallest"] = _p + ".smallest(jiff::Unit::{U1})"
-    ORACLE[_t + "_round_mode"] = _p + ".mode(jiff::RoundMode::{M1})"
-    ORACLE[_t + "_round_increment"] = _p + ".increment({a1})"
+for _rounded_type, _name in BUILDERS:
+    _argument = "{" + BUILDER_PREFIX[_rounded_type] + "0}"
+    ORACLE[_rounded_type + "_round_new"] = _name + "::new()"
+    ORACLE[_rounded_type + "_round_smallest"] = _argument + ".smallest(jiff::Unit::{U1})"
+    ORACLE[_rounded_type + "_round_mode"] = _argument + ".mode(jiff::RoundMode::{M1})"
+    ORACLE[_rounded_type + "_round_increment"] = _argument + ".increment({a1})"
 
 ORACLE_ARGS = {
-    INCREMENT: ("RI", lambda a: [RUST_UNITS[a["unit"]], a["value"]]),
+    INCREMENT: ("RI", lambda argument: [RUST_UNITS[argument["unit"]], argument["value"]]),
 }
-for _t, _name in BUILDERS:
-    ORACLE_ARGS[builder_name(_t)] = (BUILDER_PREFIX[_t], lambda b, n=_name: rust_builder(n, b))
+for _rounded_type, _name in BUILDERS:
+    ORACLE_ARGS[builder_name(_rounded_type)] = (
+        BUILDER_PREFIX[_rounded_type],
+        lambda options, name=_name: rust_builder(name, options),
+    )
 
 ORACLE_ENUM_ARGS = {
     UNIT: ("U", RUST_UNITS),
@@ -764,27 +986,31 @@ impl Out for jiff::civil::DateTimeRound {
 
 def oracle_error(text):
     """The `[variant, payload]` of a rounding error's text, or None (oracle.error_of)."""
-    unit_of = {PLURAL[u]: u for u in UNITS}
-    unit_of.update({u: u for u in UNITS})
-    target_of = {TARGET_TEXT.get(t, t.replace("_", " ")): t for t in TARGETS}
-    m = re.match(r"failed rounding ([a-z ]+): (.*)$", text)
-    if m:
-        target, rest = target_of[m.group(1)], m.group(2)
+    unit_of = {PLURAL[unit]: unit for unit in UNITS}
+    unit_of.update({unit: unit for unit in UNITS})
+    target_of = {TARGET_TEXT.get(target, target.replace("_", " ")): target for target in TARGETS}
+    target_match = re.match(r"failed rounding ([a-z ]+): (.*)$", text)
+    if target_match:
+        target, rest = target_of[target_match.group(1)], target_match.group(2)
         if rest.startswith("parameter 'rounding increment' is not in the required range of 1..=1000000000"):
             return ["round_increment_bounds", target]
-        u = re.match(r"rounding to '([a-z]+)' is not supported", rest)
-        if u:
-            return ["round_unit_unsupported", {"target": target, "unit": unit_of[u.group(1)]}]
-        u = re.match(r"increment for rounding to '([a-z]+)' must (?:divide into `(\d+)` evenly|be equal to `1`)", rest)
-        assert u, text
-        must = int(u.group(2)) if u.group(2) else 2
-        return ["round_increment_divide", {"target": target, "unit": unit_of[u.group(1)], "must_divide": must}]
-    m = re.match(r"rounding `jiff::SignedDuration` failed because the smallest unit provided, '([a-z]+)'", text)
-    if m:
-        return ["round_signed_duration_calendar_unit", unit_of[m.group(1)]]
-    m = re.match(r"rounding signed duration to nearest ([a-z]+) resulted in a value outside", text)
-    if m:
-        return ["round_signed_duration_overflowed", unit_of[m.group(1)]]
+        unit_match = re.match(r"rounding to '([a-z]+)' is not supported", rest)
+        if unit_match:
+            return ["round_unit_unsupported", {"target": target, "unit": unit_of[unit_match.group(1)]}]
+        unit_match = re.match(
+            r"increment for rounding to '([a-z]+)' must (?:divide into `(\d+)` evenly|be equal to `1`)", rest
+        )
+        assert unit_match, text
+        must = int(unit_match.group(2)) if unit_match.group(2) else 2
+        return ["round_increment_divide", {"target": target, "unit": unit_of[unit_match.group(1)], "must_divide": must}]
+    target_match = re.match(
+        r"rounding `jiff::SignedDuration` failed because the smallest unit provided, '([a-z]+)'", text
+    )
+    if target_match:
+        return ["round_signed_duration_calendar_unit", unit_of[target_match.group(1)]]
+    target_match = re.match(r"rounding signed duration to nearest ([a-z]+) resulted in a value outside", text)
+    if target_match:
+        return ["round_signed_duration_overflowed", unit_of[target_match.group(1)]]
     if text.startswith("failed to add days to date"):
         return ["date_add_days_failed", None]
     return None

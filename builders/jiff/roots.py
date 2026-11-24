@@ -10,7 +10,7 @@ oracle (checks.py).
 import functools
 import json
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
@@ -30,8 +30,8 @@ def _area_cases():
     expected = oracle.load()
     assert len(expected) == len(CASES), (len(expected), len(CASES))
     out = {}
-    for c, want in zip(CASES, expected):
-        out.setdefault(spec.area_of(spec.fn_named(c.fn)), []).append((c, want))
+    for case, want in zip(CASES, expected):
+        out.setdefault(spec.area_of(spec.function_named(case.function)), []).append((case, want))
     return out
 
 
@@ -48,47 +48,50 @@ def _makers(root):
     """The makers `make(e, body, index)` of the root `root`'s checks ((area, part)): its cases, then (on
     checks.UTF8_ROOT) the kits' `text_to_string` checks."""
     out = [
-        lambda builder, body, i, c=c, want=want: checks.case_stmt(builder, body, i, c, want)
-        for c, want in part_cases(*root)
+        lambda builder, body, i, case=case, want=want: checks.case_statement(builder, body, i, case, want)
+        for case, want in part_cases(*root)
     ]
     if root == checks.UTF8_ROOT:
-        out += [lambda builder, body, i, fx=fx: checks.utf8_stmt(builder, body, i, fx) for fx in checks.UTF8_FIXTURES]
+        out += [
+            lambda builder, body, i, fixture=fixture: checks.utf8_statement(builder, body, i, fixture)
+            for fixture in checks.UTF8_FIXTURES
+        ]
     return out
 
 
-def _stmts(builder, root, body):
+def _statements(builder, root, body):
     """The checks of the root `root` ((area, part)), numbered from 1."""
     return [make(builder, body, i) for i, make in enumerate(_makers(root), 1)]
 
 
-def _chunks(stmts):
+def _chunks(statements):
     """The case statements in consecutive runs of at most `CHUNK_SIZE` (a statement larger alone is a run alone)."""
     out, size = [], 0
-    for stmt in stmts:
-        n = len(json.dumps(stmt))
-        if not out or size + n > CHUNK_SIZE:
+    for statement in statements:
+        length = len(json.dumps(statement))
+        if not out or size + length > CHUNK_SIZE:
             out.append([])
             size = 0
-        out[-1].append(stmt)
-        size += n
+        out[-1].append(statement)
+        size += length
     return out
 
 
-def _chunk_fns(builder, x, func, ty, bodies):
+def _chunk_functions(builder, statements, library_function, type_, bodies):
     """Appends to `x` a function per staged body of `bodies`, of the type `ty()`, through the target library's
     `func(name)` (`func_declare`/`func_impl`); their binding names, in order."""
     names = []
     for i, code in enumerate(bodies):
         name = "cases_" + str(i)
         declared = builder.record(
-            entry("name", builder.string("jiff_" + name)), entry("params", builder.tuple()), entry("ty", ty())
+            entry("name", builder.string("jiff_" + name)), entry("params", builder.tuple()), entry("ty", type_())
         )
-        x.append(builder.let(name, builder.call(func("func_declare"), declared)))
-        x.append(
+        statements.append(builder.let(name, builder.call(library_function("func_declare"), declared)))
+        statements.append(
             builder.let(
                 name,
                 builder.call(
-                    func("func_impl"),
+                    library_function("func_impl"),
                     builder.record(entry("dep", builder.use(name)), entry("body", builder.stage(code))),
                 ),
             )
@@ -108,15 +111,16 @@ class DynamicBody:
     def fixture(self, name):
         if name not in self.fixtures:
             self.fixtures.append(name)
-        return self.builder.use("fx_" + name)
+        return self.builder.use("fixture_" + name)
 
-    def prim(self, prim):
-        if prim == "bool":
+    def primitive(self, primitive):
+        if primitive == "bool":
             return self.builder.module_builder.types_bool()
-        if prim in ("text", "bytes", "text_buf", "bytes_buf"):
-            # a list's or option's element (zic_compiler.py, an owned buffer's: spec.BUF_TYPES): the kit's `list(byte)`
-            return kit_dynamic.text_t(self.builder)
-        return self.builder.module_builder.builtin("types", kit_dynamic.PRIMS[prim])
+        if primitive in ("text", "bytes", "text_buffer", "bytes_buffer"):
+            # a list's or option's element (zic_compiler.py, an owned buffer's: spec.BUFFER_TYPES): the kit's
+            # `list(byte)`
+            return kit_dynamic.text_type(self.builder)
+        return self.builder.module_builder.builtin("types", kit_dynamic.PRIMITIVES[primitive])
 
     def struct(self, name):
         return self.builder.field(self.builder.use("jiff"), name)
@@ -127,13 +131,13 @@ class DynamicBody:
     def enum_type(self, name):
         return self.builder.field(self.builder.use("jiff"), name, "type")
 
-    def option(self, ty):
-        return self.builder.call(self.builder.module_builder.types_option(), kit.ty_of(self, ty))
+    def option(self, type_):
+        return self.builder.call(self.builder.module_builder.types_option(), kit.type_of(self, type_))
 
-    def list_type(self, ty):
-        return self.builder.list_type(kit.ty_of(self, ty))
+    def list_type(self, type_):
+        return self.builder.list_type(kit.type_of(self, type_))
 
-    def fn(self, name):
+    def function(self, name):
         return self.builder.field(self.builder.use("jiff"), name)
 
     def fail(self, index):
@@ -143,58 +147,66 @@ class DynamicBody:
         return self.builder.string(value)
 
     def text(self, value):
-        return self.builder.call(self.fn("text_from_string"), self.string(value))
+        return self.builder.call(self.function("text_from_string"), self.string(value))
 
-    def text_out(self, x):
-        return self.builder.call(self.fn("text_to_string"), x)
+    def text_out(self, value):
+        return self.builder.call(self.function("text_to_string"), value)
 
-    def borrow(self, ty, x):
+    def borrow(self, type_, value):
         """The owned `x` itself (checks.py): memory is managed."""
-        return x
+        return value
 
     def sink(self):
         return None
 
     def tzdb(self):
         """The bundled time zone database (tzdb.py): the kit's function making it."""
-        return self.builder.call(self.fn("tzdb_bundled"), self.builder.tuple())
+        return self.builder.call(self.function("tzdb_bundled"), self.builder.tuple())
 
 
 def _dynamic_fixture(builder, name):
-    """The statements binding the fixture `name` as `fx_<name>`, a `list(byte)` decoded from its lowercase hex
+    """The statements binding the fixture `name` as `fixture_<name>`, a `list(byte)` decoded from its lowercase hex
     digits (a fixture's bytes need not be UTF-8, so no string holds them)."""
-    mb = builder.module_builder
-    fx, hi = "fx_" + name, "fx_" + name + "_hi"
-    digit = builder.call_method(builder.use("ch"), "wrap", mb.types_int())
+    module_builder = builder.module_builder
+    fixture, high = "fixture_" + name, "fixture_" + name + "_high"
+    digit = builder.call_method(builder.use("hex_digit"), "wrap", module_builder.types_int())
     value = builder.if_else(
-        mb.operator_lt(digit, builder.int_of(58)),
-        mb.operator_sub(builder.call_method(builder.use("ch"), "wrap", mb.types_int()), builder.int_of(48)),
-        mb.operator_sub(builder.call_method(builder.use("ch"), "wrap", mb.types_int()), builder.int_of(87)),
+        module_builder.operator_lt(digit, builder.int_of(58)),
+        module_builder.operator_sub(
+            builder.call_method(builder.use("hex_digit"), "wrap", module_builder.types_int()), builder.int_of(48)
+        ),
+        module_builder.operator_sub(
+            builder.call_method(builder.use("hex_digit"), "wrap", module_builder.types_int()), builder.int_of(87)
+        ),
     )
-    pair = mb.operator_add(mb.operator_mul(builder.use(hi), builder.int_of(16)), builder.use("d"))
+    pair = module_builder.operator_add(
+        module_builder.operator_mul(builder.use(high), builder.int_of(16)), builder.use("digit")
+    )
     step = builder.sequence(
-        builder.let("d", value),
+        builder.let("digit", value),
         builder.if_else(
-            mb.operator_lt(builder.use(hi), builder.int_of(0)),
-            mb.set(builder.use(hi), builder.use("d")),
+            module_builder.operator_lt(builder.use(high), builder.int_of(0)),
+            module_builder.set(builder.use(high), builder.use("digit")),
             builder.sequence(
-                builder.push(builder.use(fx), builder.call_method(pair, "wrap", mb.types_byte())),
-                mb.set(builder.use(hi), builder.int_of(-1)),
+                builder.push(builder.use(fixture), builder.call_method(pair, "wrap", module_builder.types_byte())),
+                module_builder.set(builder.use(high), builder.int_of(-1)),
             ),
         ),
     )
     return [
-        builder.let(fx, builder.list_new(mb.types_byte())),
-        builder.let(hi, builder.int_of(-1)),
-        builder.foreach(builder.call(mb.eval_str_utf8(), builder.string(spec.FIXTURES[name].hex())), "ch", step),
+        builder.let(fixture, builder.list_new(module_builder.types_byte())),
+        builder.let(high, builder.int_of(-1)),
+        builder.foreach(
+            builder.call(module_builder.eval_str_utf8(), builder.string(spec.FIXTURES[name].hex())), "hex_digit", step
+        ),
     ]
 
 
 def dynamic(builder, area):
     body = DynamicBody(builder)
-    stmts = _stmts(builder, area, body)
-    fixtures = [s for name in body.fixtures for s in _dynamic_fixture(builder, name)]
-    return [builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE)), *fixtures, *stmts]
+    statements = _statements(builder, area, body)
+    fixtures = [statement for name in body.fixtures for statement in _dynamic_fixture(builder, name)]
+    return [builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE)), *fixtures, *statements]
 
 
 class NativeBody:
@@ -207,17 +219,17 @@ class NativeBody:
         self.fixtures = []
 
     def fixture(self, name):
-        """The fixture `name` (spec.FIXTURES) as a `str` over its `data_dep` (`fx_<name>`, bound at the module
+        """The fixture `name` (spec.FIXTURES) as a `str` over its `data_dep` (`fixture_<name>`, bound at the module
         level)."""
         if name not in self.fixtures:
             self.fixtures.append(name)
         builder = self.builder
-        n = builder.module_builder.as_(
-            builder.number(len(spec.FIXTURES[name])), builder.lower(builder.field(builder.use("lib"), "usize"))
+        length = builder.module_builder.as_(
+            builder.number(len(spec.FIXTURES[name])), builder.lower(builder.field(builder.use("library"), "usize"))
         )
         return builder.module_builder.as_(
-            builder.tuple(builder.call(builder.lower(builder.use("fx_" + name)), builder.tuple()), n),
-            self._jl("str_of"),
+            builder.tuple(builder.call(builder.lower(builder.use("fixture_" + name)), builder.tuple()), length),
+            self._lower_jiff_field("string_of"),
         )
 
     def string(self, value):
@@ -225,68 +237,72 @@ class NativeBody:
             self.texts[value] = "text_" + str(len(self.texts))
         return self.builder.module_builder.as_(
             self.builder.call(self.builder.lower(self.builder.use(self.texts[value])), self.builder.tuple()),
-            self._jl("str_of"),
+            self._lower_jiff_field("string_of"),
         )
 
     def text(self, value):
         return self.string(value)
 
-    def text_out(self, x):
-        return self.builder.call(self.fn("text_to_string"), x)
+    def text_out(self, value):
+        return self.builder.call(self.function("text_to_string"), value)
 
-    def borrow(self, ty, x):
+    def borrow(self, type_, value):
         """A borrow of the owned `x` of the type reference `ty` (checks.py): the kit's borrow type of it."""
         builder = self.builder
         return builder.module_builder.as_(
-            x, builder.lower(builder.field(builder.field(builder.use("jiff"), "setup"), kit_native.ref_name(ty)))
+            value, builder.lower(builder.field(builder.field(builder.use("jiff"), "setup"), kit_native.ref_name(type_)))
         )
 
     def sink(self):
-        return self.builder.module_builder.as_(self.builder.use("out"), self._jl("bytes_mut"))
+        return self.builder.module_builder.as_(
+            self.builder.use("out"), self._lower_jiff_field("type_byte_vector_mutable")
+        )
 
     def tzdb(self):
         """The bundled time zone database (tzdb.py): the kit's function making it."""
-        return self.builder.call(self.fn("tzdb_bundled"), self.builder.tuple())
+        return self.builder.call(self.function("tzdb_bundled"), self.builder.tuple())
 
-    def _jl(self, name):
+    def _lower_jiff_field(self, name):
         return self.builder.lower(self.builder.field(self.builder.use("jiff"), name))
 
-    def prim(self, prim):
-        return self.builder.lower(self.builder.field(self.builder.use("lib"), kit_native.PRIMS[prim]))
+    def primitive(self, primitive):
+        return self.builder.lower(self.builder.field(self.builder.use("library"), kit_native.PRIMITIVES[primitive]))
 
     def struct(self, name):
-        return self._jl(name)
+        return self._lower_jiff_field(name)
 
     def union(self, name):
-        return self._jl(name)
+        return self._lower_jiff_field(name)
 
-    def option(self, ty):
-        return self._jl("o_" + ty)
+    def option(self, type_):
+        return self._lower_jiff_field("option_" + type_)
 
-    def fn(self, name):
+    def function(self, name):
         return self.builder.lower(self.builder.field(self.builder.use("jiff"), name))
 
     def fail(self, index):
         builder = self.builder
         return builder.module_builder.return_to(
             "main",
-            builder.module_builder.as_(builder.number(index), builder.lower(builder.field(builder.use("lib"), "i32"))),
+            builder.module_builder.as_(
+                builder.number(index), builder.lower(builder.field(builder.use("library"), "i32"))
+            ),
         )
 
 
 def native(builder, area):
     lib = kit_native.LIB
     setup = [
-        builder.let("lib", builder.import_local("lib", lib)),
-        builder.let("m", builder.call(builder.field(builder.use("lib"), "new"), builder.tuple())),
+        builder.let("library", builder.import_local("library", lib)),
+        builder.let("target_module", builder.call(builder.field(builder.use("library"), "new"), builder.tuple())),
     ]
     setup.append(
         builder.let(
-            "entry_t",
+            "type_entry",
             builder.call(
-                builder.field(builder.use("lib"), "fn"),
+                builder.field(builder.use("library"), "fn"),
                 builder.record(
-                    entry("params", builder.tuple()), entry("ret", builder.field(builder.use("lib"), "i32"))
+                    entry("params", builder.tuple()), entry("ret", builder.field(builder.use("library"), "i32"))
                 ),
             ),
         )
@@ -294,81 +310,90 @@ def native(builder, area):
     setup.append(
         builder.return_(
             builder.record(
-                entry("lib", builder.use("lib")), entry("m", builder.use("m")), entry("entry_t", builder.use("entry_t"))
+                entry("library", builder.use("library")),
+                entry("target_module", builder.use("target_module")),
+                entry("type_entry", builder.use("type_entry")),
             )
         )
     )
-    # the target is the setup level's (one instance: the module `m` is made by it)
-    x = [
-        builder.let("k", builder.lower(builder.module_builder.sequence(setup))),
-        builder.let("lib", builder.field(builder.use("k"), "lib")),
+    # the target is the setup level's (one instance: the module `target_module` is made by it)
+    module_statements = [
+        builder.let("setup", builder.lower(builder.module_builder.sequence(setup))),
+        builder.let("library", builder.field(builder.use("setup"), "library")),
     ]
-    x.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
-    x.append(builder.let("m", builder.field(builder.use("k"), "m")))
+    module_statements.append(builder.let("jiff", builder.import_local("jiff", kit_native.FILE)))
+    module_statements.append(builder.let("target_module", builder.field(builder.use("setup"), "target_module")))
     body = NativeBody(builder)
 
-    def i32(value):
-        return builder.module_builder.as_(value, builder.lower(builder.field(builder.use("lib"), "i32")))
+    def as_i32(value):
+        return builder.module_builder.as_(value, builder.lower(builder.field(builder.use("library"), "i32")))
 
-    def main_block(stmts):
+    def main_block(statements):
         """llvm: a `return` leaves its innermost block: the failures leave the block labeled `main` with their
         index, else it yields 0."""
         return builder.return_(
             builder.module_builder.labeled(
-                "main", builder.sequence(*stmts, builder.module_builder.return_to("main", i32(builder.number(0))))
+                "main",
+                builder.sequence(*statements, builder.module_builder.return_to("main", as_i32(builder.number(0)))),
             )
         )
 
-    chunks = _chunks(_stmts(builder, area, body))
+    chunks = _chunks(_statements(builder, area, body))
     for value, name in body.texts.items():
-        dep = builder.record(entry("name", builder.string("jiff_" + name)), entry("text", builder.string(value)))
-        x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "cstr_dep"), dep)))
+        dependency = builder.record(entry("name", builder.string("jiff_" + name)), entry("text", builder.string(value)))
+        module_statements.append(
+            builder.let(name, builder.call(builder.field(builder.use("library"), "cstr_dep"), dependency))
+        )
     for name in body.fixtures:
-        values = builder.tuple(*[builder.number(b) for b in spec.FIXTURES[name]])
-        dep = builder.record(
-            entry("name", builder.string("jiff_fx_" + name)),
-            entry("elem", builder.field(builder.use("lib"), "u8")),
+        values = builder.tuple(*[builder.number(byte) for byte in spec.FIXTURES[name]])
+        dependency = builder.record(
+            entry("name", builder.string("jiff_fixture_" + name)),
+            entry("elem", builder.field(builder.use("library"), "u8")),
             entry("values", values),
         )
-        x.append(builder.let("fx_" + name, builder.call(builder.field(builder.use("lib"), "data_dep"), dep)))
-    if any(spec.is_printer(spec.fn_named(c.fn)) for c, _ in part_cases(*area)):
+        module_statements.append(
+            builder.let("fixture_" + name, builder.call(builder.field(builder.use("library"), "data_dep"), dependency))
+        )
+    if any(spec.is_printer(spec.function_named(case.function)) for case, _ in part_cases(*area)):
         # the buffer the printers append to, owned by each chunk function
         def out():
-            return builder.let("out", builder.call(body._jl("bytes_new"), builder.tuple()))
+            return builder.let("out", builder.call(body._lower_jiff_field("byte_vector_new"), builder.tuple()))
 
-        chunks = [[out(), *c] for c in chunks]
-    bodies = [builder.sequence(main_block(c)) for c in chunks]
-    names = _chunk_fns(
+        chunks = [[out(), *case] for case in chunks]
+    bodies = [builder.sequence(main_block(case)) for case in chunks]
+    names = _chunk_functions(
         builder,
-        x,
-        lambda f: builder.field(builder.use("lib"), f),
-        lambda: builder.field(builder.use("k"), "entry_t"),
+        module_statements,
+        lambda name: builder.field(builder.use("library"), name),
+        lambda: builder.field(builder.use("setup"), "type_entry"),
         bodies,
     )
-    stmts = []
-    for n in names:
-        stmts.append(builder.let("r_" + n, builder.call(builder.lower(builder.use(n)), builder.tuple())))
-        stmts.append(
+    statements = []
+    for chunk_name in names:
+        statements.append(
+            builder.let("result_" + chunk_name, builder.call(builder.lower(builder.use(chunk_name)), builder.tuple()))
+        )
+        statements.append(
             builder.if_only(
-                builder.module_builder.operator_ne(builder.use("r_" + n), i32(builder.number(0))),
-                builder.module_builder.return_to("main", builder.use("r_" + n)),
+                builder.module_builder.operator_ne(builder.use("result_" + chunk_name), as_i32(builder.number(0))),
+                builder.module_builder.return_to("main", builder.use("result_" + chunk_name)),
             )
         )
-    stmts = [main_block(stmts)]
-    x.append(platform_let(builder))
-    x.append(
+    statements = [main_block(statements)]
+    module_statements.append(platform_let(builder))
+    module_statements.append(
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                entry("mod", builder.use("m")),
+                entry("mod", builder.use("target_module")),
                 entry("params", builder.tuple()),
-                entry("ty", builder.field(builder.use("k"), "entry_t")),
-                entry("body", builder.stage(builder.sequence(*stmts))),
+                entry("ty", builder.field(builder.use("setup"), "type_entry")),
+                entry("body", builder.stage(builder.sequence(*statements))),
             ),
         )
     )
-    x.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("m")))
-    return x
+    module_statements.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("target_module")))
+    return module_statements
 
 
 class JsBody:
@@ -379,27 +404,27 @@ class JsBody:
         self.fixtures = []
 
     def fixture(self, name):
-        """The fixture `name` (spec.FIXTURES): the chunk function's binding `fx_<name>` (`_js_fixture`)."""
+        """The fixture `name` (spec.FIXTURES): the chunk function's binding `fixture_<name>` (`_js_fixture`)."""
         if name not in self.fixtures:
             self.fixtures.append(name)
-        return self.builder.use("fx_" + name)
+        return self.builder.use("fixture_" + name)
 
-    def _jl(self, name):
+    def _lower_jiff_field(self, name):
         return self.builder.lower(self.builder.field(self.builder.use("jiff"), name))
 
-    def prim(self, prim):
-        return self.builder.lower(self.builder.field(self.builder.use("js"), kit_js.prim_name(prim)))
+    def primitive(self, primitive):
+        return self.builder.lower(self.builder.field(self.builder.use("js"), kit_js.primitive_name(primitive)))
 
     def struct(self, name):
-        return self._jl(name)
+        return self._lower_jiff_field(name)
 
     def union(self, name):
-        return self._jl(name)
+        return self._lower_jiff_field(name)
 
-    def option(self, ty):
-        return self._jl("o_" + ty)
+    def option(self, type_):
+        return self._lower_jiff_field("option_" + type_)
 
-    def fn(self, name):
+    def function(self, name):
         return self.builder.lower(self.builder.field(self.builder.use("jiff"), name))
 
     def fail(self, index):
@@ -417,59 +442,61 @@ class JsBody:
         )
 
     def text(self, value):
-        return self.builder.call(self.fn("text_from_string"), self.string(value))
+        return self.builder.call(self.function("text_from_string"), self.string(value))
 
-    def text_out(self, x):
-        return self.builder.call(self.fn("text_to_string"), x)
+    def text_out(self, value):
+        return self.builder.call(self.function("text_to_string"), value)
 
-    def borrow(self, ty, x):
+    def borrow(self, type_, value):
         """The owned `x` itself (checks.py): memory is managed."""
-        return x
+        return value
 
     def sink(self):
         return None
 
     def tzdb(self):
         """The bundled time zone database (tzdb.py): the kit's function making it."""
-        return self.builder.call(self.fn("tzdb_bundled"), self.builder.tuple())
+        return self.builder.call(self.function("tzdb_bundled"), self.builder.tuple())
 
 
 def js(builder, area):
-    x = [
+    module_statements = [
         builder.let("js", builder.import_local("js", "js-es2020.atz")),
         builder.let("jiff", builder.import_local("jiff", kit_js.FILE)),
     ]
-    x.append(builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())))
-    exit_t = builder.call(
+    module_statements.append(
+        builder.let("target_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple()))
+    )
+    exit_type = builder.call(
         builder.field(builder.use("js"), "fn"),
         builder.record(
             entry("params", builder.tuple(builder.field(builder.use("js"), "number"))),
             entry("ret", builder.field(builder.use("js"), "void")),
         ),
     )
-    x.append(
+    module_statements.append(
         builder.let(
             "exit",
             builder.call(
                 builder.field(builder.use("js"), "global_fn"),
-                builder.record(entry("name", builder.string("process.exit")), entry("ty", exit_t)),
+                builder.record(entry("name", builder.string("process.exit")), entry("ty", exit_type)),
             ),
         )
     )
-    chunk_t = builder.call(
+    chunk_type = builder.call(
         builder.field(builder.use("js"), "fn"),
         builder.record(entry("params", builder.tuple()), entry("ret", builder.field(builder.use("js"), "void"))),
     )
-    x.append(builder.let("chunk_t", chunk_t))
+    module_statements.append(builder.let("type_chunk", chunk_type))
     body = JsBody(builder)
     # each case's statement with the fixtures it uses: a chunk function binds those of its cases
-    stmts = []
+    statements = []
     for i, make in enumerate(_makers(area), 1):
-        stmts.append((make(builder, body, i), list(body.fixtures)))
+        statements.append((make(builder, body, i), list(body.fixtures)))
         body.fixtures.clear()
-    if any(names for _, names in stmts):
+    if any(names for _, names in statements):
         # Node's `Buffer.from(hex, "hex")`: a fixture's bytes (spec.FIXTURES; a `Buffer` is a `Uint8Array`)
-        from_t = builder.call(
+        from_type = builder.call(
             builder.field(builder.use("js"), "fn"),
             builder.record(
                 entry(
@@ -483,51 +510,59 @@ def js(builder, area):
         )
         buffer_from = builder.call(
             builder.field(builder.use("js"), "global_fn"),
-            builder.record(entry("name", builder.string("Buffer.from")), entry("ty", from_t)),
+            builder.record(entry("name", builder.string("Buffer.from")), entry("ty", from_type)),
         )
-        x.append(builder.let("buffer_from", buffer_from))
+        module_statements.append(builder.let("buffer_from", buffer_from))
 
     def fixture(name):
         hex_ = body.string(spec.FIXTURES[name].hex())
         return builder.let(
-            "fx_" + name,
+            "fixture_" + name,
             builder.call(builder.lower(builder.use("buffer_from")), builder.tuple(hex_, body.string("hex"))),
         )
 
     bodies = []
-    for chunk in _chunks([s for s, _ in stmts]):
+    for chunk in _chunks([statement for statement, _ in statements]):
         used = []
-        for s, names in stmts:
-            if any(s is c for c in chunk):
-                used += [n for n in names if n not in used]
-        bodies.append(builder.sequence(*[fixture(n) for n in used], *chunk))
-    names = _chunk_fns(
-        builder, x, lambda f: builder.field(builder.use("js"), f), lambda: builder.use("chunk_t"), bodies
+        for statement, names in statements:
+            if any(statement is case for case in chunk):
+                used += [name for name in names if name not in used]
+        bodies.append(builder.sequence(*[fixture(name) for name in used], *chunk))
+    names = _chunk_functions(
+        builder,
+        module_statements,
+        lambda name: builder.field(builder.use("js"), name),
+        lambda: builder.use("type_chunk"),
+        bodies,
     )
-    x.append(
-        tm.module_must(
+    module_statements.append(
+        target_mb.module_must(
             builder,
             builder.call_method(
-                builder.use("m"),
+                builder.use("target_module"),
                 "run",
                 builder.stage(
-                    builder.sequence(*[builder.call(builder.lower(builder.use(n)), builder.tuple()) for n in names])
+                    builder.sequence(
+                        *[builder.call(builder.lower(builder.use(name)), builder.tuple()) for name in names]
+                    )
                 ),
             ),
         )
     )
-    x.append(
+    module_statements.append(
         builder.let(
             "out",
-            tm.module_must(
+            target_mb.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(entry("frames", builder.string("frames.json")))
+                    builder.use("target_module"),
+                    "render",
+                    builder.record(entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )
     )
-    x.append(
+    module_statements.append(
         builder.return_(
             builder.call(
                 builder.module_builder.builtin("app"),
@@ -543,7 +578,7 @@ def js(builder, area):
             )
         )
     )
-    return x
+    return module_statements
 
 
 def module(builder, kit, area, part):

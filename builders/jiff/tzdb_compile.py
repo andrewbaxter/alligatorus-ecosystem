@@ -11,58 +11,65 @@ link's data is its target's, so links share it; jiff-tzdb dedups its data the sa
 from .spec import list_, struct
 from .text import TEXT
 from .tzif import BYTES
-from .zicc_lang import zfn
+from .zicc_lang import zicc_function
 
 KITS = ["dynamic"]
 
-L_TEXT = list_(TEXT)
-L_BYTES = list_(BYTES)
-L_I64 = list_("i64")
-struct("tzdb_bundle", ("names", L_TEXT), ("tzifs", L_BYTES), ("index", L_I64))
+LIST_TEXT = list_(TEXT)
+LIST_BYTES = list_(BYTES)
+LIST_I64 = list_("i64")
+struct("tzdb_bundle", ("names", LIST_TEXT), ("tzifs", LIST_BYTES), ("index", LIST_I64))
 
-zfn(
-    "tzdb_bundle_sorted(out: list_zicc_output) -> list_i64",
+zicc_function(
+    "tzdb_bundle_sorted(outputs: list_zicc_output) -> list_i64",
     r"""
     // the outputs' indices ordered by name, ASCII case-insensitively (a bottom-up merge sort)
-    let n = len(out);
-    let idx = newlist(i64);
-    let tmp = newlist(i64);
-    for fill (let i = 0; i < n; i = i + 1) { push(idx, i); push(tmp, i); }
-    for widths (let w = 1; w < n; w = w * 2) {
-        for runs (let lo = 0; lo < n; lo = lo + 2 * w) {
-            let mid = lo + w < n ? lo + w : n;
-            let hi = lo + 2 * w < n ? lo + 2 * w : n;
-            let a = lo;
-            let b = mid;
-            for merge (let k = lo; k < hi; k = k + 1) {
-                let first = a < mid
-                    && (b >= hi || tzdb_cmp_ignore_ascii_case(out[idx[a]].name, out[idx[b]].name) <= 0i8);
-                if (first) { tmp[k] = idx[a]; a = a + 1; } else { tmp[k] = idx[b]; b = b + 1; }
+    let count = len(outputs);
+    let order = newlist(i64);
+    let merged = newlist(i64);
+    for fill (let i = 0; i < count; i = i + 1) { push(order, i); push(merged, i); }
+    for widths (let width = 1; width < count; width = width * 2) {
+        for runs (let run_start = 0; run_start < count; run_start = run_start + 2 * width) {
+            let run_middle = run_start + width < count ? run_start + width : count;
+            let run_end = run_start + 2 * width < count ? run_start + 2 * width : count;
+            let left = run_start;
+            let right = run_middle;
+            for merge (let position = run_start; position < run_end; position = position + 1) {
+                let first = left < run_middle
+                    && (right >= run_end
+                        || tzdb_cmp_ignore_ascii_case(outputs[order[left]].name, outputs[order[right]].name) <= 0i8);
+                if (first) {
+                    merged[position] = order[left];
+                    left = left + 1;
+                } else {
+                    merged[position] = order[right];
+                    right = right + 1;
+                }
             }
         }
-        for back (let i = 0; i < n; i = i + 1) { idx[i] = tmp[i]; }
+        for back (let i = 0; i < count; i = i + 1) { order[i] = merged[i]; }
     }
-    return idx;
+    return order;
     """,
 )
 
-zfn(
+zicc_function(
     "tzdb_bundle_compile(files: list_text) -> tzdb_bundle !",
     r"""
-    let out = zic_compile(files);
-    let order = tzdb_bundle_sorted(out);
+    let outputs = zic_compile(files);
+    let order = tzdb_bundle_sorted(outputs);
     let names = newlist(text);
     let tzifs = newlist(bytes);
     let index = newlist(i64);
     for each (let i = 0; i < len(order); i = i + 1) {
-        let o = out[order[i]];
-        push(names, o.name);
+        let output = outputs[order[i]];
+        push(names, output.name);
         // the stored data with the same bytes, else this one's, stored
         let found = block find {
             for stored (let j = 0; j < len(tzifs); j = j + 1) {
-                if (bytes_eq(tzifs[j], o.tzif)) { yield find j; }
+                if (bytes_equal(tzifs[j], output.tzif)) { yield find j; }
             }
-            push(tzifs, o.tzif);
+            push(tzifs, output.tzif);
             yield find len(tzifs) - 1;
         };
         push(index, found);

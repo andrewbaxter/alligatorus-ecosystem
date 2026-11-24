@@ -10,7 +10,7 @@ from ..att_files import main
 from ..registry import builds_of, file_of
 from . import table
 
-DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "jiff"
+DIRECTORY = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "jiff"
 
 
 def _test(name, build):
@@ -32,4 +32,4 @@ def test_files():
     return dict(_test(name, build) for name in names for build in builds_of(name) or (None,))
 
 
-main("builders.jiff", DIR, test_files(), ["jiff-*-test-*.att"])
+main("builders.jiff", DIRECTORY, test_files(), ["jiff-*-test-*.att"])
