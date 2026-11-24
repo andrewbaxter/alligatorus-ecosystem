@@ -22,7 +22,7 @@ PIECES = [
     "array_begin",
     "array_end",
 ]
-# ERR_<step> builds one step that must fail to compile: a parser carried out of the block holding its text
+# ERROR_<step> builds one step that must fail to compile: a parser carried out of the block holding its text
 # (`parser_escape`: the text drops while the parser's loan on it lives), the text changed while a parser over it lives
 # (`text_mut`), a byte vec used after it moved into a writer (`writer_moved`), and a writer used after `into` consumed
 # it (`writer_into`).
@@ -67,7 +67,8 @@ def _json_bindings(builder, top, lib_file, vec_file, slice_file, u8_type):
 
 
 def _error_step(builder, error_step, doc):
-    """The step of ERR_STEPS `error_step` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
+    """The step of ERROR_STEPS `error_step` (must fail to compile) over the document `doc` (a (pointer, length)
+    pair)."""
 
     def call(name, *arguments):
         return builder.call(_lowered(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -250,7 +251,7 @@ def module(builder, mode=APP):
         )
 
     docs = [(_lowered(builder, f"document_{i}"), builder.number(len(doc.encode()))) for i, doc in enumerate(DOCS)]
-    error_step = mode[4:] if mode.startswith("err_") else None
+    error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     if error_step is not None:
         mode = APP
     body = builder.sequence(_body(builder, docs, write_byte, "t_i32", error_step), builder.return_(builder.number(0)))

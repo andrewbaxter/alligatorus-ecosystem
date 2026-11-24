@@ -3,7 +3,7 @@ library's owning constructor): an owned vec made by its constructor, filled, rea
 borrow types (the vec type's `ref`/`mut`) and dropped at the end; the exit status is the number of failed
 checks. Its builder is not one of registry.py's `SYS_IMPORTERS`: it could not import the sys files.
 
-ERR_<name> builds one use of the sys-only surface, which the public surface refuses (the build fails): adopting a
+ERROR_<name> builds one use of the sys-only surface, which the public surface refuses (the build fails): adopting a
 raw value as an owned one (`adopt`: `destructor.adopt` of the vec type), making an owned type over a raw under
 (`type`: `destructor.type`), and reading the raw pointer out of an owned vec (`raw`: `values.raw()`) or giving up its
 ownership (`forget`: `values.forget()`), the fields only the sys surface's keys name."""
@@ -19,7 +19,7 @@ def _lower_use(builder, name):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     setup = []
     llvm_setup(builder, setup)
     setup.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))

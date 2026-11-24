@@ -1,12 +1,12 @@
 """css-test.atz: a stylesheet through css.atz and css-classes.atz, written as a dir: style.css, its source map and
 the frame sidecar (tests/css/css-test.att compares the text and checks the map).
 
-Variants (`kind`): `app` the stylesheet; `err_*` one misuse each, every one a build failure: `err_value` a value
-its property's syntax refuses, `err_range` a negative padding (its syntax's range is `[0,∞]`), `err_prop` an unknown
-property, `err_ident` a dynamic string that is not an identifier, `err_unit` a percentage where the property takes
-only lengths, `err_prose` a value a prose-defined type refuses (`<timeline-range-name>`), `err_urange` a dynamic
-string that is not a unicode range, `err_at` a block at-rule used as a statement, `err_desc` a property inside
-`@font-face` (not one of its descriptors).
+Variants (`kind`): `app` the stylesheet; `error_*` one misuse each, every one a build failure: `error_value` a value
+its property's syntax refuses, `error_range` a negative padding (its syntax's range is `[0,∞]`), `error_property` an
+unknown property, `error_identifier` a dynamic string that is not an identifier, `error_unit` a percentage where the
+property takes only lengths, `error_prose` a value a prose-defined type refuses (`<timeline-range-name>`),
+`error_unicode_range` a dynamic string that is not a unicode range, `error_at` a block at-rule used as a statement,
+`error_description` a property inside `@font-face` (not one of its descriptors).
 """
 
 from ..eco_mb import entry
@@ -556,17 +556,17 @@ def module(builder, kind):
                 ),
             )
         )
-    if kind == "err_value":
+    if kind == "error_value":
         top.append(
             _rule(builder, builder.use("sheet"), "a", _declaration(builder, "display", _number_as(builder, 3, "px")))
         )
-    if kind == "err_prop":
+    if kind == "error_property":
         top.append(
             _rule(
                 builder, builder.use("sheet"), "a", _declaration(builder, "colr", _string_as(builder, "red", "ident"))
             )
         )
-    if kind == "err_ident":
+    if kind == "error_identifier":
         top.append(builder.let("word", builder.concatenate(builder.string("a"), builder.string(" b"))))
         top.append(
             _rule(
@@ -576,7 +576,7 @@ def module(builder, kind):
                 _declaration(builder, "color", _as(builder, builder.use("word"), "ident")),
             )
         )
-    if kind == "err_unit":
+    if kind == "error_unit":
         top.append(
             _rule(
                 builder,
@@ -585,13 +585,13 @@ def module(builder, kind):
                 _declaration(builder, "border-width", _number_as(builder, 5, "percentage")),
             )
         )
-    if kind == "err_range":
+    if kind == "error_range":
         top.append(
             _rule(
                 builder, builder.use("sheet"), "a", _declaration(builder, "padding-top", _number_as(builder, -1, "px"))
             )
         )
-    if kind == "err_prose":
+    if kind == "error_prose":
         top.append(
             _rule(
                 builder,
@@ -605,7 +605,7 @@ def module(builder, kind):
                 ),
             )
         )
-    if kind == "err_urange":
+    if kind == "error_unicode_range":
         top.append(builder.let("unicode_range", builder.concatenate(builder.string("U+"), builder.string("GG"))))
         top.append(
             _rule(
@@ -615,14 +615,14 @@ def module(builder, kind):
                 _declaration(builder, "color", _as(builder, builder.use("unicode_range"), "urange")),
             )
         )
-    if kind == "err_at":
+    if kind == "error_at":
         top.append(
             builder.call(
                 _css(builder, "at_statement"),
                 builder.tuple(builder.use("sheet"), builder.string("@media"), builder.string("print")),
             )
         )
-    if kind == "err_desc":
+    if kind == "error_description":
         top.append(
             builder.call(
                 _css(builder, "at_declarations"),

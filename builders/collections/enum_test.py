@@ -2,15 +2,15 @@
 (with and without a fallback), compared with `==`, bound and assigned, passed to and returned from a function, and
 stored in a vec. It prints `fail N` per failed check and exits with the number of failed checks.
 
-enum-test-err-set.atz (mode `err_set`) must fail to build: a dynamic i32 assigned to an enumeration binding.
-enum-test-err.atz (mode `err`) must fail to build: a match over an enumeration missing a variant and without a
+enum-test-err-set.atz (mode `error_set`) must fail to build: a dynamic i32 assigned to an enumeration binding.
+enum-test-err.atz (mode `error`) must fail to build: a match over an enumeration missing a variant and without a
 fallback."""
 
 from ..llvm.app import AppTest
 from ..root_mode import APP
 
-ERROR = "err"
-ERROR_SET = "err_set"
+ERROR = "error"
+ERROR_SET = "error_set"
 NAMES = ("red", "green", "blue")
 
 

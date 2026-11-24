@@ -13,7 +13,7 @@ payload reaches nothing) and the `some` arm (its payload binding drops), with an
 moves out after the match (`match_*`), and the `none` arm borrows the option mutably again inside the match
 (`match_arm`).
 
-ERR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
+ERROR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
 reassigned (`set`) or borrowed mutably (`mut`) while a result holds a shared loan on it, read while a result holds a
 mutable loan on it (`read`), a result passed where an owned record without its loans is taken (`pass`) or bound as
 that type (`typed`), the block reassigned while a result moved on from the first still lives (`moved`), a result
@@ -31,7 +31,7 @@ from .. import target_mb
 from ..llvm.app import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
-ERR_STEPS = [
+ERROR_STEPS = [
     "move",
     "set",
     "mut",
@@ -75,7 +75,7 @@ def _lower_use(builder, name):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))

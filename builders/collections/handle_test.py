@@ -2,13 +2,13 @@
 with `==` and `!=`, bound and assigned, passed to and returned from a function, and stored in a vec. It prints
 `fail N` per failed check and exits with the number of failed checks.
 
-handle-test-err.atz (mode `err`) must fail to build: an integer literal cast to a handle type.
+handle-test-err.atz (mode `error`) must fail to build: an integer literal cast to a handle type.
 """
 
 from ..llvm.app import AppTest
 from ..root_mode import APP
 
-ERROR = "err"
+ERROR = "error"
 
 
 def _checks(builder, lower_use, check, bump):

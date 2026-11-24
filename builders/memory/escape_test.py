@@ -12,16 +12,15 @@ to the
   of its borrowed record parameter and yielding `borrow.value as mut` out of its labeled body, assigned through by the
   caller.
 
-ERR_MODES each build one function that must fail to compile. Returns: a function returning a borrow of its own owned
-local i32 typed as the plain `lifetimes.ref(i32)` (`ret_local_ref`) or `lifetimes.mut(i32)` (`ret_local_mut`), and
-of its own owned block typed as the plain `lifetimes.ref/mut` of the block's under pointer (`ret_owned_ref`,
-`ret_owned_mut`); a borrow of a field of its own owned local record typed as the plain `lifetimes.mut(i32)`
-(`ret_field`); a reborrow of its own owned local through a borrow binding of it (`ret_through_owned`: the owner
-dies with the function); a reborrow through a borrow binding of its plain borrow parameter (`ret_through_param`: a
-parameter binding is a root, nothing past it is known). Blocks: a labeled block's result borrowing a binding of
-that block (dropped at its end), an owned local i32 (`block_local`), an owned block (`block_owned`), a field of an
-owned local record (`block_field`), a reborrow through a borrow binding of the block's owned local
-(`block_through_owned`).
+ERROR_MODES each build one function that must fail to compile. Returns: a function returning a borrow of its own owned
+local i32 typed as the plain `lifetimes.ref(i32)` (`return_local_ref`) or `lifetimes.mut(i32)` (`return_local_mut`), and
+of its own owned block typed as the plain `lifetimes.ref/mut` of the block's under pointer (`return_owned_ref`,
+`return_owned_mut`); a borrow of a field of its own owned local record typed as the plain `lifetimes.mut(i32)`
+(`return_field`); a reborrow of its own owned local through a borrow binding of it (`return_through_owned`: the owner
+dies with the function); a reborrow through a borrow binding of its plain borrow parameter (`return_through_parameter`:
+a parameter binding is a root, nothing past it is known). Blocks: a labeled block's result borrowing a binding of that
+block (dropped at its end), an owned local i32 (`block_local`), an owned block (`block_owned`), a field of an owned
+local record (`block_field`), a reborrow through a borrow binding of the block's owned local (`block_through_owned`).
 """
 
 from ..eco_mb import entry
@@ -29,14 +28,14 @@ from ..llvm.app import fails_check, func, lifetime_func_deps, llvm_setup, main_f
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = [
-    "ret_local_ref",
-    "ret_local_mut",
-    "ret_owned_ref",
-    "ret_owned_mut",
-    "ret_field",
-    "ret_through_owned",
-    "ret_through_param",
+ERROR_MODES = [
+    "return_local_ref",
+    "return_local_mut",
+    "return_owned_ref",
+    "return_owned_mut",
+    "return_field",
+    "return_through_owned",
+    "return_through_parameter",
     "block_local",
     "block_owned",
     "block_field",
@@ -52,7 +51,7 @@ def _function_type(builder, parameters, result):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
@@ -254,23 +253,23 @@ def module(builder, mode=APP):
             ),
             builder.return_(builder.use("fails")),
         ]
-    elif error.startswith("ret_"):
+    elif error.startswith("return_"):
         result_type, statements = {
-            "ret_local_ref": (
+            "return_local_ref": (
                 "i32_reference",
                 [
                     local("number", builder.use("value")),
                     builder.return_(builder.module_builder.as_(builder.use("number"), lower_use("i32_reference"))),
                 ],
             ),
-            "ret_local_mut": (
+            "return_local_mut": (
                 "i32_mutable",
                 [
                     local("number", builder.use("value")),
                     builder.return_(builder.module_builder.as_(builder.use("number"), lower_use("i32_mutable"))),
                 ],
             ),
-            "ret_owned_ref": (
+            "return_owned_ref": (
                 "pointer_void_reference",
                 [
                     *block("owned", builder.use("value")),
@@ -279,7 +278,7 @@ def module(builder, mode=APP):
                     ),
                 ],
             ),
-            "ret_owned_mut": (
+            "return_owned_mut": (
                 "pointer_void_mutable",
                 [
                     *block("owned", builder.use("value")),
@@ -288,7 +287,7 @@ def module(builder, mode=APP):
                     ),
                 ],
             ),
-            "ret_field": (
+            "return_field": (
                 "i32_mutable",
                 [
                     rec_local("record"),
@@ -299,7 +298,7 @@ def module(builder, mode=APP):
                     ),
                 ],
             ),
-            "ret_through_owned": (
+            "return_through_owned": (
                 "i32_mutable",
                 [
                     local("number", builder.use("value")),
@@ -307,12 +306,12 @@ def module(builder, mode=APP):
                     builder.return_(as_mut(builder.use("borrow"))),
                 ],
             ),
-            "ret_through_param": (
+            "return_through_parameter": (
                 "i32_mutable",
                 [builder.let("borrow", as_mut(builder.use("value"))), builder.return_(as_mut(builder.use("borrow")))],
             ),
         }[error]
-        parameter_type = "i32_mutable" if error == "ret_through_param" else "t_i32"
+        parameter_type = "i32_mutable" if error == "return_through_parameter" else "t_i32"
         top.append(
             builder.let(
                 "bad_function_type", _function_type(builder, [builder.use(parameter_type)], builder.use(result_type))
@@ -321,7 +320,7 @@ def module(builder, mode=APP):
         plain("bad", ["value"], "bad_function_type", *statements)
         argument = (
             builder.sequence(local("number", i32(1)), as_mut(builder.use("number")))
-            if error == "ret_through_param"
+            if error == "return_through_parameter"
             else i32(1)
         )
         checks = [builder.let("result", plain_call("bad", argument)), builder.return_(i32(0))]

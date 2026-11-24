@@ -2,18 +2,18 @@
 earlier one level 0 and the later one level 1 (so drops happen in descending level order) and prints `ok`; before
 that it takes a level reference to the first owner in a block, uses it there and reassigns the owner after the block
 (the reference, a borrow of the owner binding, has dropped), and passes a level reference through a plain function
-returning its level parameter. ERR assigns the levels the other way round, so the
-level-0 owner is dropped while the level-1 owner is alive; ERR_REASSIGN reassigns an owner while a level reference
-derived from it is bound; ERR_RETURN returns a level reference to a function-local owner from a plain function: each
-must fail to compile (the ERR modes log the rendered IR instead of building)."""
+returning its level parameter. ERROR assigns the levels the other way round, so the
+level-0 owner is dropped while the level-1 owner is alive; ERROR_REASSIGN reassigns an owner while a level reference
+derived from it is bound; ERROR_RETURN returns a level reference to a function-local owner from a plain function: each
+must fail to compile (the ERROR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, typed_func_dep
 from .. import target_mb
 
-ERR = "err"
-ERR_REASSIGN = "err_reassign"
-ERR_RETURN = "err_return"
+ERROR = "error"
+ERROR_REASSIGN = "error_reassign"
+ERROR_RETURN = "error_return"
 
 
 def _lower_use(builder, name):
@@ -254,9 +254,9 @@ def module(builder, mode):
             )
         )
         top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
-    elif mode in (ERR, ERR_REASSIGN, ERR_RETURN):
+    elif mode in (ERROR, ERROR_REASSIGN, ERROR_RETURN):
         function_type = builder.use("void_function_type")
-        if mode == ERR:
+        if mode == ERROR:
             # `later` (dropped first) is given the longer level 0 while `earlier` keeps level 1: dropping `later`
             # violates the order.
             body = builder.sequence(
@@ -270,7 +270,7 @@ def module(builder, mode):
                     builder.module_builder.as_(builder.use("earlier"), _lower_use(builder, "level_1")),
                 ),
             )
-        elif mode == ERR_REASSIGN:
+        elif mode == ERROR_REASSIGN:
             # `earlier` is reassigned while `level_0_reference`, a level reference derived from it, is bound (and used
             # after)
             body = builder.sequence(

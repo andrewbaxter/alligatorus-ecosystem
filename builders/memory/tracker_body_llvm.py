@@ -2,7 +2,7 @@
 and branching, and calls `make_blocks`, a function with owned blocks and a branch of its own, compiled at that first
 call, inside main's body. The borrow tracker's state is each root binding's own: `make_blocks`'s bindings and branches
 leave main's bindings as they were, so main's next fresh binding and its branch are checked against main's own.
-Its exit status is 0. ERR_BORROW borrows a block of main's right after that first call and moves the block out
+Its exit status is 0. ERROR_BORROW borrows a block of main's right after that first call and moves the block out
 while the borrow is alive, which must fail to compile: the borrow is main's, on main's binding, whatever `make_blocks`'s
 compile did meanwhile."""
 
@@ -12,7 +12,7 @@ from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 
 LOOP = "loop"
-ERR_BORROW = "err_borrow"
+ERROR_BORROW = "error_borrow"
 
 
 def module(builder, mode=LOOP):
@@ -58,7 +58,7 @@ def module(builder, mode=LOOP):
         kit.call("peek", use("first_block")),
         kit.ret(use("number")),
     )
-    if mode == ERR_BORROW:
+    if mode == ERROR_BORROW:
         body = builder.sequence(
             builder.let("outer_block", block()),
             builder.let("result", kit.call("make_blocks", kit.num(2, "t_i32"))),

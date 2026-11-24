@@ -58,7 +58,7 @@ def module(builder, case):
             ),
             builder.call(builder.lower(builder.use("log")), builder.field(builder.use("point_value"), "undeclared")),
         )
-    elif case == "arg":
+    elif case == "argument":
         staged = builder.call(builder.lower(builder.use("log")), number_value)
     elif case == "union":
         top.append(
@@ -68,7 +68,7 @@ def module(builder, case):
             )
         )
         staged = builder.sequence()
-    elif case == "cond":
+    elif case == "condition":
         staged = builder.if_only(number_value, builder.call(builder.lower(builder.use("log")), builder.string("x")))
     elif case == "untyped":
         top.append(

@@ -30,7 +30,7 @@ the block)
   (`landed_both(value)`: `block_share(land(owned_block as ref), owned_block as ref)`, the landing value holding the
   block's shared borrow until the call has it): 2 on 1.
 
-ERR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
+ERROR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
 (the frame can be spawned or stored: nothing bounds how long it holds the borrow), `init` the same in a frame
 allocation `init` fills, `owned_new` an owned block's borrow in a frame by value, and `twice_held` passes the same
 owned block to both mutable borrows of `block_pair` in one awaited call (the first is held by the call while the second
@@ -39,8 +39,8 @@ is taken). Plain functions, called from `main`: `twice_held_plain` the same in a
 mutable borrow and moved, the two arguments of one call (`block_move`: the borrow would outlive the move),
 `cast_mut_use` the block cast to a mutable borrow and read (its mark, a shared use), the two arguments of one call
 (`block_mutable_use`: the cast's reservation is mutable, so it excludes the read), `cast_mut_ref` the block cast to a
-mutable and to a shared borrow, the two arguments of `block_mixed`, `bcast_mut_use` and `bcast_mut_ref` the same two
-calls from a borrow binding (`borrow_bad(borrow)`, a mutable borrow parameter passed the block:
+mutable and to a shared borrow, the two arguments of `block_mixed`, `borrow_cast_mut_use` and `borrow_cast_mut_ref` the
+same two calls from a borrow binding (`borrow_bad(borrow)`, a mutable borrow parameter passed the block:
 `block_mutable_use(borrow as mut, marker(borrow))`, `block_mixed(borrow as mut, borrow as ref)`: the reborrow's
 reservation is mutable), `land_mut_use` the block's mutable borrow as a labeled block's result, read before the call has
 it (`block_mutable_use(land(owned_block as mut), marker(owned_block))`: the landing value holds the carried borrow until
@@ -59,11 +59,11 @@ PLAIN_ERRORS = [
     "cast_move",
     "cast_mut_use",
     "cast_mut_ref",
-    "bcast_mut_use",
-    "bcast_mut_ref",
+    "borrow_cast_mut_use",
+    "borrow_cast_mut_ref",
     "land_mut_use",
 ]
-ERR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRORS]
+ERROR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRORS]
 # PLAIN_ERRORS: the modes whose failing call is in a plain function (`bad`, called from `main`).
 
 
@@ -75,7 +75,7 @@ def _function_type(builder, parameters, result):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
@@ -586,8 +586,14 @@ def module(builder, mode=APP):
                     ),
                 ),
             ],
-            "bcast_mut_use": [*block(), builder.let("result", plain_call("borrow_bad", builder.use("owned_block")))],
-            "bcast_mut_ref": [*block(), builder.let("result", plain_call("borrow_bad", builder.use("owned_block")))],
+            "borrow_cast_mut_use": [
+                *block(),
+                builder.let("result", plain_call("borrow_bad", builder.use("owned_block"))),
+            ],
+            "borrow_cast_mut_ref": [
+                *block(),
+                builder.let("result", plain_call("borrow_bad", builder.use("owned_block"))),
+            ],
             "land_mut_use": [
                 *block(),
                 builder.let(
@@ -617,7 +623,7 @@ def module(builder, mode=APP):
                     )
                 ),
             )
-        if error == "bcast_mut_use":
+        if error == "borrow_cast_mut_use":
             plain(
                 "borrow_bad",
                 ["borrow"],
@@ -630,7 +636,7 @@ def module(builder, mode=APP):
                     )
                 ),
             )
-        if error == "bcast_mut_ref":
+        if error == "borrow_cast_mut_ref":
             plain(
                 "borrow_bad",
                 ["borrow"],

@@ -382,4 +382,4 @@ def _kinds_test(builder):
 
 
 def module(builder, kind):
-    return {"lib": _lib, "test": _test, "kinds_lib": _kinds_lib, "kinds_test": _kinds_test}[kind](builder)
+    return {"library": _lib, "test": _test, "kinds_library": _kinds_lib, "kinds_test": _kinds_test}[kind](builder)

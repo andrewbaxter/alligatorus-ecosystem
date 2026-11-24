@@ -2,42 +2,42 @@
 frees it) and keeping a level reference to it in a record (record-llvm.atz) bound as a leveled type
 (`destructor.leveled`); its exit status is the number of destroy calls, expected 1. APP binds the block `owner`, a
 record `holder` at level 1 holding `owner as level_0` (the binding `owner` takes level 0) and a copy of that reference,
-and lets them drop in order. ERR_DROP (leveled-test-err-drop.atz) moves `owner` out while `holder` is alive, which must
-fail to compile (an owner of level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz)
-declares the record at level 0, not above its field's level, which must fail to compile. A level reference carries its
-root's provenance (its view, a borrow): ERR_RETURN returns a block-local owner `level_0_owner` as `level_0` from a
-plain function, ERR_CARRY carries `level_0_owner as level_0` out of the labeled block that drops `level_0_owner`,
-ERR_FRAME passes `level_0_owner as level_0` to a coroutine's `new` (the frame keeps it past the call); each must fail
-to compile. LAND (leveled-test-land.atz) lands level references of two levels at one `if` (the level type's `merge`):
-two more blocks `level_0_owner` (level 0) and `level_1_owner` (level 1, both assigned before the `if`: a level is
-assigned in every branch or none), `landing_0 = if c { level_0_owner as level_0 } else { level_1_owner as level_1 }`
-and `landing_1 = if c { level_1_owner as level_1 } else { level_0_owner as level_0 }`, each bound as `level_1` (a
-landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status is 3. ERR_LAND binds
-`landing_0` as the landing yields it and keeps it where level 1 is too short (a record whose field is `level_0`), which
-must fail to compile. READONLY (leveled-test-ro.atz) adds a block `level_0_owner` at level 0 of a second set
-`second_lifetime_set` (`second_level_0`/`second_level_1`) and a level 1 view of it (`level_0_owner as second_level_0
-as second_level_1`: a level reference converts to a higher level) bound as a read-only type over `second_level_1`
-(readonly.atz: a wrapper binding over the level binding, the only holder of a level of `second_lifetime_set`) and runs
-as APP does (exit status 2); ERR_READONLY_DROP moves `level_0_owner` out while that wrapped level 1 reference is alive,
-which must fail to compile (the wrapper forwards the levels its inner holds). ERR_PART_DROP binds the level 1 view as a
-part of a tuple (the target's composite binding, its parts bound part by part) and moves `level_0_owner` out while it
-is alive, which must fail to compile (a set's release scans the parts of a composite). The ERR modes log the rendered
-IR instead of building."""
+and lets them drop in order. ERROR_DROP (leveled-test-err-drop.atz) moves `owner` out while `holder` is alive, which
+must fail to compile (an owner of level 0 dropped while a value of level 1 is alive). ERROR_LEVEL
+(leveled-test-err-level.atz) declares the record at level 0, not above its field's level, which must fail to compile. A
+level reference carries its root's provenance (its view, a borrow): ERROR_RETURN returns a block-local owner
+`level_0_owner` as `level_0` from a plain function, ERROR_CARRY carries `level_0_owner as level_0` out of the labeled
+block that drops `level_0_owner`, ERROR_FRAME passes `level_0_owner as level_0` to a coroutine's `new` (the frame keeps
+it past the call); each must fail to compile. LAND (leveled-test-land.atz) lands level references of two levels at one
+`if` (the level type's `merge`): two more blocks `level_0_owner` (level 0) and `level_1_owner` (level 1, both assigned
+before the `if`: a level is assigned in every branch or none), `landing_0 = if c { level_0_owner as level_0 } else {
+level_1_owner as level_1 }` and `landing_1 = if c { level_1_owner as level_1 } else { level_0_owner as level_0 }`, each
+bound as `level_1` (a landing's reference lives as long as the shorter-lived arm: the higher level, 1); the exit status
+is 3. ERROR_LAND binds `landing_0` as the landing yields it and keeps it where level 1 is too short (a record whose
+field is `level_0`), which must fail to compile. READONLY (leveled-test-ro.atz) adds a block `level_0_owner` at level 0
+of a second set `second_lifetime_set` (`second_level_0`/`second_level_1`) and a level 1 view of it (`level_0_owner as
+second_level_0 as second_level_1`: a level reference converts to a higher level) bound as a read-only type over
+`second_level_1` (readonly.atz: a wrapper binding over the level binding, the only holder of a level of
+`second_lifetime_set`) and runs as APP does (exit status 2); ERROR_READONLY_DROP moves `level_0_owner` out while that
+wrapped level 1 reference is alive, which must fail to compile (the wrapper forwards the levels its inner holds).
+ERROR_PART_DROP binds the level 1 view as a part of a tuple (the target's composite binding, its parts bound part by
+part) and moves `level_0_owner` out while it is alive, which must fail to compile (a set's release scans the parts of a
+composite). The error modes log the rendered IR instead of building."""
 
 from .. import target_mb
 from ..llvm.app import frame_dep, func, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
-ERR_DROP = "err_drop"
-ERR_LEVEL = "err_level"
-ERR_RETURN = "err_return"
-ERR_CARRY = "err_carry"
-ERR_FRAME = "err_frame"
+ERROR_DROP = "error_drop"
+ERROR_LEVEL = "error_level"
+ERROR_RETURN = "error_return"
+ERROR_CARRY = "error_carry"
+ERROR_FRAME = "error_frame"
 LAND = "land"
-ERR_LAND = "err_land"
-READONLY = "ro"
-ERR_READONLY_DROP = "err_ro_drop"
-ERR_PART_DROP = "err_part_drop"
+ERROR_LAND = "error_land"
+READONLY = "readonly"
+ERROR_READONLY_DROP = "error_readonly_drop"
+ERROR_PART_DROP = "error_part_drop"
 EXPECTED_DESTROYS = 1
 
 
@@ -174,7 +174,7 @@ def module(builder, mode):
     )
     top.append(builder.let("record_type", builder.field(builder.use("record_parts"), "type")))
     top.append(builder.let("record_new", builder.field(builder.use("record_parts"), "new")))
-    # The record as an owned type at level 1 (ERR_LEVEL: at level 0, not above its field's level).
+    # The record as an owned type at level 1 (ERROR_LEVEL: at level 0, not above its field's level).
     top.append(
         builder.let(
             "record_leveled",
@@ -183,13 +183,13 @@ def module(builder, mode):
                 builder.record(
                     builder.entry("type", builder.use("record_type")),
                     builder.entry("set", builder.use("lifetime_set")),
-                    builder.entry("level", builder.number(0 if mode == ERR_LEVEL else 1)),
+                    builder.entry("level", builder.number(0 if mode == ERROR_LEVEL else 1)),
                 ),
             ),
         )
     )
     top.append(builder.let("record_leveled_type", builder.field(builder.use("record_leveled"), "type")))
-    if mode in (READONLY, ERR_READONLY_DROP, ERR_PART_DROP):
+    if mode in (READONLY, ERROR_READONLY_DROP, ERROR_PART_DROP):
         # a second set, `second_lifetime_set`: the wrapped reference is its only level 1 holder
         top.append(
             builder.let(
@@ -217,7 +217,7 @@ def module(builder, mode):
                     ),
                 )
             )
-    if mode in (READONLY, ERR_READONLY_DROP):
+    if mode in (READONLY, ERROR_READONLY_DROP):
         top.append(builder.let("readonly", builder.import_local("readonly", "readonly.atz")))
         top.append(
             builder.let(
@@ -238,7 +238,7 @@ def module(builder, mode):
     def as_level_0(name):
         return builder.module_builder.as_(builder.use(name), _lower_use(builder, "level_0"))
 
-    if mode == ERR_RETURN:
+    if mode == ERROR_RETURN:
         top.append(
             typed_func_dep(
                 builder,
@@ -250,7 +250,7 @@ def module(builder, mode):
                 builder.sequence(owned_block("level_0_owner"), builder.return_(as_level_0("level_0_owner"))),
             )
         )
-    if mode == ERR_FRAME:
+    if mode == ERROR_FRAME:
         top.append(
             builder.let(
                 "keep_function_type",
@@ -301,9 +301,9 @@ def module(builder, mode):
         # a copy of the reference, read back from the record: live at level 0 until its block ends
         builder.let("copy", builder.field(builder.use("holder"), "reference")),
     ]
-    if mode == ERR_DROP:
+    if mode == ERROR_DROP:
         uses.append(builder.let("moved", builder.call(builder.field(builder.use("owner"), "move"), builder.tuple())))
-    if mode in (READONLY, ERR_READONLY_DROP, ERR_PART_DROP):
+    if mode in (READONLY, ERROR_READONLY_DROP, ERROR_PART_DROP):
         # `level_0_owner` takes level 0 of `second_lifetime_set`; its level 1 view lives behind a wrapper binding:
         # read-only over `second_level_1` (readonly's binding over the level binding) or a tuple's part (the target's
         # composite binding)
@@ -312,7 +312,7 @@ def module(builder, mode):
             _lower_use(builder, "second_level_1"),
         )
         uses.append(owned_block("level_0_owner"))
-        if mode == ERR_PART_DROP:
+        if mode == ERROR_PART_DROP:
             uses.append(
                 builder.let(
                     "tuple_holder",
@@ -333,9 +333,9 @@ def module(builder, mode):
             uses.append(
                 builder.let("moved", builder.call(builder.field(builder.use("level_0_owner"), "move"), builder.tuple()))
             )
-    if mode == ERR_RETURN:
+    if mode == ERROR_RETURN:
         uses.append(builder.let("leaked", builder.call(_lower_use(builder, "leak"), builder.tuple())))
-    if mode == ERR_CARRY:
+    if mode == ERROR_CARRY:
         uses.append(
             builder.let(
                 "carried",
@@ -348,7 +348,7 @@ def module(builder, mode):
                 ),
             )
         )
-    if mode == ERR_FRAME:
+    if mode == ERROR_FRAME:
         uses.append(owned_block("level_0_owner"))
         uses.append(
             builder.let(
@@ -356,7 +356,7 @@ def module(builder, mode):
                 builder.call(builder.lower(builder.field(builder.use("keep"), "new")), as_level_0("level_0_owner")),
             )
         )
-    if mode in (LAND, ERR_LAND):
+    if mode in (LAND, ERROR_LAND):
         # a dynamic condition (no destroy has run yet): either arm may arrive
         condition = builder.equal(cell(), builder.number(0))
 

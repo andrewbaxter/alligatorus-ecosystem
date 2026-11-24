@@ -17,7 +17,7 @@ from ..target_mb import library_coroutine_dependency
 from ..root_mode import APP, root_mode_finish
 
 LIBRARY = "llvm-coro-dep-lib.atz"
-LIBRARY_PART = "lib"
+LIBRARY_PART = "library"
 APP_PART = "app"
 
 

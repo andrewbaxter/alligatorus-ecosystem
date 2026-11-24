@@ -35,20 +35,24 @@ owned   parameter; an owned type over a record with no owned field bound to anot
 - lifetime functions (lifetimes.atz's `input`/`output`/`call_of`): a result held while its owner lives, results as
   temporaries, a nested call's result returned, a result over two inputs.
 
-ERR_<step> builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
-moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); an
-owned option field moved out with `move()` twice (`fmv2`), in one branch only (`fmvbr1`) or the record used whole
-after it (`fmvw`); a union used whole after a case moved its payload out (`umuse`); a field taken as owned (moved
-out) through a whole borrow of the record (`bwmv`) or through a borrowed record parameter (`bpmv`); a union's record
-payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through a whole borrow of the union; a temporary
-owned record passed directly to a parameter taking its borrow (`ptmp`: a borrow needs a binding); a vec element
-bound in place (`vbind`); lifetime functions: two mutable results of one owner at once (`lftwo`), the owner
-reassigned while a result lives (`lfset`), a local's borrow returned (`lfbad`), a nested call's result held while
-the owner is used again (`lfnest2`), one of two inputs reassigned while the result lives (`lftwoin2`), a shared
-input as a mutable result (`lfrefmut`), a call over a call's result held while the owner is used again (`lfchain`:
-the inner result's loans carry over); while a case's payload borrow of a vec element lives: the payload taken whole
-(`upmv`) or its owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec
-moved away (`upout`); a payload reached through a shared borrow of the vec assigned (`upshset`).
+ERROR_<step> builds one step that must fail to compile: an owned binding used after its move (`use_after_move`); a field
+moved out twice (`field_move_twice`) or the record used whole after it (`field_move_whole_use`); a field moved out in
+one branch only (`field_move_one_branch`); an owned option field moved out with `move()` twice (`option_move_twice`), in
+one branch only (`option_move_one_branch`) or the record used whole after it (`option_move_whole_use`); a union used
+whole after a case moved its payload out (`union_move_use`); a field taken as owned (moved out) through a whole borrow
+of the record (`whole_borrow_move`) or through a borrowed record parameter (`borrowed_parameter_move`); a union's record
+payload taken whole (`union_whole_borrow_move`) or its owned field taken (`union_borrow_field_move`) through a whole
+borrow of the union; a temporary owned record passed directly to a parameter taking its borrow
+(`temporary_to_borrow_parameter`: a borrow needs a binding); a vec element bound in place (`vec_element_bind`); lifetime
+functions: two mutable results of one owner at once (`lifetime_two_mutable`), the owner reassigned while a result lives
+(`lifetime_owner_set`), a local's borrow returned (`lifetime_local_returned`), a nested call's result held while the
+owner is used again (`lifetime_nested_use`), one of two inputs reassigned while the result lives
+(`lifetime_two_inputs_set`), a shared input as a mutable result (`lifetime_shared_as_mutable`), a call over a call's
+result held while the owner is used again (`lifetime_chain_use`: the inner result's loans carry over); while a case's
+payload borrow of a vec element lives: the payload taken whole (`payload_borrow_move`) or its owned field taken
+(`payload_borrow_field_move`), the vec pushed to (`payload_borrow_push`), the element removed (`payload_borrow_remove`),
+the vec moved away (`payload_borrow_vec_move`); a payload reached through a shared borrow of the vec assigned
+(`payload_shared_set`).
 
 A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type
 computes its `ref` for it), so a whole borrow of a plain record with an owned field arises only through parameters and
@@ -60,33 +64,33 @@ from ..llvm.app import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERROR_STEPS = [
-    "ouse",
-    "pm2",
-    "pmw",
-    "br1",
-    "umuse",
-    "vbind",
-    "lftwo",
-    "lfset",
-    "lfbad",
-    "lfnest2",
-    "lftwoin2",
-    "lfrefmut",
-    "lfchain",
-    "fmv2",
-    "fmvbr1",
-    "fmvw",
-    "bwmv",
-    "bpmv",
-    "ptmp",
-    "ubwmv",
-    "ubfmv",
-    "upmv",
-    "upfmv",
-    "uppush",
-    "uprm",
-    "upout",
-    "upshset",
+    "use_after_move",
+    "field_move_twice",
+    "field_move_whole_use",
+    "field_move_one_branch",
+    "union_move_use",
+    "vec_element_bind",
+    "lifetime_two_mutable",
+    "lifetime_owner_set",
+    "lifetime_local_returned",
+    "lifetime_nested_use",
+    "lifetime_two_inputs_set",
+    "lifetime_shared_as_mutable",
+    "lifetime_chain_use",
+    "option_move_twice",
+    "option_move_one_branch",
+    "option_move_whole_use",
+    "whole_borrow_move",
+    "borrowed_parameter_move",
+    "temporary_to_borrow_parameter",
+    "union_whole_borrow_move",
+    "union_borrow_field_move",
+    "payload_borrow_move",
+    "payload_borrow_field_move",
+    "payload_borrow_push",
+    "payload_borrow_remove",
+    "payload_borrow_vec_move",
+    "payload_shared_set",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -176,7 +180,7 @@ def _lower_use(builder, name):
 
 
 def module(builder, mode=APP):
-    error_step = mode[4:] if mode.startswith("err_") else None
+    error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
@@ -570,7 +574,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    if error_step == "bpmv":
+    if error_step == "borrowed_parameter_move":
         # a field taken as owned through a borrowed record parameter
         top.append(
             function_dependency(
@@ -680,7 +684,7 @@ def module(builder, mode=APP):
             )
         ),
     )
-    if error_step == "lfbad":
+    if error_step == "lifetime_local_returned":
         # a local's borrow returned
         lifetime_function(
             "bad_local",
@@ -694,7 +698,7 @@ def module(builder, mode=APP):
                 ),
             ),
         )
-    if error_step == "lfrefmut":
+    if error_step == "lifetime_shared_as_mutable":
         # a shared input as a mutable result
         lifetime_function(
             "shared_as_mut",
@@ -881,11 +885,11 @@ def module(builder, mode=APP):
             ),
             # a temporary owned record passed directly to a parameter taking its borrow: refused (a borrow needs a
             # binding, or the owner moves into an owned parameter)
-            "ptmp": builder.sequence(call("owned_borrow_sink", row("owned_row_own"))),
-            "bpmv": builder.sequence(
+            "temporary_to_borrow_parameter": builder.sequence(call("owned_borrow_sink", row("owned_row_own"))),
+            "borrowed_parameter_move": builder.sequence(
                 builder.let("row_value", row("owned_row_own")), call("parameter_move", builder.use("row_value"))
             ),
-            "bwmv": builder.sequence(
+            "whole_borrow_move": builder.sequence(
                 builder.let("row_value", row("owned_row_own")),
                 builder.let(
                     "borrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "owned_row_ref"))
@@ -948,22 +952,22 @@ def module(builder, mode=APP):
                 builder.let("borrow", block()), builder.let("second_borrow", builder.use("borrow"))
             ),
             "opass": builder.sequence(builder.let("borrow", block()), call("block_sink", builder.use("borrow"))),
-            "ouse": builder.sequence(
+            "use_after_move": builder.sequence(
                 builder.let("borrow", block()),
                 builder.let("second_borrow", builder.use("borrow")),
                 builder.let("third_borrow", builder.use("borrow")),
             ),
-            "pm2": builder.sequence(
+            "field_move_twice": builder.sequence(
                 builder.let("row_value", row()),
                 builder.let("borrow", builder.field(builder.use("row_value"), "block")),
                 builder.let("moved_block", builder.field(builder.use("row_value"), "block")),
             ),
-            "pmw": builder.sequence(
+            "field_move_whole_use": builder.sequence(
                 builder.let("row_value", row()),
                 builder.let("borrow", builder.field(builder.use("row_value"), "block")),
                 call("sink", builder.use("row_value")),
             ),
-            "br1": builder.sequence(
+            "field_move_one_branch": builder.sequence(
                 builder.let("row_value", row()),
                 builder.if_only(
                     builder.equal(cell(), builder.number(base)),
@@ -1016,7 +1020,7 @@ def module(builder, mode=APP):
                     call("row_union_row", row()), builder.sequence(builder.let("row_reborrow", builder.use("it")))
                 )
             ),
-            "umuse": builder.sequence(
+            "union_move_use": builder.sequence(
                 builder.let("union_value", call("row_union_row", row())),
                 match_row(builder.use("union_value"), builder.sequence(builder.let("row_reborrow", builder.use("it")))),
                 call("union_sink", builder.use("union_value")),
@@ -1107,8 +1111,9 @@ def module(builder, mode=APP):
                 ),
                 match_row(builder.use("union_value"), builder.sequence()),
             ),
-            # the payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through the borrow: refused
-            "ubwmv": builder.sequence(
+            # the payload taken whole (`union_whole_borrow_move`) or its owned field taken (`union_borrow_field_move`)
+            # through the borrow: refused
+            "union_whole_borrow_move": builder.sequence(
                 builder.let("union_value", call("row_union_row", row())),
                 builder.let(
                     "borrow",
@@ -1123,7 +1128,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "ubfmv": builder.sequence(
+            "union_borrow_field_move": builder.sequence(
                 builder.let("union_value", call("row_union_row", row())),
                 builder.let(
                     "borrow",
@@ -1243,11 +1248,12 @@ def module(builder, mode=APP):
                 ),
                 row_number_is(builder.field(first_element(builder.use("rows_value")), "union"), 8, 200 + number),
             ),
-            # refused while a case's payload borrow of a vec element lives: the payload taken whole (`upmv`) or its
-            # owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec moved
-            # away (`upout`: the borrow would outlive it); and a payload reached through a shared borrow of the vec
-            # assigned (`upshset`)
-            "upmv": builder.sequence(
+            # refused while a case's payload borrow of a vec element lives: the payload taken whole
+            # (`payload_borrow_move`) or its owned field taken (`payload_borrow_field_move`), the vec pushed to
+            # (`payload_borrow_push`), the element removed (`payload_borrow_remove`), the vec moved away
+            # (`payload_borrow_vec_move`: the borrow would outlive it); and a payload reached through a shared borrow of
+            # the vec assigned (`payload_shared_set`)
+            "payload_borrow_move": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
@@ -1259,7 +1265,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "upfmv": builder.sequence(
+            "payload_borrow_field_move": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
@@ -1274,7 +1280,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "uppush": builder.sequence(
+            "payload_borrow_push": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
@@ -1284,7 +1290,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "uprm": builder.sequence(
+            "payload_borrow_remove": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
@@ -1301,7 +1307,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "upout": builder.sequence(
+            "payload_borrow_vec_move": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 match_row(
@@ -1312,7 +1318,7 @@ def module(builder, mode=APP):
                     ),
                 ),
             ),
-            "upshset": builder.sequence(
+            "payload_shared_set": builder.sequence(
                 let_union_rows(),
                 push_union_row(),
                 builder.let(
@@ -1472,19 +1478,19 @@ def module(builder, mode=APP):
                     builder.sequence(builder.let("other_owner", move_option_field())),
                 ),
             ),
-            "fmv2": builder.sequence(
+            "option_move_twice": builder.sequence(
                 builder.let("row_value", option_row()),
                 builder.let("owner", move_option_field()),
                 builder.let("other_owner", move_option_field()),
             ),
-            "fmvbr1": builder.sequence(
+            "option_move_one_branch": builder.sequence(
                 builder.let("row_value", option_row()),
                 builder.if_only(
                     builder.equal(cell(), builder.number(base)),
                     builder.sequence(builder.let("owner", move_option_field())),
                 ),
             ),
-            "fmvw": builder.sequence(
+            "option_move_whole_use": builder.sequence(
                 builder.let("row_value", option_row()),
                 builder.let("owner", move_option_field()),
                 call("option_row_sink", builder.use("row_value")),
@@ -1502,7 +1508,7 @@ def module(builder, mode=APP):
             "vset": builder.sequence(
                 let_rows(), push_row(), builder.module_builder.set(first_row(), row()), check_inside(1)
             ),
-            "vbind": builder.sequence(let_rows(), push_row(), builder.let("row_value", first_row())),
+            "vec_element_bind": builder.sequence(let_rows(), push_row(), builder.let("row_value", first_row())),
             "vmv": builder.sequence(let_rows(), push_row(), builder.let("borrow", builder.field(first_row(), "block"))),
             "vpop": builder.sequence(
                 let_rows(),
@@ -1529,12 +1535,12 @@ def module(builder, mode=APP):
                     "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
                 ),
             ),
-            "lftwo": builder.sequence(
+            "lifetime_two_mutable": builder.sequence(
                 builder.let("owner", block()),
                 builder.let("row_value", call("identity", builder.use("owner"))),
                 builder.let("second_row", call("identity", builder.use("owner"))),
             ),
-            "lfset": builder.sequence(
+            "lifetime_owner_set": builder.sequence(
                 builder.let("owner", block()),
                 builder.let("row_value", call("identity", builder.use("owner"))),
                 builder.module_builder.set(builder.use("owner"), block()),
@@ -1554,12 +1560,12 @@ def module(builder, mode=APP):
                     "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
                 ),
             ),
-            "lfnest2": builder.sequence(
+            "lifetime_nested_use": builder.sequence(
                 builder.let("owner", block()),
                 builder.let("row_value", call("nested", builder.use("owner"))),
                 builder.let("second_row", call("identity", builder.use("owner"))),
             ),
-            "lfchain": builder.sequence(
+            "lifetime_chain_use": builder.sequence(
                 builder.let("owner", block()),
                 builder.let("row_value", call("identity", call("identity", builder.use("owner")))),
                 builder.let("second_row", call("identity", builder.use("owner"))),
@@ -1572,7 +1578,7 @@ def module(builder, mode=APP):
                     "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
                 ),
             ),
-            "lftwoin2": builder.sequence(
+            "lifetime_two_inputs_set": builder.sequence(
                 builder.let("owner", block()),
                 builder.let("other_owner", block()),
                 builder.let("row_value", call("either", builder.use("owner"), builder.use("other_owner"))),
@@ -1581,10 +1587,10 @@ def module(builder, mode=APP):
                     "reborrow", builder.module_builder.as_(builder.use("row_value"), _lower_use(builder, "block_ref"))
                 ),
             ),
-            "lfrefmut": builder.sequence(
+            "lifetime_shared_as_mutable": builder.sequence(
                 builder.let("owner", block()), builder.let("row_value", call("shared_as_mut", builder.use("owner")))
             ),
-            "lfbad": builder.sequence(
+            "lifetime_local_returned": builder.sequence(
                 builder.let("owner", block()), builder.let("row_value", call("bad_local", builder.use("owner")))
             ),
         }

@@ -17,7 +17,7 @@ FAILING = [
     "overlapping_range",
     "value_escapes_one_variant",
     "default_tag_unconsumed",
-    "param_outside_procedure",
+    "parameter_outside_procedure",
     "procedure_captures_outer_value",
 ]
 
@@ -303,7 +303,7 @@ def _case(builder, statements, case):
         statements.connect(field(enum_, "output"), statements.field(object_, "T1", "e"))
         statements.do(statements.inarybay_call("root", scope=scope, port=field(object_, "output")))
         statements.do(statements.inarybay_call("validate_schema", schema))
-    elif case == "param_outside_procedure":
+    elif case == "parameter_outside_procedure":
         statements.model([])
         scope = statements.scope(schema)
         statements.let(statements.inarybay_call("param", scope=scope, name=builder.string("x"), type=statements.u8()))

@@ -9,18 +9,19 @@ and gets the owned binding's tracking. The exit status is the number of failed c
   field itself lent to `set_i32` (a borrow reached from the owned root), and read in a function taking a shared borrow
   (`get_value`).
 
-ERR_MODES each build one use that must fail to compile. Over an owned local: `twice` lends it to both mutable parameters
-of one call (`pair`), `outlive` moves it out (its binding ends) while a mutable borrow of it is still used. Over plain
-values (no owned type: a plain value never converts to a borrow type): `plain_mut` and `plain_ref` borrow a plain local
-mutably and shared, `plain_record` lends a plain record to `set_value`, `plain_field` a plain record's field to
-`set_i32`, and `plain_param` a plain parameter to `set_i32`. Its builder is not one of registry.py's `SYS_IMPORTERS`.
+ERROR_MODES each build one use that must fail to compile. Over an owned local: `twice` lends it to both mutable
+parameters of one call (`pair`), `outlive` moves it out (its binding ends) while a mutable borrow of it is still used.
+Over plain values (no owned type: a plain value never converts to a borrow type): `plain_mut` and `plain_ref` borrow a
+plain local mutably and shared, `plain_record` lends a plain record to `set_value`, `plain_field` a plain record's field
+to `set_i32`, and `plain_parameter` a plain parameter to `set_i32`. Its builder is not one of registry.py's
+`SYS_IMPORTERS`.
 """
 
 from ..llvm.app import fails_check, func, llvm_setup, main_func
 from ..eco_mb import entry
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = ["twice", "outlive", "plain_mut", "plain_ref", "plain_record", "plain_field", "plain_param"]
+ERROR_MODES = ["twice", "outlive", "plain_mut", "plain_ref", "plain_record", "plain_field", "plain_parameter"]
 
 
 def _function_type(builder, parameters, result):
@@ -31,7 +32,7 @@ def _function_type(builder, parameters, result):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
@@ -209,7 +210,7 @@ def module(builder, mode=APP):
                 builder.let("plain_record", builder.module_builder.as_(record_value(1, 2), lower_use("record_type"))),
                 plain_call("set_i32", builder.field(builder.use("plain_record"), "value"), i32(5)),
             ],
-            "plain_param": [plain_call("set_i32", builder.use("value"), i32(5))],
+            "plain_parameter": [plain_call("set_i32", builder.use("value"), i32(5))],
         }
         plain("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
         checks = [builder.return_(plain_call("bad", i32(1)))]

@@ -13,7 +13,7 @@ executor's teardown, over pipes. Four runs:
 - `stopper` stops the executor while `forever` sleeps in a loop holding a pipe's write end: `run` returns 0;
 - `eof` reads that pipe's end (the teardown closed `forever`'s stream).
 
-The exit status is the failed checks. ERR_PENDING_STREAM moves a stream out while a read on it is pending, which must
+The exit status is the failed checks. ERROR_PENDING_STREAM moves a stream out while a read on it is pending, which must
 fail to compile."""
 
 from ..collections import vec
@@ -22,7 +22,7 @@ from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
-ERR_PENDING_STREAM = "err_pending_stream"
+ERROR_PENDING_STREAM = "error_pending_stream"
 
 
 def module(builder, mode=APP):
@@ -140,7 +140,7 @@ def module(builder, mode=APP):
                 let("held_again", io.ex("read", use("read_stream_2"), use("buffer"), usize(0), usize(16))),
                 let("stolen", move("read_stream_2")),
             ]
-            if mode == ERR_PENDING_STREAM
+            if mode == ERROR_PENDING_STREAM
             else []
         ),
         check(

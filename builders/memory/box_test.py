@@ -13,8 +13,8 @@ into a zeroed global. The app exits with 0, else the number of the first check t
   the end of its round);
 - a shared cell (the editor's state shape): a writer through one owner, a reader through another seeing the write,
   the last owner's drop (7).
-`ERRORS` must fail to compile; `TRAPS` must trap: a writer while a reader lives (`rw`), a
-reader while a writer lives (`wr`), two writers (`ww`).
+`ERRORS` must fail to compile; `TRAPS` must trap: a writer while a reader lives (`read_write`), a
+reader while a writer lives (`write_read`), two writers (`write_write`).
 """
 
 from .. import target_mb
@@ -22,12 +22,12 @@ from .. import target_mb
 from ..llvm.app import typed_func_dep
 from ..root_mode import APP, platform_let, root_mode_finish
 
-# modules that must fail to compile: a box of a borrow type (`borrow_elem`: a stored reference carries a
+# modules that must fail to compile: a box of a borrow type (`borrow_element`: a stored reference carries a
 # lifetime level), a shared value's element assigned through `get()` (`shared_set`: owners only share it), a box's
 # element assigned through a shared borrow of the box (`ref_set`), a cell's element assigned through a reader
 # (`reader_set`), a cell moved while a guard over it lives (`guard_move`: the guard holds a loan on it)
-ERRORS = ["borrow_elem", "shared_set", "ref_set", "reader_set", "guard_move"]
-TRAPS = ["rw", "wr", "ww"]
+ERRORS = ["borrow_element", "shared_set", "ref_set", "reader_set", "guard_move"]
+TRAPS = ["read_write", "write_read", "write_write"]
 
 
 def _lower_use(builder, name):
@@ -144,7 +144,7 @@ def module(builder, error=None):
             ),
         )
     )
-    if error == "borrow_elem":
+    if error == "borrow_element":
         top.append(
             builder.let("bad", builder.call(builder.field(builder.use("box"), "type"), builder.use("block_reference")))
         )
@@ -295,7 +295,11 @@ def module(builder, error=None):
         destroyed(7),
     ]
     if error in TRAPS:
-        first, second = {"rw": ("read", "write"), "wr": ("write", "read"), "ww": ("write", "write")}[error]
+        first, second = {
+            "read_write": ("read", "write"),
+            "write_read": ("write", "read"),
+            "write_write": ("write", "write"),
+        }[error]
         statements = [
             builder.let("fails", i32(0)),
             builder.let("cell", new("cell_record", row(1))),

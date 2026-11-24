@@ -19,12 +19,12 @@ from ..target_mb import argument
 
 TEST = "test"
 FIELD = "field"
-ERR_BIND = "err_bind"
-ERR_PASS = "err_pass"
-ERR_RETURN = "err_ret"
-ERR_SWAP = "err_swap"
-ERR_PART = "err_part"
-ERR_SET = "err_set"
+ERROR_BIND = "error_bind"
+ERROR_PASS = "error_pass"
+ERROR_RETURN = "error_return"
+ERROR_SWAP = "error_swap"
+ERROR_PART = "error_part"
+ERROR_SET = "error_set"
 _PREFIX = "borrow_ref_dynamic_test."
 
 
@@ -176,7 +176,7 @@ def module(builder, kind):
         builder.push(argument(builder, "borrow"), argument(builder, "value")),
     )
     function("get_int", [("reference", "int_reference")], "int_type", builder.return_(argument(builder, "reference")))
-    if kind == ERR_PASS:
+    if kind == ERROR_PASS:
         # a mutable borrow of an int passed: the callee's slot would be a copy
         function(
             "set_int",
@@ -184,10 +184,10 @@ def module(builder, kind):
             None,
             builder.module_builder.set(argument(builder, "borrow"), argument(builder, "value")),
         )
-    if kind == ERR_RETURN:
+    if kind == ERROR_RETURN:
         # a mutable borrow of an int returned: the result would be a copy
         function("keep", [("borrow", "int_mutable")], "int_mutable", builder.return_(argument(builder, "borrow")))
-    if kind == ERR_SET:
+    if kind == ERROR_SET:
         # the record replaced through a mutable borrow of it: the caller's binding would keep the old record
         function(
             "set_record",
@@ -195,7 +195,7 @@ def module(builder, kind):
             None,
             builder.module_builder.set(argument(builder, "borrow"), argument(builder, "replacement")),
         )
-    if kind == ERR_SWAP:
+    if kind == ERROR_SWAP:
         # the handle replaced through a mutable borrow of it: the caller's binding would keep the old handle
         function(
             "swap",
@@ -282,21 +282,21 @@ def module(builder, kind):
         builder.let("integer", builder.module_builder.as_(builder.int_of(3), kit("int_owned_local"))),
         log("shared", builder.call(kit("get_int"), builder.record(entry("reference", builder.use("integer"))))),
     ]
-    if kind == ERR_BIND:
+    if kind == ERROR_BIND:
         top += [
             builder.let("integer_mutable", builder.module_builder.as_(builder.use("integer"), kit("int_mutable"))),
             builder.module_builder.set(builder.use("integer_mutable"), builder.int_of(2)),
         ]
-    if kind == ERR_PASS:
+    if kind == ERROR_PASS:
         top.append(
             builder.call(
                 kit("set_int"),
                 builder.record(entry("borrow", builder.use("integer")), entry("value", builder.int_of(7))),
             )
         )
-    if kind == ERR_RETURN:
+    if kind == ERROR_RETURN:
         top.append(builder.call(kit("keep"), builder.record(entry("borrow", builder.use("integer")))))
-    if kind == ERR_PART:
+    if kind == ERROR_PART:
         top += [
             builder.let(
                 "record_part_mutable",
@@ -304,7 +304,7 @@ def module(builder, kind):
             ),
             builder.module_builder.set(builder.use("record_part_mutable"), builder.int_of(2)),
         ]
-    if kind == ERR_SET:
+    if kind == ERROR_SET:
         top += [
             builder.call(
                 kit("set_record"),
@@ -321,7 +321,7 @@ def module(builder, kind):
             ),
             log("replaced", builder.field(builder.use("owned_record"), "value")),
         ]
-    if kind == ERR_SWAP:
+    if kind == ERROR_SWAP:
         top += [
             builder.let("owned", owned_record(0, 1, "block_owned")),
             builder.call(kit("swap"), builder.record(entry("slot", builder.use("owned")))),

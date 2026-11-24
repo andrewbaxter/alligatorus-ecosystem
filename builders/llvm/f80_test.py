@@ -21,9 +21,9 @@ from .app import llvm_setup, main_func
 from .. import target_mb
 from . import llvm_x86_64
 
-ERROR_PLAIN = "err_plain"
+ERROR_PLAIN = "error_plain"
 # the app taking `f80` from the target itself, which has none (it is the x86_64 extension's)
-ERROR_CORE = "err_core"
+ERROR_CORE = "error_core"
 
 CONTROL_WORD_NEAREST = 0x037F
 CONTROL_WORD_DOWN = 0x077F

@@ -1,6 +1,6 @@
-"""js-decls-test.atz (`decls`) and js-decls-app-test.atz: a declarations module exporting a js object type that refers
-to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it under
-node), so a cyclic declaration crosses a module boundary."""
+"""js-decls-test.atz (`declarations`) and js-decls-app-test.atz: a declarations module exporting a js object type that
+refers to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it
+under node), so a cyclic declaration crosses a module boundary."""
 
 from .. import target_mb
 
@@ -22,7 +22,7 @@ def _function_type(builder, parameters, return_type):
 def module(builder, part):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
-    if part == "decls":
+    if part == "declarations":
         top.append(builder.let("node", _js_define(builder, "object", builder.entry("name", builder.string("Node")))))
         top.append(
             builder.let(

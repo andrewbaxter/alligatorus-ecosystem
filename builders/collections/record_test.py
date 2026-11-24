@@ -6,7 +6,7 @@ of a bound record (the other block dropped at the take, once; the taken one wher
 of one (both blocks dropped) and out of a temporary; it exits with its number of failed checks (the platform checks the
 heap balance: every record freed).
 
-`err="take_use"` (record-test-err-take-use.atz) uses the record after a take moved it: it must fail to build.
+`error_step="take_use"` (record-test-err-take-use.atz) uses the record after a take moved it: it must fail to build.
 """
 
 from .. import target_mb

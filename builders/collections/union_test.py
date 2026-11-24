@@ -9,7 +9,7 @@ arm (a reborrow of the matched place, used after the match: Rust's `match &o { S
 a call, put in a tuple literal (before or after a plain value) whose element is bound and used in a loop past a branch
 that traps, and matched through a borrow of a bound tuple's element; and a union whose
 variants lay out differently, each variant read back bound and through a function. The app exits with the number of
-failed checks. The `ERR_*` apps must fail to compile.
+failed checks. The `ERROR_*` apps must fail to compile.
 """
 
 from .. import target_mb
@@ -22,18 +22,18 @@ CHECKS = 68
 # The apps that must fail to compile, each the app with one refused use of an owned union (`_bad`): dropped while
 # borrowed, used after a drop, its payload moved by a match in one branch of an `if` and not the other, taken whole
 # or borrowed after a match moved its payload.
-ERROR_DROP_BORROWED = "err_drop_borrowed"
-ERROR_DROP_USE = "err_drop_use"
-ERROR_IF_MOVED = "err_if_moved"
-ERROR_TAKE_MOVED = "err_take_moved"
-ERROR_BORROW_MOVED = "err_borrow_moved"
+ERROR_DROP_BORROWED = "error_drop_borrowed"
+ERROR_DROP_USE = "error_drop_use"
+ERROR_IF_MOVED = "error_if_moved"
+ERROR_TAKE_MOVED = "error_take_moved"
+ERROR_BORROW_MOVED = "error_borrow_moved"
 # The payload yielded out of a match through a shared borrow (`yielded`) outliving the matched value: dropped, or moved
 # into `eat_own`, while it is used after.
-ERROR_YIELD_DROP = "err_yield_drop"
-ERROR_YIELD_MOVE = "err_yield_move"
+ERROR_YIELD_DROP = "error_yield_drop"
+ERROR_YIELD_MOVE = "error_yield_move"
 # The union cast to a mutable borrow and moved, the two arguments of one call (`owned_union_mut_eat`): the borrow would
 # outlive the move.
-ERROR_CAST_MOVE = "err_cast_move"
+ERROR_CAST_MOVE = "error_cast_move"
 # The layout union: variants of different shapes, each payload's components with the type binding they are made of;
 # each is the one storage, sized for the largest (`floats_int`).
 LAYOUT = [

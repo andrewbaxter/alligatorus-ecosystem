@@ -28,17 +28,18 @@ pointer as lifetimes-sys's
   value and the catch's
   joined (the function declares the exception): 1 or 2.
 
-ERR_MODES each build one function `bad(selector)` that must fail to compile, the landing value `landing` bound and read
-after the offending statement: `if_move_a` and `if_move_b` move `first_block` or `second_block` (passed by value to
-`take`) while `pick`'s `landing` lives; `land_move_b` moves `second_block` while `land`'s `landing` lives (the second
-arrival's root, borrowed under the join's reservation); `twice_set` assigns `record.value` while `twice`'s `landing`
-lives (the second arrival carried out of the block as its own type, its borrow moved under the join's by the cast at its
-stub, so it is still held); `same_set` assigns `record.mark` while `same`'s `landing` lives (the joined borrow covers
-both fields); `decl_move_b` and `decl_mut_move_b` move `second_block` while `declared`'s or `declared_mutable`'s
-`landing` lives (the landing's first arm borrowed nothing, so only the join's provenance, the second arm's, names
-`second_block`'s borrow). Two have the offence inside the landing itself: `fin_inner` returns `third_block as ref` (the
-block's own `third_block`) through the finally (the carried borrow would outlive its root, dropped as the site leaves),
-and `catch_inner` yields the try body's own block's borrow as the try's value (dropped as the body ends).
+ERROR_MODES each build one function `bad(selector)` that must fail to compile, the landing value `landing` bound and
+read after the offending statement: `if_move_first` and `if_move_second` move `first_block` or `second_block` (passed by
+value to `take`) while `pick`'s `landing` lives; `land_move_second` moves `second_block` while `land`'s `landing` lives
+(the second arrival's root, borrowed under the join's reservation); `twice_set` assigns `record.value` while `twice`'s
+`landing` lives (the second arrival carried out of the block as its own type, its borrow moved under the join's by the
+cast at its stub, so it is still held); `same_set` assigns `record.mark` while `same`'s `landing` lives (the joined
+borrow covers both fields); `declaration_move_second` and `declaration_mut_move_second` move `second_block` while
+`declared`'s or `declared_mutable`'s `landing` lives (the landing's first arm borrowed nothing, so only the join's
+provenance, the second arm's, names `second_block`'s borrow). Two have the offence inside the landing itself:
+`finally_inner` returns `third_block as ref` (the block's own `third_block`) through the finally (the carried borrow
+would outlive its root, dropped as the site leaves), and `catch_inner` yields the try body's own block's borrow as the
+try's value (dropped as the body ends).
 """
 
 from .. import target_mb
@@ -47,15 +48,15 @@ from ..llvm.app import fails_check, func, llvm_setup, main_func
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = [
-    "if_move_a",
-    "if_move_b",
-    "land_move_b",
+ERROR_MODES = [
+    "if_move_first",
+    "if_move_second",
+    "land_move_second",
     "twice_set",
     "same_set",
-    "decl_move_b",
-    "decl_mut_move_b",
-    "fin_inner",
+    "declaration_move_second",
+    "declaration_mut_move_second",
+    "finally_inner",
     "catch_inner",
 ]
 
@@ -75,7 +76,7 @@ def _function_throws_type(builder, parameters, result, throws):
 
 
 def module(builder, mode=APP):
-    error = mode[4:] if mode.startswith("err_") else None
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
@@ -335,9 +336,9 @@ def module(builder, mode=APP):
     else:
         # the offence after the landing (`None`: inside it), and the landing of the two whose offence is inside
         which, offence = {
-            "if_move_a": ("pick", lambda: builder.let("__moved", move("first_block"))),
-            "if_move_b": ("pick", lambda: builder.let("__moved", move("second_block"))),
-            "land_move_b": ("land", lambda: builder.let("__moved", move("second_block"))),
+            "if_move_first": ("pick", lambda: builder.let("__moved", move("first_block"))),
+            "if_move_second": ("pick", lambda: builder.let("__moved", move("second_block"))),
+            "land_move_second": ("land", lambda: builder.let("__moved", move("second_block"))),
             "twice_set": (
                 "twice",
                 lambda: builder.module_builder.set(builder.field(builder.use("record"), "value"), i32(5)),
@@ -346,13 +347,13 @@ def module(builder, mode=APP):
                 "same",
                 lambda: builder.module_builder.set(builder.field(builder.use("record"), "mark"), i32(5)),
             ),
-            "decl_move_b": ("declared", lambda: builder.let("__moved", move("second_block"))),
-            "decl_mut_move_b": ("declared_mutable", lambda: builder.let("__moved", move("second_block"))),
-            "fin_inner": ("finally", None),
+            "declaration_move_second": ("declared", lambda: builder.let("__moved", move("second_block"))),
+            "declaration_mut_move_second": ("declared_mutable", lambda: builder.let("__moved", move("second_block"))),
+            "finally_inner": ("finally", None),
             "catch_inner": ("caught", None),
         }[error]
         setup, landing, is_block = bodies[which]
-        if error == "fin_inner":
+        if error == "finally_inner":
             landing = fin_landed(block_ref("third_block"))
         if error == "catch_inner":
             landing = caught_landing(*block("third_block", i32(3)), block_ref("third_block"))

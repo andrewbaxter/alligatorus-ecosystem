@@ -91,15 +91,16 @@ STRINGS = [
 
 
 def module(builder, error_variant=None):
-    """`error_variant`: a variant that must fail to build: "err_pair" a plain `(call, object)` pair offered as a
-    callback (a callback is only an owned closure moved in by `closure.callback_of`); "err_i32" an i32 converted into a
-    handle; "err_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a handle);
-    "err_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the downcast
-    is the checked `cast` hook); "err_outlive" a borrow cast's result used after the handle it borrows was moved away
-    (the borrow holds the handle's binding); "err_outlive_bound" the same with the result bound before the move (the
-    binding borrows the handle); "err_return" a function's body yielding a borrow cast's result of a handle it owns
-    (the payload borrow refuses to leave the function); "err_listener_type" the PointerEvent listener registered
-    through the keydown listener hook (its event is a KeyboardEvent: the listener's callable type is not the hook's)."""
+    """`error_variant`: a variant that must fail to build: "error_pair" a plain `(call, object)` pair offered as a
+    callback (a callback is only an owned closure moved in by `closure.callback_of`); "error_i32" an i32 converted into
+    a handle; "error_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a
+    handle); "error_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the
+    downcast is the checked `cast` hook); "error_outlive" a borrow cast's result used after the handle it borrows was
+    moved away (the borrow holds the handle's binding); "error_outlive_bound" the same with the result bound before the
+    move (the binding borrows the handle); "error_return" a function's body yielding a borrow cast's result of a handle
+    it owns (the payload borrow refuses to leave the function); "error_listener_type" the PointerEvent listener
+    registered through the keydown listener hook (its event is a KeyboardEvent: the listener's callable type is not the
+    hook's)."""
     top = []
     kit = Kit(builder)
     kit.bind(top)
@@ -514,35 +515,35 @@ def module(builder, error_variant=None):
                     ),
                 ),
             ),
-            # err_listener_type: the PointerEvent listener offered for keydown (a KeyboardEvent, not a PointerEvent)
+            # error_listener_type: the PointerEvent listener offered for keydown (a KeyboardEvent, not a PointerEvent)
             listen(
                 use("body"),
                 "pointerdown",
                 "on_down",
                 "down",
-                "hook_listener_key" if error_variant == "err_listener_type" else "hook_listener_down",
+                "hook_listener_key" if error_variant == "error_listener_type" else "hook_listener_down",
             ),
             listen(use("body"), "keydown", "on_key", "key", "hook_listener_key"),
             listen_released(use("body"), "click", "on_click"),
             *(
                 [builder.let("js_pair", kit.call("hook_listener", builder.tuple(kit.null(), kit.null())))]
-                if error_variant == "err_pair"
+                if error_variant == "error_pair"
                 else []
             ),
         ]
 
     error_statements = {
-        "err_i32": lambda: [
+        "error_i32": lambda: [
             builder.let("forged", builder.module_builder.as_(kit.num(3, "t_i32"), kit.lof("body_handle", "raw")))
         ],
-        "err_adopt": lambda: [
+        "error_adopt": lambda: [
             builder.let(
                 "forged",
                 builder.module_builder.as_(kit.call("hook_duplicate", use("body")), kit.lof("body_handle", "own")),
             )
         ],
-        "err_downcast": lambda: [kit.call("hook_width", use("canvas_element"), kit.num(1, "t_u32"))],
-        "err_outlive": lambda: [
+        "error_downcast": lambda: [kit.call("hook_width", use("canvas_element"), kit.num(1, "t_u32"))],
+        "error_outlive": lambda: [
             builder.let(
                 "second_canvas", kit.call("hook_create", use("document"), *text("canvas"), kit.none("option_bytes"))
             ),
@@ -553,7 +554,7 @@ def module(builder, error_variant=None):
                 kit.call("hook_width", use("second_canvas_borrowed"), kit.num(1, "t_u32")),
             ),
         ],
-        "err_outlive_bound": lambda: [
+        "error_outlive_bound": lambda: [
             builder.let(
                 "second_canvas", kit.call("hook_create", use("document"), *text("canvas"), kit.none("option_bytes"))
             ),
@@ -565,9 +566,9 @@ def module(builder, error_variant=None):
                 kit.call("hook_width", use("second_canvas_borrowed"), kit.num(1, "t_u32")),
             ),
         ],
-        "err_return": lambda: [builder.let("leaked", builder.call(kit.lo("leak_reference"), builder.tuple()))],
+        "error_return": lambda: [builder.let("leaked", builder.call(kit.lo("leak_reference"), builder.tuple()))],
     }
-    if error_variant == "err_return":
+    if error_variant == "error_return":
         # the cast's result (unbound) of a canvas the function owns is its body's result: the canvas drops as it
         # returns
         kit.dep(

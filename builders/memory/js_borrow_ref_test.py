@@ -25,15 +25,15 @@ from ..javascript.js_reference_test import _bytes_t, _def, _fn, _jsf, _utf8
 from ..javascript.js_test_mb import log_num as _log
 
 TEST = "test"
-ERR_BIND = "err_bind"
-ERR_PASS = "err_pass"
-ERR_RETURN = "err_ret"
-ERR_PART = "err_part"
-ERR_SET = "err_set"
-ERR_SWAP = "err_swap"
-GENERATED = "gen"
-ERR_GENERATED = "err_gen"
-GENERATOR_LIBRARY = "gen_lib"
+ERROR_BIND = "error_bind"
+ERROR_PASS = "error_pass"
+ERROR_RETURN = "error_return"
+ERROR_PART = "error_part"
+ERROR_SET = "error_set"
+ERROR_SWAP = "error_swap"
+GENERATED = "generated"
+ERROR_GENERATED = "error_generated"
+GENERATOR_LIBRARY = "generator_library"
 GENERATOR_LIBRARY_FILE = "js-borrow-ref-test-gen-lib.atz"
 
 
@@ -190,7 +190,7 @@ def module(builder, kind):
         builder.call_method(builder.use("borrow"), "set", builder.tuple(builder.string("k"), builder.number(1))),
     )
     function("get_value", [("reference", "number_reference")], "number", builder.return_(builder.use("reference")))
-    if kind == ERR_PASS:
+    if kind == ERROR_PASS:
         # a mutable borrow of a number passed: the callee's variable would be a copy
         function(
             "set_value",
@@ -198,10 +198,10 @@ def module(builder, kind):
             None,
             builder.module_builder.set(builder.use("borrow"), builder.use("replacement")),
         )
-    if kind == ERR_RETURN:
+    if kind == ERROR_RETURN:
         # a mutable borrow of a number returned: the result would be a copy
         function("keep", [("borrow", "number_mutable")], "number_mutable", builder.return_(builder.use("borrow")))
-    if kind == ERR_SET:
+    if kind == ERROR_SET:
         # the object replaced through a mutable borrow of it: the caller's variable would keep the old object
         function(
             "set_point",
@@ -209,7 +209,7 @@ def module(builder, kind):
             None,
             builder.module_builder.set(builder.use("borrow"), builder.use("replacement")),
         )
-    if kind == ERR_SWAP:
+    if kind == ERROR_SWAP:
         # the handle replaced through a mutable borrow of it: the caller's variable would keep the old handle
         function(
             "swap",
@@ -234,7 +234,7 @@ def module(builder, kind):
     def lower_use(name):
         return builder.lower(builder.use(name))
 
-    if kind in (GENERATED, ERR_GENERATED):
+    if kind in (GENERATED, ERROR_GENERATED):
         top.append(builder.let("generator_library", builder.import_local("generator_library", GENERATOR_LIBRARY_FILE)))
 
         def generated_function(name, form):
@@ -269,7 +269,7 @@ def module(builder, kind):
         if kind == GENERATED:
             generated_function("generated_set", "set")
             generated_function("generated_pass", "pass")
-        if kind == ERR_GENERATED:
+        if kind == ERROR_GENERATED:
             generated_function("generated_keep", "keep")
 
     def point(value, owned):
@@ -293,20 +293,20 @@ def module(builder, kind):
         builder.let("owned_number", builder.module_builder.as_(builder.number(3), lower_use("number_owned_local"))),
         _log(builder, "shared", builder.call(lower_use("get_value"), builder.use("owned_number"))),
     ]
-    if kind == ERR_BIND:
+    if kind == ERROR_BIND:
         statements += [
             builder.let(
                 "number_borrow", builder.module_builder.as_(builder.use("owned_number"), lower_use("number_mutable"))
             ),
             builder.module_builder.set(builder.use("number_borrow"), builder.number(2)),
         ]
-    if kind == ERR_PASS:
+    if kind == ERROR_PASS:
         statements.append(
             builder.call(lower_use("set_value"), builder.tuple(builder.use("owned_number"), builder.number(7)))
         )
-    if kind == ERR_RETURN:
+    if kind == ERROR_RETURN:
         statements.append(builder.call(lower_use("keep"), builder.use("owned_number")))
-    if kind == ERR_PART:
+    if kind == ERROR_PART:
         statements += [
             builder.let(
                 "field_borrow",
@@ -314,7 +314,7 @@ def module(builder, kind):
             ),
             builder.module_builder.set(builder.use("field_borrow"), builder.number(2)),
         ]
-    if kind == ERR_SET:
+    if kind == ERROR_SET:
         statements.append(
             builder.call(
                 lower_use("set_point"),
@@ -324,7 +324,7 @@ def module(builder, kind):
                 ),
             )
         )
-    if kind == ERR_SWAP:
+    if kind == ERROR_SWAP:
         statements += [
             builder.let("owned", point(1, "block_owned")),
             builder.call(lower_use("swap"), builder.use("owned")),
@@ -336,7 +336,7 @@ def module(builder, kind):
             builder.call(lower_use("generated_pass"), builder.tuple(builder.use("owned_point"), builder.number(4))),
             _log(builder, "genpass", builder.field(builder.use("owned_point"), "x")),
         ]
-    if kind == ERR_GENERATED:
+    if kind == ERROR_GENERATED:
         statements.append(
             builder.call(lower_use("generated_keep"), builder.tuple(builder.use("owned_point"), builder.number(2)))
         )

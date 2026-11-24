@@ -1,12 +1,12 @@
 """struct-decl-test.atz / struct-decl-err.atz: llvm apps exercising declared records (`record_declare` then
 `record_impl`): a linked node whose field is a pointer to its own type, two mutually referencing records, and (the
-err module) a field read on a record declared but not implemented, the build error. The app exits with the number of
+error module) a field read on a record declared but not implemented, the build error. The app exits with the number of
 failed checks (7)."""
 
 from .. import target_mb
 from .app import AppTest
 
-ERROR = "err"
+ERROR = "error"
 BLOCKS = [
     ("first_node_block", "node"),
     ("second_node_block", "node"),
@@ -16,7 +16,7 @@ BLOCKS = [
 
 
 def _types(builder, app, implement):
-    """The declared records and their pointer types; `implement` gives them their fields (the err module skips
+    """The declared records and their pointer types; `implement` gives them their fields (the error module skips
     `node`'s)."""
     lib = app.lib_v()
     app.let("ptr_cast", builder.field(lib, "ptr_cast"))

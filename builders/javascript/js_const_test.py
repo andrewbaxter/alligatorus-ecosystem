@@ -1,9 +1,9 @@
-"""js-const-test.atz (`lib`) and js-const-app-test.atz (`app`): constant data as js dependencies (`js.data_dep`). The
-library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and three function
+"""js-const-test.atz (`library`) and js-const-app-test.atz (`app`): constant data as js dependencies (`js.data_dep`).
+The library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and three function
 dependencies reading them, two over the same bytes; the app imports the library, calls the functions and reads the
-`Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that each
-array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
-(js_fail_test.py) is a value out of its element type's range."""
+`Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that each array
+is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz (js_fail_test.py) is a
+value out of its element type's range."""
 
 from .. import target_mb
 
@@ -64,7 +64,7 @@ def module(builder, part):
     top = [builder.let("js", builder.import_local("js", "js-es2020.atz"))]
     number = lambda: _js_field(builder, "number")  # noqa: E731
     lowered_number = lambda: builder.lower(_js_field(builder, "number"))  # noqa: E731
-    if part == "lib":
+    if part == "library":
         _data_dependency(builder, top, "bytes", "uint8array", BYTES)
         _data_dependency(builder, top, "ints", "int32array", INTS)
         _function_dependency(

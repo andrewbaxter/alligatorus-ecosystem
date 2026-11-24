@@ -8,7 +8,7 @@ The error-throwing module (errs-test-err-throw.atz) throws, from its top level, 
 must fail the build.
 """
 
-ERROR_THROW = "err_throw"
+ERROR_THROW = "error_throw"
 
 
 def _box(builder):

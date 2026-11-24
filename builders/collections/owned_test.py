@@ -4,20 +4,20 @@ vec: pop (1, the popped binding drops), assigning through `at(0)` (1, the old el
 drop (2); map: an overwriting put (1), remove (1), clear (2), the owned map's drop (1); a labeled block yielding an
 owned binding's value by `move()` (1: the moved binding does not drop, the block's value does); an assignment whose
 right side moves the binding out into a function yielding a fresh block (2: the moved-out value when the function
-returns, the assigned one with the binding; nothing at the assignment). ERR_ALIAS
-holds a shared borrow of an element across a `push` of the vec, which must fail to compile; ERR_TEMP does the
-same with an unbound element reference: the first element of a tuple whose second element pushes to the vec; ERR_RECV
-calls a method on an owned temporary (a fresh vec), which would never be destroyed. IR (owned-test-ir.atz) logs the
-app's llvm IR instead of building it.
+returns, the assigned one with the binding; nothing at the assignment). ERROR_ALIAS
+holds a shared borrow of an element across a `push` of the vec, which must fail to compile; ERROR_TEMPORARY does the
+same with an unbound element reference: the first element of a tuple whose second element pushes to the vec;
+ERROR_RECEIVER calls a method on an owned temporary (a fresh vec), which would never be destroyed. IR
+(owned-test-ir.atz) logs the app's llvm IR instead of building it.
 """
 
 from .. import target_mb
 from ..root_mode import APP, platform_let, root_mode_finish
 
 EXPECTED_DESTROYS = 14
-ERROR_ALIAS = "err_alias"
-ERROR_TEMPORARY = "err_temp"
-ERROR_RECEIVER = "err_recv"
+ERROR_ALIAS = "error_alias"
+ERROR_TEMPORARY = "error_temporary"
+ERROR_RECEIVER = "error_receiver"
 
 
 def _lower_use(builder, name):

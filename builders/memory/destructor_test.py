@@ -3,21 +3,21 @@
 APP prints, via puts as the destroy function: A (read through two shared borrows, dropped at their block's end), A
 (reassignment destroys the old value), C (an owned parameter: the callee destroys it when it returns), D (an owned
 value returned by a function and passed on as a temporary), A2 (a borrow), end, D2 (the binding of a returned owned
-value drops), B (the moved-into binding drops), A2 (the reassigned binding drops). ERR moves an owned binding in one
-branch only, which must fail to compile. ERR_LOAN returns a borrow of a local owned binding from a function,
-ERR_BORROW takes two mutable borrows of one binding, ERR_MOVE moves a binding while a borrow of it is live and
-ERR_PLAIN converts a borrow of an owned binding to its plain under type (only an extern's argument may, as puts's
+value drops), B (the moved-into binding drops), A2 (the reassigned binding drops). ERROR moves an owned binding in one
+branch only, which must fail to compile. ERROR_LOAN returns a borrow of a local owned binding from a function,
+ERROR_BORROW takes two mutable borrows of one binding, ERROR_MOVE moves a binding while a borrow of it is live and
+ERROR_PLAIN converts a borrow of an owned binding to its plain under type (only an extern's argument may, as puts's
 does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup
 from .. import target_mb
 
-ERR = "err"
-ERR_LOAN = "err_loan"
-ERR_BORROW = "err_borrow"
-ERR_MOVE = "err_move"
-ERR_PLAIN = "err_plain"
+ERROR = "error"
+ERROR_LOAN = "error_loan"
+ERROR_BORROW = "error_borrow"
+ERROR_MOVE = "error_move"
+ERROR_PLAIN = "error_plain"
 
 
 def _c_string(builder, name):
@@ -239,7 +239,7 @@ def module(builder, mode):
             )
         )
         top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
-    elif mode == ERR:
+    elif mode == ERROR:
         body = builder.sequence(
             builder.let(
                 "owner_a", builder.module_builder.as_(_c_string(builder, "text_a"), _lower_use(builder, "string_owned"))
@@ -277,13 +277,13 @@ def module(builder, mode):
                 ),
             )
         )
-    elif mode in (ERR_BORROW, ERR_MOVE):
+    elif mode in (ERROR_BORROW, ERROR_MOVE):
         # Two mutable borrows of one binding at once, or a move while a borrow is live, must not compile.
         second = (
             builder.let(
                 "borrow_2", builder.module_builder.as_(builder.use("owner_a"), _lower_use(builder, "string_mutable"))
             )
-            if mode == ERR_BORROW
+            if mode == ERROR_BORROW
             else builder.let("moved", builder.call(builder.field(builder.use("owner_a"), "move"), builder.tuple()))
         )
         body = builder.sequence(
@@ -294,7 +294,7 @@ def module(builder, mode):
                 "borrow_1",
                 builder.module_builder.as_(
                     builder.use("owner_a"),
-                    _lower_use(builder, "string_mutable" if mode == ERR_BORROW else "string_reference"),
+                    _lower_use(builder, "string_mutable" if mode == ERROR_BORROW else "string_reference"),
                 ),
             ),
             second,
@@ -326,7 +326,7 @@ def module(builder, mode):
                 ),
             )
         )
-    elif mode == ERR_LOAN:
+    elif mode == ERROR_LOAN:
         # A function returning a borrow of its own owned binding (dangling once the binding drops) must not compile:
         # a dependency (its result type, a borrow type, is made here without a lowering boundary) called from `bad`.
         body = builder.sequence(
@@ -391,7 +391,7 @@ def module(builder, mode):
                 ),
             )
         )
-    elif mode == ERR_PLAIN:
+    elif mode == ERROR_PLAIN:
         # A borrow of an owned binding as its plain under type (storable past the binding) must not compile; an
         # extern's argument is the one place that gets the plain value, so `puts(owner_a)` compiles while
         # `owner_a as ptr` does not.

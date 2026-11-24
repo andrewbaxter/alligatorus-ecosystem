@@ -1,13 +1,13 @@
 """readonly-test.atz / readonly-test-err-ro.atz / readonly-test-err-sealed.atz: llvm apps exercising readonly.atz.
-The app reads a read-only value and a sealed value (assigned, then sealed) and prints `ok`; the err modules assign a
+The app reads a read-only value and a sealed value (assigned, then sealed) and prints `ok`; the error modules assign a
 read-only value, and a sealed value after sealing, which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup, llvm_top
 from .. import target_mb
 
-ERR_READONLY = "err_ro"
-ERR_SEALED = "err_sealed"
+ERROR_READONLY = "error_readonly"
+ERROR_SEALED = "error_sealed"
 
 
 def _lower_use(builder, name):
@@ -66,11 +66,11 @@ def module(builder, mode):
             ),
             builder.return_(i32(0)),
         )
-    elif mode == ERR_READONLY:
+    elif mode == ERROR_READONLY:
         body = builder.sequence(
             *common, builder.module_builder.set(builder.use("readonly_value"), i32(6)), builder.return_(i32(0))
         )
-    elif mode == ERR_SEALED:
+    elif mode == ERROR_SEALED:
         body = builder.sequence(
             *common, builder.module_builder.set(builder.use("sealed_value"), i32(8)), builder.return_(i32(0))
         )

@@ -4,9 +4,9 @@ closure over an owned capture (destroyed with the closure, counted into a cell),
 `closure.callback_of` of a closure moved in (its owned callback destroys the closure when it drops); each exits with its
 number of failed checks.
 
-ERR_<name> builds a callback that would outlive the closure it is made from, which `callback_of` refuses (the build
-fails): of a closure's binding not moved out (`cb_binding`: `callback_of(adding)`) and of a borrow of it (`cb_ref`:
-`callback_of(adding as callable_ref)`)."""
+ERROR_<name> builds a callback that would outlive the closure it is made from, which `callback_of` refuses (the build
+fails): of a closure's binding not moved out (`callback_binding`: `callback_of(adding)`) and of a borrow of it
+(`callback_ref`: `callback_of(adding as callable_ref)`)."""
 
 from .. import target_mb
 
@@ -18,11 +18,11 @@ from ..llvm.app import AppTest
 from ..root_mode import APP
 
 CELLS = ["counter_cell", "block_cell"]
-ERROR_STEPS = ["cb_binding", "cb_ref"]
+ERROR_STEPS = ["callback_binding", "callback_ref"]
 
 
 def module(builder, mode=APP):
-    error_step = mode[4:] if mode.startswith("err_") else None
+    error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     app = AppTest(builder)
     library = app.lib_v()
     app.prim("void")
@@ -232,7 +232,7 @@ def module(builder, mode=APP):
                     "callback",
                     callback_of(
                         accumulator
-                        if error_step == "cb_binding"
+                        if error_step == "callback_binding"
                         else builder.module_builder.as_(accumulator, lower_use("callable_ref"))
                     ),
                 ),

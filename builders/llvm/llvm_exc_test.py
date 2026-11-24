@@ -8,7 +8,7 @@ type, rethrown from a catch, through a `finally` and a frame's owned token, thro
 (the heap balance check of the test platform catches a leak, a double drop crashes); the exit status is the number of
 failed checks.
 
-`err_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build failure.
+`error_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build failure.
 """
 
 from .. import target_mb
@@ -17,7 +17,7 @@ from ..root_mode import APP, root_mode_finish
 
 
 def module(builder, mode=APP):
-    error_mode = mode[4:] if mode.startswith("err_") else None
+    error_mode = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
@@ -785,7 +785,7 @@ def module(builder, mode=APP):
         )
 
     def error_steps():
-        """`err_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build
+        """`error_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build
         failure."""
         if error_mode is None:
             return []

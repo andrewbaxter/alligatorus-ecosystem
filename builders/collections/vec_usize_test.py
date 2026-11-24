@@ -10,7 +10,7 @@ number constant takes `usize` itself.
 - vec-usize-trap-sub.atz (`sub_max`): `sub((1, usize max))` of the vec's slice traps.
 - vec-usize-trap-zeroed.atz (`zeroed_max`): `zeroed(usize max / 4 + 1)` on an i32 vec traps: its byte size passes
   `usize` (the capacity check, before any allocation: a wrapped multiplication would allocate a small block).
-- vec-usize-err-i32.atz (`err_i32`) must fail to build: `at(i)` with `i` an `i32`."""
+- vec-usize-err-i32.atz (`error_i32`) must fail to build: `at(i)` with `i` an `i32`."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
@@ -18,7 +18,7 @@ from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 AT_MAX = "at_max"
 SUB_MAX = "sub_max"
 ZEROED_MAX = "zeroed_max"
-ERROR_I32 = "err_i32"
+ERROR_I32 = "error_i32"
 
 
 def _lower_use(builder, name):

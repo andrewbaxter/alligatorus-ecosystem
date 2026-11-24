@@ -30,7 +30,7 @@ from ..target_mb import (
     body,
 )
 
-LIBRARY = "lib"
+LIBRARY = "library"
 FUNCTIONS = ["shared_read", "keep_mut", "assign_through"]
 
 

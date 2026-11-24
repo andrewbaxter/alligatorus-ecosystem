@@ -4,8 +4,8 @@ tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets a
 `files` sleeps 150 ms, prints `mid`, writes a file, stats it, reads it back and prints it, opens a directory (not a
 regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped). The
 event is owned by `main` and cloned for each task that uses it. All print through the executor's stdout. The exit
-status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
-coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
+status is what `run` returns (0: every task completed) plus the failed checks. ERROR_RETURN and ERROR_THROW spawn a
+coroutine that returns a value or throws, ERROR_PENDING moves a buffer out while a read into it is pending, ERROR_BORROW
 spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
 address of the local past it: refused there): each must fail to compile."""
 
@@ -14,10 +14,10 @@ from ..eco_mb import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
-ERROR_RETURN = "err_ret"
-ERR_THROW = "err_throw"
-ERR_PENDING = "err_pending"
-ERR_BORROW = "err_borrow"
+ERROR_RETURN = "error_return"
+ERROR_THROW = "error_throw"
+ERROR_PENDING = "error_pending"
+ERROR_BORROW = "error_borrow"
 
 
 def module(builder, mode=APP):
@@ -164,7 +164,7 @@ def module(builder, mode=APP):
                 ),
                 builder.let("stolen", builder.call(builder.field(use("temporary"), "move"), builder.tuple())),
             ]
-            if mode == ERR_PENDING
+            if mode == ERROR_PENDING
             else []
         ),
         let("buffer", io.ex("buf_new", usize(64))),
@@ -194,7 +194,7 @@ def module(builder, mode=APP):
             builder, kit, top, "bad", ["count"], "return_function_type", builder.sequence(builder.return_(use("count")))
         )
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
-    if mode == ERR_THROW:
+    if mode == ERROR_THROW:
         top.append(
             builder.let(
                 "throw_function_type",
@@ -218,7 +218,7 @@ def module(builder, mode=APP):
             builder.sequence(builder.call(kit.lof("llvm", "throw"), use("count"))),
         )
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
-    if mode == ERR_BORROW:
+    if mode == ERROR_BORROW:
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
         top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("t_i32"))))
         top.append(builder.let("borrow_function_type", kit.fn_t(["i32_mut"], "t_void")))

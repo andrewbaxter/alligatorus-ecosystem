@@ -2,11 +2,11 @@
 (lifetimes.atz) and, in each round of a loop a branch leaves, a record at level 1 holding the block as a level 0
 reference (destructor.leveled). The block's binding is a root in the borrow tracker and the record's binding holds
 the level; their forks at the branch must still be told apart (each binding merges its own forks). Its exit status
-is 0. ERR_STRUCT_FLOOR and ERR_ARRAY_FLOOR own a named llvm struct value `{block: level_0, value}`
+is 0. ERROR_STRUCT_FLOOR and ERROR_ARRAY_FLOOR own a named llvm struct value `{block: level_0, value}`
 and an llvm array value of `level_0` (loaded from heap memory: such values are not made from dynamic parts) as plain
 owned bindings, which must fail to compile (the type holds a level 0 reference: its binding must be leveled above it;
 the struct's and the array's parts answer for it, values.atz's `parts_aspect`). The app also reads a field of an owned
-record `{value}` through a level 0 reference to it; ERR_SET (leveled-test-err-set.atz) assigns that field through the
+record `{value}` through a level 0 reference to it; ERROR_SET (leveled-test-err-set.atz) assigns that field through the
 reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned through
 it)."""
 
@@ -16,10 +16,10 @@ from . import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 
 INLINE = "inline"
-ERR_STRUCT_FLOOR = "err_struct_floor"
-ERR_ARRAY_FLOOR = "err_arr_floor"
-ERR_SET = "err_set"
-FLOORS = (ERR_STRUCT_FLOOR, ERR_ARRAY_FLOOR)
+ERROR_STRUCT_FLOOR = "error_struct_floor"
+ERROR_ARRAY_FLOOR = "error_array_floor"
+ERROR_SET = "error_set"
+FLOORS = (ERROR_STRUCT_FLOOR, ERROR_ARRAY_FLOOR)
 
 
 def module(builder, mode=INLINE):
@@ -145,7 +145,7 @@ def module(builder, mode=INLINE):
     )
     if mode in FLOORS:
         # a type holding the level 0 reference, as a plain owned type: no binding of it is allowed
-        if mode == ERR_STRUCT_FLOOR:
+        if mode == ERROR_STRUCT_FLOOR:
             top.append(builder.let("floor_type", kit.struct_t("floor", [("block", "level_0"), ("value", "t_i32")])))
         else:
             top.append(
@@ -183,7 +183,7 @@ def module(builder, mode=INLINE):
             builder.let("floor_value", builder.module_builder.as_(kit.at(use("floor_pointer")), kit.lo("owned_floor"))),
             builder.return_(kit.num(0, "t_i32")),
         )
-    elif mode == ERR_SET:
+    elif mode == ERROR_SET:
         body = builder.sequence(
             *_cell_ref(builder, kit),
             kit.set(builder.field(use("cell_reference"), "value"), kit.num(2, "t_i32")),

@@ -10,11 +10,11 @@ inside an `if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's c
 standing), with the length and elements checked after; then `pv.push(pv.at(0))`: the receiver is held shared while the
 element reference is copied into the value argument and borrowed mutably only at the call (two-phase, as in Rust).
 
-vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
+vec-test-err-cast.atz (mode `error_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `identity_aspect`), so
 neither the pointer type nor the other vec type takes the value for its own.
 
-vec-test-err-set.atz (mode `err_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain
+vec-test-err-set.atz (mode `error_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain
 heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and the
 push in the value block mutates the vec while it stands (the push could move the elements)."""
 
@@ -22,8 +22,8 @@ from ..root_mode import APP, root_mode_finish
 from ..llvm import app
 from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
 
-ERROR_CAST = "err_cast"
-ERROR_SET = "err_set"
+ERROR_CAST = "error_cast"
+ERROR_SET = "error_set"
 
 COUNT = 100
 MESSAGE = b"hi"
