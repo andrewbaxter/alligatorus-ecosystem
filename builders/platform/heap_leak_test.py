@@ -32,7 +32,7 @@ def module(builder, route):
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     use = builder.use
 
     def forget(name):
@@ -157,11 +157,11 @@ def module(builder, route):
         builder.let(
             "main",
             builder.call(
-                builder.field(use("platform"), "main_fn"),
+                builder.field(use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),

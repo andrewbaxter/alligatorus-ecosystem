@@ -63,14 +63,14 @@ ERROR_MODES = [
 
 def _function_type(builder, parameters, result):
     return builder.call(
-        builder.field(builder.use("llvm"), "fn"),
+        builder.field(builder.use("llvm"), "function"),
         builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", result)),
     )
 
 
 def _function_throws_type(builder, parameters, result, throws):
     return builder.call(
-        builder.field(builder.use("llvm"), "fn_throws"),
+        builder.field(builder.use("llvm"), "function_throws"),
         builder.record(
             entry("parameters", builder.tuple(*parameters)), entry("return_type", result), entry("throws", throws)
         ),
@@ -86,10 +86,10 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "type_pointer_void",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
-    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     top.append(
         builder.let(

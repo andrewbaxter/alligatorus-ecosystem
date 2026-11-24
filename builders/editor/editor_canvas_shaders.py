@@ -32,7 +32,7 @@ def module(builder):
         builder.let(
             "main_type",
             builder.call(
-                builder.field(builder.use("glsl"), "fn"),
+                builder.field(builder.use("glsl"), "function"),
                 builder.record(
                     entry("parameters", builder.list_new(builder.module_builder.eval_type())),
                     entry("return_type", builder.field(builder.use("glsl"), "void")),
@@ -57,18 +57,18 @@ def module(builder):
             builder.let(
                 builtin_variable,
                 builder.call(
-                    builder.field(builder.use("glsl"), "gl_fn"),
+                    builder.field(builder.use("glsl"), "gl_function"),
                     builder.record(entry("name", builder.string(builtin_variable))),
                 ),
             )
         )
     for name, kind, shader, type_ in [
-        ("u_rect", "uniform_fn", "vertex_shader", "vec4"),
-        ("v_uv_out", "out_fn", "vertex_shader", "vec2"),
-        ("v_uv", "in_fn", "fragment_shader", "vec2"),
-        ("u_alpha", "uniform_fn", "fragment_shader", "float"),
-        ("u_tex", "uniform_fn", "fragment_shader", "sampler2D"),
-        ("color", "out_fn", "fragment_shader", "vec4"),
+        ("u_rect", "uniform_function", "vertex_shader", "vec4"),
+        ("v_uv_out", "out_function", "vertex_shader", "vec2"),
+        ("v_uv", "in_function", "fragment_shader", "vec2"),
+        ("u_alpha", "uniform_function", "fragment_shader", "float"),
+        ("u_tex", "uniform_function", "fragment_shader", "sampler2D"),
+        ("color", "out_function", "fragment_shader", "vec4"),
     ]:
         glsl_name = "v_uv" if name == "v_uv_out" else name
         statements.append(
@@ -134,7 +134,7 @@ def module(builder):
     for shader, body in [("vertex_shader", vertex), ("fragment_shader", fragment)]:
         statements.append(
             builder.call(
-                builder.field(builder.use("glsl"), "export_fn"),
+                builder.field(builder.use("glsl"), "export_function"),
                 builder.record(
                     entry("module", builder.use(shader)),
                     entry("name", builder.string("main")),

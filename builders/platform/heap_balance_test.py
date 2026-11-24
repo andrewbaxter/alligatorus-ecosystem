@@ -24,7 +24,7 @@ def module(builder, variant):
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
 
     def size(byte_count):
         return kit.number(byte_count, "t_usize")
@@ -59,11 +59,11 @@ def module(builder, variant):
         builder.let(
             "main",
             builder.call(
-                builder.field(use("platform"), "main_fn"),
+                builder.field(use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", use("main_fn_t")),
+                    builder.entry("type", use("main_function_type")),
                     builder.entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),

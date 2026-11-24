@@ -640,7 +640,7 @@ def literal_function(builder, top):
                         builder.tuple(
                             builder.use("literal_key"),
                             builder.call(
-                                builder.lower(builder.field(builder.use("lib"), "data_dep")),
+                                builder.lower(builder.field(builder.use("lib"), "data_dependency")),
                                 builder.record(
                                     entry(
                                         "name",
@@ -1057,7 +1057,7 @@ def node(builder, top):
         ]
 
     def delegate(name):
-        # a constant function of the same (unfinished) set is called through its `func_impl`
+        # a constant function of the same (unfinished) set is called through its `function_implementation`
         return builder.return_(
             builder.call(
                 builder.lower(builder.field(builder.use(name + "_definition"), "func_impl")),

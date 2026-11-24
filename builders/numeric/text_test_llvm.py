@@ -34,17 +34,17 @@ def app_main(builder, kit, top, imports, body, extra=()):
         for name in names:
             top.append(builder.let(name, builder.field(builder.use(binding), name)))
     top.extend(extra)
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(platform_let(builder))
     top.append(
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", builder.use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", builder.use("main_fn_t")),
+                    entry("type", builder.use("main_function_type")),
                     entry(
                         "body",
                         builder.stage(

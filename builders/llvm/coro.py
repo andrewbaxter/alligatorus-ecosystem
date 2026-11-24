@@ -1,8 +1,8 @@
-"""Coroutines on the llvm target: `llvm.coro_fn{module, name, parameters, type, body}` compiles the body once, like any
-function, then splits its instruction list at every `suspend` into a state machine over a frame:
+"""Coroutines on the llvm target: `llvm.coroutine_function{module, name, parameters, type, body}` compiles the body
+once, like any function, then splits its instruction list at every `suspend` into a state machine over a frame:
 
 - `suspend` (`llvm.suspend`, a callable) is one instruction in the body's list, numbered (its state); `await` (an
-  `await_t` value a `coro_fn` result carries) is a loop at the call site resuming the awaited frame until it
+  `await_t` value a `coroutine_function` result carries) is a loop at the call site resuming the awaited frame until it
   completes, suspending in between;
 - the frame struct (`<sym>.frame`) holds `state` (i32), the parameters' slots, every other slot of the function
   live across a suspension (accessed in two blocks, the second reachable from the first through a suspension, or
@@ -27,15 +27,15 @@ function, then splits its instruction list at every `suspend` into a state machi
 - `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is
   then at -2, so a result is read once.
 
-`llvm.coro_dep{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body compiles at
-the definition into a builder of its own, and each of the five functions is a function dependency over the unit
-`<symbol>.<part>` (its cell), so a module using any of them links it, as a `func_dep` (`dependency_definitions`). An
-aggregate parameter's part places (addresses over its slot, made with the parameter stores) are made again in `resume`
-and `destroy`, whose bodies and glue use them; `init` alone holds the stores.
+`llvm.coroutine_dependency{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body
+compiles at the definition into a builder of its own, and each of the five functions is a function dependency over the
+unit `<symbol>.<part>` (its cell), so a module using any of them links it, as a `function_dependency`
+(`dependency_definitions`). An aggregate parameter's part places (addresses over its slot, made with the parameter
+stores) are made again in `resume` and `destroy`, whose bodies and glue use them; `init` alone holds the stores.
 
 The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller
-sizes at compile time (`alloc_dep` over `frame_t`), and `destroy` runs the compiler's drop glue per suspension,
-which the passes' frame (opaque size, no per-state destroy) does not express.
+sizes at compile time (`allocation_dependency` over `frame_t`), and `destroy` runs the compiler's drop glue per
+suspension, which the passes' frame (opaque size, no per-state destroy) does not express.
 
 Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is
 the executor's: `init` assumes a fresh or finished frame (a suspended one must be destroyed first, since its live
@@ -105,7 +105,7 @@ from . import exc
 from . import llvm_ir
 
 # The const functions `type_definitions` defines (`<name>_definition`), exported by the module.
-CONST_FUNCTIONS = ["await_fn"]
+CONST_FUNCTIONS = ["await_function"]
 
 FRAME = "%fr"
 # `new`'s own frame (its one alloca).
@@ -1170,12 +1170,12 @@ def type_definitions(builder, statements):
 
 
 def await_function_definition(builder, statements):
-    """`llvm.await_fn{resume, result}`: the `await` of any pair of functions (declared functions or function
+    """`llvm.await_function{resume, result}`: the `await` of any pair of functions (declared functions or function
     dependencies) over one pointer, `resume(ptr) -> i1`
     (true once complete) and `result(ptr) -> T` (read once complete), what a coroutine's `await` is over its own
     two: anything driven by polling (an executor's pending operation) is awaited like a coroutine frame. The
     functions' code (a dependency's) comes along with the value."""
-    name = "llvm.await_fn"
+    name = "llvm.await_function"
 
     def field_code_value(binding, key):
         return [
@@ -1231,7 +1231,7 @@ def await_function_definition(builder, statements):
     const_function(
         builder,
         statements,
-        "await_fn_definition",
+        "await_function_definition",
         name,
         body(
             builder,
@@ -1522,7 +1522,7 @@ def split_tail(builder, ok_type):
     def define(name, result, signature, instructions, allocas):
         return builder.call_method(
             llvm_module,
-            "define_fn",
+            "define_function",
             builder.record(
                 entry("name", name),
                 entry("return_type", result),
@@ -2747,8 +2747,8 @@ CHECKED_PARTS = ["init", "new"]
 
 
 def coroutine_result_type(builder):
-    """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
-    throws and returns, where its body is."""
+    """What `coroutine_function` and `coroutine_dependency` yield: the frame type, the five functions, the `await`,
+    whether the coroutine throws and returns, where its body is."""
     return builder.record(
         entry("frame_t", eval_type(builder)),
         *[entry(part, builder.module_builder.eval_value()) for part in DEPENDENCY_PARTS],
@@ -2761,17 +2761,19 @@ def coroutine_result_type(builder):
 
 
 def dependency_definitions(builder, statements):
-    """`c_coro_dep{name, parameters, type, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what
-    a library module defines where an application's module defines a `coro_fn`. The body compiles at the definition into
-    a builder of the dependency's identity (`siphash_cell` the module's SipHash cell, as `func_dep`), split as `coro_at`
-    splits it; each of its five functions is a function dependency (`type_function_dependency`) over its own cell
-    holding that unit, named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a
-    spawn, an await, a frame allocation) links that unit and, through its needs, the frame type. The result is
-    `coro_fn`'s record (`coroutine_result_type`); the body's compile errors are the module's (`fn_module_throws`)."""
+    """`c_coroutine_dependency{name, parameters, type, body, sip}` (exported as `llvm.coroutine_dependency`): a
+    coroutine as dependencies, what a library module defines where an application's module defines a
+    `coroutine_function`. The body compiles at the definition into a builder of the dependency's identity
+    (`siphash_cell` the module's SipHash cell, as `function_dependency`), split as `coro_at` splits it; each of its five
+    functions is a function dependency (`type_function_dependency`) over its own cell holding that unit, named
+    `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an await, a frame
+    allocation) links that unit and, through its needs, the frame type. The result is `coroutine_function`'s record
+    (`coroutine_result_type`); the body's compile errors are the module's (`fn_module_throws`).
+    """
     llvm_ir._function_definition(
         builder,
         statements,
-        "c_coro_dep",
+        "c_coroutine_dependency",
         builder.record(
             entry("name", string_type(builder)),
             entry("parameters", builder.list_type(string_type(builder))),
@@ -2782,7 +2784,7 @@ def dependency_definitions(builder, statements):
         ),
         coroutine_result_type(builder),
     )
-    target_mb.function_module_throws(builder, "c_coro_dep")
+    target_mb.function_module_throws(builder, "c_coroutine_dependency")
 
     def part_symbol(part):
         return builder.concatenate(builder.use("sym"), builder.string("." + part))
@@ -2840,7 +2842,7 @@ def dependency_definitions(builder, statements):
     function_implementation(
         builder,
         statements,
-        "c_coro_dep",
+        "c_coroutine_dependency",
         body(
             builder,
             builder.let("function_identity", target_mb.fresh_unique(builder)),
@@ -2938,8 +2940,8 @@ def dependency_definitions(builder, statements):
 
 
 def outer_stage_definitions(builder, statements, exported, module_type):
-    """`llvm.suspend` and `llvm.coro_fn{module, name, parameters, type, body}` → `{frame_t, init, resume, destroy,
-    result, await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other
+    """`llvm.suspend` and `llvm.coroutine_function{module, name, parameters, type, body}` → `{frame_t, init, resume,
+    destroy, result, await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other
     coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is
     where its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
@@ -2950,7 +2952,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         builder,
         statements,
         "llvm",
-        "coro_fn",
+        "coroutine_function",
         builder.record(
             entry("module", module_type),
             entry("name", string_type(builder)),
@@ -2960,8 +2962,8 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         ),
         coroutine_result_type(builder),
     )
-    function_module_throws(builder, "coro_fn")
-    exported.append("coro_fn")
+    function_module_throws(builder, "coroutine_function")
+    exported.append("coroutine_function")
     llvm_module = builder.use("m")
 
     def global_type(reference, base):
@@ -2987,7 +2989,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
     function_implementation(
         builder,
         statements,
-        "coro_fn",
+        "coroutine_function",
         body(
             builder,
             builder.let("m", builder.call_method(argument(builder, "module"), "m", builder.tuple())),

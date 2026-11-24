@@ -32,7 +32,7 @@ def function_type(builder, library, parameter_types, return_type):
     """The function type over the parameter types `params` returning `ret`, by the target library bound as `library`'s
     `fn` (llvm `library`, js `js`)."""
     return builder.call(
-        builder.field(builder.use(library), "fn"),
+        builder.field(builder.use(library), "function"),
         builder.record(entry("parameters", builder.tuple(*parameter_types)), entry("return_type", return_type)),
     )
 

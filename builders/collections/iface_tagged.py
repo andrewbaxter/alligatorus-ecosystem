@@ -909,7 +909,7 @@ def _declare_parts(builder):
                 builder.let(
                     "dispatch",
                     builder.call(
-                        builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                        builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                         builder.record(
                             entry(
                                 "name",

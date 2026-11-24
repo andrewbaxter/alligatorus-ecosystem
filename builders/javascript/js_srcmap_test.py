@@ -51,13 +51,13 @@ def module(builder):
         builder.let(
             "callee",
             builder.call(
-                builder.field(builder.use("js"), "global_fn"),
+                builder.field(builder.use("js"), "global_function"),
                 builder.record(
                     builder.entry("name", builder.string("callee")),
                     builder.entry(
                         "type",
                         builder.call(
-                            builder.field(builder.use("js"), "fn"),
+                            builder.field(builder.use("js"), "function"),
                             builder.record(
                                 builder.entry("parameters", builder.tuple(builder.field(builder.use("js"), "string"))),
                                 builder.entry("return_type", builder.field(builder.use("js"), "void")),

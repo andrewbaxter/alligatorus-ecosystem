@@ -27,14 +27,14 @@ def module(builder, mode):
     top.append(
         builder.let(
             "type_pointer_void",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -45,7 +45,7 @@ def module(builder, mode):
         builder.let(
             "void_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()),
                     builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
@@ -97,14 +97,14 @@ def module(builder, mode):
         builder.let(
             "use_reference",
             builder.call(
-                builder.field(builder.use("llvm"), "func_dep"),
+                builder.field(builder.use("llvm"), "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("use_reference")),
                     builder.entry("parameters", builder.tuple(builder.string("reference"))),
                     builder.entry(
                         "type",
                         builder.call(
-                            builder.field(builder.use("llvm"), "fn"),
+                            builder.field(builder.use("llvm"), "function"),
                             builder.record(
                                 builder.entry("parameters", builder.tuple(builder.use("level_1"))),
                                 builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
@@ -245,7 +245,7 @@ def module(builder, mode):
             builder.let(
                 "main",
                 builder.call(
-                    builder.field(builder.use("platform"), "main_fn"),
+                    builder.field(builder.use("platform"), "main_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("parameters", builder.tuple()),
@@ -289,7 +289,7 @@ def module(builder, mode):
         else:
             # the level reference to `owner`, an owner of the function's own, is the function's result
             function_type = builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("level_0"))
                 ),
@@ -302,7 +302,7 @@ def module(builder, mode):
             builder.let(
                 "bad",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),

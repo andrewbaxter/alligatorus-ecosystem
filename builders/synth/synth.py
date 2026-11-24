@@ -117,7 +117,7 @@ def _function(builder, context, name, parameter_names, parameter_types, return_t
         name + "_function_type",
         builder.call_method(
             builder.use("llvm"),
-            "fn",
+            "function",
             builder.record(
                 builder.entry("parameters", builder.tuple(*types)),
                 builder.entry("return_type", _type(builder, setup, return_type)),
@@ -132,12 +132,12 @@ def _function(builder, context, name, parameter_names, parameter_types, return_t
     # `main` is the app's C entry point, its platform's; the others are the module's own functions
     defined = (
         builder.call(
-            builder.field(top("platform"), "main_fn"),
+            builder.field(top("platform"), "main_function"),
             builder.record(builder.entry("module", top("llvm_module")), *fields),
         )
         if name == "main"
         else builder.call(
-            builder.field(top("llvm"), "func_fn"),
+            builder.field(top("llvm"), "internal_function"),
             builder.record(
                 builder.entry("module", top("llvm_module")), builder.entry("name", builder.string(name)), *fields
             ),
@@ -258,7 +258,7 @@ def module(builder, mode):
     setup.append(
         builder.let(
             "t_pointer_void",
-            builder.call_method(builder.use("llvm"), "ptr", builder.field(builder.use("llvm"), "void")),
+            builder.call_method(builder.use("llvm"), "pointer", builder.field(builder.use("llvm"), "void")),
         )
     )
     setup.append(builder.let("t_events", _pipewire_type(builder, _references_top(builder), "pw_stream_events")))
@@ -314,7 +314,7 @@ def module(builder, mode):
         builder.let(
             "t_p_control",
             builder.call_method(
-                builder.use("llvm"), "ptr", _pipewire_type(builder, _references_top(builder), "spa_pod_control")
+                builder.use("llvm"), "pointer", _pipewire_type(builder, _references_top(builder), "spa_pod_control")
             ),
         )
     )
@@ -339,7 +339,7 @@ def module(builder, mode):
             setup.append(
                 builder.let(
                     "global_type_" + kind + "_" + stream,
-                    builder.call_method(builder.use("llvm"), "ptr", pointee),
+                    builder.call_method(builder.use("llvm"), "pointer", pointee),
                 )
             )
         for op in ["dequeue", "queue"]:
@@ -354,7 +354,7 @@ def module(builder, mode):
                 context,
                 op + "_" + stream,
                 builder.call(
-                    builder.field(_references_top(builder)("llvm"), "extern_fn"),
+                    builder.field(_references_top(builder)("llvm"), "extern_function"),
                     builder.record(
                         builder.entry("libs", builder.tuple(builder.string(pipewire.LIBRARY))),
                         builder.entry("name", builder.string("pw_stream_" + op + "_buffer")),
@@ -384,7 +384,7 @@ def module(builder, mode):
                 context,
                 "null_" + kind + "_" + stream,
                 builder.call(
-                    builder.field(_references_top(builder)("llvm"), "ref_fn"),
+                    builder.field(_references_top(builder)("llvm"), "reference_function"),
                     builder.record(
                         builder.entry("ref", builder.string("null")),
                         builder.entry("type", _references_top(builder)("global_type_" + kind + "_" + stream)),
@@ -432,7 +432,7 @@ def module(builder, mode):
         context,
         "global_streams",
         builder.call(
-            builder.field(_references_top(builder)("llvm"), "alloc_dep"),
+            builder.field(_references_top(builder)("llvm"), "allocation_dependency"),
             builder.record(
                 builder.entry("name", builder.string("global_streams")),
                 builder.entry("type", builder.use("cell_struct")),

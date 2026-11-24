@@ -2,8 +2,8 @@
 layer beside the llvm target, and the layer owns what the platform decides about the program, the rest being the
 target's (the architecture's):
 
-- `main_fn({module, parameters, type, body})`: the C entry point, the target's `export_fn` under the symbol the
-  platform's C runtime calls (`entry`).
+- `main_function({module, parameters, type, body})`: the C entry point, the target's `export_function` under the symbol
+  the platform's C runtime calls (`entry`).
 - `build(render)`: the rendered IR, under the platform's target triple and its data layout (`target triple`,
   `target datalayout`: the lines the render leaves to the platform), as `app.ll`, through each of `passes` in order (a
   `(command, arguments, output)`: the command run with `arguments`, then its input file, `-o`, its output file, which is
@@ -14,7 +14,7 @@ target's (the architecture's):
   holding only its input file.
 
 A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
-`main_definitions` (statements of `main_fn`'s body, before the entry point's export, `module` its argument's)."""
+`main_definitions` (statements of `main_function`'s body, before the entry point's export, `module` its argument's)."""
 
 from .. import target_mb
 from ..eco_mb import entry
@@ -59,21 +59,21 @@ def module(
         builder,
         inner_statements,
         "platform",
-        "main_fn",
+        "main_function",
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "main_fn")
+    target_mb.function_module_throws(builder, "main_function")
     target_mb.function_implementation(
         builder,
         inner_statements,
-        "main_fn",
+        "main_function",
         target_mb.body(
             builder,
             *main_definitions,
             builder.return_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("llvm"), "export_fn")),
+                    builder.lower(builder.field(builder.use("llvm"), "export_function")),
                     builder.record(
                         entry("module", argument(builder, "module")),
                         entry("name", builder.string(entry_symbol)),
@@ -190,7 +190,7 @@ def module(
     inner_statements.append(
         builder.return_(
             builder.record(
-                entry("main_fn", builder.use("main_fn")),
+                entry("main_function", builder.use("main_function")),
                 entry("build", builder.field(builder.use("build_definition"), "func")),
             )
         )

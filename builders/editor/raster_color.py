@@ -229,7 +229,7 @@ def module(builder):
             builder.let(
                 "srgb_table",
                 builder.call(
-                    builder.field(builder.use("llvm"), "data_dep"),
+                    builder.field(builder.use("llvm"), "data_dependency"),
                     builder.record(
                         entry("name", builder.string("color_srgb_table")),
                         entry("element", builder.use("t_u8")),

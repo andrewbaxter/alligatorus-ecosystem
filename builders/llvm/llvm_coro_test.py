@@ -1,16 +1,15 @@
-"""llvm-coro-test.atz: an app checking llvm coroutines (`llvm.coro_fn`): a coroutine summing 0..limit-1 one step per
-resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result` from
-`main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame
-pointer register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the
-desugared loop's cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz)
-destroyed mid-way (`destroy` drops the value once; the frame is then finished, a resume returns true at once, a
-destroy of a finished frame does nothing), at its start (the parameter drops), and run to completion (the value drops
-with the body); a coroutine holding an owned value inside a `foreach` body destroyed there (the loop body's binding
-drops); a throwing coroutine (`llvm.fn_throws`) whose exception leaves through `resume` after its bindings drop,
-caught by `main`, and awaited by another throwing coroutine whose exception the awaiter's `resume` raises in turn;
-a coroutine with an owned parameter destroyed before its first step (the parameter drops once) and run to
-completion; `new` frames moved while unstarted and awaited in place through `llvm.addr_of`; the exit status is the
-number of failed checks.
+"""llvm-coro-test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1 one
+step per resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result` from
+`main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame pointer
+register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the desugared loop's
+cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz) destroyed mid-way (`destroy`
+drops the value once; the frame is then finished, a resume returns true at once, a destroy of a finished frame does
+nothing), at its start (the parameter drops), and run to completion (the value drops with the body); a coroutine holding
+an owned value inside a `foreach` body destroyed there (the loop body's binding drops); a throwing coroutine
+(`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop, caught by `main`, and awaited
+by another throwing coroutine whose exception the awaiter's `resume` raises in turn; a coroutine with an owned parameter
+destroyed before its first step (the parameter drops once) and run to completion; `new` frames moved while unstarted and
+awaited in place through `llvm.addr_of`; the exit status is the number of failed checks.
 """
 
 from .. import target_mb
@@ -27,13 +26,13 @@ def module(builder, mode=APP):
         ("sum_range_function_type", ["t_i32"], "t_i32"),
         ("held_function_type", ["t_i32"], "t_i32"),
         ("held_loop_function_type", ["t_i32"], "t_i32"),
-        ("main_fn_t", [], "t_i32"),
+        ("main_function_type", [], "t_i32"),
     ]:
         top.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn"),
+                    builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry(
                             "parameters",
@@ -49,7 +48,7 @@ def module(builder, mode=APP):
         builder.let(
             "thrower_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn_throws"),
+                builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("t_i32"))),
                     builder.entry("return_type", builder.use("t_i32")),
@@ -75,7 +74,9 @@ def module(builder, mode=APP):
         return builder.module_builder.labeled(label, builder.module_builder.loop(builder.sequence(*statements)))
 
     def coroutine(name, parameter, function_type, body_):
-        return module_function(builder, "llvm", "llvm_module", name, [parameter], function_type, body_, kind="coro_fn")
+        return module_function(
+            builder, "llvm", "llvm_module", name, [parameter], function_type, body_, kind="coroutine_function"
+        )
 
     def frame(coroutine):
         return frame_dependency(builder, coroutine)
@@ -121,7 +122,7 @@ def module(builder, mode=APP):
         builder.let(
             "count_frame",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("count_frame")),
                     builder.entry("type", builder.field(builder.use("count"), "frame_t")),
@@ -155,7 +156,7 @@ def module(builder, mode=APP):
         builder.let(
             "outer_frame",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("outer_frame")),
                     builder.entry("type", builder.field(builder.use("outer"), "frame_t")),
@@ -192,7 +193,7 @@ def module(builder, mode=APP):
         builder.let(
             "sum_range_frame",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("sum_range_frame")),
                     builder.entry("type", builder.field(builder.use("sum_range"), "frame_t")),
@@ -206,7 +207,7 @@ def module(builder, mode=APP):
         builder.let(
             "drops",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("t_i32"))
                 ),
@@ -264,7 +265,7 @@ def module(builder, mode=APP):
         builder.let(
             "held_frame",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("held_frame")),
                     builder.entry("type", builder.field(builder.use("held"), "frame_t")),
@@ -298,7 +299,7 @@ def module(builder, mode=APP):
         builder.let(
             "held_param_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.field(builder.use("token_types"), "type"))),
                     builder.entry("return_type", builder.use("t_i32")),
@@ -353,7 +354,7 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "count_frame_pointer",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("count"), "frame_t")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("count"), "frame_t")),
         )
     )
 
@@ -655,11 +656,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

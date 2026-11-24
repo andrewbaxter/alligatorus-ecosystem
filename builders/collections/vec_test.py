@@ -40,12 +40,12 @@ def module(builder, mode):
     setup.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
     setup.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
     setup.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
-    setup.append(builder.let("t_pu8", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_u8"))))
+    setup.append(builder.let("t_pu8", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_u8"))))
     setup.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -338,11 +338,11 @@ def module(builder, mode):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

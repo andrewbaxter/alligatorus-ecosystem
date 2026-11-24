@@ -73,7 +73,10 @@ def module(builder):
             builder.let(
                 name,
                 _js_define(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
                 ),
             )
         )
@@ -108,7 +111,7 @@ def module(builder):
             "check",
             _js_define(
                 builder,
-                "func_fn",
+                "internal_function",
                 builder.entry("module", builder.use("js_module")),
                 builder.entry("name", builder.string("check")),
                 builder.entry("parameters", builder.tuple(builder.string("value"))),

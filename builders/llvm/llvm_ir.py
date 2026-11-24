@@ -13,20 +13,20 @@ conversion: integers wrap, floats truncate into integers, anything rounds into a
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
 rule. Binary operators (not shifts) over two numeric types widen losslessly to the type holding the other
 (`target_mb.num_op`); signed with unsigned and an integer too wide for the float are errors; a number constant takes
-the other operand's type. A null of a given pointer type is `ref_fn({ref: "null", type})`; a global's address is
-`ptr_cast({value: g, to: ptr(element)})` in target code (its symbol is minted, so a reference is never spelled from the
-hint). Declarations (`extern_fn`, `func_fn`, `export_fn`, `export_attrs_fn`, `ref_fn`, the module's
-`null` and `cstr`, the data factories' results) are host values: the lowering wrapper (`eval.lower_empty`) over the
-llvm type naming the symbol (`type_global` with its `ref`, `type_extern` with its name), an empty of that type once
-lowered into an llvm body.
-Internal symbols are minted per module from a hint; only externs and exported functions carry user names (the C
-entry point is a platform layer's export, registry.py `PLATFORMS`). An extern's type (`h_extern_t`) may carry
-further IR attributes of its declaration and metadata (`other`) the render adds to its meta once per used extern (an
-architecture extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function
-attributes. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of
-function pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name:
-two libraries naming a dependency alike define two items. The module's SipHash key block is reached through
-`module.siphash_key()`.
+the other operand's type. A null of a given pointer type is `reference_function({ref: "null", type})`; a global's
+address is `ptr_cast({value: g, to: ptr(element)})` in target code (its symbol is minted, so a reference is never
+spelled from the hint). Declarations (`extern_function`, `internal_function`, `export_function`,
+`export_attributes_function`, `reference_function`, the module's `null` and `cstr`, the data factories' results) are
+host values: the lowering wrapper (`eval.lower_empty`) over the llvm type naming the symbol (`type_global` with its
+`ref`, `type_extern` with its name), an empty of that type once lowered into an llvm body. Internal symbols are minted
+per module from a hint; only externs and exported functions carry user names (the C entry point is a platform layer's
+export, registry.py `PLATFORMS`). An extern's type (`host_extern_type`) may carry further IR attributes of its
+declaration and metadata (`other`) the render adds to its meta once per used extern (an architecture extension's
+imports: llvm-wasm32.atz); `export_attributes_function` is `export_function` with further IR function attributes.
+Dependencies (`function_dependency`, `allocation_dependency`, `data_dependency`, `c_string_dependency`,
+`fnptr_dep_keys`: a constant table of function pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are
+identified by the instance, never by name: two libraries naming a dependency alike define two items. The module's
+SipHash key block is reached through `module.siphash_key()`.
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
 (a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
@@ -34,12 +34,12 @@ ones of the architecture (llvm_arch.py, imported once: the pointer width; export
 that width. The render names neither the target triple nor the data layout (both the triple's): the platform layer
 building it does. Floats are `f32`
 and `f64`; a float type is made from its format, data (`float_format`: its bits, IR name, size, integer bound,
-strictness and hex literal layout; `h_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's `f80`).
-A strict function (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and
-conversions are constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and
-a strict format's arithmetic and conversions compile only there. `asm_fn({text, constraints, type, indirect})` is inline
-asm callable as the function type `type`, `indirect` the parameter indices bound to `*m` constraints (their pointee as
-`elementtype`)."""
+strictness and hex literal layout; `host_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's
+`f80`). A strict function (`internal_strict_function`, `export_strict_function`, `function_dependency_strict`) is
+`strictfp`: its float operations and conversions are constrained intrinsics (dynamic rounding, strict exceptions; `fneg`
+stays) and its calls `strictfp`, and a strict format's arithmetic and conversions compile only there.
+`asm_function({text, constraints, type, indirect})` is inline asm callable as the function type `type`, `indirect` the
+parameter indices bound to `*m` constraints (their pointee as `elementtype`)."""
 
 from collections import namedtuple
 
@@ -257,17 +257,17 @@ DATA_FACTORIES = ["const_list", "global_list", "const_def", "global_def"]
 
 # The dependency factories whose errors are the module's (`fn_module_throws`): a coroutine's body compiles at its
 # definition and yields types (its frame) the module needs at once, so there is no later use to report them at.
-MODULE_THROWING_FACTORIES = ["coro_dep"]
+MODULE_THROWING_FACTORIES = ["coroutine_dependency"]
 
 DEPENDENCY_FACTORIES = [
-    "func_dep",
-    "func_dep_strict",
-    "coro_dep",
-    "func_declare",
-    "func_impl",
-    "alloc_dep",
-    "data_dep",
-    "cstr_dep",
+    "function_dependency",
+    "function_dependency_strict",
+    "coroutine_dependency",
+    "function_declare",
+    "function_implementation",
+    "allocation_dependency",
+    "data_dependency",
+    "c_string_dependency",
 ]
 
 # The integer types: the register targets' shared ones (target_mb.INT_SPECS) and llvm's own i128 (on every
@@ -1367,10 +1367,10 @@ def _pointer_hash_body(builder):
 
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
-# module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, one per module: its cell is made by `host_siphash_dependency` when this module compiles
-# and handed to every builder (`new(cell)`, `child`, the dependency factories); target_mb.siphash_dependency reads it
-# from the builder.
+# module's zeroed `siphash_key` block (an `allocation_dependency`), so an app may seed it at startup; the function
+# itself is the `siphash13_u64` dependency, one per module: its cell is made by `host_siphash_dependency` when this
+# module compiles and handed to every builder (`new(cell)`, `child`, the dependency factories);
+# target_mb.siphash_dependency reads it from the builder.
 
 
 def _llvm_value_of(builder, code_value):
@@ -2274,7 +2274,7 @@ def _union_definitions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_union_storage",
+        "host_union_storage",
         builder.record(
             builder.entry("xx", xx_type(builder)), builder.entry("elements", builder.list_type(eval_type(builder)))
         ),
@@ -2283,7 +2283,7 @@ def _union_definitions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_union_store",
+        "host_union_store",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -2292,11 +2292,11 @@ def _union_definitions(builder, out):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_union_store")
+    function_fails(builder, "host_union_store")
     _function_definition(
         builder,
         out,
-        "h_union_view",
+        "host_union_view",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -2333,7 +2333,7 @@ def _union_implementations(builder, out):
     function_implementation(
         builder,
         out,
-        "h_union_storage",
+        "host_union_storage",
         body(
             builder,
             builder.let(
@@ -2410,7 +2410,7 @@ def _union_implementations(builder, out):
     function_implementation(
         builder,
         out,
-        "h_union_store",
+        "host_union_store",
         body(
             builder,
             builder.if_only(
@@ -2468,7 +2468,7 @@ def _union_implementations(builder, out):
     function_implementation(
         builder,
         out,
-        "h_union_view",
+        "host_union_view",
         body(
             builder,
             builder.let("storage_value", _llvm_value_of(builder, argument(builder, "cv"))),
@@ -2664,7 +2664,7 @@ def _insert_chain(builder, loc_, module_, type_, part_values):
 
 
 def _field_of_components(builder):
-    """Inside `h_field`, on a literal's components `s` (code values): runs their code in order and keeps the
+    """Inside `host_field`, on a literal's components `s` (code values): runs their code in order and keeps the
     component at `rank`; the other components are dropped, last first (they were made for a value that is not used
     whole)."""
     return builder.sequence(
@@ -2739,7 +2739,7 @@ def _composite_definitions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_field",
+        "host_field",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
@@ -2753,7 +2753,7 @@ def _composite_definitions(builder, out):
         ),
         code_value_type(builder),
     )
-    function_fails(builder, "h_field")
+    function_fails(builder, "host_field")
     _function_definition(
         builder,
         out,
@@ -3101,7 +3101,7 @@ def _composite_implementations(builder, out):
     function_implementation(
         builder,
         out,
-        "h_field",
+        "host_field",
         body(
             builder,
             builder.if_only(
@@ -3723,7 +3723,7 @@ def _composite_type_object(builder, out):
             builder.entry("named", inner_field(builder, "named")),
         )
     )
-    # `record_impl` gives a declared record its fields, once.
+    # `record_implementation` gives a declared record its fields, once.
     method(
         builder,
         out,
@@ -4151,7 +4151,7 @@ def _composite_type_object(builder, out):
                             builder,
                             host_call_record(
                                 builder,
-                                "h_field",
+                                "host_field",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
                                 builder.entry("module", _current_module(builder)),
@@ -5177,10 +5177,10 @@ def _llvm_string_function(builder, statements):
 
 
 def _define_asm_type(builder, statements):
-    """The type of an inline asm callable (`asm_fn`): its call is the `asm` instruction (`asm sideeffect "<text>",
-    "<constraints>"`) taking `base`'s parameters. Each `asm_fn` mints its own type (identified by `id`). `indirect`
-    are the parameter indices bound to indirect (`*m`) constraints; `base` and `indirect` are checked at the call,
-    where the declaration has a context."""
+    """The type of an inline asm callable (`asm_function`): its call is the `asm` instruction (`asm sideeffect "<text>",
+    "<constraints>"`) taking `base`'s parameters. Each `asm_function` mints its own type (identified by `id`).
+    `indirect` are the parameter indices bound to indirect (`*m`) constraints; `base` and `indirect` are checked at the
+    call, where the declaration has a context."""
     base = inner_field(builder, "base")
     self_type(
         builder,
@@ -6134,7 +6134,7 @@ def _function_call_implementation(
 
 def _lowered_pointer_type(builder, pointee):
     """In a body under the module-level `k`: the pointer type to `pointee`."""
-    return builder.call(builder.field(builder.lower_use("k"), "h_ptr"), pointee)
+    return builder.call(builder.field(builder.lower_use("k"), "host_pointer"), pointee)
 
 
 def _lowered_global_declaration(builder, ref, base, in_memory):
@@ -6158,15 +6158,15 @@ def _lowered_global_declaration(builder, ref, base, in_memory):
 
 
 def _declaration_functions(builder, y):
-    """The declarations as host functions (`extern_fn`, `func_fn`, `export_fn`, `ref_fn`): each yields the lowering
-    wrapper over the llvm type that names the symbol, so a declaration is a host value, and an empty of its type
-    inside an llvm body."""
+    """The declarations as host functions (`extern_function`, `internal_function`, `export_function`,
+    `reference_function`): each yields the lowering wrapper over the llvm type that names the symbol, so a declaration
+    is a host value, and an empty of its type inside an llvm body."""
     module_type = builder.field(builder.use("module_object"), "type")
     target_mb.function_definition(
         builder,
         y,
         "llvm",
-        "extern_fn",
+        "extern_function",
         builder.record(
             builder.entry("name", string_type(builder)),
             builder.entry("type", eval_type(builder)),
@@ -6177,14 +6177,14 @@ def _declaration_functions(builder, y):
     target_mb.function_implementation(
         builder,
         y,
-        "extern_fn",
+        "extern_function",
         body(
             builder,
             builder.return_(
                 builder.call(
                     builder.module_builder.eval_lower_empty(),
                     builder.call(
-                        builder.field(builder.lower_use("k"), "h_extern_t"),
+                        builder.field(builder.lower_use("k"), "host_extern_type"),
                         builder.record(
                             builder.entry("name", argument(builder, "name")),
                             builder.entry("type", argument(builder, "type")),
@@ -6199,14 +6199,14 @@ def _declaration_functions(builder, y):
             ),
         ),
     )
-    # `export_attrs_fn` is `export_fn` with further IR function attributes `attrs` (an architecture extension's: a wasm
-    # export name).
+    # `export_attributes_function` is `export_function` with further IR function attributes `attrs` (an architecture
+    # extension's: a wasm export name).
     for name, public, strict, has_attributes in [
-        ("func_fn", False, False, False),
-        ("export_fn", True, False, False),
-        ("export_attrs_fn", True, False, True),
-        ("func_strict_fn", False, True, False),
-        ("export_strict_fn", True, True, False),
+        ("internal_function", False, False, False),
+        ("export_function", True, False, False),
+        ("export_attributes_function", True, False, True),
+        ("internal_strict_function", False, True, False),
+        ("export_strict_function", True, True, False),
     ]:
         target_mb.function_definition(
             builder,
@@ -6265,14 +6265,14 @@ def _declaration_functions(builder, y):
         builder,
         y,
         "llvm",
-        "ref_fn",
+        "reference_function",
         builder.record(builder.entry("ref", string_type(builder)), builder.entry("type", eval_type(builder))),
         builder.module_builder.eval_value(),
     )
     target_mb.function_implementation(
         builder,
         y,
-        "ref_fn",
+        "reference_function",
         body(
             builder,
             builder.return_(
@@ -6284,7 +6284,7 @@ def _declaration_functions(builder, y):
         builder,
         y,
         "llvm",
-        "asm_fn",
+        "asm_function",
         builder.record(
             builder.entry("text", string_type(builder)),
             builder.entry("constraints", string_type(builder)),
@@ -6296,7 +6296,7 @@ def _declaration_functions(builder, y):
     target_mb.function_implementation(
         builder,
         y,
-        "asm_fn",
+        "asm_function",
         body(
             builder,
             builder.return_(
@@ -6390,7 +6390,7 @@ def _plain_tail(builder):
         ),
         builder.call_method(
             outer(builder),
-            "define_fn",
+            "define_function",
             builder.record(
                 builder.entry("name", builder.use("fname")),
                 builder.entry("return_type", builder.use("abi")),
@@ -6409,14 +6409,14 @@ def _plain_tail(builder):
 
 
 def _define_function_method(builder, statements):
-    """`llvm_module.define_fn{name, return_type, sig, insts, allocas, loc, public, host}`: the function `name` rendered
-    (its define head, exported to the host under its name when `host`, the allocas, then `render_insts` over the
-    instructions; strict as this builder is) and recorded as a unit of this builder, for the assembler."""
+    """`llvm_module.define_function{name, return_type, sig, insts, allocas, loc, public, host}`: the function `name`
+    rendered (its define head, exported to the host under its name when `host`, the allocas, then `render_insts` over
+    the instructions; strict as this builder is) and recorded as a unit of this builder, for the assembler."""
     method(
         builder,
         statements,
         "llvm_module",
-        "define_fn",
+        "define_function",
         builder.record(
             builder.entry("name", string_type(builder)),
             builder.entry("return_type", eval_type(builder)),
@@ -7027,13 +7027,14 @@ def _function_pointer_dependency_functions(builder, statements):
     """Function references by identity, for libraries' host code (vtables: iface-llvm.atz, closure-llvm.atz).
     `host_function_key{xx, loc, type}` is the key `function_key{type}` of the function of type `type` (what a lowering
     wrapper names in host code, or a body's function value's type): a function dependency or a declared function
-    (`func_fn`, `export_fn`); anything else is an error. `host_dependency_key{dep}` keys a function dependency as host
-    code holds it (its lowering wrapper; no context to check it: `host_key_function` panics on a key that is neither).
-    `host_key_function{xx, key}` is the key's function type. `fnptr_dep_keys({name, element, keys})` is a data
-    dependency (its lowering wrapper) whose function value defines, once per module that uses it, a constant array of
-    the keys' function pointers in order and yields the pointer to its first element as `ptr(element)` (`element` a
-    pointer type: an entry is read as it and converted with `ptr_to_fn` or `ptr_cast`); a dependency key's cell is used
-    then (its unit joins the assembly) and its body's compile errors are the call's, every key's together."""
+    (`internal_function`, `export_function`); anything else is an error. `host_dependency_key{dep}` keys a function
+    dependency as host code holds it (its lowering wrapper; no context to check it: `host_key_function` panics on a key
+    that is neither). `host_key_function{xx, key}` is the key's function type. `fnptr_dep_keys({name, element, keys})`
+    is a data dependency (its lowering wrapper) whose function value defines, once per module that uses it, a constant
+    array of the keys' function pointers in order and yields the pointer to its first element as `ptr(element)`
+    (`element` a pointer type: an entry is read as it and converted with `ptr_to_fn` or `ptr_cast`); a dependency key's
+    cell is used then (its unit joins the assembly) and its body's compile errors are the call's, every key's
+    together."""
     define_object(
         builder,
         statements,
@@ -7356,7 +7357,7 @@ def module(builder):
         builder.entry("base", eval_type(builder)),
         builder.entry("mem", bool_type(builder)),
     )
-    # A declared record (`record_declare`) has an identity and a name, and no fields until `record_impl`; an
+    # A declared record (`record_declare`) has an identity and a name, and no fields until `record_implementation`; an
     # anonymous composite is its shape.
     define_object(
         builder,
@@ -7894,7 +7895,7 @@ def module(builder):
         "llvm dependency use",
         [("cell", target_mb.object_type(builder, "dependency_cell")), ("loc", target_mb.loc_type(builder))],
     )
-    # A compiled function (a unit), rendered when it was defined (`define_fn`): `head` the define line up to its
+    # A compiled function (a unit), rendered when it was defined (`define_function`): `head` the define line up to its
     # `!dbg` (linkage, result, symbol, parameters, attributes), `lines` the body's text (allocas, then the
     # instructions), `locs` + `runs` the location each line's `!dbg` names, run-length encoded (`_rendered_lets`;
     # the assembler resolves the frames and numbers the debug nodes); with `needs`, the builder (an `unit_needs`, as an
@@ -7982,7 +7983,7 @@ def module(builder):
             builder.entry("debug_nodes", builder.list_type(string_type(builder))),
             builder.entry("debug_keys", builder.map_type(string_type(builder), builder.module_builder.types_int_box())),
             builder.entry("subprogram", int_type(builder)),
-            # While a strict function's body compiles (`llvm_module.func_at`; `define_fn` renders it strict).
+            # While a strict function's body compiles (`llvm_module.func_at`; `define_function` renders it strict).
             builder.entry("strict", bool_type(builder)),
         ),
     )
@@ -10502,7 +10503,7 @@ def module(builder):
             ),
         ),
     )
-    # `h_float(fmt)`: the float type of the format `fmt` (`_format_type`)
+    # `host_float(fmt)`: the float type of the format `fmt` (`_format_type`)
     _function_definition(builder, inner_statements, "c_float", _format_type(builder), eval_type(builder))
     function_implementation(
         builder,
@@ -10510,23 +10511,23 @@ def module(builder):
         "c_float",
         body(builder, builder.return_(construct(builder, "type_float", builder.entry("fmt", builder.use("arg"))))),
     )
-    _function_definition(builder, inner_statements, "c_ptr", eval_type(builder), eval_type(builder))
+    _function_definition(builder, inner_statements, "c_pointer", eval_type(builder), eval_type(builder))
     function_implementation(
         builder,
         inner_statements,
-        "c_ptr",
+        "c_pointer",
         body(
             builder, builder.return_(construct(builder, "type_pointer", builder.entry("pointee", builder.use("arg"))))
         ),
     )
-    # `h_extern_t{name, type, libs, attrs, meta}`: the type of the extern function `name` of the function type `type`,
-    # linked with `libs`, its declaration carrying the further IR attributes `attrs` (` "key"="value"` each), a use of
-    # it adding the metadata `meta` to the module (an architecture extension's import); its empty value is the callable
-    # extern (`extern_fn` lowers it).
+    # `host_extern_type{name, type, libs, attrs, meta}`: the type of the extern function `name` of the function type
+    # `type`, linked with `libs`, its declaration carrying the further IR attributes `attrs` (` "key"="value"` each), a
+    # use of it adding the metadata `meta` to the module (an architecture extension's import); its empty value is the
+    # callable extern (`extern_function` lowers it).
     _function_definition(
         builder,
         inner_statements,
-        "c_extern_t",
+        "c_extern_type",
         builder.record(
             builder.entry("name", string_type(builder)),
             builder.entry("type", eval_type(builder)),
@@ -10539,7 +10540,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "c_extern_t",
+        "c_extern_type",
         body(
             builder,
             builder.return_(
@@ -10679,7 +10680,8 @@ def module(builder):
         ),
     )
     # `record_declare(name)`: a record type with an identity and no fields yet, so pointers to it may appear in its
-    # own fields; `record_impl({rec, fields})` gives it its fields once (in canonical key order, like `record`).
+    # own fields; `record_implementation({rec, fields})` gives it its fields once (in canonical key order, like
+    # `record`).
     _function_definition(builder, inner_statements, "c_record_declare", string_type(builder), eval_type(builder))
     function_implementation(
         builder,
@@ -10710,7 +10712,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "c_record_impl",
+        "c_record_implementation",
         builder.record(
             builder.entry("rec", eval_type(builder)),
             builder.entry("fields", builder.map_type(builder.module_builder.types_constkey(), eval_type(builder))),
@@ -10720,7 +10722,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "c_record_impl",
+        "c_record_implementation",
         body(
             builder,
             builder.let("names", builder.list_new(builder.module_builder.types_constkey())),
@@ -10863,7 +10865,7 @@ def module(builder):
         ),
     )
     for varargs in [False, True]:
-        name = "c_fn_varargs" if varargs else "c_fn"
+        name = "c_function_variadic" if varargs else "c_function"
         _function_definition(
             builder,
             inner_statements,
@@ -10892,11 +10894,11 @@ def module(builder):
                 ),
             ),
         )
-    # `fn_throws{parameters, return_type, throws}`: a function type that throws `throws` (see exc.py).
+    # `function_throws{parameters, return_type, throws}`: a function type that throws `throws` (see exc.py).
     _function_definition(
         builder,
         inner_statements,
-        "c_fn_throws",
+        "c_function_throws",
         builder.record(
             builder.entry("parameters", builder.list_type(eval_type(builder))),
             builder.entry("return_type", eval_type(builder)),
@@ -10907,7 +10909,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "c_fn_throws",
+        "c_function_throws",
         body(
             builder,
             builder.return_(
@@ -11006,9 +11008,9 @@ def module(builder):
             ),
         ),
     )
-    # Dependencies: a function or a zeroed global that a module gets only when code uses it. `func_dep` and
-    # `alloc_dep` make callable const functions; a call defines the item in the current module on first use (by
-    # name), then calls the function or yields the global's pointer. The definition travels in the const function.
+    # Dependencies: a function or a zeroed global that a module gets only when code uses it. `function_dependency` and
+    # `allocation_dependency` make callable const functions; a call defines the item in the current module on first use
+    # (by name), then calls the function or yields the global's pointer. The definition travels in the const function.
     _function_definition(
         builder,
         inner_statements,
@@ -11126,8 +11128,8 @@ def module(builder):
             ),
         ),
     )
-    # Constant data as a dependency: `data_dep({name, element, values})` (an array of integers of the element type)
-    # defines a constant global on first use and yields its pointer.
+    # Constant data as a dependency: `data_dependency({name, element, values})` (an array of integers of the element
+    # type) defines a constant global on first use and yields its pointer.
     _function_definition(
         builder,
         inner_statements,
@@ -11257,7 +11259,7 @@ def module(builder):
             ),
         ),
     )
-    # `cstr_dep({name, text})` (NUL-terminated UTF-8) defines a constant global on first use and yields
+    # `c_string_dependency({name, text})` (NUL-terminated UTF-8) defines a constant global on first use and yields
     # `(ptr(u8), int)`: its pointer and the text's byte length (the terminator excluded).
     _function_definition(
         builder,
@@ -11391,7 +11393,7 @@ def module(builder):
             "throws",
             aspect_of(builder, xx(builder), inner_field(builder, "type"), "aspect_function"),
         ),
-        # the module's record of failed dependencies is for the body's compile (`func_impl`), not a call
+        # the module's record of failed dependencies is for the body's compile (`function_implementation`), not a call
         uncalled=("fails",),
     )
     target_mb.dependency_type(
@@ -11536,8 +11538,8 @@ def module(builder):
             ),
         ),
     )
-    # `func_dep` and `func_dep_strict` (the function defined strict, see `llvm_module.func_at`).
-    for name, strict in [("c_func_dep", False), ("c_func_dep_strict", True)]:
+    # `function_dependency` and `function_dependency_strict` (the function defined strict, see `llvm_module.func_at`).
+    for name, strict in [("c_function_dependency", False), ("c_function_dependency_strict", True)]:
         _function_definition(
             builder,
             inner_statements,
@@ -11607,9 +11609,9 @@ def module(builder):
                 ),
             ),
         )
-    # `func_declare{name, parameters, type}` makes the dependency without its body, so bodies can refer to it (self and
-    # mutual recursion); `func_impl{dep, body}` gives it its body, once, compiled then, and yields the completed
-    # dependency.
+    # `function_declare{name, parameters, type}` makes the dependency without its body, so bodies can refer to it (self
+    # and mutual recursion); `function_implementation{dep, body}` gives it its body, once, compiled then, and yields the
+    # completed dependency.
     target_mb.dependency_declare_implementation(
         builder,
         inner_statements,
@@ -11643,7 +11645,7 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "c_data_dep",
+        "c_data_dependency",
         builder.record(
             builder.entry("name", string_type(builder)),
             builder.entry("element", eval_type(builder)),
@@ -11654,7 +11656,7 @@ def module(builder):
     function_implementation(
         builder,
         inner_statements,
-        "c_data_dep",
+        "c_data_dependency",
         body(
             builder,
             builder.return_(
@@ -11707,14 +11709,14 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "c_cstr_dep",
+        "c_c_string_dependency",
         builder.record(builder.entry("name", string_type(builder)), builder.entry("text", string_type(builder))),
         builder.module_builder.eval_value(),
     )
     function_implementation(
         builder,
         inner_statements,
-        "c_cstr_dep",
+        "c_c_string_dependency",
         body(
             builder,
             builder.return_(
@@ -11734,14 +11736,14 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "c_alloc_dep",
+        "c_allocation_dependency",
         builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder))),
         builder.module_builder.eval_value(),
     )
     function_implementation(
         builder,
         inner_statements,
-        "c_alloc_dep",
+        "c_allocation_dependency",
         body(
             builder,
             builder.return_(
@@ -13059,7 +13061,7 @@ def module(builder):
     _function_method(builder, inner_statements, True)
     coro.dependency_definitions(builder, inner_statements)
     # `host_siphash_dependency`: the SipHash function compiled, when this module compiles, into the module's one cell
-    # (the module's exported entry points give it to every builder: `new`, `func_dep`, `func_declare`).
+    # (the module's exported entry points give it to every builder: `new`, `function_dependency`, `function_declare`).
     _function_definition(
         builder, inner_statements, "host_siphash_dependency", builder.tuple(), object_type(builder, "dependency_cell")
     )
@@ -16489,7 +16491,7 @@ def module(builder):
         result=("object", target_mb.lower_times(builder, target_mb.object_type(builder, "llvm_field"), 2)),
     )
     for name, specification in [
-        ("ptr", "type"),
+        ("pointer", "type"),
         ("tuple", ("tuple", "type", target_mb.eval_type(builder))),
         ("record", ("keyed", "type")),
         ("record_declare", "string"),
@@ -16519,13 +16521,16 @@ def module(builder):
                 ],
             ),
         ),
-        ("fn", ("record", [("parameters", ("tuple", "type", target_mb.eval_type(builder))), ("return_type", "type")])),
         (
-            "fn_varargs",
+            "function",
             ("record", [("parameters", ("tuple", "type", target_mb.eval_type(builder))), ("return_type", "type")]),
         ),
         (
-            "fn_throws",
+            "function_variadic",
+            ("record", [("parameters", ("tuple", "type", target_mb.eval_type(builder))), ("return_type", "type")]),
+        ),
+        (
+            "function_throws",
             (
                 "record",
                 [
@@ -16552,29 +16557,29 @@ def module(builder):
     target_mb.record_implementation_const_function(builder, inner_statements, "llvm")
     inner_statements.append(builder.finish(builder.use("definer")))
     passthrough = [
-        "field_t",
-        "ptr",
+        "field_type",
+        "pointer",
         "array",
         "field",
         "struct",
         "struct_tail",
         "tail",
-        "fn",
-        "fn_varargs",
-        "fn_throws",
+        "function",
+        "function_variadic",
+        "function_throws",
         "tuple",
         "record",
         "record_declare",
-        "record_impl",
+        "record_implementation",
         "range",
-        "func_dep",
-        "func_dep_strict",
-        "coro_dep",
-        "func_declare",
-        "func_impl",
-        "alloc_dep",
-        "data_dep",
-        "cstr_dep",
+        "function_dependency",
+        "function_dependency_strict",
+        "coroutine_dependency",
+        "function_declare",
+        "function_implementation",
+        "allocation_dependency",
+        "data_dependency",
+        "c_string_dependency",
     ]
     definitions = []
     definitions.append(builder.entry("new", builder.field(builder.use("llvm_definition"), "func")))
@@ -16588,15 +16593,15 @@ def module(builder):
     definitions.append(builder.entry("type_id", builder.use("aspect_llvm_type_id")))
     definitions.append(builder.entry("int_id", builder.use("aspect_integer_id")))
     # the float type of a format, for an architecture extension's further formats
-    definitions.append(builder.entry("h_float", builder.use("c_float")))
+    definitions.append(builder.entry("host_float", builder.use("c_float")))
     # the extern type with attributes and metadata, for an architecture extension's imports
-    definitions.append(builder.entry("h_extern_t", builder.use("c_extern_t")))
+    definitions.append(builder.entry("host_extern_type", builder.use("c_extern_type")))
     definitions.append(builder.entry("meta_other_t", builder.field(builder.use("meta"), "other_t")))
     definitions.append(builder.entry("arch", builder.use("arch")))
     definitions.append(builder.entry("meta_t", object_type(builder, "metadata")))
     definitions.append(builder.entry("meta_other", builder.use("metadata_other")))
     definitions.append(builder.entry("meta_new", builder.field(builder.use("metadata"), "new")))
-    definitions.append(builder.entry("field_t", object_type(builder, "llvm_field")))
+    definitions.append(builder.entry("field_type", object_type(builder, "llvm_field")))
     definitions.append(builder.entry("init_t", object_type(builder, "initializer")))
     definitions.append(builder.entry("init_count", builder.use("host_initializer_count")))
     # function keys and the function pointer table dependency over them, for libraries' host code (vtables)
@@ -16620,11 +16625,11 @@ def module(builder):
                 ),
             )
         )
-        definitions.append(builder.entry("h_" + name, builder.use("c_" + name)))
+        definitions.append(builder.entry("host_" + name, builder.use("c_" + name)))
     for name in CONVERSION_NAMES + coro.CONST_FUNCTIONS:
         definitions.append(builder.entry(name, builder.field(builder.use(name + "_definition"), "func")))
     for name in UNION_EXPORTS:
-        definitions.append(builder.entry(name, builder.use("h_" + name)))
+        definitions.append(builder.entry(name, builder.use("host_" + name)))
     for object_name in [
         "type_integer",
         "type_void",
@@ -16656,10 +16661,10 @@ def module(builder):
     ]
     # (name, fields, result type)
     siphash_factories = [
-        ("func_dep", dependency_fields, builder.module_builder.eval_value()),
-        ("func_dep_strict", dependency_fields, builder.module_builder.eval_value()),
-        ("func_declare", dependency_fields[:3], builder.module_builder.eval_value()),
-        ("coro_dep", dependency_fields, coro.coroutine_result_type(builder)),
+        ("function_dependency", dependency_fields, builder.module_builder.eval_value()),
+        ("function_dependency_strict", dependency_fields, builder.module_builder.eval_value()),
+        ("function_declare", dependency_fields[:3], builder.module_builder.eval_value()),
+        ("coroutine_dependency", dependency_fields, coro.coroutine_result_type(builder)),
     ]
     middle_statements = []
     middle_statements.append(builder.let("k", builder.lower(builder.module_builder.sequence(inner_statements))))
@@ -16710,7 +16715,9 @@ def module(builder):
         exported.append("f" + str(bits))
         float_format_record = float_format(builder, bits, ir, bits // 8, int_bound, False, None)
         middle_statements.append(
-            builder.let("f" + str(bits), builder.call(builder.field(builder.use("k"), "h_float"), float_format_record))
+            builder.let(
+                "f" + str(bits), builder.call(builder.field(builder.use("k"), "host_float"), float_format_record)
+            )
         )
     exported.append("void")
     middle_statements.append(builder.let("void", lowered_type_instance(builder, "type_void", builder.tuple())))
@@ -16732,14 +16739,14 @@ def module(builder):
     middle_statements.append(builder.let("definer", builder.define()))
     exported.extend(
         [
-            "extern_fn",
-            "func_fn",
-            "export_fn",
-            "export_attrs_fn",
-            "ref_fn",
-            "func_strict_fn",
-            "export_strict_fn",
-            "asm_fn",
+            "extern_function",
+            "internal_function",
+            "export_function",
+            "export_attributes_function",
+            "reference_function",
+            "internal_strict_function",
+            "export_strict_function",
+            "asm_function",
         ]
     )
     middle_statements.append(builder.option_type_let())
@@ -16837,7 +16844,7 @@ def module(builder):
                             builder.entry(
                                 "type",
                                 builder.call(
-                                    builder.field(builder.lower_use("k"), "h_array"),
+                                    builder.field(builder.lower_use("k"), "host_array"),
                                     builder.record(
                                         builder.entry("element", builder.lower_use("i64")),
                                         builder.entry("count", builder.int_of(2)),
@@ -16938,8 +16945,8 @@ def module(builder):
                     ),
                 ),
             )
-    # The dependency factories that compile a body (`func_dep`, `func_declare` whose `func_impl` does) take the
-    # module's SipHash cell: these wrap the host functions over it.
+    # The dependency factories that compile a body (`function_dependency`, `function_declare` whose
+    # `function_implementation` does) take the module's SipHash cell: these wrap the host functions over it.
     for name, fields, result_type in siphash_factories:
         _function_definition(
             builder,
@@ -16958,7 +16965,7 @@ def module(builder):
                 builder,
                 builder.return_(
                     builder.call(
-                        builder.field(builder.lower_use("k"), "h_" + name),
+                        builder.field(builder.lower_use("k"), "host_" + name),
                         builder.record(
                             *[builder.entry(field_name, argument(builder, field_name)) for field_name, _ in fields],
                             builder.entry("siphash_cell", lower_use(builder, "siphash_cell")),
@@ -17028,13 +17035,13 @@ def module(builder):
         middle_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in (
         passthrough
-        + ["h_" + passthrough_name for passthrough_name in passthrough[1:]]
+        + ["host_" + passthrough_name for passthrough_name in passthrough[1:]]
         + CONVERSION_NAMES
         + coro.CONST_FUNCTIONS
-        + ["type_id", "int_id", "h_float", "h_extern_t", "meta_other_t"]
+        + ["type_id", "int_id", "host_float", "host_extern_type", "meta_other_t"]
         + UNION_EXPORTS
     ):
-        base = name[2:] if name.startswith("h_") else name
+        base = name[len("host_") :] if name.startswith("host_") else name
         middle_definitions.append(
             builder.entry(
                 name,
@@ -17065,10 +17072,10 @@ def module(builder):
     exports.append(builder.entry("deps_check", builder.field(builder.use("k"), "deps_check")))
     for name in (
         passthrough
-        + ["h_" + passthrough_name for passthrough_name in passthrough[1:]]
+        + ["host_" + passthrough_name for passthrough_name in passthrough[1:]]
         + CONVERSION_NAMES
         + coro.CONST_FUNCTIONS
-        + ["type_id", "int_id", "h_float", "h_extern_t", "meta_other_t"]
+        + ["type_id", "int_id", "host_float", "host_extern_type", "meta_other_t"]
         + UNION_EXPORTS
     ):
         exports.append(builder.entry(name, builder.field(builder.use("k"), name)))

@@ -25,14 +25,14 @@ def module(builder, mode=APP):
     setup.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     setup.append(
         builder.let(
-            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("type_void"))
+            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
         )
     )
     setup.append(
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),

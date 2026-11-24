@@ -45,7 +45,7 @@ def coro(builder, kit, top, name, parameters, function_type, body, spawned=True)
         builder.let(
             name,
             builder.call(
-                kit.llvm("coro_fn"),
+                kit.llvm("coroutine_function"),
                 builder.record(
                     entry("module", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
@@ -98,7 +98,7 @@ class Io:
         kit = self.kit
         return builder.call(
             builder.call(
-                kit.lower_field("llvm", "await_fn"), builder.record(entry("resume", ready), entry("result", take))
+                kit.lower_field("llvm", "await_function"), builder.record(entry("resume", ready), entry("result", take))
             ),
             pending,
         )

@@ -36,14 +36,14 @@ def module(builder, mode):
     top.append(
         builder.let(
             "type_pointer_u8",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "u8")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "u8")),
         )
     )
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()),
                     builder.entry("return_type", builder.field(builder.use("llvm"), "i32")),
@@ -55,7 +55,7 @@ def module(builder, mode):
         builder.let(
             "condition_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.field(builder.use("llvm"), "i32"))),
                     builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
@@ -67,7 +67,7 @@ def module(builder, mode):
         builder.let(
             "void_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()),
                     builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
@@ -111,7 +111,7 @@ def module(builder, mode):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.field(builder.use("llvm"), "c_string_dependency"),
                     builder.record(
                         builder.entry("name", builder.string(name)), builder.entry("text", builder.string(text))
                     ),
@@ -124,14 +124,14 @@ def module(builder, mode):
         builder.let(
             "consume",
             builder.call(
-                builder.field(builder.use("llvm"), "func_dep"),
+                builder.field(builder.use("llvm"), "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("consume")),
                     builder.entry("parameters", builder.tuple(builder.string("owned"))),
                     builder.entry(
                         "type",
                         builder.call(
-                            builder.field(builder.use("llvm"), "fn"),
+                            builder.field(builder.use("llvm"), "function"),
                             builder.record(
                                 builder.entry("parameters", builder.tuple(builder.use("string_type"))),
                                 builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
@@ -149,14 +149,14 @@ def module(builder, mode):
         builder.let(
             "make",
             builder.call(
-                builder.field(builder.use("llvm"), "func_dep"),
+                builder.field(builder.use("llvm"), "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("make")),
                     builder.entry("parameters", builder.tuple(builder.string("second"))),
                     builder.entry(
                         "type",
                         builder.call(
-                            builder.field(builder.use("llvm"), "fn"),
+                            builder.field(builder.use("llvm"), "function"),
                             builder.record(
                                 builder.entry("parameters", builder.tuple(builder.field(builder.use("llvm"), "i32"))),
                                 builder.entry("return_type", builder.use("string_type")),
@@ -228,7 +228,7 @@ def module(builder, mode):
             builder.let(
                 "main",
                 builder.call(
-                    builder.field(builder.use("platform"), "main_fn"),
+                    builder.field(builder.use("platform"), "main_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("parameters", builder.tuple()),
@@ -255,7 +255,7 @@ def module(builder, mode):
             builder.let(
                 "condition",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("condition")),
@@ -304,7 +304,7 @@ def module(builder, mode):
             builder.let(
                 "bad",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
@@ -339,14 +339,14 @@ def module(builder, mode):
             builder.let(
                 "leak",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_dep"),
+                    builder.field(builder.use("llvm"), "function_dependency"),
                     builder.record(
                         builder.entry("name", builder.string("leak")),
                         builder.entry("parameters", builder.tuple()),
                         builder.entry(
                             "type",
                             builder.call(
-                                builder.field(builder.use("llvm"), "fn"),
+                                builder.field(builder.use("llvm"), "function"),
                                 builder.record(
                                     builder.entry("parameters", builder.tuple()),
                                     builder.entry("return_type", builder.use("string_reference")),
@@ -362,7 +362,7 @@ def module(builder, mode):
             builder.let(
                 "bad",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
@@ -409,7 +409,7 @@ def module(builder, mode):
             builder.let(
                 "bad",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),

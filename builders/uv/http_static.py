@@ -150,7 +150,7 @@ def module(builder, mode=APP):
     top.append(builder.let("t_option_u8", builder.field(builder.use("option_u8"), "type")))
     top.append(builder.let("t_timeval64", builder.field(builder.use("uv"), "timeval64")))
     top.append(builder.let("t_p_timeval64", builder.field(builder.use("uv"), "p_timeval64")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
     top.append(builder.let("ticker_function_type", kit.function_type(["t_u64"], "t_void")))
     top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_u64", "t_u64"], "t_void")))
@@ -1011,11 +1011,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),

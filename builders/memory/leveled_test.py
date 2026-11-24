@@ -53,14 +53,18 @@ def module(builder, mode):
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("type_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("type_void"))))
-    top.append(builder.let("type_pointer_i32", builder.call(builder.field(library, "ptr"), builder.use("type_i32"))))
+    top.append(
+        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+    )
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
@@ -71,7 +75,7 @@ def module(builder, mode):
         builder.let(
             "count",
             builder.call(
-                builder.field(library, "alloc_dep"),
+                builder.field(library, "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("destroy_count")),
                     builder.entry("type", builder.use("type_i32")),
@@ -258,7 +262,7 @@ def module(builder, mode):
             builder.let(
                 "keep_function_type",
                 builder.call(
-                    builder.field(library, "fn"),
+                    builder.field(library, "function"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(builder.use("level_0"))),
                         builder.entry("return_type", builder.use("type_i32")),
@@ -278,7 +282,7 @@ def module(builder, mode):
                     builder.call(builder.lower(builder.field(builder.use("llvm"), "suspend")), builder.tuple()),
                     builder.return_(builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
                 ),
-                kind="coro_fn",
+                kind="coroutine_function",
             )
         )
         top.append(frame_dependency(builder, "keep"))
@@ -402,7 +406,7 @@ def module(builder, mode):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),

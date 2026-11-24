@@ -50,7 +50,8 @@ def module(builder):
         statements.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
         fields.append(
             builder.entry(
-                extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"))
+                extern.name,
+                extern.declare(builder, llvm("extern_function"), builder.use(extern.name + "_function_type")),
             )
         )
     for name, value in CONSTS:

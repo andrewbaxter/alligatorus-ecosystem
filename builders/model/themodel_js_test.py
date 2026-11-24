@@ -80,7 +80,7 @@ def module(builder):
     number, string, bigint = js_field("number"), js_field("string"), js_field("bigint")
 
     def js_function_type(parameters, result):
-        return js_definition("fn", entry("parameters", builder.tuple(*parameters)), entry("return_type", result))
+        return js_definition("function", entry("parameters", builder.tuple(*parameters)), entry("return_type", result))
 
     for name, js_name, type_ in [
         ("log", "console.log", js_function_type([string], js_field("void"))),
@@ -89,7 +89,9 @@ def module(builder):
         ("json_point", "JSON.stringify", js_function_type([constant("point")], string)),
     ]:
         top.append(
-            builder.let(name, js_definition("global_fn", entry("name", builder.string(js_name)), entry("type", type_)))
+            builder.let(
+                name, js_definition("global_function", entry("name", builder.string(js_name)), entry("type", type_))
+            )
         )
     # the options' constructors
     for name, type_ in [("name", "name_option"), ("node", "node_option"), ("a", "a_option"), ("b", "b_option")]:

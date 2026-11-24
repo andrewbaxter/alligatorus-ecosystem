@@ -1,8 +1,8 @@
 """wasi-0.1.atz: WASI preview1 function types, derived from the upstream witx spec, in the llvm target's types (an llvm
-app for wasm32 imports WASI's functions with them, llvm-wasm32.atz's `import_fn`).
+app for wasm32 imports WASI's functions with them, llvm-wasm32.atz's `import_function`).
 
 Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its function type
-in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_fn` directly). The spec is parsed
+in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_function` directly). The spec is parsed
 when this module is built, and the export record is built from the parsed names by a const function, with the
 compiler's expression constructors.
 """
@@ -114,7 +114,7 @@ def _target_type(builder, name):
 
 
 def _pointer_of(builder, pointee):
-    return builder.call(_target_field(builder, "h_ptr"), pointee)
+    return builder.call(_target_field(builder, "host_pointer"), pointee)
 
 
 def _value_type(builder, node):
@@ -905,7 +905,7 @@ def module(builder):
                                 builder.tuple(
                                     builder.use("name"),
                                     builder.call(
-                                        _target_field(builder, "h_fn"),
+                                        _target_field(builder, "host_function"),
                                         builder.record(
                                             entry("parameters", builder.use("parameters")),
                                             entry(

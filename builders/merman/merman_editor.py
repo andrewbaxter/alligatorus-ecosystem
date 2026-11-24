@@ -67,7 +67,7 @@ def module(builder):
             builder.entry(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn"),
+                    builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(*parameter_types)),
                         builder.entry("return_type", builder.use("t_" + result_type)),

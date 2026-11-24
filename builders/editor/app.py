@@ -1,5 +1,5 @@
 """The editor protocol around an editor's own code (merman-editor.atz): an `App` makes the llvm module (a browser
-app on wasm32, its entry `_start` the browser platform layer's `main_fn`), imports merman's host functions and the
+app on wasm32, its entry `_start` the browser platform layer's `main_function`), imports merman's host functions and the
 component libraries, and defines the exports merman calls, wired to a document store (editor-state.atz).
 
 The app's state is one owned record (record-llvm.atz): `store` (the store), `root` (the pane's element, owned), then
@@ -174,7 +174,7 @@ class App:
                 builder.let(
                     name,
                     builder.call(
-                        builder.field(builder.use("wasm32"), "import_fn"),
+                        builder.field(builder.use("wasm32"), "import_function"),
                         builder.record(
                             entry("module", builder.field(builder.use("editor"), "module")),
                             entry("name", builder.string(name)),
@@ -214,7 +214,7 @@ class App:
             builder.let(
                 "app_cell",
                 builder.call(
-                    builder.field(builder.use("llvm"), "alloc_dep"),
+                    builder.field(builder.use("llvm"), "allocation_dependency"),
                     builder.record(
                         entry("name", builder.string("app_cell")), entry("type", builder.use("cell_struct"))
                     ),
@@ -318,7 +318,7 @@ class App:
         builder = self.builder
         self.top_level.append(
             builder.call(
-                builder.field(builder.use("wasm32"), "export_host_fn"),
+                builder.field(builder.use("wasm32"), "export_host_function"),
                 builder.record(
                     entry("module", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
@@ -328,11 +328,11 @@ class App:
         )
 
     def entry(self, parameters, function_type, body_):
-        """The entry point `_start` (the platform's `main_fn`), as `export`."""
+        """The entry point `_start` (the platform's `main_function`), as `export`."""
         builder = self.builder
         self.top_level.append(
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", builder.use("llvm_module")),
                     *self._function_fields(parameters, function_type, body_),

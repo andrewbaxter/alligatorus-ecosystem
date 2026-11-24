@@ -125,12 +125,12 @@ def _callback_triple(builder, call_type):
     pointer to the call function of type `call_type` (`ptr(call_type)`: a function pointer, a table index on wasm32),
     the object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
     typed = [
-        builder.call(builder.lower(builder.field(builder.use("target"), "h_ptr")), call_type),
+        builder.call(builder.lower(builder.field(builder.use("target"), "host_pointer")), call_type),
         builder.lower_use("t_pointer_void"),
         builder.call(
-            builder.lower(builder.field(builder.use("target"), "h_ptr")),
+            builder.lower(builder.field(builder.use("target"), "host_pointer")),
             builder.call(
-                builder.lower(builder.field(builder.use("target"), "h_fn")),
+                builder.lower(builder.field(builder.use("target"), "host_function")),
                 builder.record(
                     entry("parameters", builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void"))),
                     entry("return_type", builder.lower_use("t_void")),
@@ -512,7 +512,7 @@ def _global_hook(builder, out):
             builder.let(
                 "global_import_type",
                 builder.call(
-                    builder.lower(builder.field(builder.use("wasm32"), "h_import_t")),
+                    builder.lower(builder.field(builder.use("wasm32"), "host_import_type")),
                     builder.record(
                         entry("module", builder.string(MODULE)),
                         entry("name", builder.string(GLOBAL)),
@@ -1157,7 +1157,7 @@ def module(builder):
         builder.let(
             "release_type",
             builder.call(
-                builder.field(builder.use("target"), "fn"),
+                builder.field(builder.use("target"), "function"),
                 builder.record(
                     entry("parameters", builder.tuple(builder.use("t_i32"))),
                     entry("return_type", builder.use("t_void")),
@@ -1172,7 +1172,7 @@ def module(builder):
         builder.let(
             "release",
             builder.call(
-                builder.field(builder.use("wasm32"), "import_fn"),
+                builder.field(builder.use("wasm32"), "import_function"),
                 builder.record(
                     entry("module", builder.string(MODULE)),
                     entry("name", builder.string("release")),
@@ -1186,7 +1186,7 @@ def module(builder):
         builder.let(
             "release_dependency",
             builder.call(
-                builder.field(builder.use("target"), "func_dep"),
+                builder.field(builder.use("target"), "function_dependency"),
                 builder.record(
                     entry("name", builder.string("webidl_release")),
                     entry("parameters", builder.tuple(builder.string("handle"))),
@@ -1857,7 +1857,7 @@ def module(builder):
                                     builder,
                                     builder.use("function_parameters"),
                                     builder.call(
-                                        builder.lower(builder.field(builder.use("target"), "h_tuple")),
+                                        builder.lower(builder.field(builder.use("target"), "host_tuple")),
                                         builder.use("callback_parameters"),
                                     ),
                                 ),
@@ -1865,7 +1865,7 @@ def module(builder):
                             builder.let(
                                 "call_function_type",
                                 builder.call(
-                                    builder.lower(builder.field(builder.use("target"), "h_fn")),
+                                    builder.lower(builder.field(builder.use("target"), "host_function")),
                                     builder.record(
                                         entry("parameters", builder.use("function_parameters")),
                                         entry("return_type", builder.use("callback_result_type")),
@@ -1878,7 +1878,7 @@ def module(builder):
                                 builder,
                                 builder.use("parameters"),
                                 builder.call(
-                                    builder.lower(builder.field(builder.use("target"), "h_tuple")),
+                                    builder.lower(builder.field(builder.use("target"), "host_tuple")),
                                     builder.list_new(
                                         eval_type(builder),
                                         *_callback_triple(builder, builder.use("call_function_type")),
@@ -1987,7 +1987,7 @@ def module(builder):
                         builder.if_else(
                             builder.use("result_out"),
                             builder.call(
-                                builder.lower(builder.field(builder.use("target"), "h_tuple")),
+                                builder.lower(builder.field(builder.use("target"), "host_tuple")),
                                 builder.list_new(
                                     eval_type(builder),
                                     builder.module_builder.as_(builder.lower_use("t_i32"), eval_type(builder)),
@@ -2000,7 +2000,7 @@ def module(builder):
                     builder.let(
                         "function_type",
                         builder.call(
-                            builder.lower(builder.field(builder.use("target"), "h_fn")),
+                            builder.lower(builder.field(builder.use("target"), "host_function")),
                             builder.record(
                                 entry("parameters", builder.use("parameters")),
                                 entry("return_type", builder.use("result_type")),
@@ -2026,7 +2026,7 @@ def module(builder):
                     builder.let(
                         "import_type",
                         builder.call(
-                            builder.lower(builder.field(builder.use("wasm32"), "h_import_t")),
+                            builder.lower(builder.field(builder.use("wasm32"), "host_import_type")),
                             builder.record(
                                 entry("module", builder.string(MODULE)),
                                 entry("name", builder.use("name")),

@@ -1,5 +1,5 @@
 """hello-wasm32.atz: an llvm app for wasm32 (a WASI command) printing a message through WASI's `fd_write` and
-exiting through `proc_exit`, both imported from the host (llvm-wasm32.atz's `import_fn`, typed by wasi-0.1.atz:
+exiting through `proc_exit`, both imported from the host (llvm-wasm32.atz's `import_function`, typed by wasi-0.1.atz:
 `fd_write(fd, iovs, iovs_len, nwritten) -> errno`, `proc_exit(code)`) rather than reached through libc: the iovec
 is a zeroed global of an llvm struct (`{buf, buf_len}`, pointer-wide fields), the message a text dependency; the errno
 is the exit code."""
@@ -19,13 +19,13 @@ def module(builder):
     top.append(builder.let("iovec_type", kit.struct_type("iovec", [("buf", "t_pu8"), ("buf_len", "t_usize")])))
     top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     for name in ["fd_write", "proc_exit"]:
         top.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("wasm32"), "import_fn"),
+                    builder.field(builder.use("wasm32"), "import_function"),
                     builder.record(
                         builder.entry("module", builder.field(builder.use("wasi"), "module")),
                         builder.entry("name", builder.string(name)),
@@ -58,11 +58,11 @@ def module(builder):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

@@ -1,26 +1,24 @@
-"""executor-uv.atz: a single-threaded executor for llvm coroutines (`llvm.coro_fn`), the typed layer over
+"""executor-uv.atz: a single-threaded executor for llvm coroutines (`llvm.coroutine_function`), the typed layer over
 libuv-1.52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
 
-Tasks: `task(co)` checks the coroutine `co` (a `coro_fn` result) can run detached, neither throwing nor returning a
-value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
-(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until
-it suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run`
-once: it blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0),
-when a task called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the
-number of those); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so
-streams close and pending operations are cancelled), and `run` returns once libuv is done with what they released.
-`run` may be called again.
-`teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's own
-state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
-executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a
-stream or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it
-exits: what libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it).
-Before the loop's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null
-opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no
-descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: the loop's own would trap
-`teardown`).
+Tasks: `task(co)` checks the coroutine `co` (a `coroutine_function` result) can run detached, neither throwing nor
+returning a value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
+(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until it
+suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run` once: it
+blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0), when a task
+called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the number of those);
+the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so streams close and
+pending operations are cancelled), and `run` returns once libuv is done with what they released. `run` may be called
+again. `teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's
+own state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
+executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a stream
+or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it exits: what
+libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it). Before the loop's
+first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null opened the other way (fd
+0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no descriptor libuv opens takes
+its number (libuv refuses to close a standard descriptor: the loop's own would trap `teardown`).
 
-Waiting: an operation is awaited like a coroutine frame through `llvm.await_fn{resume, result}`: the resume is a
+Waiting: an operation is awaited like a coroutine frame through `llvm.await_function{resume, result}`: the resume is a
 readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
 i64: negative is a libuv error). Releasing an operation before it completes (dropping it: awaiting does once it is
 done) cancels it: a sleep's or signal's handle closes, a read stops, an accept or event wait stops waiting, an fs
@@ -2794,10 +2792,12 @@ def module(builder):
                     ),
                     builder.let("resume", argument_field("resume")),
                     builder.let("destroy", argument_field("destroy")),
-                    builder.let("frame_pointer_type", builder.call(lowered_llvm("h_ptr"), argument_field("frame_t"))),
+                    builder.let(
+                        "frame_pointer_type", builder.call(lowered_llvm("host_pointer"), argument_field("frame_t"))
+                    ),
                     builder.return_(
                         builder.call(
-                            lowered_llvm("func_dep"),
+                            lowered_llvm("function_dependency"),
                             builder.record(
                                 entry("name", builder.string("spawn")),
                                 entry(
@@ -2807,7 +2807,7 @@ def module(builder):
                                 entry(
                                     "type",
                                     builder.call(
-                                        lowered_llvm("h_fn"),
+                                        lowered_llvm("host_function"),
                                         builder.record(
                                             entry(
                                                 "parameters",

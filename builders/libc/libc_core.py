@@ -64,7 +64,9 @@ def externs_module(builder, externs, reexport=()):
         fields.append(
             builder.entry(
                 extern.name,
-                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), *libraries),
+                extern.declare(
+                    builder, llvm("extern_function"), builder.use(extern.name + "_function_type"), *libraries
+                ),
             )
         )
     fields += [builder.entry(name, builder.field(builder.use("core"), name)) for name in reexport]

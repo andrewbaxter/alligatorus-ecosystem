@@ -534,13 +534,13 @@ def module(builder):
         ("t_pu32", "t_u32"),
         ("t_pu16", "t_u16"),
     ]:
-        statements.append(builder.let(name, builder.call(llvm("ptr"), builder.use(pointee))))
+        statements.append(builder.let(name, builder.call(llvm("pointer"), builder.use(pointee))))
     for name, type_ in [("null_pointer_void", "t_pointer_void"), ("null_pointer_u8", "t_pu8")]:
         statements.append(
             builder.let(
                 name,
                 builder.call(
-                    llvm("ref_fn"),
+                    llvm("reference_function"),
                     builder.record(entry("ref", builder.string("null")), entry("type", builder.use(type_))),
                 ),
             )
@@ -564,7 +564,7 @@ def module(builder):
         statements.append(builder.let(name, builder.field(builder.use("socket_pair_record"), part)))
     for name, params, types, result_type, function_body in _functions(builder):
         function_type = builder.call(
-            llvm("fn_throws"),
+            llvm("function_throws"),
             builder.record(
                 entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
                 entry("return_type", builder.use(result_type)),

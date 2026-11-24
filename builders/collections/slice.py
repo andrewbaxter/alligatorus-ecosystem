@@ -9,7 +9,7 @@ coerces into a slice. On a slice value:
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
 values.atz's `element_aspect`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
 (`llvm.trap`) when the index or range is out of bounds, through the `slice_index` and
-`slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `index` is the
+`slice_range` dependencies (`function_dependency`), which a module gets when its code first uses them; `index` is the
 `slice_index` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
 elements.
 """
@@ -113,7 +113,7 @@ def _dependencies(builder, target, out):
                 local_name,
                 target_mb.function_dependency(
                     builder,
-                    builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                     builder.string("slice_" + local_name),
                     parameters,
                     builder.lower(builder.use(function_type_name)),
@@ -372,7 +372,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("lib"), "fn"),
+                    builder.field(builder.use("lib"), "function"),
                     builder.record(
                         entry("parameters", builder.tuple(*[builder.use("usize") for _ in range(count)])),
                         entry("return_type", builder.use("usize")),
@@ -395,14 +395,14 @@ def module(builder):
     parts.append(
         builder.let(
             "pointer_element",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("element")),
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("element")),
         )
     )
     parts.append(
         builder.let(
             "tuple_type",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_tuple")),
+                builder.lower(builder.field(builder.use("lib"), "host_tuple")),
                 builder.list_new(
                     builder.module_builder.eval_type(), builder.use("pointer_element"), builder.use("usize")
                 ),

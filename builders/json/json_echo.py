@@ -37,7 +37,7 @@ def _json_bindings(builder, top, lib_file, read, write):
     top.append(
         builder.let(
             "t_pointer_void",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
@@ -132,7 +132,7 @@ def module(builder, mode=APP):
     setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
-    setup.append(builder.let("main_fn_t", target_mb.library_function_type(builder, "llvm", [], "t_i32")))
+    setup.append(builder.let("main_function_type", target_mb.library_function_type(builder, "llvm", [], "t_i32")))
     setup.append(builder.let("null", builder.call_method(builder.use("llvm_module"), "null", builder.tuple())))
     setup.append(builder.let("read_type", builder.field(builder.use("json"), "read_type")))
     setup.append(builder.let("write_type", builder.field(builder.use("json"), "write_type")))
@@ -195,11 +195,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

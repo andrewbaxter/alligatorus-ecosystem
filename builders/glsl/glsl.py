@@ -123,13 +123,13 @@ TARGET = "glsl"
 KINDS = ["float", "int", "uint", "bool"]
 
 DECLARATION_KINDS = [
-    "func_fn",
-    "export_fn",
-    "in_fn",
-    "out_fn",
-    "uniform_block_fn",
-    "gl_fn",
-    "uniform_fn",
+    "internal_function",
+    "export_function",
+    "in_function",
+    "out_function",
+    "uniform_block_function",
+    "gl_function",
+    "uniform_function",
 ]
 
 GL_VARIABLES = [
@@ -2075,7 +2075,7 @@ def _define_types(builder, out):
     )
     out.append(builder.implement_interface(builder.use("type_void"), object_type(builder, "aspect_void")))
 
-    # `sampler2D`: an opaque handle, declared only as a uniform (`uniform_fn`) and passed to `texture`.
+    # `sampler2D`: an opaque handle, declared only as a uniform (`uniform_function`) and passed to `texture`.
     self_type(
         builder,
         out,
@@ -4528,14 +4528,14 @@ def _definition_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "core_gl_fn",
+        "core_gl_function",
         builder.record(builder.entry("name", string_type(builder))),
         builder.module_builder.eval_value(),
     )
     function_implementation(
         builder,
         out,
-        "core_gl_fn",
+        "core_gl_function",
         body(
             builder,
             builder.let("variables", builder.map_new(string_type(builder), string_type(builder), *gl_vars)),
@@ -4570,9 +4570,9 @@ def _definition_functions(builder, out):
         ),
     )
     for kind, prefix in [
-        ("in_fn", "in "),
-        ("out_fn", "out "),
-        ("uniform_fn", "uniform "),
+        ("in_function", "in "),
+        ("out_function", "out "),
+        ("uniform_function", "uniform "),
     ]:
         _function_definition(
             builder,
@@ -4593,7 +4593,7 @@ def _definition_functions(builder, out):
                 builder,
                 builder.let("context", module_context()),
                 builder.if_only(
-                    builder.not_(variable_ok(kind == "uniform_fn")),
+                    builder.not_(variable_ok(kind == "uniform_function")),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("glsl: a variable cannot have type "),
@@ -4630,7 +4630,7 @@ def _definition_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "core_uniform_block_fn",
+        "core_uniform_block_function",
         builder.record(
             builder.entry("module", _glsl_module_type(builder)),
             builder.entry("name", string_type(builder)),
@@ -4642,7 +4642,7 @@ def _definition_functions(builder, out):
     function_implementation(
         builder,
         out,
-        "core_uniform_block_fn",
+        "core_uniform_block_function",
         body(
             builder,
             builder.let("context", module_context()),
@@ -4709,7 +4709,7 @@ def _definition_functions(builder, out):
             ),
         ),
     )
-    for kind, public in [("func_fn", False), ("export_fn", True)]:
+    for kind, public in [("internal_function", False), ("export_function", True)]:
         _function_definition(
             builder,
             out,
@@ -4803,12 +4803,12 @@ def _declaration_functions(builder, out):
     module_type = builder.field(builder.use("module_object"), "type")
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
     for kind, fields in [
-        ("gl_fn", [("name", string_type(builder))]),
-        ("in_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
-        ("out_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
-        ("uniform_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
+        ("gl_function", [("name", string_type(builder))]),
+        ("in_function", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
+        ("out_function", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
+        ("uniform_function", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
         (
-            "uniform_block_fn",
+            "uniform_block_function",
             [
                 ("module", module_type),
                 ("name", string_type(builder)),
@@ -4817,7 +4817,7 @@ def _declaration_functions(builder, out):
             ],
         ),
         (
-            "func_fn",
+            "internal_function",
             [
                 ("module", module_type),
                 ("name", string_type(builder)),
@@ -4827,7 +4827,7 @@ def _declaration_functions(builder, out):
             ],
         ),
         (
-            "export_fn",
+            "export_function",
             [
                 ("module", module_type),
                 ("name", string_type(builder)),
@@ -4845,7 +4845,7 @@ def _declaration_functions(builder, out):
             builder.record(*[builder.entry(name, field_type) for name, field_type in fields]),
             builder.module_builder.eval_value(),
         )
-        if kind in ("func_fn", "export_fn"):
+        if kind in ("internal_function", "export_function"):
             # Their bodies compile at the call: the errors are thrown to the module's top level.
             target_mb.function_module_throws(builder, kind)
         arguments = [
@@ -5613,10 +5613,10 @@ def module(builder):
     definitions = []
     definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
     definitions.append(builder.entry("mod_t", object_type(builder, "glsl_module")))
-    definitions.append(builder.entry("fn", builder.use("core_function")))
+    definitions.append(builder.entry("function", builder.use("core_function")))
     definitions.append(builder.entry("desc", builder.use("core_description")))
     definitions.append(builder.entry("struct", builder.use("core_struct")))
-    definitions.append(builder.entry("field_t", object_type(builder, "glsl_block_field")))
+    definitions.append(builder.entry("field_type", object_type(builder, "glsl_block_field")))
     definitions.append(builder.entry("field_new", builder.field(builder.use("glsl_block_field"), "new")))
     for object_name in [
         "type_scalar",
@@ -5751,7 +5751,7 @@ def module(builder):
     host_definitions = []
     host_definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
     host_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
-    for name in ["fn", "desc", "struct", "field_t", "field_new"]:
+    for name in ["function", "desc", "struct", "field_type", "field_new"]:
         host_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
@@ -5764,10 +5764,10 @@ def module(builder):
     for name in [
         "new",
         "mod_t",
-        "fn",
+        "function",
         "desc",
         "struct",
-        "field_t",
+        "field_type",
         "field_new",
         "builtins",
     ]:

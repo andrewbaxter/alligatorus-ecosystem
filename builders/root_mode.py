@@ -1,6 +1,6 @@
 """How an llvm app module ends (registry.py `APP`, `IR`: the mode argument of the builders taking one): build an app
 (APP) or log the rendered IR (IR). An app binds its platform's layer (`platform_let`): the layer defines the app's C
-entry point (`main_fn`) and builds the rendered module (`build`)."""
+entry point (`main_function`) and builds the rendered module (`build`)."""
 
 from . import target_mb
 from .registry import APP, IR

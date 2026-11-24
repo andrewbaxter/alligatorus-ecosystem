@@ -2,14 +2,14 @@
 wasm32 (llvm-ir-22-wasm32.atz). A module using it imports it beside the target; registry.py builds it for wasm32
 only, so a module built for another triple cannot import it.
 
-- `import_fn({module, name, type})`: a function the host provides (a wasm import: `name` of the host module `module`),
-  an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes
+- `import_function({module, name, type})`: a function the host provides (a wasm import: `name` of the host module
+  `module`), an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes
   (`wasm-import-module`, `wasm-import-name`); the render of a module using it carries the `other` metadata `{type:
   "wasm-import", value: {module, name}}` once, the host functions the module's host must provide (`host_imports`).
-  `import_t` is the type its empty value is (a const function, for a library building imports in host code;
-  `h_import_t` the host function under it).
-- `export_host_fn`: the target's `export_fn` also exported to the host under its name (`wasm-export-name`). An
-  aggregate parameter or result passes as the module's ABI has it (platform-browser.atz compiles the whole module
+  `import_type` is the type its empty value is (a const function, for a library building imports in host code;
+  `host_import_type` the host function under it).
+- `export_host_function`: the target's `export_function` also exported to the host under its name (`wasm-export-name`).
+  An aggregate parameter or result passes as the module's ABI has it (platform-browser.atz compiles the whole module
   under the multivalue ABI: an aggregate result is several wasm results).
 - `host_imports(meta)`: the `{module, name}` of each import a render's metadata names, in the render's order, each
   once as the render has it (it dedupes nothing).
@@ -64,17 +64,17 @@ def module(builder):
         ),
     )
     target_mb.function_definition(
-        builder, statements, "llvm_wasm32", "c_import_t", _import_type(builder), eval_type(builder)
+        builder, statements, "llvm_wasm32", "c_import_type", _import_type(builder), eval_type(builder)
     )
     target_mb.function_implementation(
         builder,
         statements,
-        "c_import_t",
+        "c_import_type",
         target_mb.body(
             builder,
             builder.return_(
                 builder.call(
-                    lowered("llvm", "h_extern_t"),
+                    lowered("llvm", "host_extern_type"),
                     builder.record(
                         # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
                         entry(
@@ -108,25 +108,30 @@ def module(builder):
     target_mb.const_factory(
         builder,
         statements,
-        "import_t_definition",
+        "import_type_definition",
         "llvm_wasm32.import_t",
-        builder.use("c_import_t"),
+        builder.use("c_import_type"),
         ("record", [("module", "string"), ("name", "string"), ("type", "type")]),
         result="type",
     )
     target_mb.function_definition(
-        builder, statements, "llvm_wasm32", "import_fn", _import_type(builder), builder.module_builder.eval_value()
+        builder,
+        statements,
+        "llvm_wasm32",
+        "import_function",
+        _import_type(builder),
+        builder.module_builder.eval_value(),
     )
     target_mb.function_implementation(
         builder,
         statements,
-        "import_fn",
+        "import_function",
         target_mb.body(
             builder,
             builder.return_(
                 builder.call(
                     builder.module_builder.eval_lower_empty(),
-                    builder.call(builder.lower(builder.use("c_import_t")), builder.use("arg")),
+                    builder.call(builder.lower(builder.use("c_import_type")), builder.use("arg")),
                 )
             ),
         ),
@@ -142,20 +147,20 @@ def module(builder):
         builder,
         statements,
         "llvm_wasm32",
-        "export_host_fn",
+        "export_host_function",
         builder.record(*function_fields),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "export_host_fn")
+    target_mb.function_module_throws(builder, "export_host_function")
     target_mb.function_implementation(
         builder,
         statements,
-        "export_host_fn",
+        "export_host_function",
         target_mb.body(
             builder,
             builder.return_(
                 builder.call(
-                    lowered("llvm", "export_attrs_fn"),
+                    lowered("llvm", "export_attributes_function"),
                     builder.record(
                         *[entry(k, argument(builder, k)) for k, _ in function_fields],
                         entry(
@@ -236,14 +241,14 @@ def module(builder):
         ("memory_grow", [builder.field(builder.use("llvm"), "i32"), isize]),
     ]:
         function_type = builder.call(
-            builder.field(builder.use("llvm"), "fn"),
+            builder.field(builder.use("llvm"), "function"),
             builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", isize)),
         )
         statements.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "extern_fn"),
+                    builder.field(builder.use("llvm"), "extern_function"),
                     builder.record(
                         entry("name", builder.string("llvm.wasm." + name.replace("_", ".") + ".i32")),
                         entry("type", function_type),
@@ -256,10 +261,10 @@ def module(builder):
     statements.append(
         builder.return_(
             builder.record(
-                entry("import_t", builder.field(builder.use("import_t_definition"), "func")),
-                entry("h_import_t", builder.use("c_import_t")),
-                entry("import_fn", builder.use("import_fn")),
-                entry("export_host_fn", builder.use("export_host_fn")),
+                entry("import_type", builder.field(builder.use("import_type_definition"), "func")),
+                entry("host_import_type", builder.use("c_import_type")),
+                entry("import_function", builder.use("import_function")),
+                entry("export_host_function", builder.use("export_host_function")),
                 entry("host_imports", builder.use("host_imports")),
                 entry("memory_size", builder.use("memory_size")),
                 entry("memory_grow", builder.use("memory_grow")),

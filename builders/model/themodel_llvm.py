@@ -5,21 +5,21 @@ libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz, box-llvm
 into the caller's code) and yielding a graph (an object, a constant the caller lowers into the code it makes). Its
 failing host function `build_h({xx, loc, model})` does the same where a model is a host value: in a constant
 function's body that makes the model (and what needs it, as inarybay-llvm.atz's codecs do). A
-struct is a declared llvm record (`record_declare`, then `record_impl` with its fields by name: a value is made by
-casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a union
-a declared union (`union.declare` over its variant names, then `union.implement` with each variant's payload type, the
-target's unit for a variant carrying nothing). Every type is declared before any is implemented, then each is
-implemented after the types its fields and payloads hold by value. Refs map to: `i1` for bools; `i8`..`i64`
-and `u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for strings and bytes the owned byte vec
+struct is a declared llvm record (`record_declare`, then `record_implementation` with its fields by name: a value is
+made by casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a
+union a declared union (`union.declare` over its variant names, then `union.implement` with each variant's payload type,
+the target's unit for a variant carrying nothing). Every type is declared before any is implemented, then each is
+implemented after the types its fields and payloads hold by value. Refs map to: `i1` for bools; `i8`..`i64` and
+`u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for strings and bytes the owned byte vec
 (vec-llvm.atz's `type` over `u8`, text as its UTF-8 bytes); for lists the owned vec of the element; for options
-option-llvm.atz's option of the element; for maps map-llvm.atz's owned map (its key type must have values.atz's
-hash and eq aspects); for named refs the declared type, or its box. Collection types are made once per ref text.
+option-llvm.atz's option of the element; for maps map-llvm.atz's owned map (its key type must have values.atz's hash and
+eq aspects); for named refs the declared type, or its box. Collection types are made once per ref text.
 
 Recursion: a type reached again while it is being implemented (it holds itself by value: directly, or through other
 types, options, lists or maps) is boxed, and every named ref to it (`type_of`, so every field, payload, option, list and
 map element naming it) is then its box: box-llvm.atz's owned box of one value of the type (declared when the type is
-first reached busy, `h_declare`, and defined once it is implemented, `h_define`), whose drop drops the value and frees
-the block. Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
+first reached busy, `host_declare`, and defined once it is implemented, `host_define`), whose drop drops the value and
+frees the block. Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
 implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`, `B{a:
 option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
 `graph.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `graph.boxed(handle)`
@@ -682,9 +682,9 @@ def _handle_argument_type(builder):
 
 
 def _box_of(builder, top):
-    """`box_of({xx, loc, graph, handle})`: the declared box (box-llvm.atz's `h_declare`, made once) of the type
+    """`box_of({xx, loc, graph, handle})`: the declared box (box-llvm.atz's `host_declare`, made once) of the type
     `handle`'s memory form (the type as declared: a record, or a union's view); `implement` defines it once the type is
-    implemented (`h_define`, over its final type)."""
+    implemented (`host_define`, over its final type)."""
     graph = argument(builder, "graph")
     handle = argument(builder, "handle")
     handle_id = _key(builder, builder.call_method_no_argument(handle, "id"))
@@ -761,7 +761,7 @@ def _implement(builder, top):
             ),
         ),
         builder.call(
-            _llvm(builder, "h_record_impl"),
+            _llvm(builder, "host_record_implementation"),
             builder.record(
                 entry("rec", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
             ),
@@ -1008,7 +1008,7 @@ def _build(builder, top):
                                 builder.tuple(
                                     builder.use("__handle_key"),
                                     builder.call(
-                                        _llvm(builder, "h_record_declare"),
+                                        _llvm(builder, "host_record_declare"),
                                         builder.call_method_no_argument(builder.use("handle"), "name"),
                                     ),
                                 ),
@@ -1272,7 +1272,7 @@ def module(builder):
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
     top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "bdecl", "type")))
     for name in ["declare", "define"]:
-        top.append(builder.let("box_" + name, builder.field(builder.use("box"), "h_" + name)))
+        top.append(builder.let("box_" + name, builder.field(builder.use("box"), "host_" + name)))
     target_mb.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))
     target_mb.fails_imported(builder, "box_define", builder.module_builder.eval_value())
     gen.typeof_function(builder, top, "themodel_llvm")

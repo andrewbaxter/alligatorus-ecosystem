@@ -96,7 +96,7 @@ BODY_HOST = 1
 
 def vtable_pointer_type(builder):
     """Module-level: the vtable's pointer type (its entries: function pointers)."""
-    return builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pointer_void"))
+    return builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("pointer_void"))
 
 
 def vtable(builder, name, entry_type, keys):
@@ -560,7 +560,7 @@ def _declare(builder, statements):
         builder.let(
             "destroy",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry("name", builder.string("interface_destroy")),
                     entry(
@@ -791,7 +791,7 @@ def _implement(builder, statements):
         builder.let(
             "destroy_dependency",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry("name", builder.string("implementation_destroy")),
                     entry(
@@ -982,7 +982,7 @@ def _implement(builder, statements):
         builder.let(
             "upcast",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry("name", builder.string("upcast")),
                     entry(
@@ -1051,7 +1051,7 @@ def module(builder):
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(
-        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
     statements.append(builder.let("pvt", vtable_pointer_type(builder)))
     statements.append(

@@ -47,9 +47,9 @@ def module(builder, mode=APP):
     top.append(builder.let("t_i64", builder.field(builder.use("llvm"), "i64")))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -61,7 +61,7 @@ def module(builder, mode=APP):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.field(builder.use("llvm"), "c_string_dependency"),
                     builder.record(
                         builder.entry("name", builder.string(name)), builder.entry("text", builder.string(text))
                     ),
@@ -341,6 +341,6 @@ def module(builder, mode=APP):
         ),
         builder.return_(builder.use("fails")),
     )
-    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_function_type", body))
     top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

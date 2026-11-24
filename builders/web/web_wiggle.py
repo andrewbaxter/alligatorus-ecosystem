@@ -44,7 +44,7 @@ def shader_setup(builder):
         builder.let(
             "main_type",
             builder.call(
-                builder.field(builder.use("glsl"), "fn"),
+                builder.field(builder.use("glsl"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.list_new(builder.module_builder.eval_type())),
                     builder.entry("return_type", builder.field(builder.use("glsl"), "void")),
@@ -233,7 +233,7 @@ def shaders(builder, out):
             builder.let(
                 builtin_name,
                 builder.call(
-                    builder.field(builder.use("glsl"), "gl_fn"),
+                    builder.field(builder.use("glsl"), "gl_function"),
                     builder.record(builder.entry("name", builder.string(builtin_name))),
                 ),
             )
@@ -242,7 +242,7 @@ def shaders(builder, out):
         builder.let(
             "color",
             builder.call(
-                builder.field(builder.use("glsl"), "out_fn"),
+                builder.field(builder.use("glsl"), "out_function"),
                 builder.record(
                     builder.entry("module", builder.use("fragment_shader")),
                     builder.entry("name", builder.string("color")),
@@ -253,7 +253,7 @@ def shaders(builder, out):
     )
     out.append(
         builder.call(
-            builder.field(builder.use("glsl"), "export_fn"),
+            builder.field(builder.use("glsl"), "export_function"),
             builder.record(
                 builder.entry("module", builder.use("vertex_shader")),
                 builder.entry("name", builder.string("main")),
@@ -265,7 +265,7 @@ def shaders(builder, out):
     )
     out.append(
         builder.call(
-            builder.field(builder.use("glsl"), "export_fn"),
+            builder.field(builder.use("glsl"), "export_function"),
             builder.record(
                 builder.entry("module", builder.use("fragment_shader")),
                 builder.entry("name", builder.string("main")),
@@ -412,7 +412,7 @@ def module(builder):
             builder.let(
                 name + "source",
                 builder.call(
-                    kit.llvm("cstr_dep"),
+                    kit.llvm("c_string_dependency"),
                     builder.record(
                         builder.entry("name", builder.string(name + "source")),
                         builder.entry("text", use(name + "text")),
@@ -464,7 +464,7 @@ def module(builder):
         builder.let(
             "cell",
             builder.call(
-                kit.llvm("alloc_dep"),
+                kit.llvm("allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("cell")), builder.entry("type", use("cell_struct"))
                 ),
@@ -704,7 +704,7 @@ def module(builder):
     )
     top.append(
         builder.call(
-            builder.field(builder.use("platform"), "main_fn"),
+            builder.field(builder.use("platform"), "main_function"),
             builder.record(
                 builder.entry("module", use("llvm_module")),
                 builder.entry("parameters", builder.tuple()),

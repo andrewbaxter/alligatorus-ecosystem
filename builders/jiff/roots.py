@@ -79,19 +79,19 @@ def _chunks(statements):
 
 def _chunk_functions(builder, statements, library_function, type_, bodies):
     """Appends to `x` a function per staged body of `bodies`, of the type `ty()`, through the target library's
-    `func(name)` (`func_declare`/`func_impl`); their binding names, in order."""
+    `func(name)` (`function_declare`/`function_implementation`); their binding names, in order."""
     names = []
     for i, code in enumerate(bodies):
         name = "cases_" + str(i)
         declared = builder.record(
             entry("name", builder.string("jiff_" + name)), entry("parameters", builder.tuple()), entry("type", type_())
         )
-        statements.append(builder.let(name, builder.call(library_function("func_declare"), declared)))
+        statements.append(builder.let(name, builder.call(library_function("function_declare"), declared)))
         statements.append(
             builder.let(
                 name,
                 builder.call(
-                    library_function("func_impl"),
+                    library_function("function_implementation"),
                     builder.record(entry("dep", builder.use(name)), entry("body", builder.stage(code))),
                 ),
             )
@@ -210,8 +210,8 @@ def dynamic(builder, area):
 
 
 class NativeBody:
-    """The entry function's view: module bindings one stage up. A text constant is a `cstr_dep` bound at the module
-    level (`texts`: {text: binding name}); a printer appends to the chunk function's buffer `out`."""
+    """The entry function's view: module bindings one stage up. A text constant is a `c_string_dependency` bound at the
+    module level (`texts`: {text: binding name}); a printer appends to the chunk function's buffer `out`."""
 
     def __init__(self, builder):
         self.builder = builder
@@ -219,8 +219,8 @@ class NativeBody:
         self.fixtures = []
 
     def fixture(self, name):
-        """The fixture `name` (spec.FIXTURES) as a `str` over its `data_dep` (`fixture_<name>`, bound at the module
-        level)."""
+        """The fixture `name` (spec.FIXTURES) as a `str` over its `data_dependency` (`fixture_<name>`, bound at the
+        module level)."""
         if name not in self.fixtures:
             self.fixtures.append(name)
         builder = self.builder
@@ -300,7 +300,7 @@ def native(builder, area):
         builder.let(
             "type_entry",
             builder.call(
-                builder.field(builder.use("library"), "fn"),
+                builder.field(builder.use("library"), "function"),
                 builder.record(
                     entry("parameters", builder.tuple()),
                     entry("return_type", builder.field(builder.use("library"), "i32")),
@@ -343,7 +343,7 @@ def native(builder, area):
     for value, name in body.texts.items():
         dependency = builder.record(entry("name", builder.string("jiff_" + name)), entry("text", builder.string(value)))
         module_statements.append(
-            builder.let(name, builder.call(builder.field(builder.use("library"), "cstr_dep"), dependency))
+            builder.let(name, builder.call(builder.field(builder.use("library"), "c_string_dependency"), dependency))
         )
     for name in body.fixtures:
         values = builder.tuple(*[builder.number(byte) for byte in spec.FIXTURES[name]])
@@ -353,7 +353,9 @@ def native(builder, area):
             entry("values", values),
         )
         module_statements.append(
-            builder.let("fixture_" + name, builder.call(builder.field(builder.use("library"), "data_dep"), dependency))
+            builder.let(
+                "fixture_" + name, builder.call(builder.field(builder.use("library"), "data_dependency"), dependency)
+            )
         )
     if any(spec.is_printer(spec.function_named(case.function)) for case, _ in part_cases(*area)):
         # the buffer the printers append to, owned by each chunk function
@@ -384,7 +386,7 @@ def native(builder, area):
     module_statements.append(platform_let(builder))
     module_statements.append(
         builder.call(
-            builder.field(builder.use("platform"), "main_fn"),
+            builder.field(builder.use("platform"), "main_function"),
             builder.record(
                 entry("module", builder.use("target_module")),
                 entry("parameters", builder.tuple()),
@@ -469,7 +471,7 @@ def js(builder, area):
         builder.let("target_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple()))
     )
     exit_type = builder.call(
-        builder.field(builder.use("js"), "fn"),
+        builder.field(builder.use("js"), "function"),
         builder.record(
             entry("parameters", builder.tuple(builder.field(builder.use("js"), "number"))),
             entry("return_type", builder.field(builder.use("js"), "void")),
@@ -479,13 +481,13 @@ def js(builder, area):
         builder.let(
             "exit",
             builder.call(
-                builder.field(builder.use("js"), "global_fn"),
+                builder.field(builder.use("js"), "global_function"),
                 builder.record(entry("name", builder.string("process.exit")), entry("type", exit_type)),
             ),
         )
     )
     chunk_type = builder.call(
-        builder.field(builder.use("js"), "fn"),
+        builder.field(builder.use("js"), "function"),
         builder.record(
             entry("parameters", builder.tuple()), entry("return_type", builder.field(builder.use("js"), "void"))
         ),
@@ -500,7 +502,7 @@ def js(builder, area):
     if any(names for _, names in statements):
         # Node's `Buffer.from(hex, "hex")`: a fixture's bytes (spec.FIXTURES; a `Buffer` is a `Uint8Array`)
         from_type = builder.call(
-            builder.field(builder.use("js"), "fn"),
+            builder.field(builder.use("js"), "function"),
             builder.record(
                 entry(
                     "parameters",
@@ -512,7 +514,7 @@ def js(builder, area):
             ),
         )
         buffer_from = builder.call(
-            builder.field(builder.use("js"), "global_fn"),
+            builder.field(builder.use("js"), "global_function"),
             builder.record(entry("name", builder.string("Buffer.from")), entry("type", from_type)),
         )
         module_statements.append(builder.let("buffer_from", buffer_from))

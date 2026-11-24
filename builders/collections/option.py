@@ -808,7 +808,7 @@ def _type_parts(builder, fail, inner_return_type):
         ),
         builder.let(
             "pair_type",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_tuple")), builder.use("pair_types")),
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_tuple")), builder.use("pair_types")),
         ),
         builder.let(
             "constructed_type",

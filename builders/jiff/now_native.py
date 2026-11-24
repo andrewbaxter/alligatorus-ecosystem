@@ -51,7 +51,7 @@ def setup_types(builder, out):
     library = builder.use("library")
 
     def pointer(to):
-        return builder.call(builder.field(library, "ptr"), to)
+        return builder.call(builder.field(library, "pointer"), to)
 
     out.append(builder.let("type_void_pointer", pointer(builder.field(library, "void"))))
     out.append(builder.let("type_i32_pointer", pointer(builder.field(library, "i32"))))
@@ -80,9 +80,9 @@ def top(builder, statements):
     statements.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     statements.append(builder.let("vector_system", builder.import_local("vector_system", vec.FILE_SYS)))
     statements.append(builder.let("vector_data_key", builder.field(builder.use("vector_system"), "data_key")))
-    dependency("jiff_c_string_tz", "cstr_dep", entry("text", builder.string("TZ")))
-    dependency("jiff_cache_registered", "alloc_dep", entry("type", builder.field(library, "i8")))
-    dependency("jiff_cache", "alloc_dep", entry("type", builder.use("type_cache")))
+    dependency("jiff_c_string_tz", "c_string_dependency", entry("text", builder.string("TZ")))
+    dependency("jiff_cache_registered", "allocation_dependency", entry("type", builder.field(library, "i8")))
+    dependency("jiff_cache", "allocation_dependency", entry("type", builder.use("type_cache")))
     statements.append(builder.let("type_void", builder.field(library, "void")))
 
 

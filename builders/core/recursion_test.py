@@ -1,6 +1,6 @@
 """recursion-test.atz: an llvm app whose dependencies recurse: `fact` calls itself
-and `even`/`odd` call each other, declared (`func_declare`) before their bodies are given (`func_impl`); the exit
-status is `fact(4) + 100 * even(10)` = 124."""
+and `even`/`odd` call each other, declared (`function_declare`) before their bodies are given
+(`function_implementation`); the exit status is `fact(4) + 100 * even(10)` = 124."""
 
 from ..llvm.app import AppTest
 from ..target_mb import library_function_implementation
@@ -17,7 +17,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(llvm, "func_declare"),
+                    builder.field(llvm, "function_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
                         builder.entry("parameters", builder.tuple(builder.string("number"))),

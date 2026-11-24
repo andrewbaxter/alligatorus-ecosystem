@@ -87,7 +87,7 @@ KINDS = {
 def _function_dependency(builder, name, parameters, type_, body_):
     return function_dependency(
         builder,
-        builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+        builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
         builder.concatenate(builder.use("name"), builder.string("_" + name)),
         parameters,
         type_,

@@ -17,8 +17,8 @@ def bind_types(builder, out, llvm):
     (`llvm_field_accessor`)."""
     for primitive in PRIMITIVES:
         out.append(builder.let("t_" + primitive, llvm(primitive)))
-    out.append(builder.let("t_pointer_void", builder.call(llvm("ptr"), builder.use("t_void"))))
-    out.append(builder.let("t_pu8", builder.call(llvm("ptr"), builder.use("t_u8"))))
+    out.append(builder.let("t_pointer_void", builder.call(llvm("pointer"), builder.use("t_void"))))
+    out.append(builder.let("t_pu8", builder.call(llvm("pointer"), builder.use("t_u8"))))
 
 
 class Extern:
@@ -33,7 +33,7 @@ class Extern:
         for parameter in self.parameters:
             parameter_types.append(builder.use("t_" + parameter))
         return builder.call(
-            llvm("fn_varargs" if self.variadic else "fn"),
+            llvm("function_variadic" if self.variadic else "function"),
             builder.record(
                 entry("parameters", builder.tuple(*parameter_types)),
                 entry("return_type", builder.use("t_" + self.result)),

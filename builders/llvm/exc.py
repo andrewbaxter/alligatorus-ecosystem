@@ -1,4 +1,4 @@
-"""Exceptions on the llvm target, without an unwinder: a function declared to throw (`llvm.fn_throws{parameters,
+"""Exceptions on the llvm target, without an unwinder: a function declared to throw (`llvm.function_throws{parameters,
 return_type, throws}`) returns through an aggregate, its ABI result `{ i1 threw, return_type, throws }` (`{ i1, throws
 }` for a void function: `host_abi_return`), and every call of such a function reads the flag (the `excheck` instruction:
 the flag and the exception value extracted from the aggregate). Inside a function, an exception in flight travels
@@ -951,7 +951,8 @@ def target_hooks(builder):
 
 
 def host_level_definitions(builder, statements, exported):
-    """`llvm.throw`: the throw callable's lowering wrapper (`fn_throws` is a type factory, exported with `fn`)."""
+    """`llvm.throw`: the throw callable's lowering wrapper (`function_throws` is a type factory, exported with
+    `function`)."""
     exported.append("throw")
     statements.append(
         builder.let("throw", lower_wrapper(builder, lowered_type_instance(builder, "type_throw", builder.tuple())))

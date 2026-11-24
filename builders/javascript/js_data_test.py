@@ -28,7 +28,7 @@ def _js_define(builder, kind, *fields):
 def _function_type(builder, parameters, return_type):
     return _js_define(
         builder,
-        "fn",
+        "function",
         builder.entry("parameters", builder.tuple(*parameters)),
         builder.entry("return_type", return_type),
     )
@@ -194,7 +194,10 @@ def module(builder):
             builder.let(
                 name,
                 _js_define(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
                 ),
             )
         )
@@ -203,7 +206,7 @@ def module(builder):
             "total",
             _js_define(
                 builder,
-                "variable_fn",
+                "variable_function",
                 builder.entry("module", builder.use("js_module")),
                 builder.entry("name", builder.string("total")),
                 builder.entry("type", number),

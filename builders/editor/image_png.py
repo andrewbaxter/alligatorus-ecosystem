@@ -58,7 +58,7 @@ def module(builder):
         builder.let(
             "crc_table",
             builder.call(
-                builder.field(builder.use("llvm"), "data_dep"),
+                builder.field(builder.use("llvm"), "data_dependency"),
                 builder.record(
                     entry("name", builder.string("png_crc_table")),
                     entry("element", builder.use("t_i32")),

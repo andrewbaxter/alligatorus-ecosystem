@@ -389,7 +389,7 @@ def module(builder):
         builder.let(
             "ui_frame",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     entry("name", builder.string("ui_frame")), entry("type", builder.use("frame_cell_struct"))
                 ),

@@ -21,8 +21,9 @@ moves and the owned table's drop take the key out and drop it;
 maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
 `at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function
 (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`) over the `<name>_find`, `_insert`, `_remove`, `_rehash`,
-`_free` and `_new` functions; all are dependencies (`func_dep`): a module gets each when its code first uses it. Memory
-comes from libc; an allocation that fails traps, as does a capacity whose array byte size no longer fits `usize`.
+`_free` and `_new` functions; all are dependencies (`function_dependency`): a module gets each when its code first uses
+it. Memory comes from libc; an allocation that fails traps, as does a capacity whose array byte size no longer fits
+`usize`.
 """
 
 from .. import target_mb
@@ -1026,7 +1027,7 @@ def _dependencies(builder, target, layout, with_values, out):
                 local_name,
                 function_dependency(
                     builder,
-                    builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                     builder.concatenate(builder.use("name"), builder.string("_" + suffix)),
                     parameters,
                     type_,
@@ -1092,7 +1093,7 @@ def _setup(builder, target, layout, with_values, out):
                 "method_get",
                 function_dependency(
                     builder,
-                    builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                     builder.concatenate(builder.use("name"), builder.string("_get")),
                     ("table", "key"),
                     function_type_of(
@@ -1314,20 +1315,20 @@ def module(builder, with_values):
     statements.append(builder.let("i1", builder.field(builder.use("lib"), "i1")))
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     statements.append(
-        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
     # The null pointer declaration (lowered into dependency bodies).
     statements.append(
         builder.let(
             "null_pointer",
             builder.call(
-                builder.field(builder.use("lib"), "ref_fn"),
+                builder.field(builder.use("lib"), "reference_function"),
                 builder.record(entry("ref", builder.string("null")), entry("type", builder.use("pointer_void"))),
             ),
         )
     )
     statements.append(
-        builder.let("pointer_usize", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("usize")))
+        builder.let("pointer_usize", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("usize")))
     )
     statements.append(
         builder.let(
@@ -1337,13 +1338,13 @@ def module(builder, with_values):
     )
     statements.append(
         builder.let(
-            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pointer_void"))
+            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("pointer_void"))
         )
     )
     statements.append(
         builder.let(
             "pointer_u8",
-            builder.call(builder.field(builder.use("lib"), "ptr"), builder.field(builder.use("lib"), "u8")),
+            builder.call(builder.field(builder.use("lib"), "pointer"), builder.field(builder.use("lib"), "u8")),
         )
     )
     for name in ["ptr_cast", "ptr_to_int"]:
@@ -1357,7 +1358,7 @@ def module(builder, with_values):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("lib"), "fn"),
+                    builder.field(builder.use("lib"), "function"),
                     builder.record(
                         entry(
                             "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
@@ -1515,14 +1516,15 @@ def module(builder, with_values):
         parts.append(builder.let(type_name, builder.lower(builder.use(type_name))))
     parts.append(
         builder.let(
-            "pointer_key", builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("key"))
+            "pointer_key",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("key")),
         )
     )
     if with_values:
         parts.append(
             builder.let(
                 "pointer_value",
-                builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("value")),
+                builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("value")),
             )
         )
         parts.append(
@@ -1545,7 +1547,7 @@ def module(builder, with_values):
 
     def function_type(parameters, return_type):
         return builder.call(
-            builder.lower(builder.field(builder.use("lib"), "h_fn")),
+            builder.lower(builder.field(builder.use("lib"), "host_function")),
             builder.record(
                 entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
                 entry("return_type", return_type),

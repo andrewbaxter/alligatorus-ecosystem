@@ -183,7 +183,7 @@ def module(builder, error_variant=None):
         builder.let(
             "keep",
             builder.call(
-                kit.llvm("alloc_dep"),
+                kit.llvm("allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("keep")), builder.entry("type", use("keep_struct"))
                 ),
@@ -646,7 +646,7 @@ def module(builder, error_variant=None):
     )
     top.append(
         builder.call(
-            builder.field(builder.use("platform"), "main_fn"),
+            builder.field(builder.use("platform"), "main_function"),
             builder.record(
                 builder.entry("module", use("llvm_module")),
                 builder.entry("parameters", builder.tuple()),

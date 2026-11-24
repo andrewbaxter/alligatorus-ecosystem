@@ -336,7 +336,7 @@ def _destroy_dependency(builder, name, body_expression):
     `body_expression` (a `types.expr` host value)."""
     return function_dependency(
         builder,
-        builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+        builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
         builder.string(name),
         ["self"],
         function_type_of(
@@ -565,7 +565,7 @@ def _new(builder, statements):
         builder.let(
             "__call_dependency",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry("name", builder.string("closure_call")),
                     entry(
@@ -714,7 +714,7 @@ def _of(builder, statements):
         builder.let(
             "__destroy_dependency",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry("name", builder.string("closure_noop")),
                     entry(
@@ -858,7 +858,7 @@ def _callback_of(builder, statements):
     parts.append(
         builder.let(
             "call_reference_type",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("call_type")),
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("call_type")),
         )
     )
     parts.append(
@@ -876,7 +876,7 @@ def _callback_of(builder, statements):
         builder.let(
             "destroy_reference_type",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("destroy_function_type")
+                builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("destroy_function_type")
             ),
         )
     )
@@ -884,7 +884,7 @@ def _callback_of(builder, statements):
         builder.let(
             "triple_type",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_tuple")),
+                builder.lower(builder.field(builder.use("lib"), "host_tuple")),
                 builder.list_new(
                     builder.module_builder.eval_type(),
                     builder.use("call_reference_type"),

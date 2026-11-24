@@ -403,7 +403,7 @@ class Crt:
                 builder.let(
                     name,
                     builder.call(
-                        kit.llvm("extern_fn"),
+                        kit.llvm("extern_function"),
                         builder.record(
                             entry("name", builder.string(symbol)),
                             entry(
@@ -423,7 +423,7 @@ class Crt:
                 builder.let(
                     "definition_" + name,
                     builder.call(
-                        kit.llvm("export_attrs_fn"),
+                        kit.llvm("export_attributes_function"),
                         builder.record(
                             entry("module", use("llvm_module")),
                             entry("name", builder.string(name)),
@@ -451,7 +451,7 @@ class Crt:
                 builder.let(
                     "definition_" + name,
                     builder.call(
-                        builder.field(use("wasm32"), "export_host_fn"),
+                        builder.field(use("wasm32"), "export_host_function"),
                         builder.record(
                             entry("module", use("llvm_module")),
                             entry("name", builder.string(name)),

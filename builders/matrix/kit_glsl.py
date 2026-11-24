@@ -86,7 +86,7 @@ def program(builder, matrix_file, declarations, functions, statements):
 
     def function_type(parameters, return_type):
         return builder.call(
-            builder.field(builder.use("glsl"), "fn"),
+            builder.field(builder.use("glsl"), "function"),
             builder.record(
                 builder.entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
                 builder.entry("return_type", return_type),
@@ -143,7 +143,7 @@ def program(builder, matrix_file, declarations, functions, statements):
         builder.let(
             "color",
             builder.call(
-                builder.field(builder.use("glsl"), "out_fn"),
+                builder.field(builder.use("glsl"), "out_function"),
                 builder.record(
                     builder.entry("module", builder.use("fragment_shader")),
                     builder.entry("name", builder.string("color")),
@@ -159,7 +159,7 @@ def program(builder, matrix_file, declarations, functions, statements):
             builder.let(
                 "function_" + function.key,
                 builder.call(
-                    builder.field(builder.use("glsl"), "func_fn"),
+                    builder.field(builder.use("glsl"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("fragment_shader")),
                         builder.entry("name", builder.string(function.key)),
@@ -174,7 +174,7 @@ def program(builder, matrix_file, declarations, functions, statements):
         )
     top.append(
         builder.call(
-            builder.field(builder.use("glsl"), "export_fn"),
+            builder.field(builder.use("glsl"), "export_function"),
             builder.record(
                 builder.entry("module", builder.use("fragment_shader")),
                 builder.entry("name", builder.string("main")),

@@ -11,7 +11,7 @@ owner, read-only from then on; it is freed (its elements with it) when its last 
 statement is finalized, rebound or its bindings cleared, so an array and the statements it is bound to drop in any
 order; a cursor reading one holds an owner of its own while it scans.
 
-The module record (no target module argument: these are dependencies, `func_dep`):
+The module record (no target module argument: these are dependencies, `function_dependency`):
 - `values_new(())`: no elements, as an owned `values`.
 - `push_null(elements)`, `push_int64(elements, value)` (`i64`), `push_double(elements, value)` (`f64`),
   `push_text(elements, data)` and `push_blob(elements, data)` (sqlite-3.51.atz's `bytes`, copied) append an element to
@@ -742,7 +742,7 @@ def _module_function(builder, statements, llvm):
 
     def function_type(parameters, return_type, throws):
         return builder.call(
-            builder.lower(llvm("fn_throws" if throws else "fn")),
+            builder.lower(llvm("function_throws" if throws else "function")),
             builder.record(
                 entry("parameters", builder.tuple(*[lowered_once(type_name) for type_name in parameters])),
                 entry("return_type", lowered_once(return_type)),
@@ -902,8 +902,8 @@ def module(builder):
         statements.append(builder.let(name, llvm(name)))
     for name in ["bytes", "db_ref", "stmt_mut"]:
         statements.append(builder.let(name, builder.field(builder.use("sqlite"), name)))
-    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pointer_void"))))
-    statements.append(builder.let("t_pi64", builder.call(llvm("ptr"), builder.use("t_i64"))))
+    statements.append(builder.let("t_ppv", builder.call(llvm("pointer"), builder.use("t_pointer_void"))))
+    statements.append(builder.let("t_pi64", builder.call(llvm("pointer"), builder.use("t_i64"))))
     for struct_name, fields in _STRUCTS:
         struct_fields = [
             builder.call(
@@ -924,7 +924,7 @@ def module(builder):
             )
         )
         suffix = _POINTER_SUFFIXES[struct_name]
-        statements.append(builder.let("t_p" + suffix, builder.call(llvm("ptr"), builder.use("t_" + struct_name))))
+        statements.append(builder.let("t_p" + suffix, builder.call(llvm("pointer"), builder.use("t_" + struct_name))))
     module_fields = [
         builder.call(
             llvm("field"), builder.record(entry("key", builder.string("iVersion")), entry("type", builder.use("t_i32")))
@@ -953,7 +953,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    llvm("ref_fn"),
+                    llvm("reference_function"),
                     builder.record(entry("ref", builder.string("null")), entry("type", builder.use(type_name))),
                 ),
             )
@@ -963,7 +963,7 @@ def module(builder):
             builder.let(
                 "string_" + name,
                 builder.call(
-                    llvm("cstr_dep"),
+                    llvm("c_string_dependency"),
                     builder.record(
                         entry("name", builder.string("rarray_" + name)), entry("text", builder.string(text))
                     ),
@@ -1010,7 +1010,7 @@ def module(builder):
     functions = _functions(builder)
     for name, parameters, types, return_type, function_body in functions:
         function_type = builder.call(
-            llvm("fn"),
+            llvm("function"),
             builder.record(
                 entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
                 entry("return_type", builder.use(return_type)),

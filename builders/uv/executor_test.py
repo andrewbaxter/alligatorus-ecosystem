@@ -30,7 +30,7 @@ def module(builder, mode=APP):
     top.append(builder.let("ticker_function_type", kit.function_type(["t_event", "t_i32"], "t_void")))
     top.append(builder.let("waiter_function_type", kit.function_type(["t_event"], "t_void")))
     top.append(builder.let("files_function_type", kit.function_type(["t_i32"], "t_void")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     for name, text in [
         ("string_tick", "tick 0\n"),
         ("string_mid", "mid\n"),
@@ -47,7 +47,7 @@ def module(builder, mode=APP):
         builder.let(
             "fails",
             builder.call(
-                kit.llvm("alloc_dep"),
+                kit.llvm("allocation_dependency"),
                 builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
             ),
         )
@@ -210,7 +210,7 @@ def module(builder, mode=APP):
             builder.let(
                 "throw_function_type",
                 builder.call(
-                    kit.llvm("fn_throws"),
+                    kit.llvm("function_throws"),
                     builder.record(
                         entry("parameters", builder.tuple(use("t_i32"))),
                         entry("return_type", use("t_void")),
@@ -257,11 +257,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),

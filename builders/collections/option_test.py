@@ -285,13 +285,13 @@ OWNED_DESTROYS = 11
 def _destroy_lets(builder, top, library, count_argument):
     """Setup statements: the destroy-count cell (a zeroed block) and the counting destroy dependency over
     `t_pointer_void`."""
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "destroy_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
                     builder.entry("return_type", builder.use("t_void")),
@@ -303,7 +303,7 @@ def _destroy_lets(builder, top, library, count_argument):
         builder.let(
             "count",
             builder.call(
-                builder.field(library, "alloc_dep"),
+                builder.field(library, "allocation_dependency"),
                 builder.record(builder.entry("name", builder.string("destroy_count")), count_argument),
             ),
         )
@@ -325,7 +325,7 @@ def _destroy_lets(builder, top, library, count_argument):
         builder.let(
             "destroy",
             builder.call(
-                builder.field(library, "func_dep"),
+                builder.field(library, "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
                     builder.entry("parameters", builder.tuple(builder.string("pointer"))),
@@ -449,20 +449,22 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
     top.append(builder.let(library[0], builder.import_local(library[0], library[1])))
     top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
     top.append(
-        builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
+        builder.let(
+            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+        )
     )
     lets(builder, top, "llvm")
     _destroy_lets(builder, top, builder.use("llvm"), builder.entry("type", builder.use("t_i32")))
     name, parameter, type_name, body_of = function
     for function_type_name, parameter_names, result in [
-        ("main_fn_t", [], "t_i32"),
+        ("main_function_type", [], "t_i32"),
         (name + "_function_type", [type_name], type_name),
     ]:
         top.append(
             builder.let(
                 function_type_name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn"),
+                    builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry(
                             "parameters",
@@ -495,7 +497,7 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
         ],
         lower_use,
     )
-    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_function_type", body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 

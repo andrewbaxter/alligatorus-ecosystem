@@ -5757,11 +5757,11 @@ def function_builder(builder, out):
     `lifetimes.input({level, type})` is the borrow type `type` as an input of the function at `level` (each
     parameter its own, in order), `lifetimes.output({level, type})` the same as its output (at the level after the
     inputs); either yields `type` itself when it is not a borrow type. The function is defined with those types (the
-    target's `func_dep`), and `lifetimes.call_of({dep, parameters, return_type})` is the callable over it (`dep` the
-    function's lowering wrapper, as the target's `func_dep` yields it; `parameters`, `return_type` its parameter and
-    result types as made above): a constant callable (its lowering wrapper; the function in a body). All three serve
-    dynamic arguments too (a dependency is a host value), as the targets' factories do. Levels need no set to qualify
-    them: a level never leaves the body of its function, so every level in a body is that function's own.
+    target's `function_dependency`), and `lifetimes.call_of({dep, parameters, return_type})` is the callable over it
+    (`dep` the function's lowering wrapper, as the target's `function_dependency` yields it; `parameters`, `return_type`
+    its parameter and result types as made above): a constant callable (its lowering wrapper; the function in a body).
+    All three serve dynamic arguments too (a dependency is a host value), as the targets' factories do. Levels need no
+    set to qualify them: a level never leaves the body of its function, so every level in a body is that function's own.
 
     In the body, a parameter's references carry its level, as does everything reached from them (fields, elements,
     `match`, reborrows); converting to the output checks the level (`_borrow_type_implementation`'s cast): the result

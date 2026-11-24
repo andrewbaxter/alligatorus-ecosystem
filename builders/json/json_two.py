@@ -237,7 +237,7 @@ def module(builder, mode=APP):
     setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     for prim in ["i32", "usize", "u8", "void"]:
         setup.append(builder.let("t_" + prim, builder.field(builder.use("llvm"), prim)))
-    setup.append(builder.let("main_fn_t", function_const_type(builder, "llvm", [], "t_i32")))
+    setup.append(builder.let("main_function_type", function_const_type(builder, "llvm", [], "t_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
         top.append(
@@ -260,11 +260,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

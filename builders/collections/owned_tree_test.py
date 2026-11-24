@@ -1,6 +1,6 @@
 """owned-tree-test.atz: an llvm app exercising a recursive owned structure on record-llvm.atz: a node record
 `{value: i32, next: ptr(void)}` (the raw node type is the struct's pointer: a next link converts to and from it with
-`ptr_cast`) whose drop dependency is declared (`llvm.func_declare`, at the level that lowers it:
+`ptr_cast`) whose drop dependency is declared (`llvm.function_declare`, at the level that lowers it:
 a declaration does not cross a level) before `record.owning` makes the owned node type over it, and given its body
 after: it adopts the next node as an owned node, so dropping the
 root destroys the whole chain (counted into a cell). The exit status is the number of failed checks.
@@ -23,7 +23,7 @@ def module(builder):
     app.let(
         "null_pointer",
         builder.call(
-            builder.field(library, "ref_fn"),
+            builder.field(library, "reference_function"),
             builder.record(
                 builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("t_pointer_void"))
             ),
@@ -52,7 +52,7 @@ def module(builder):
         builder.let(
             "node_drop",
             builder.call(
-                builder.field(library, "func_declare"),
+                builder.field(library, "function_declare"),
                 builder.record(
                     builder.entry("name", builder.string("node_drop")),
                     builder.entry("parameters", builder.tuple(builder.string("self"))),
@@ -105,7 +105,7 @@ def module(builder):
         builder.let(
             "node_drop",
             builder.call(
-                builder.field(library, "func_impl"),
+                builder.field(library, "function_implementation"),
                 builder.record(
                     builder.entry("dep", builder.use("node_drop")),
                     builder.entry(

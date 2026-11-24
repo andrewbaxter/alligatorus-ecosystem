@@ -1,13 +1,13 @@
-"""llvm-coro-dep-lib.atz and llvm-coro-dep-test.atz: a library defining coroutines as dependencies (`llvm.coro_dep`)
-and an app checking them. The library (no module of its own) yields `count` (0 + 1 + ... + (limit - 1), suspending after
-each addition), `held` (holding an owned token while it suspends `limit` times; the token's drop counts into the
-library's `drops` global) and `thrower` (`llvm.fn_throws`: suspends once, then throws `limit` when it is over 2) with
-the token type. The app drives `count` from `main` through `init`/`resume`/`result` over a frame it allocates from the
-dependency's frame type, awaits it from a coroutine of its own (`outer`: a `new` frame by value, awaited in place
-through `llvm.addr_of`, twice), destroys `held` mid-way (the token drops once; a finished frame resumes true at
-once), catches `thrower`'s exception out of `resume`, and calls `resume` through a function pointer (`fn_to_ptr` of
-the dependency, as an executor stores it), and drives a coroutine of its own whose record parameter's fields are
-read after a suspension; the exit status is the number of failed checks.
+"""llvm-coro-dep-lib.atz and llvm-coro-dep-test.atz: a library defining coroutines as dependencies
+(`llvm.coroutine_dependency`) and an app checking them. The library (no module of its own) yields `count` (0 + 1 + ... +
+(limit - 1), suspending after each addition), `held` (holding an owned token while it suspends `limit` times; the
+token's drop counts into the library's `drops` global) and `thrower` (`llvm.function_throws`: suspends once, then throws
+`limit` when it is over 2) with the token type. The app drives `count` from `main` through `init`/`resume`/`result` over
+a frame it allocates from the dependency's frame type, awaits it from a coroutine of its own (`outer`: a `new` frame by
+value, awaited in place through `llvm.addr_of`, twice), destroys `held` mid-way (the token drops once; a finished frame
+resumes true at once), catches `thrower`'s exception out of `resume`, and calls `resume` through a function pointer
+(`fn_to_ptr` of the dependency, as an executor stores it), and drives a coroutine of its own whose record parameter's
+fields are read after a suspension; the exit status is the number of failed checks.
 """
 
 from ..eco_mb import entry
@@ -24,11 +24,11 @@ APP_PART = "app"
 def _function_type(builder, llvm, parameter_types, result_type, throws=None):
     if throws is None:
         return builder.call(
-            builder.field(llvm, "fn"),
+            builder.field(llvm, "function"),
             builder.record(entry("parameters", builder.tuple(*parameter_types)), entry("return_type", result_type)),
         )
     return builder.call(
-        builder.field(llvm, "fn_throws"),
+        builder.field(llvm, "function_throws"),
         builder.record(
             entry("parameters", builder.tuple(*parameter_types)),
             entry("return_type", result_type),
@@ -42,12 +42,12 @@ def _library(builder):
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
-    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_i32"))))
     top.append(
         builder.let(
             "drops",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(entry("name", builder.string("drops")), entry("type", builder.use("t_i32"))),
             ),
         )
@@ -184,7 +184,7 @@ def _library(builder):
                         builder.use("llvm"),
                         [
                             builder.call(
-                                builder.field(builder.use("llvm"), "ptr"),
+                                builder.field(builder.use("llvm"), "pointer"),
                                 builder.field(builder.use("count"), "frame_t"),
                             )
                         ],
@@ -206,13 +206,13 @@ def _app(builder):
     top.append(
         builder.let(
             "t_pointer_void",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
     top.append(
         builder.let(
             "count_frame_pointer",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("count"), "frame_t")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("count"), "frame_t")),
         )
     )
     top.append(
@@ -234,7 +234,9 @@ def _app(builder):
             "pair_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("pair_t")], builder.use("t_i32"))
         )
     )
-    top.append(builder.let("main_fn_t", _function_type(builder, builder.use("llvm"), [], builder.use("t_i32"))))
+    top.append(
+        builder.let("main_function_type", _function_type(builder, builder.use("llvm"), [], builder.use("t_i32")))
+    )
 
     def lower_use(name):
         return builder.lower(builder.use(name))
@@ -304,7 +306,7 @@ def _app(builder):
                     builder.module_builder.operator_add(builder.use("first_sum"), builder.use("second_sum"))
                 ),
             ),
-            kind="coro_fn",
+            kind="coroutine_function",
         )
     )
     # pair_sum(pair): a record parameter's fields read after a suspension (their places are the resume's own)
@@ -324,7 +326,7 @@ def _app(builder):
                     )
                 ),
             ),
-            kind="coro_fn",
+            kind="coroutine_function",
         )
     )
     for coroutine in ["count", "held", "thrower", "outer", "pair_sum"]:
@@ -436,7 +438,7 @@ def _app(builder):
         ),
         builder.return_(builder.use("fails")),
     ]
-    top.append(main_function(builder, "llvm_module", "main_fn_t", builder.sequence(*checks)))
+    top.append(main_function(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 

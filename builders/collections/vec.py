@@ -26,10 +26,10 @@
   elements from `from` over those from `to` (the ranges may overlap) and `copy_from((at, s))` the slice `s`'s elements
   over those from `at`: both length-checked (a range past the length traps, as `at` does) and for elements without a
   destructor only (they duplicate elements). The methods and the helpers (`vec_<element>_at`, `_push`, `_pop`, `_clear`,
-  `_slice`, `_grow`, `_free`, `_new`) are dependencies (`func_dep`): a module gets each when its code first uses it,
-  once. A method call is a call of its dependency. Memory comes from libc; an allocation that fails traps, as does
-  growing past the capacity whose byte size fits `usize`. A byte vec plus the target's string conversion stands in for a
-  growable string.
+  `_slice`, `_grow`, `_free`, `_new`) are dependencies (`function_dependency`): a module gets each when its code first
+  uses it, once. A method call is a call of its dependency. Memory comes from libc; an allocation that fails traps, as
+  does growing past the capacity whose byte size fits `usize`. A byte vec plus the target's string conversion stands in
+  for a growable string.
 """
 
 from .. import target_mb
@@ -153,7 +153,7 @@ class _Target(TargetLlvm):
             builder.let(
                 "null_pointer",
                 builder.call(
-                    builder.lower(builder.field(builder.use("lib"), "ref_fn")),
+                    builder.lower(builder.field(builder.use("lib"), "reference_function")),
                     builder.record(
                         entry("ref", builder.string("null")), entry("type", builder.lower(builder.use("pointer_void")))
                     ),
@@ -824,7 +824,7 @@ def _dependencies(builder, target, out):
                 local_name,
                 function_dependency(
                     builder,
-                    builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                     builder.concatenate(builder.use("name"), builder.string("_" + suffix)),
                     parameters,
                     type_,
@@ -849,7 +849,7 @@ def _host_types(builder, out):
     out.append(
         builder.let(
             "pointer_element",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("element")),
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("element")),
         )
     )
     for name, parameters, return_type in [
@@ -911,7 +911,7 @@ def _setup(builder, target, out):
     for local_name, suffix, parameters, body_maker, type_maker in SETUP_DEPENDENCIES:
         dependency = function_dependency(
             builder,
-            builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+            builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
             builder.concatenate(builder.use("name"), builder.string("_" + suffix)),
             parameters,
             type_maker(builder, function_type),
@@ -1173,10 +1173,10 @@ def module(builder, variant="public"):
     statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     statements.append(
-        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
     statements.append(
-        builder.let("pointer_usize", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("usize")))
+        builder.let("pointer_usize", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("usize")))
     )
     statements.append(
         builder.let(
@@ -1188,7 +1188,7 @@ def module(builder, variant="public"):
         statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
     statements.append(
         builder.let(
-            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("pointer_void"))
+            "pointer_pointer", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("pointer_void"))
         )
     )
     for name, parameters, return_type in [
@@ -1200,7 +1200,7 @@ def module(builder, variant="public"):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("lib"), "fn"),
+                    builder.field(builder.use("lib"), "function"),
                     builder.record(
                         entry(
                             "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])

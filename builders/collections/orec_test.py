@@ -26,7 +26,7 @@ owned   parameter; an owned type over a record with no owned field bound to anot
   bound as a borrow of the element at the place's access (mutable through the owned vec: a field assigned, the owned
   field replaced, read back after; shared through a shared borrow of the vec; mutable through a mutable one), the vec
   pushed to after the case; a record's union field matched through a borrow of the record and through a vec element;
-- a declared record (`record_declare`/`record_impl`), a vec, an option and a union holding a record;
+- a declared record (`record_declare`/`record_implementation`), a vec, an option and a union holding a record;
 - an owned vec of records (values.atz's element aspect): the element read in place (a field, a borrow of the owned
   field), assigned (the old element drops at once), the owned field bound out of it (moved), popped (the option owns
   it), the first of two removed (the second shifts, nothing drops twice);
@@ -188,14 +188,14 @@ def module(builder, mode=APP):
     library = builder.use("llvm")
     for type_name in ["i32", "usize", "void"]:
         top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("t_void"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -206,7 +206,7 @@ def module(builder, mode=APP):
         builder.let(
             "destroy_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
                     builder.entry("return_type", builder.use("t_void")),
@@ -218,7 +218,7 @@ def module(builder, mode=APP):
         builder.let(
             "count",
             builder.call(
-                builder.field(library, "alloc_dep"),
+                builder.field(library, "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("destroy_count")), builder.entry("type", builder.use("t_i32"))
                 ),
@@ -296,7 +296,7 @@ def module(builder, mode=APP):
     )
     top.append(
         builder.call(
-            builder.field(library, "record_impl"),
+            builder.field(library, "record_implementation"),
             builder.record(builder.entry("rec", builder.use("declared_row_type")), builder.entry("fields", fields)),
         )
     )
@@ -1613,11 +1613,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry(
                         "body", builder.stage(builder.sequence(*statements, builder.return_(builder.use("fails"))))
                     ),

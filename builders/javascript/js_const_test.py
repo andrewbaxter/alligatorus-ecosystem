@@ -1,9 +1,9 @@
-"""js-const-test.atz (`library`) and js-const-app-test.atz (`app`): constant data as js dependencies (`js.data_dep`).
-The library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and three function
-dependencies reading them, two over the same bytes; the app imports the library, calls the functions and reads the
-`Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that each array
-is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz (js_fail_test.py) is a
-value out of its element type's range."""
+"""js-const-test.atz (`library`) and js-const-app-test.atz (`app`): constant data as js dependencies
+(`js.data_dependency`). The library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and
+three function dependencies reading them, two over the same bytes; the app imports the library, calls the functions and
+reads the `Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that
+each array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
+(js_fail_test.py) is a value out of its element type's range."""
 
 from .. import target_mb
 
@@ -22,7 +22,7 @@ def _js_define(builder, kind, *fields):
 def _function_type(builder, parameters, return_type):
     return _js_define(
         builder,
-        "fn",
+        "function",
         builder.entry("parameters", builder.tuple(*parameters)),
         builder.entry("return_type", return_type),
     )
@@ -32,7 +32,7 @@ def _function_dependency(builder, top, bind, parameters, type_, code):
     """The function dependency `bind` (declared, then given the staged body `code`)."""
     declared = _js_define(
         builder,
-        "func_declare",
+        "function_declare",
         builder.entry("name", builder.string(bind)),
         builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
         builder.entry("type", type_),
@@ -43,7 +43,7 @@ def _function_dependency(builder, top, bind, parameters, type_, code):
             bind,
             _js_define(
                 builder,
-                "func_impl",
+                "function_implementation",
                 builder.entry("dep", builder.use(bind)),
                 builder.entry("body", builder.stage(code)),
             ),
@@ -55,7 +55,7 @@ def _data_dependency(builder, top, bind, array, values):
     element_list = builder.list_new(builder.module_builder.types_int(), *[builder.int_of(value) for value in values])
     dependency = _js_define(
         builder,
-        "data_dep",
+        "data_dependency",
         builder.entry("name", builder.string(bind)),
         builder.entry("type", builder.field(_js_field(builder, array), "type")),
         builder.entry("values", element_list),
@@ -112,7 +112,10 @@ def module(builder, part):
             builder.let(
                 name,
                 _js_define(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
                 ),
             )
         )

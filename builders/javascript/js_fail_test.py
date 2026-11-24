@@ -18,7 +18,7 @@ def _js_define(builder, kind, *fields):
 def _function_type(builder, parameters, return_type):
     return _js_define(
         builder,
-        "fn",
+        "function",
         builder.entry("parameters", builder.tuple(*parameters)),
         builder.entry("return_type", return_type),
     )
@@ -34,7 +34,7 @@ def module(builder, case):
             "log",
             _js_define(
                 builder,
-                "global_fn",
+                "global_function",
                 builder.entry("name", builder.string("console.log")),
                 builder.entry("type", _function_type(builder, [string], _js_field(builder, "void"))),
             ),
@@ -75,7 +75,9 @@ def module(builder, case):
         staged = builder.if_only(number_value, builder.call(builder.lower(builder.use("log")), builder.string("x")))
     elif case == "untyped":
         top.append(
-            builder.let("untyped", _js_define(builder, "global_fn", builder.entry("name", builder.string("untyped"))))
+            builder.let(
+                "untyped", _js_define(builder, "global_function", builder.entry("name", builder.string("untyped")))
+            )
         )
         staged = builder.sequence()
     elif case == "data":
@@ -85,7 +87,7 @@ def module(builder, case):
                 "bytes",
                 _js_define(
                     builder,
-                    "data_dep",
+                    "data_dependency",
                     builder.entry("name", builder.string("bytes")),
                     builder.entry("type", builder.field(_js_field(builder, "uint8array"), "type")),
                     builder.entry("values", values),

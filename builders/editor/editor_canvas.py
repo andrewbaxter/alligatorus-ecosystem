@@ -615,7 +615,7 @@ def module(builder):
             builder.let(
                 "c_string_" + name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.field(builder.use("llvm"), "c_string_dependency"),
                     builder.record(
                         entry("name", builder.string(name)), entry("text", builder.field(builder.use("shaders"), name))
                     ),

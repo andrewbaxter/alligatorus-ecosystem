@@ -1,8 +1,9 @@
-"""http.atz: low-level HTTP/1.1 connections for the llvm target on executor-uv.atz: coroutines (`llvm.coro_dep`:
-awaited from an application's coroutines) reading and writing message heads through http-proto.atz's inarybay-llvm
-codec and streaming bodies by the framing the heads declare, for a server (over connections `ex.accept` yields) and a
-client (`connect`). Nothing here schedules: the application spawns its own tasks (`ex.task`) and awaits these. No
-signature holds a raw pointer: texts are byte vecs (`bytes`) borrowed or taken, a body's bytes a range of one.
+"""http.atz: low-level HTTP/1.1 connections for the llvm target on executor-uv.atz: coroutines
+(`llvm.coroutine_dependency`: awaited from an application's coroutines) reading and writing message heads through
+http-proto.atz's inarybay-llvm codec and streaming bodies by the framing the heads declare, for a server (over
+connections `ex.accept` yields) and a client (`connect`). Nothing here schedules: the application spawns its own tasks
+(`ex.task`) and awaits these. No signature holds a raw pointer: texts are byte vecs (`bytes`) borrowed or taken, a
+body's bytes a range of one.
 
 The constant function `library(setup)` makes the library (its types, dependencies and coroutines) over the protocol
 `setup` (http-proto.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using it
@@ -673,10 +674,10 @@ def lib_body(builder, instrumented):
         ]
         if name in THROWING:
             function_type = builder.call(
-                builder.field(use("lib"), "fn_throws"), builder.record(*signature, entry("throws", use("error")))
+                builder.field(use("lib"), "function_throws"), builder.record(*signature, entry("throws", use("error")))
             )
         else:
-            function_type = builder.call(builder.field(use("lib"), "fn"), builder.record(*signature))
+            function_type = builder.call(builder.field(use("lib"), "function"), builder.record(*signature))
         library_statements.append(let(name + "_function_type", function_type))
         library_function_dependency(
             builder,
@@ -1434,7 +1435,7 @@ def lib_body(builder, instrumented):
             let(
                 name + "_function_type",
                 builder.call(
-                    builder.field(use("lib"), "fn_throws"),
+                    builder.field(use("lib"), "function_throws"),
                     builder.record(
                         entry("parameters", builder.tuple(*[use(type_name) for type_name in types])),
                         entry("return_type", use(return_type)),

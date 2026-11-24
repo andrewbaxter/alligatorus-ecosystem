@@ -253,7 +253,7 @@ def _host(builder, renderer, case, texts):
             builder.let(
                 texts.binding(i),
                 builder.call(
-                    builder.field(builder.use("llvm"), "cstr_dep"),
+                    builder.field(builder.use("llvm"), "c_string_dependency"),
                     builder.record(
                         builder.entry("name", builder.string(texts.binding(i))),
                         builder.entry("text", builder.call_method(builder.use(texts_list), "get", builder.int_of(i))),
@@ -281,7 +281,7 @@ def module(builder, case_name):
         builder.let(
             "case_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -299,7 +299,7 @@ def module(builder, case_name):
                 builder.let(
                     binding,
                     builder.call(
-                        builder.field(builder.use("llvm"), "cstr_dep"),
+                        builder.field(builder.use("llvm"), "c_string_dependency"),
                         builder.record(
                             builder.entry("name", builder.string(binding)), builder.entry("text", builder.string(text))
                         ),

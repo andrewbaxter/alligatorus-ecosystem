@@ -35,13 +35,13 @@ def module(builder):
         ("make_point_fn_t", ["t_i32"], "point_t"),
         ("sum_fn_t", ["point_t"], "t_i32"),
         ("difference_fn_t", ["pair_t"], "t_i32"),
-        ("main_fn_t", [], "t_i32"),
+        ("main_function_type", [], "t_i32"),
     ]:
         top.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn"),
+                    builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
                         builder.entry("return_type", builder.use(result_type)),
@@ -58,7 +58,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_declare"),
+                    builder.field(builder.use("llvm"), "function_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
                         builder.entry("parameters", builder.tuple(builder.string(parameter))),
@@ -180,11 +180,11 @@ def module(builder):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

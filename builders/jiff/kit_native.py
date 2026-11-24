@@ -2,8 +2,8 @@
 jiff-llvm-wasm32.atz, registry.py), but for the now area, whose platform functions are the platform's: its functions are
 jiff-now-<platform>.atz's (now_native.py), built on this module's `setup` (its types), `functions` (the functions the
 now area calls) and `texts` (the text constants it uses). Data is by value: a struct is the
-target's named record (`library.record_declare`, given its fields by `library.record_impl`; a record literal cast to it
-constructs one), a union a union-llvm.atz union.
+target's named record (`library.record_declare`, given its fields by `library.record_implementation`; a record literal
+cast to it constructs one), a union a union-llvm.atz union.
 
 Exports, by the spec's names (spec.py):
 - every function, a function dependency (declared, then implemented, so bodies call each
@@ -114,7 +114,7 @@ class Body:
         return self.builder.use(name)
 
     def text_constant(self, value):
-        """A `str` over the constant's `cstr_dep` (bound at the module level, before the functions)."""
+        """A `str` over the constant's `c_string_dependency` (bound at the module level, before the functions)."""
         return self.builder.module_builder.as_(
             self.builder.call(self._lower_use(core.text_operation(value)), self.builder.tuple()),
             self._lower_use("string_of"),
@@ -340,7 +340,7 @@ def _tzdb_setup(builder, out):
     )
     out.append(
         builder.call(
-            builder.field(lib, "record_impl"),
+            builder.field(lib, "record_implementation"),
             builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields)),
         )
     )
@@ -357,7 +357,9 @@ TZDB_DATA = [
 
 def _tzdb_data(builder, statements):
     """The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a
-    `data_dep` (`<list>_dependency`, its length `<list>_length`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
+    `data_dependency` (`<list>_dependency`, its length `<list>_length`), the kit function `tzdb_bundled`'s
+    (`_kit_body`).
+    """
     lib = builder.use("library")
     statements += tzdb_module.lists(builder)
     for _, values, elem, _ in TZDB_DATA:
@@ -366,7 +368,9 @@ def _tzdb_data(builder, statements):
             entry("element", builder.field(lib, elem)),
             entry("values", builder.use(values)),
         )
-        statements.append(builder.let(values + "_dependency", builder.call(builder.field(lib, "data_dep"), dependency)))
+        statements.append(
+            builder.let(values + "_dependency", builder.call(builder.field(lib, "data_dependency"), dependency))
+        )
         statements.append(builder.let(values + "_length", builder.field(builder.use(values), "len")))
 
 
@@ -672,7 +676,8 @@ def declare(builder, statements, function):
     )
     statements.append(
         builder.let(
-            "function_" + function.name, builder.call(builder.field(builder.use("library"), "func_declare"), declared)
+            "function_" + function.name,
+            builder.call(builder.field(builder.use("library"), "function_declare"), declared),
         )
     )
 
@@ -680,7 +685,9 @@ def declare(builder, statements, function):
 def implementation(builder, statements, name, staged):
     """Implements the function dependency `name` with the staged body `staged`."""
     dependency = builder.record(entry("dep", builder.use(name)), entry("body", staged))
-    statements.append(builder.let(name, builder.call(builder.field(builder.use("library"), "func_impl"), dependency)))
+    statements.append(
+        builder.let(name, builder.call(builder.field(builder.use("library"), "function_implementation"), dependency))
+    )
 
 
 def implementation_functions(builder, statements, body, functions, kit_functions):
@@ -707,7 +714,7 @@ def implementation_functions(builder, statements, body, functions, kit_functions
         statements.append(
             builder.let(
                 "function_public_" + function.name,
-                builder.call(builder.field(builder.use("library"), "func_declare"), declared),
+                builder.call(builder.field(builder.use("library"), "function_declare"), declared),
             )
         )
         implementation(
@@ -782,7 +789,7 @@ def module(builder):
             fields = builder.record(*[entry(name, kit.type_of(setup_body, type_)) for name, type_ in item.fields])
             setup.append(
                 builder.call(
-                    builder.field(builder.use("library"), "record_impl"),
+                    builder.field(builder.use("library"), "record_implementation"),
                     builder.record(entry("rec", builder.use("struct_" + item.name)), entry("fields", fields)),
                 )
             )
@@ -831,7 +838,7 @@ def module(builder):
             entry("name", builder.string("jiff_" + name)), entry("text", builder.string(core.text_of_operation(name)))
         )
         statements.append(
-            builder.let(name, builder.call(builder.field(builder.use("library"), "cstr_dep"), dependency))
+            builder.let(name, builder.call(builder.field(builder.use("library"), "c_string_dependency"), dependency))
         )
     for function in own_functions():
         declare(builder, statements, function)
@@ -845,7 +852,7 @@ def module(builder):
     )
     statements.append(
         builder.let(
-            "function_text_to_string", builder.call(builder.field(builder.use("library"), "func_declare"), declared)
+            "function_text_to_string", builder.call(builder.field(builder.use("library"), "function_declare"), declared)
         )
     )
     implementation(builder, statements, "function_text_to_string", builder.stage(_text_to_string(builder, body)))

@@ -2,26 +2,26 @@
 with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
 assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm
 module, the function implementing it. `dynamic({module})` declares the dynamic in the js module and yields its values
-and types (`dynamic_type`); `define({module, name, dynamic})` yields the function (a declared value, `js.gen_fn`'s) for
-the import `name`: `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its
-signature (`webidl.signature_name`).
+and types (`dynamic_type`); `define({module, name, dynamic})` yields the function (a declared value,
+`js.generated_function`'s) for the import `name`: `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`),
+or a spec member by its signature (`webidl.signature_name`).
 
 A member hook's body depends on the signature (how many parameters, what each converts to), so it is not a staged
-expression but a generator (`member_hook`, a callable type): called by `js.gen_fn` with the parameters as one tuple code
-value, it composes the body from fixed-shape staged pieces with the dynamic parts grafted in (the argument list is a
-tuple code value the target builds from a host list, converted to an `any` array). The receiver and the member are
-reached through `Reflect` (`get`, `set`, `apply`, `construct`) on `any` values: the spec is the type information, the
-glue only converts at the boundary (a handle to its table entry, pointer and length to a string or a byte view, a
-flag and a value to a nullable or optional argument, a result to a handle, a number or a bigint). A callback hook
-(`callback_hook`) takes the owned callback's `(call, object, destroy)` triple, resolves the wasm function in the table
-and binds a typed trampoline (`callback_trampoline`, another generated function) to it and to a cell holding the object
-pointer with `Function.prototype.bind.call`, so the JS side holds a plain function without the glue needing closures;
-the handle's slot keeps the destroy and the cell, and releasing the handle marks the cell released and calls the destroy
-(the handle owns the closure). The JS function may outlive its handle (a listener never removed): called after the
-release, the trampoline reads the released cell and throws a JS Error (`js.panic`'s `Panic$`) instead of reaching
-the destroyed closure. A handle argument the signature types as an interface (a typed listener's event) is checked
-first (`callback_argument`: the interface's prototype on its chain): any other value, e.g. a synthetic `dispatchEvent`
-of a plain `Event` under `pointerdown`, throws a TypeError and the call never reaches wasm.
+expression but a generator (`member_hook`, a callable type): called by `js.generated_function` with the parameters as
+one tuple code value, it composes the body from fixed-shape staged pieces with the dynamic parts grafted in (the
+argument list is a tuple code value the target builds from a host list, converted to an `any` array). The receiver and
+the member are reached through `Reflect` (`get`, `set`, `apply`, `construct`) on `any` values: the spec is the type
+information, the glue only converts at the boundary (a handle to its table entry, pointer and length to a string or a
+byte view, a flag and a value to a nullable or optional argument, a result to a handle, a number or a bigint). A
+callback hook (`callback_hook`) takes the owned callback's `(call, object, destroy)` triple, resolves the wasm function
+in the table and binds a typed trampoline (`callback_trampoline`, another generated function) to it and to a cell
+holding the object pointer with `Function.prototype.bind.call`, so the JS side holds a plain function without the glue
+needing closures; the handle's slot keeps the destroy and the cell, and releasing the handle marks the cell released and
+calls the destroy (the handle owns the closure). The JS function may outlive its handle (a listener never removed):
+called after the release, the trampoline reads the released cell and throws a JS Error (`js.panic`'s `Panic$`) instead
+of reaching the destroyed closure. A handle argument the signature types as an interface (a typed listener's event) is
+checked first (`callback_argument`: the interface's prototype on its chain): any other value, e.g. a synthetic
+`dispatchEvent` of a plain `Event` under `pointerdown`, throws a TypeError and the call never reaches wasm.
 """
 
 from .. import target_mb
@@ -58,7 +58,8 @@ from ..target_mb import (
 from ..javascript.js import function_type
 from .webidl import INTRINSICS
 
-# The dynamic's values (`js.func_fn`/`var_fn`/`global_fn` results: declared values) and types a hook refers to.
+# The dynamic's values (`js.internal_function`/`var_fn`/`global_function` results: declared values) and types a hook
+# refers to.
 DYNAMIC_VALUES = [
     "handle_new",
     "handle_new_callback",
@@ -100,7 +101,7 @@ def _host_function_type(builder, parameters, return_type, throws):
     """A function type from a host list of parameter types; `throws`: an option of a type."""
     return js_constant_call(
         builder,
-        "h_fn",
+        "host_function",
         builder.entry("parameters", parameters),
         builder.entry("return_type", return_type),
         builder.entry("throws", throws),
@@ -130,11 +131,11 @@ def members_of(builder, pairs):
 
 
 def host_members(builder, object_type, fields, methods):
-    """The members `fields`/`methods` (pairs) declared on the object type `object_type` (`js.h_members`: the types may
-    be computed)."""
+    """The members `fields`/`methods` (pairs) declared on the object type `object_type` (`js.host_members`: the types
+    may be computed)."""
     return js_constant_call(
         builder,
-        "h_members",
+        "host_members",
         builder.entry("object", object_type),
         builder.entry("fields", members_of(builder, fields)),
         builder.entry("methods", members_of(builder, methods)),
@@ -147,14 +148,14 @@ def _members(builder, object_type, fields, methods):
 
 def _global(builder, name, type_):
     return js_constant_call(
-        builder, "global_fn", builder.entry("name", builder.string(name)), builder.entry("type", type_)
+        builder, "global_function", builder.entry("name", builder.string(name)), builder.entry("type", type_)
     )
 
 
 def _variable(builder, name, type_):
     return js_constant_call(
         builder,
-        "variable_fn",
+        "variable_function",
         builder.entry("module", builder.use("js_module")),
         builder.entry("name", builder.string(name)),
         builder.entry("type", type_),
@@ -166,7 +167,7 @@ def _function(builder, name, parameters, type_, body_):
     parameters)."""
     return js_constant_call(
         builder,
-        "func_fn",
+        "internal_function",
         *target_mb.function_definition_fields(builder, builder.use("js_module"), name, parameters, type_, body_),
     )
 
@@ -2082,7 +2083,7 @@ def _absent_able_type(builder, base, optional, nullable):
     def union(*pairs):
         return js_constant_call(
             builder,
-            "h_union",
+            "host_union",
             builder.entry(
                 "variants",
                 builder.list_new(
@@ -2238,7 +2239,7 @@ def _generated_function(builder, name, parameters, type_, generator_object):
     parameters."""
     return js_constant_call(
         builder,
-        "gen_fn",
+        "generated_function",
         builder.entry("module", builder.use("js_module")),
         builder.entry("name", name),
         builder.entry("parameters", parameters),
@@ -2488,7 +2489,7 @@ def _define_statements(builder):
             "table_type",
             js_constant_call(
                 builder,
-                "h_object",
+                "host_object",
                 builder.entry(
                     "name",
                     builder.concatenate(

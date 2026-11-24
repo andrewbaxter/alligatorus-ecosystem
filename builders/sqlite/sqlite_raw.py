@@ -237,15 +237,15 @@ def module(builder):
     statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
-    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pointer_void"))))
-    statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
+    statements.append(builder.let("t_ppv", builder.call(llvm("pointer"), builder.use("t_pointer_void"))))
+    statements.append(builder.let("t_ppu8", builder.call(llvm("pointer"), builder.use("t_pu8"))))
     fields = []
     for extern in EXTERNS:
         statements.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
         fields.append(
             builder.entry(
                 extern.name,
-                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), LIBRARY),
+                extern.declare(builder, llvm("extern_function"), builder.use(extern.name + "_function_type"), LIBRARY),
             )
         )
     for name, value in CONSTANTS:

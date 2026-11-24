@@ -12,9 +12,9 @@ from .. import target_mb
 from ..root_mode import APP, platform_let, root_mode_finish
 
 
-def module_function(builder, target, module_name, name, parameters, function_type, body, kind="func_fn"):
-    """A function `name` of the module binding `module_name` (`func_fn`, or `export_fn` for an export) over the target
-    binding `target`: its parameters' names, its type binding `function_type` and its staged body.
+def module_function(builder, target, module_name, name, parameters, function_type, body, kind="internal_function"):
+    """A function `name` of the module binding `module_name` (`internal_function`, or `export_function` for an export)
+    over the target binding `target`: its parameters' names, its type binding `function_type` and its staged body.
     """
     return builder.let(
         name,
@@ -34,14 +34,14 @@ def module_function(builder, target, module_name, name, parameters, function_typ
 
 
 def main_function(builder, module_name, function_type, body):
-    """The app's C entry point `main` of the module binding `module_name` (its platform's `main_fn` over the level's
-    `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `function_type` and its staged
-    body.
+    """The app's C entry point `main` of the module binding `module_name` (its platform's `main_function` over the
+    level's `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `function_type` and its
+    staged body.
     """
     return builder.let(
         "main",
         builder.call(
-            builder.field(builder.use("platform"), "main_fn"),
+            builder.field(builder.use("platform"), "main_function"),
             builder.record(
                 builder.entry("module", builder.use(module_name)),
                 builder.entry("parameters", builder.tuple()),
@@ -83,7 +83,7 @@ def function_types(builder, setup, target, specs):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use(target), "fn"),
+                    builder.field(builder.use(target), "function"),
                     builder.record(
                         builder.entry(
                             "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
@@ -97,11 +97,11 @@ def function_types(builder, setup, target, specs):
 
 def frame_dependency(builder, coroutine):
     """The frame of the coroutine binding `coroutine` as an allocation dependency `<coroutine>_frame`
-    (`llvm.alloc_dep`)."""
+    (`llvm.allocation_dependency`)."""
     return builder.let(
         coroutine + "_frame",
         builder.call(
-            builder.field(builder.use("llvm"), "alloc_dep"),
+            builder.field(builder.use("llvm"), "allocation_dependency"),
             builder.record(
                 builder.entry("name", builder.string(coroutine + "_frame")),
                 builder.entry("type", builder.field(builder.use(coroutine), "frame_t")),
@@ -191,8 +191,8 @@ def llvm_fails_body(builder, checks, lowered):
 
 
 def llvm_entry(builder, top, body):
-    """The app's entry point (its platform's `main_fn`) running `body`, then the app."""
-    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
+    """The app's entry point (its platform's `main_function`) running `body`, then the app."""
+    top.append(main_function(builder, "llvm_module", "main_function_type", body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
 
 
@@ -207,7 +207,9 @@ def coverage_app(builder, imports, instances):
     llvm_setup(builder, top)
     top.append(builder.let("t_void", builder.field(builder.use("llvm"), "void")))
     top.append(
-        builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
+        builder.let(
+            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+        )
     )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(
@@ -223,9 +225,9 @@ def coverage_app(builder, imports, instances):
     top.append(builder.call(builder.field(builder.use("llvm"), "deps_check"), builder.tuple()))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -248,7 +250,7 @@ def typed_function_dependency(builder, target, name, parameters, parameter_types
     return builder.let(
         name,
         builder.call(
-            builder.field(target, "func_dep"),
+            builder.field(target, "function_dependency"),
             builder.record(
                 builder.entry("name", builder.string(name)),
                 builder.entry(
@@ -257,7 +259,7 @@ def typed_function_dependency(builder, target, name, parameters, parameter_types
                 builder.entry(
                     "type",
                     builder.call(
-                        builder.field(target, "fn"),
+                        builder.field(target, "function"),
                         builder.record(
                             builder.entry(
                                 "parameters", builder.tuple(*[builder.use(type_name) for type_name in parameter_types])
@@ -340,7 +342,7 @@ class AppTest:
         self.setup = []
         self.top = []
         llvm_setup(builder, self.setup)
-        self.function_type("main_fn_t", [], "t_i32")
+        self.function_type("main_function_type", [], "t_i32")
 
     def target_use(self):
         return self.builder.use(self.target)
@@ -355,7 +357,7 @@ class AppTest:
 
     def pointer_type(self, name, to):
         """The pointer type `name` to the type binding `to`."""
-        self.let(name, self.builder.call(self.builder.field(self.target_use(), "ptr"), self.builder.use(to)))
+        self.let(name, self.builder.call(self.builder.field(self.target_use(), "pointer"), self.builder.use(to)))
 
     def function_type(self, name, parameters, result):
         function_types(self.builder, self.setup, self.target, [(name, parameters, result)])
@@ -366,7 +368,7 @@ class AppTest:
         self.let(
             name,
             builder.call(
-                builder.field(self.target_use(), "alloc_dep"),
+                builder.field(self.target_use(), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string(name)), builder.entry("type", builder.use(type_name))
                 ),

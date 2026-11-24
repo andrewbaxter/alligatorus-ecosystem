@@ -19,12 +19,12 @@ def module(builder):
     tasks.bind_libs(builder, kit, top)
     top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
     top.append(builder.let("event_function_type", kit.function_type(["t_event"], "t_void")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(
         builder.let(
             "fails",
             builder.call(
-                kit.llvm("alloc_dep"),
+                kit.llvm("allocation_dependency"),
                 builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
             ),
         )
@@ -85,11 +85,11 @@ def module(builder):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),

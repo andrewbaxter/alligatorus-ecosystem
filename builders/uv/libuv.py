@@ -208,7 +208,7 @@ def module(builder):
                 ),
             )
         )
-        top.append(builder.let("t_p_" + name, builder.call(llvm("ptr"), builder.use("t_" + name))))
+        top.append(builder.let("t_p_" + name, builder.call(llvm("pointer"), builder.use("t_" + name))))
     for extern in EXTERNS:
         top.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
     fields = []
@@ -216,7 +216,7 @@ def module(builder):
         fields.append(
             builder.entry(
                 extern.name,
-                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), LIBRARY),
+                extern.declare(builder, llvm("extern_function"), builder.use(extern.name + "_function_type"), LIBRARY),
             )
         )
     for name, _ in STRUCTS:

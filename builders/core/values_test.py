@@ -67,7 +67,7 @@ def module(builder, mode=APP):
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(llvm, "fn"),
+                builder.field(llvm, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -75,7 +75,7 @@ def module(builder, mode=APP):
         )
     )
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
-    top.append(builder.let("t_pi64", builder.call(builder.field(llvm, "ptr"), builder.use("t_i64"))))
+    top.append(builder.let("t_pi64", builder.call(builder.field(llvm, "pointer"), builder.use("t_i64"))))
     top.append(builder.let("ptr_cast", builder.field(llvm, "ptr_cast")))
     # The module's own key block (an alloc dependency is its instance, so a block of the same name would be another).
     top.append(builder.let("key", builder.call_method(builder.use("llvm_module"), "siphash_key", builder.tuple())))
@@ -86,7 +86,7 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),

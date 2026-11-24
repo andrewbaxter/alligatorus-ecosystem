@@ -17,9 +17,9 @@ def module(builder):
     setup.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
     setup.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),

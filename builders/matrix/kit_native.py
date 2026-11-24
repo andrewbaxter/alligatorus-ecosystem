@@ -167,7 +167,7 @@ def _declaration(builder, native, out, declaration, declarations, body):
         )
         out.append(
             builder.call(
-                builder.field(builder.use("library"), "record_impl"),
+                builder.field(builder.use("library"), "record_implementation"),
                 builder.record(
                     builder.entry("rec", builder.use("declaration_type_" + key)),
                     builder.entry("fields", builder.record(builder.entry("inner", declaration.inner(body)))),
@@ -193,7 +193,7 @@ def _declaration(builder, native, out, declaration, declarations, body):
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        builder.field(builder.use("library"), "fn"),
+        builder.field(builder.use("library"), "function"),
         builder.record(
             builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
         ),
@@ -221,7 +221,7 @@ def _setup_exports(declaration, declarations):
 
 
 def _function(builder, kind, *fields):
-    return builder.call(builder.field(builder.use("library"), "func_" + kind), builder.record(*fields))
+    return builder.call(builder.field(builder.use("library"), "function_" + kind), builder.record(*fields))
 
 
 def _implementations_top(builder, top, declarations, body):
@@ -253,7 +253,7 @@ def _implementations_top(builder, top, declarations, body):
                 constructor,
                 _function(
                     builder,
-                    "impl",
+                    "implementation",
                     builder.entry("dep", builder.use(constructor)),
                     builder.entry("body", builder.stage(builder.sequence(builder.return_(record)))),
                 ),
@@ -281,7 +281,7 @@ def _implementations_top(builder, top, declarations, body):
                     function_key,
                     _function(
                         builder,
-                        "impl",
+                        "implementation",
                         builder.entry("dep", builder.use(function_key)),
                         builder.entry("body", builder.stage(code)),
                     ),
@@ -392,7 +392,7 @@ def program(native, builder, matrix_file, declarations, functions, statements):
             builder.let(
                 "function_" + function.key,
                 builder.call(
-                    builder.field(builder.use("library"), "func_declare"),
+                    builder.field(builder.use("library"), "function_declare"),
                     builder.record(
                         builder.entry("name", builder.string(function.key)),
                         builder.entry(
@@ -411,7 +411,7 @@ def program(native, builder, matrix_file, declarations, functions, statements):
             builder.let(
                 "function_" + function.key,
                 builder.call(
-                    builder.field(builder.use("library"), "func_impl"),
+                    builder.field(builder.use("library"), "function_implementation"),
                     builder.record(
                         builder.entry("dep", builder.use("function_" + function.key)),
                         builder.entry("body", builder.stage(code)),

@@ -35,14 +35,18 @@ def module(builder, error=None):
     library = builder.use("llvm")
     for kind_type in ["i32", "void"]:
         top.append(builder.let("type_" + kind_type, builder.field(library, kind_type)))
-    top.append(builder.let("type_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("type_void"))))
-    top.append(builder.let("type_pointer_i32", builder.call(builder.field(library, "ptr"), builder.use("type_i32"))))
+    top.append(
+        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+    )
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
 
     def static(name, type_name):
         """A zeroed static block of the type binding `type_name`."""
         return builder.call(
-            builder.field(library, "alloc_dep"),
+            builder.field(library, "allocation_dependency"),
             builder.record(builder.entry("name", builder.string(name)), builder.entry("type", builder.use(type_name))),
         )
 
@@ -116,7 +120,7 @@ def module(builder, error=None):
     for kind, kind_type in kind_types.items():
         top.append(builder.let("type_" + kind, kind_type))
         top.append(
-            builder.let("pointer_" + kind, builder.call(builder.field(library, "ptr"), builder.use("type_" + kind)))
+            builder.let("pointer_" + kind, builder.call(builder.field(library, "pointer"), builder.use("type_" + kind)))
         )
         top.append(builder.let("cell_" + kind, static("cell_" + kind, "type_" + kind)))
 
@@ -207,7 +211,7 @@ def module(builder, error=None):
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
@@ -219,7 +223,7 @@ def module(builder, error=None):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),

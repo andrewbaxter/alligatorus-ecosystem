@@ -22,7 +22,9 @@ def _imports(builder, statements):
         entry("type", builder.field(builder.use("wasi"), "clock_time_get_t")),
     )
     statements.append(
-        builder.let("wasi_clock_time_get", builder.call(builder.field(builder.use("wasm32"), "import_fn"), imported))
+        builder.let(
+            "wasi_clock_time_get", builder.call(builder.field(builder.use("wasm32"), "import_function"), imported)
+        )
     )
 
 

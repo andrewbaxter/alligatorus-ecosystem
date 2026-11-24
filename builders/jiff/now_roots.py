@@ -38,7 +38,7 @@ def _native(builder, now_file):
         builder.let("target_module", builder.call(builder.field(use("library"), "new"), builder.tuple())),
     ]
     entry_type = builder.call(
-        builder.field(use("library"), "fn"),
+        builder.field(use("library"), "function"),
         builder.record(
             entry("parameters", builder.tuple()), entry("return_type", builder.field(use("library"), "i32"))
         ),
@@ -47,7 +47,7 @@ def _native(builder, now_file):
     setup.append(
         builder.let(
             "type_void_pointer",
-            builder.call(builder.field(use("library"), "ptr"), builder.field(use("library"), "void")),
+            builder.call(builder.field(use("library"), "pointer"), builder.field(use("library"), "void")),
         )
     )
     setup.append(
@@ -97,7 +97,7 @@ def _native(builder, now_file):
     statements.append(platform_let(builder))
     statements.append(
         builder.call(
-            builder.field(builder.use("platform"), "main_fn"),
+            builder.field(builder.use("platform"), "main_function"),
             builder.record(
                 entry("module", use("target_module")),
                 entry("parameters", builder.tuple()),
@@ -122,14 +122,14 @@ def _js(builder, now_file):
     ]
     statements.append(builder.let("target_module", builder.call(js_field("new"), builder.tuple())))
     write_type = builder.call(
-        js_field("fn"),
+        js_field("function"),
         builder.record(entry("parameters", builder.tuple(js_field("string"))), entry("return_type", js_field("void"))),
     )
     statements.append(
         builder.let(
             "write",
             builder.call(
-                js_field("global_fn"),
+                js_field("global_function"),
                 builder.record(entry("name", builder.string("process.stdout.write")), entry("type", write_type)),
             ),
         )

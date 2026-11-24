@@ -40,7 +40,7 @@ def _log(builder, label, text):
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        builder.field(builder.use("js"), "fn"),
+        builder.field(builder.use("js"), "function"),
         builder.record(
             builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
         ),
@@ -59,7 +59,7 @@ def module(builder):
         builder.let(
             "log",
             builder.call(
-                builder.field(builder.use("js"), "global_fn"),
+                builder.field(builder.use("js"), "global_function"),
                 builder.record(
                     builder.entry("name", builder.string("console.log")),
                     builder.entry("type", _function_type(builder, [js_field("string")], js_field("void"))),
@@ -72,7 +72,7 @@ def module(builder):
             builder.let(
                 "to_string_" + kind,
                 builder.call(
-                    builder.field(builder.use("js"), "global_fn"),
+                    builder.field(builder.use("js"), "global_function"),
                     builder.record(
                         builder.entry("name", builder.string("String")),
                         builder.entry("type", _function_type(builder, [js_field(kind)], js_field("string"))),
@@ -85,7 +85,7 @@ def module(builder):
         builder.let(
             "clamp",
             builder.call(
-                builder.field(builder.use("js"), "func_fn"),
+                builder.field(builder.use("js"), "internal_function"),
                 builder.record(
                     builder.entry("module", builder.use("js_module")),
                     builder.entry("name", builder.string("clamp")),

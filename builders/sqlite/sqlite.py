@@ -1,7 +1,7 @@
 """sqlite-3.51.atz: checked SQLite bindings for the llvm target, over sqlite-raw-3.51.atz (the C API as it is).
 
-The module is a record (no target module argument: its functions are dependencies, `func_dep`, which a module gets
-when its code first uses them, once):
+The module is a record (no target module argument: its functions are dependencies, `function_dependency`, which a module
+gets when its code first uses them, once):
 - `db` and `stmt` are destructor.atz types over `ptr(void)` whose destroy functions are `sqlite3_close_v2` and
   `sqlite3_finalize`: a binding holding one closes or finalizes it when dropped. `own_db`/`own_stmt` are their
   adopting types, `db_ref`/`stmt_ref`/`stmt_mut` the borrow types the functions take (an owned binding passes as
@@ -11,7 +11,7 @@ when its code first uses them, once):
 - `bytes` is the byte slice type (slice.atz) every text and blob is passed as, in and out: SQL, bound values, paths,
   parameter names and what is read back; `bytes_of` makes one (`(ptr, len) as bytes_of`, `len` a `usize`).
 - The functions that can fail throw the SQLite result code (an `i32`, the primary codes: extended result codes stay
-  off) as an llvm exception (`llvm.fn_throws`); the message of a connection's last failure is `errmsg(db)`.
+  off) as an llvm exception (`llvm.function_throws`); the message of a connection's last failure is `errmsg(db)`.
 - Misuse SQLite leaves undefined traps (`llvm.trap`): reading a column when no row is ready (before the first
   `step`, after `step` yields false, after `reset`) or past the row's last column, and naming a column past the
   statement's last.
@@ -601,8 +601,8 @@ def _functions(builder):
 def module(builder):
     statements = []
     llvm = scratch.prelude(builder, statements, "sqlite", sqlite_raw.FILE, [BLOCK_BYTES])
-    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pointer_void"))))
-    statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
+    statements.append(builder.let("t_ppv", builder.call(llvm("pointer"), builder.use("t_pointer_void"))))
+    statements.append(builder.let("t_ppu8", builder.call(llvm("pointer"), builder.use("t_pu8"))))
     for name, type_name in [
         ("null_pointer_void", "t_pointer_void"),
         ("null_pointer_u8", "t_pu8"),
@@ -612,7 +612,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    llvm("ref_fn"),
+                    llvm("reference_function"),
                     builder.record(entry("ref", builder.string("null")), entry("type", builder.use(type_name))),
                 ),
             )
@@ -621,7 +621,7 @@ def module(builder):
         builder.let(
             "empty_text",
             builder.call(
-                llvm("cstr_dep"),
+                llvm("c_string_dependency"),
                 builder.record(entry("name", builder.string("sqlite_empty")), entry("text", builder.string(""))),
             ),
         )
@@ -631,7 +631,7 @@ def module(builder):
     functions = _functions(builder)
     for name, parameters, types, return_type, throws, function_body in functions:
         function_type = builder.call(
-            llvm("fn_throws" if throws else "fn"),
+            llvm("function_throws" if throws else "function"),
             builder.record(
                 entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
                 entry("return_type", builder.use(return_type)),

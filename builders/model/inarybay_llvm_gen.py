@@ -660,7 +660,7 @@ def build(builder, top):
 
     def function_throws_list(parameters, result_type):
         return builder.call(
-            llvm_member("h_fn_throws"),
+            llvm_member("host_function_throws"),
             builder.record(
                 entry("parameters", parameters),
                 entry("return_type", result_type),
@@ -891,7 +891,7 @@ def build(builder, top):
                     "put",
                     builder.tuple(
                         builder.field(builder.use("__scope_entry"), "key"),
-                        builder.call(llvm_member("h_record"), builder.use("__field_map")),
+                        builder.call(llvm_member("host_record"), builder.use("__field_map")),
                     ),
                 ),
                 builder.call_method(
@@ -899,7 +899,7 @@ def build(builder, top):
                     "put",
                     builder.tuple(
                         builder.field(builder.use("__scope_entry"), "key"),
-                        builder.call(llvm_member("h_record"), builder.use("__write_map")),
+                        builder.call(llvm_member("host_record"), builder.use("__write_map")),
                     ),
                 ),
             ),
@@ -914,7 +914,7 @@ def build(builder, top):
                 builder.tuple(
                     builder.field(builder.use("__node_entry"), "key"),
                     builder.call(
-                        llvm_member("cstr_dep"),
+                        llvm_member("c_string_dependency"),
                         builder.record(
                             entry(
                                 "name",
@@ -935,8 +935,8 @@ def build(builder, top):
         # a procedure's reader `{value, pos}` from the input (`__data`, `__end`) at `__position_start` and writer
         # appending its value to `__out0`, each taking the parameters after those (by name, a borrow of each value). A
         # dependency with a body compiles it at once, and a procedure's body calls procedures (itself included), so
-        # every procedure is declared first (`h_func_declare`, the codec holding the dependency; declaring cannot fail)
-        # and given its body after (`h_func_impl`, whose misuse is caught below).
+        # every procedure is declared first (`host_function_declare`, the codec holding the dependency; declaring cannot
+        # fail) and given its body after (`host_function_implementation`, whose misuse is caught below).
         builder.sequence(
             builder.foreach(
                 builder.field(builder.use("schema"), "procedures"),
@@ -944,7 +944,9 @@ def build(builder, top):
                 builder.sequence(
                     builder.let("root_type", root_type(builder.use("schema_scope"))),
                     *result_fields(builder.use("root_type")),
-                    builder.let("type_result", builder.call(llvm_member("h_record"), builder.use("__result_fields"))),
+                    builder.let(
+                        "type_result", builder.call(llvm_member("host_record"), builder.use("__result_fields"))
+                    ),
                     builder.call_method(
                         builder.call_method_no_argument(codec, "results"),
                         "put",
@@ -982,7 +984,7 @@ def build(builder, top):
                         "reader_parameter_types",
                         builder.list_new(
                             builder.module_builder.eval_type(),
-                            builder.call(llvm_member("ptr"), llvm_member("u8")),
+                            builder.call(llvm_member("pointer"), llvm_member("u8")),
                             llvm_member("usize"),
                             llvm_member("usize"),
                         ),
@@ -1024,7 +1026,7 @@ def build(builder, top):
                         builder.tuple(
                             key(builder, builder.field(builder.use("schema_scope"), "uid")),
                             builder.call(
-                                llvm_member("h_func_declare"),
+                                llvm_member("host_function_declare"),
                                 builder.record(
                                     entry(
                                         "name",
@@ -1050,7 +1052,7 @@ def build(builder, top):
                         builder.tuple(
                             key(builder, builder.field(builder.use("schema_scope"), "uid")),
                             builder.call(
-                                llvm_member("h_func_declare"),
+                                llvm_member("host_function_declare"),
                                 builder.record(
                                     entry(
                                         "name",
@@ -1081,7 +1083,7 @@ def build(builder, top):
             builder.sequence(
                 builder.let("root_type", root_type(builder.use("schema_scope"))),
                 *result_fields(builder.use("root_type")),
-                builder.let("type_result", builder.call(llvm_member("h_record"), builder.use("__result_fields"))),
+                builder.let("type_result", builder.call(llvm_member("host_record"), builder.use("__result_fields"))),
                 builder.call_method(
                     builder.call_method_no_argument(codec, "results"),
                     "put",
@@ -1116,7 +1118,7 @@ def build(builder, top):
                                         builder.field(builder.use("configuration"), "prefix"),
                                         target_mb.function_dependency(
                                             builder,
-                                            llvm_member("h_func_dep"),
+                                            llvm_member("host_function_dependency"),
                                             builder.concatenate(
                                                 builder.string("inarybay_read_"),
                                                 builder.field(builder.use("configuration"), "prefix"),
@@ -1152,7 +1154,7 @@ def build(builder, top):
                                         builder.field(builder.use("configuration"), "prefix"),
                                         target_mb.function_dependency(
                                             builder,
-                                            llvm_member("h_func_dep"),
+                                            llvm_member("host_function_dependency"),
                                             builder.concatenate(
                                                 builder.string("inarybay_write_"),
                                                 builder.field(builder.use("configuration"), "prefix"),
@@ -1180,14 +1182,14 @@ def build(builder, top):
                     "schema_scope",
                     builder.sequence(
                         builder.call(
-                            llvm_member("h_func_impl"),
+                            llvm_member("host_function_implementation"),
                             builder.record(
                                 entry("dep", builder.call_method(codec, "procedure_read", builder.use("schema_scope"))),
                                 entry("body", _generate_body(builder, "generate_procedure_read")),
                             ),
                         ),
                         builder.call(
-                            llvm_member("h_func_impl"),
+                            llvm_member("host_function_implementation"),
                             builder.record(
                                 entry(
                                     "dep", builder.call_method(codec, "procedure_write", builder.use("schema_scope"))

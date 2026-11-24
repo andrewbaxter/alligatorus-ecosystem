@@ -1,14 +1,14 @@
 """llvm-strict-ref-test.atz / llvm-strict-ref-test-ir.atz: a function dependency taken as a value (`fn_to_ptr`, then
-called through `ptr_to_fn`) is defined with its own strictness: `strict_half` (`func_dep_strict`) carries `strictfp` and
-constrains its division, `plain_half` (`func_dep`) does neither. The app exits with the number of failed checks; its
-`-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
+called through `ptr_to_fn`) is defined with its own strictness: `strict_half` (`function_dependency_strict`) carries
+`strictfp` and constrains its division, `plain_half` (`function_dependency`) does neither. The app exits with the number
+of failed checks; its `-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
 """
 
 from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 # (binding, factory): the dependencies taken as values.
-DEPENDENCIES = [("strict_half", "func_dep_strict"), ("plain_half", "func_dep")]
+DEPENDENCIES = [("strict_half", "function_dependency_strict"), ("plain_half", "function_dependency")]
 
 
 def module(builder, mode=APP):
@@ -18,15 +18,15 @@ def module(builder, mode=APP):
     top.append(
         builder.let(
             "t_pointer_void",
-            builder.call(builder.field(builder.use("llvm"), "ptr"), builder.field(builder.use("llvm"), "void")),
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
     )
-    for name, parameter_types, result_type in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
+    for name, parameter_types, result_type in [("half_fn_t", ["t_f64"], "t_f64"), ("main_function_type", [], "t_i32")]:
         top.append(
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn"),
+                    builder.field(builder.use("llvm"), "function"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
                         builder.entry("return_type", builder.use(result_type)),
@@ -89,11 +89,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

@@ -88,7 +88,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(use("wasm32"), "import_fn"),
+                    builder.field(use("wasm32"), "import_function"),
                     builder.record(
                         builder.entry("module", builder.field(use("editor"), "module")),
                         builder.entry("name", builder.string(name)),
@@ -149,7 +149,7 @@ def module(builder):
         builder.let(
             "keep",
             builder.call(
-                kit.llvm("alloc_dep"),
+                kit.llvm("allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("keep")), builder.entry("type", use("keep_struct"))
                 ),
@@ -310,10 +310,10 @@ def module(builder):
             kit.call("log", kit.c_string("text_file_done"), length("fs done")),
         ),
     ]
-    # the entry point `_start` (the platform's `main_fn`), then the exports
+    # the entry point `_start` (the platform's `main_function`), then the exports
     top.append(
         builder.call(
-            builder.field(use("platform"), "main_fn"),
+            builder.field(use("platform"), "main_function"),
             builder.record(
                 builder.entry("module", use("llvm_module")),
                 builder.entry("parameters", builder.tuple(builder.string("root_handle"))),
@@ -326,7 +326,7 @@ def module(builder):
         fields = target_mb.function_definition_fields(
             builder, use("llvm_module"), name, parameters, use(type_name), builder.sequence(body_)
         )
-        top.append(builder.call(builder.field(use("wasm32"), "export_host_fn"), builder.record(*fields)))
+        top.append(builder.call(builder.field(use("wasm32"), "export_host_function"), builder.record(*fields)))
     top.append(
         builder.return_(
             builder.call(

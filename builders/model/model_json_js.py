@@ -66,7 +66,7 @@ def _function_type(builder, parameters, return_type, throws=None):
     fields = [entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)]
     if throws is not None:
         fields.append(entry("throws", throws))
-    return _js_factory(builder, "fn", *fields)
+    return _js_factory(builder, "function", *fields)
 
 
 def _js_type(builder, name):
@@ -138,7 +138,7 @@ def _declarations(builder, top):
     ]:
         top.append(
             builder.let(
-                bind, _js_factory(builder, "global_fn", entry("name", builder.string(name)), entry("type", type_))
+                bind, _js_factory(builder, "global_function", entry("name", builder.string(name)), entry("type", type_))
             )
         )
     writer_type = builder.field(builder.use("json_js"), "writer", "type")
@@ -149,7 +149,7 @@ def _declarations(builder, top):
                 "dynamic_" + name,
                 _js_factory(
                     builder,
-                    "func_declare",
+                    "function_declare",
                     entry("name", builder.string("model_json_" + name)),
                     entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
                     entry("type", type_),
@@ -161,7 +161,7 @@ def _declarations(builder, top):
                 "dynamic_" + name,
                 _js_factory(
                     builder,
-                    "func_impl",
+                    "function_implementation",
                     entry("dep", builder.use("dynamic_" + name)),
                     entry("body", builder.stage(body_)),
                 ),
@@ -338,14 +338,15 @@ def _call_value(builder, value, *arguments):
 
 
 def _declared(builder, wrapper):
-    """The callable value of a declaration's lowering wrapper (`global_fn`'s result): the empty value of its type."""
+    """The callable value of a declaration's lowering wrapper (`global_function`'s result): the empty value of its
+    type."""
     return builder.call(builder.eval_builtin("value_empty"), builder.field(wrapper_data(builder, wrapper), "type"))
 
 
 def _variant_call(builder, type_, key, payload):
     """Host statements returning the code of the tagged union `type_`'s variant `key` made over `payload`."""
     variant_type = builder.call(
-        builder.lower(_js(builder, "h_variant")),
+        builder.lower(_js(builder, "host_variant")),
         builder.record(
             entry("type", type_),
             entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
@@ -364,7 +365,7 @@ def _option_type(builder):
         )
 
     return builder.call(
-        builder.lower(_js(builder, "h_tagged")),
+        builder.lower(_js(builder, "host_tagged")),
         builder.record(
             entry(
                 "variants",
@@ -461,7 +462,7 @@ def _build(builder, top):
 
     def function_type(parameters, return_type):
         return js_host_call(
-            "h_fn",
+            "host_function",
             entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
             entry("return_type", return_type),
             entry(
@@ -482,7 +483,7 @@ def _build(builder, top):
 
     def declare(prefix, parameters, type_):
         return js_host_call(
-            "func_declare",
+            "function_declare",
             entry(
                 "name",
                 builder.concatenate(
@@ -515,7 +516,7 @@ def _build(builder, top):
 
     def option_of(type_):
         return js_host_call(
-            "h_tagged",
+            "host_tagged",
             entry(
                 "variants",
                 builder.list_new(
@@ -601,7 +602,7 @@ def _build(builder, top):
                                 builder.let(
                                     "partial_type",
                                     js_host_call(
-                                        "h_object",
+                                        "host_object",
                                         entry(
                                             "name",
                                             builder.concatenate(
@@ -635,7 +636,7 @@ def _build(builder, top):
                                     ),
                                 ),
                                 js_host_call(
-                                    "h_members",
+                                    "host_members",
                                     entry("object", builder.use("partial_type")),
                                     entry("fields", builder.use("partial_fields")),
                                     entry("methods", builder.list_new(member_type)),
@@ -679,7 +680,7 @@ def _build(builder, top):
                 "handle",
                 builder.sequence(
                     js_host_call(
-                        "func_impl",
+                        "function_implementation",
                         entry("dep", builder.call_method(builder.use("writers"), "get", key_of(builder.use("handle")))),
                         entry(
                             "body",
@@ -689,7 +690,7 @@ def _build(builder, top):
                         ),
                     ),
                     js_host_call(
-                        "func_impl",
+                        "function_implementation",
                         entry("dep", builder.call_method(builder.use("readers"), "get", key_of(builder.use("handle")))),
                         entry(
                             "body",

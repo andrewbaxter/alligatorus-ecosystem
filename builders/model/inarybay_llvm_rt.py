@@ -208,7 +208,7 @@ def types(builder, top):
         ("type_pointer_f64", "type_f64"),
         ("type_pointer_void", "type_void"),
     ]:
-        top.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(element))))
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "pointer"), builder.use(element))))
     top.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
     top.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
     top.append(

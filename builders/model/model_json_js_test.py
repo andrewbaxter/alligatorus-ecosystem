@@ -118,12 +118,12 @@ def module(builder):
         builder.let(
             "log",
             js_factory(
-                "global_fn",
+                "global_function",
                 entry("name", builder.string("console.log")),
                 entry(
                     "type",
                     js_factory(
-                        "fn", entry("parameters", builder.tuple(string)), entry("return_type", js_field("void"))
+                        "function", entry("parameters", builder.tuple(string)), entry("return_type", js_field("void"))
                     ),
                 ),
             ),

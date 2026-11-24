@@ -46,7 +46,7 @@ def module(builder):
     app.let(
         "pixels",
         builder.call(
-            builder.field(builder.use("llvm"), "data_dep"),
+            builder.field(builder.use("llvm"), "data_dependency"),
             builder.record(
                 builder.entry("name", builder.string("pixels")),
                 builder.entry("element", builder.use("t_u8")),

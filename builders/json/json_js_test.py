@@ -36,7 +36,9 @@ def module(builder):
 
     def function_type(parameters, return_type):
         return json_definition(
-            "fn", builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+            "function",
+            builder.entry("parameters", builder.tuple(*parameters)),
+            builder.entry("return_type", return_type),
         )
 
     string, number = js_field("string"), js_field("number")
@@ -44,7 +46,7 @@ def module(builder):
         builder.let(
             "log",
             json_definition(
-                "global_fn",
+                "global_function",
                 builder.entry("name", builder.string("console.log")),
                 builder.entry("type", function_type([string], js_field("void"))),
             ),
@@ -54,7 +56,7 @@ def module(builder):
         builder.let(
             "number_string",
             json_definition(
-                "global_fn",
+                "global_function",
                 builder.entry("name", builder.string("String")),
                 builder.entry("type", function_type([number], string)),
             ),
@@ -124,7 +126,7 @@ def module(builder):
         builder.let(
             "echo",
             json_definition(
-                "func_declare",
+                "function_declare",
                 builder.entry("name", builder.string("echo")),
                 builder.entry("parameters", builder.tuple(builder.string("text"))),
                 builder.entry("type", function_type([string], string)),
@@ -135,7 +137,9 @@ def module(builder):
         builder.let(
             "echo",
             json_definition(
-                "func_impl", builder.entry("dep", builder.use("echo")), builder.entry("body", builder.stage(echo_body))
+                "function_implementation",
+                builder.entry("dep", builder.use("echo")),
+                builder.entry("body", builder.stage(echo_body)),
             ),
         )
     )

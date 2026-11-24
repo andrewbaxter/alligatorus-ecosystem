@@ -527,10 +527,10 @@ def lower_times(builder, expr, depth):
 
 
 def function_type_of(builder, library, parameters, result_type):
-    """`library.h_fn({parameters, return_type})` in host code, for a target module `library` (an expression at the right
-    depth) and host type expressions."""
+    """`library.host_function({parameters, return_type})` in host code, for a target module `library` (an expression at
+    the right depth) and host type expressions."""
     return builder.call(
-        builder.field(library, "h_fn"),
+        builder.field(library, "host_function"),
         builder.record(
             entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
             entry("return_type", result_type),
@@ -1552,19 +1552,19 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
 
 
 def record_implementation_const_function(builder, out, target):
-    """The const function `<target>.record_impl({rec, fields})` over the host function `c_record_impl`:
-    gives a declared record its fields; its result is `()`. Dynamic arguments (a declaration and field types host code
-    made dynamically) are served too, as the other factories' are."""
+    """The const function `<target>.record_implementation({rec, fields})` over the host function
+    `c_record_implementation`: gives a declared record its fields; its result is `()`. Dynamic arguments (a declaration
+    and field types host code made dynamically) are served too, as the other factories' are."""
     spec = ("record", [("rec", "type"), ("fields", ("keyed", "type"))])
     const_function(
         builder,
         out,
-        "record_impl_definition",
+        "record_implementation_definition",
         target + ".record_impl",
         body(
             builder,
             *const_argument(builder, target + ".record_impl", argument(builder, "argument"), spec, "__argument"),
-            builder.call(builder.lower(builder.use("c_record_impl")), builder.use("__argument")),
+            builder.call(builder.lower(builder.use("c_record_implementation")), builder.use("__argument")),
             const_result(builder),
         ),
         result=("record", []),
@@ -3507,14 +3507,14 @@ def dependency_type(
 
 
 def dependency_declare_implementation(builder, out, object_name, target, declare_fields, compile_body, declare_args=()):
-    """The host functions `c_func_declare{name, parameters, type}` (the function dependency `object_name` without its
-    body, as its lowering wrapper) and `c_func_impl{dep, body}` (its body given once, compiled then
+    """The host functions `c_function_declare{name, parameters, type}` (the function dependency `object_name` without
+    its body, as its lowering wrapper) and `c_function_implementation{dep, body}` (its body given once, compiled then
     into the dependency's cell; the completed dependency, `dep` the wrapper; a second body is an error at it). A
     dependency used while unimplemented is found at assembly. `declare_fields` are the target's further fields of the
-    dependency (its `cell` among them), as `c_func_declare` sets them; `compile_body(builder, field)` the
-    target's statements compiling the body into the cell, over the dependency's fields `field(name)` (`body` the one
-    given); `declare_args` the target's further (name, type) arguments of `c_func_declare` (what `declare_fields`
-    read with `argument`)."""
+    dependency (its `cell` among them), as `c_function_declare` sets them; `compile_body(builder, field)` the target's
+    statements compiling the body into the cell, over the dependency's fields `field(name)` (`body` the one given);
+    `declare_args` the target's further (name, type) arguments of `c_function_declare` (what `declare_fields` read with
+    `argument`)."""
     method(
         builder,
         out,
@@ -3534,7 +3534,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         builder,
         out,
         target,
-        "c_func_declare",
+        "c_function_declare",
         builder.record(
             entry("name", string_type(builder)),
             entry("parameters", builder.list_type(string_type(builder))),
@@ -3546,7 +3546,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
     function_implementation(
         builder,
         out,
-        "c_func_declare",
+        "c_function_declare",
         body(
             builder,
             builder.let("__function_id", fresh_unique(builder)),
@@ -3570,14 +3570,14 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         builder,
         out,
         target,
-        "c_func_impl",
+        "c_function_implementation",
         builder.record(
             entry("dep", builder.module_builder.eval_value()), entry("body", builder.module_builder.types_expr())
         ),
         builder.module_builder.eval_value(),
     )
-    function_module_throws(builder, "c_func_impl")
-    not_dependency = target + ": c_func_impl: dep must be a function dependency (c_func_declare)"
+    function_module_throws(builder, "c_function_implementation")
+    not_dependency = target + ": c_function_implementation: dep must be a function dependency (c_function_declare)"
     dependency_steps = [
         builder.let(
             name,
@@ -3607,7 +3607,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
     function_implementation(
         builder,
         out,
-        "c_func_impl",
+        "c_function_implementation",
         body(
             builder,
             builder.let("body_location", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
@@ -5911,8 +5911,9 @@ def host_operator_code_value(builder, host_function, module, *fields):
 
 
 def function_definition_fields(builder, module, name, parameters, type_, body_expression):
-    """The fields of a target's function definition const function (`func_fn` and its kin): the module `module`, the
-    name, the parameter names `parameters`, the function type `type_` and the body `body_expression`, staged."""
+    """The fields of a target's function definition const function (`internal_function` and its kin): the module
+    `module`, the name, the parameter names `parameters`, the function type `type_` and the body `body_expression`,
+    staged."""
     return [
         builder.entry("module", module),
         builder.entry("name", builder.string(name)),
@@ -6172,10 +6173,10 @@ def composite_type(builder, tuple_object, name_object, elements, keys, held, nam
 
 
 def function_const_type(builder, library, parameters, return_type_name):
-    """`library.fn({parameters, return_type})` at the module level: the function type over the type bindings named
+    """`library.function({parameters, return_type})` at the module level: the function type over the type bindings named
     `parameters` and `return_type_name`, for the target binding `library`."""
     return builder.call(
-        builder.field(builder.use(library), "fn"),
+        builder.field(builder.use(library), "function"),
         builder.record(
             entry("parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
             entry("return_type", builder.use(return_type_name)),
@@ -6201,13 +6202,13 @@ def header_cell(builder, header, index, slot_type, depth, cast_depth=None):
 
 
 def library_function_implementation(builder, out, library, name, body_expression):
-    """The function dependency bound as `name` given its body (`library.func_impl`, `library` the target binding as an
-    expression): the result of `body_expression` is returned; rebound as `name`."""
+    """The function dependency bound as `name` given its body (`library.function_implementation`, `library` the target
+    binding as an expression): the result of `body_expression` is returned; rebound as `name`."""
     out.append(
         builder.let(
             name,
             builder.call(
-                builder.field(library, "func_impl"),
+                builder.field(library, "function_implementation"),
                 builder.record(
                     entry("dep", builder.use(name)),
                     entry("body", builder.stage(builder.sequence(builder.return_(body_expression)))),
@@ -6218,10 +6219,10 @@ def library_function_implementation(builder, out, library, name, body_expression
 
 
 def library_function_type(builder, library, parameters, return_type_name):
-    """The function type `<library>.fn({parameters, return_type})` at module level over type bindings: `parameters`
-    their names, `return_type` the result's."""
+    """The function type `<library>.function({parameters, return_type})` at module level over type bindings:
+    `parameters` their names, `return_type` the result's."""
     return builder.call(
-        builder.field(builder.use(library), "fn"),
+        builder.field(builder.use(library), "function"),
         builder.record(
             entry("parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
             entry("return_type", builder.use(return_type_name)),
@@ -6230,9 +6231,9 @@ def library_function_type(builder, library, parameters, return_type_name):
 
 
 def library_dependency(builder, out, library, factory, name, parameters, type_, body_expression):
-    """A dependency `name` (bound in `out`) made by the target binding `library`'s `factory` (`func_dep`, `coro_dep`;
-    `library` a module-level value): its parameters' names, its type `type_` (an expression) and its body (an
-    expression, staged here)."""
+    """A dependency `name` (bound in `out`) made by the target binding `library`'s `factory` (`function_dependency`,
+    `coroutine_dependency`; `library` a module-level value): its parameters' names, its type `type_` (an expression) and
+    its body (an expression, staged here)."""
     out.append(
         builder.let(
             name,
@@ -6252,13 +6253,13 @@ def library_dependency(builder, out, library, factory, name, parameters, type_, 
 
 
 def library_function_dependency(builder, out, library, name, parameters, type_, body_expression):
-    """A function dependency (`library_dependency` over `func_dep`)."""
-    library_dependency(builder, out, library, "func_dep", name, parameters, type_, body_expression)
+    """A function dependency (`library_dependency` over `function_dependency`)."""
+    library_dependency(builder, out, library, "function_dependency", name, parameters, type_, body_expression)
 
 
 def library_coroutine_dependency(builder, out, library, name, parameters, type_, body_expression):
-    """A coroutine dependency (`library_dependency` over `coro_dep`)."""
-    library_dependency(builder, out, library, "coro_dep", name, parameters, type_, body_expression)
+    """A coroutine dependency (`library_dependency` over `coroutine_dependency`)."""
+    library_dependency(builder, out, library, "coroutine_dependency", name, parameters, type_, body_expression)
 
 
 def const_function_library_module(builder, top, label, name, body_function, setup_library):
@@ -7106,7 +7107,7 @@ def needs_gather(builder, out, needs_object, function_object, target):
     function's child builder, a dependency's); a function's unit on its parent's list is reached through them. Fails
     (`eresult(())`) with every dependency used but never implemented, at its use (a library author's mistake only
     an application's assembly can find), or with the errors of its body when that failed to compile (kept on its
-    cell by `c_func_impl`)."""
+    cell by `c_function_implementation`)."""
 
     def push_errors(errors):
         return builder.foreach(
@@ -7393,10 +7394,10 @@ def siphash_value(
     """In a values.hash implementation (host code): the argument `code_value` (the method's by default; `code_value` a
     host expression for another, a pointer's address converted on the host), converted to i64 by `to_i64(x)` in staged
     code, hashed by the SipHash dependency (its identity `function_id`, its cell among `dependency_fields`) under the
-    module's key block (identity `key_id`); `key_argument` is the `alloc_dep` size/type field for that block,
-    `siphash_type` the target's type of the hash function, `current_module_must` the module (a host function throwing
-    its errors; bound as `siphash_module`), `key_statements` statements over `key_pointer` (the key block's pointer)
-    binding what `key_code_value` retags to the cell type."""
+    module's key block (identity `key_id`); `key_argument` is the `allocation_dependency` size/type field for that
+    block, `siphash_type` the target's type of the hash function, `current_module_must` the module (a host function
+    throwing its errors; bound as `siphash_module`), `key_statements` statements over `key_pointer` (the key block's
+    pointer) binding what `key_code_value` retags to the cell type."""
     hashed = argument(builder, "cv") if code_value is None else code_value
 
     def key(i):
@@ -7650,8 +7651,8 @@ def indent_of(builder, items, depth):
 def function_dependency(builder, host_function_dependency, name, parameters, function_type, body_expression):
     """Host expression: the function dependency `name` (a string expression) with the parameters `parameters`
     (Python strings), the type `function_type` and the body `body_expression` (a staged body or a `types.expr` value)
-    through the target's `h_func_dep` (a host-level expression of it). A body that does not compile makes a dependency
-    whose first use fails with the body's errors."""
+    through the target's `host_function_dependency` (a host-level expression of it). A body that does not compile makes
+    a dependency whose first use fails with the body's errors."""
     return builder.call(
         host_function_dependency,
         builder.record(

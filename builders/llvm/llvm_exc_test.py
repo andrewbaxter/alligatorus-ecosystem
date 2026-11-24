@@ -1,12 +1,11 @@
 """llvm-exc-test.atz: an app checking exceptions on the llvm target (exc.py): a function declared to throw
-(`llvm.fn_throws`) throwing with `llvm.throw`, caught by its caller in a valued `try`; a `finally` on the normal and
-the exceptional path; an owned value (destructor.atz) dropped while the exception unwinds through a frame that does
-not catch; a callee's exception converted to the caller's wider exception type on its way up; a void throwing
-function and a rethrow from a catch; exceptions that drop (an owned block counted into `drops`, a union whose
-`Part` payload owns a byte vec): swallowed, caught and read (matched by move), through a caller of the same exception
-type, rethrown from a catch, through a `finally` and a frame's owned token, thrown straight to the try's own catch
-(the heap balance check of the test platform catches a leak, a double drop crashes); the exit status is the number of
-failed checks.
+(`llvm.function_throws`) throwing with `llvm.throw`, caught by its caller in a valued `try`; a `finally` on the normal
+and the exceptional path; an owned value (destructor.atz) dropped while the exception unwinds through a frame that does
+not catch; a callee's exception converted to the caller's wider exception type on its way up; a void throwing function
+and a rethrow from a catch; exceptions that drop (an owned block counted into `drops`, a union whose `Part` payload owns
+a byte vec): swallowed, caught and read (matched by move), through a caller of the same exception type, rethrown from a
+catch, through a `finally` and a frame's owned token, thrown straight to the try's own catch (the heap balance check of
+the test platform catches a leak, a double drop crashes); the exit status is the number of failed checks.
 
 `error_thrown_use`: an owned block thrown (moved into the exception) and caught, then moved again: a build failure.
 """
@@ -31,7 +30,7 @@ def module(builder, mode=APP):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn_throws"),
+                    builder.field(builder.use("llvm"), "function_throws"),
                     builder.record(
                         builder.entry(
                             "parameters",
@@ -45,9 +44,9 @@ def module(builder, mode=APP):
         )
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn"),
+                builder.field(builder.use("llvm"), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -91,7 +90,7 @@ def module(builder, mode=APP):
         builder.let(
             "drops",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("t_i32"))
                 ),
@@ -132,7 +131,7 @@ def module(builder, mode=APP):
         builder.let(
             "take_token_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn_throws"),
+                builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
                     builder.entry(
                         "parameters",
@@ -147,7 +146,9 @@ def module(builder, mode=APP):
     # An owned pointer block whose destroy counts into `drops` too and frees it (a union payload needs a zero: pointers
     # have one).
     top.append(
-        builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
+        builder.let(
+            "t_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("t_void"))
+        )
     )
     top.append(builder.let("t_i1", builder.field(builder.use("llvm"), "i1")))
     top.append(builder.let("t_usize", builder.field(builder.use("llvm"), "usize")))
@@ -249,7 +250,7 @@ def module(builder, mode=APP):
         builder.let(
             "take_record_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn_throws"),
+                builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("labels_record_type"), builder.use("t_i32"))),
                     builder.entry("return_type", builder.use("t_i32")),
@@ -339,7 +340,7 @@ def module(builder, mode=APP):
         builder.let(
             "take_vector_function_type",
             builder.call(
-                builder.field(builder.use("llvm"), "fn_throws"),
+                builder.field(builder.use("llvm"), "function_throws"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("union_vector_type"), builder.use("t_i32"))),
                     builder.entry("return_type", builder.use("t_i32")),
@@ -355,7 +356,7 @@ def module(builder, mode=APP):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "fn_throws"),
+                    builder.field(builder.use("llvm"), "function_throws"),
                     builder.record(
                         builder.entry("parameters", builder.tuple(builder.use("t_i32"))),
                         builder.entry("return_type", builder.use("t_i32")),
@@ -369,7 +370,7 @@ def module(builder, mode=APP):
         builder.let(
             "finally_runs",
             builder.call(
-                builder.field(builder.use("llvm"), "alloc_dep"),
+                builder.field(builder.use("llvm"), "allocation_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("finally_runs")), builder.entry("type", builder.use("t_i32"))
                 ),
@@ -1062,11 +1063,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

@@ -69,7 +69,7 @@ def _dependency(builder, name, parameters, parameter_types, result_type, *body_)
         name,
         function_dependency(
             builder,
-            builder.field(library, "h_func_dep"),
+            builder.field(library, "host_function_dependency"),
             builder.string(name),
             parameters,
             function_type_of(
@@ -207,8 +207,12 @@ def module(builder):
     out.append(builder.option_type_let())
     for name in ["i32", "void", "ptr_cast", "ptr_to_int"]:
         out.append(builder.let(name, builder.field(builder.use("lib"), name)))
-    out.append(builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void"))))
-    out.append(builder.let("pointer_i32", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("i32"))))
+    out.append(
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
+    )
+    out.append(
+        builder.let("pointer_i32", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("i32")))
+    )
     fields = [
         entry("floor", builder.field(builder.use("destructor"), "floor_t")),
         entry("pointer_void", eval_type(builder)),

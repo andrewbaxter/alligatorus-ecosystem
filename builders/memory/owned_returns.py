@@ -73,7 +73,7 @@ def module(builder):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),

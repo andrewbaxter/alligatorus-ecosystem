@@ -1,5 +1,5 @@
-"""webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `alloc_dep` block of u32
-cells) and declared in glsl.
+"""webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `allocation_dependency` block of
+u32 cells) and declared in glsl.
 
 `llvm_block {module, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target
 code `block.<field> = ...` stores a scalar, vector or matrix field, `block.<field>.<i>` is a component's place,
@@ -167,7 +167,7 @@ def module(builder):
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     for type_name in ["f32", "i32", "u32", "void"]:
         out.append(builder.let("t_" + type_name, builder.field(builder.use("llvm"), type_name)))
-    out.append(builder.let("llvm_pointer", builder.field(builder.use("llvm"), "h_ptr")))
+    out.append(builder.let("llvm_pointer", builder.field(builder.use("llvm"), "host_pointer")))
     out.append(builder.let("llvm_pointer_cast", builder.field(builder.use("llvm"), "ptr_cast")))
     out.append(builder.let("definer", builder.define()))
     out.append(builder.option_type_let())
@@ -845,9 +845,9 @@ def module(builder):
 
     top = out
     # The block definitions as host functions over the module objects: `llvm_block` lays the block out, allocates it
-    # (`llvm.alloc_dep` over an array of u32 cells, the size a multiple of 16) and yields the lowering wrapper over
-    # `type_uniform_block` (naming the allocation's type), `glsl_block` declares the uniform block in the shader
-    # (`glsl.uniform_block_fn`, std140).
+    # (`llvm.allocation_dependency` over an array of u32 cells, the size a multiple of 16) and yields the lowering
+    # wrapper over `type_uniform_block` (naming the allocation's type), `glsl_block` declares the uniform block in the
+    # shader (`glsl.uniform_block_function`, std140).
     top.append(builder.let("definer", builder.define()))
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
     _function_definition(
@@ -886,13 +886,13 @@ def module(builder):
             builder.let(
                 "allocation",
                 builder.call(
-                    builder.lower(builder.field(builder.use("llvm"), "h_alloc_dep")),
+                    builder.lower(builder.field(builder.use("llvm"), "host_allocation_dependency")),
                     builder.record(
                         builder.entry("name", argument(builder, "name")),
                         builder.entry(
                             "type",
                             builder.call(
-                                builder.lower(builder.field(builder.use("llvm"), "h_array")),
+                                builder.lower(builder.field(builder.use("llvm"), "host_array")),
                                 builder.record(
                                     builder.entry("element", builder.lower_use("t_u32")),
                                     builder.entry(
@@ -941,7 +941,7 @@ def module(builder):
             builder,
             builder.return_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("glsl"), "uniform_block_fn")),
+                    builder.lower(builder.field(builder.use("glsl"), "uniform_block_function")),
                     builder.record(
                         builder.entry("module", argument(builder, "module")),
                         builder.entry("name", argument(builder, "name")),

@@ -1,12 +1,12 @@
 """The matrix kit of the js target: a case's checks run in the main script, an app `at run` runs with node, and a
 failed check exits with its index (1-based, in the order roots.py stages them) through `process.exit`; passing
 every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type. The case's functions
-are function dependencies (`func_declare`, then `func_impl`), so their bodies can call each other and themselves. A
-struct is a `js.record` (a record literal converts to it), declared first and given its fields by `js.record_impl` (so
-an option of it, or a struct holding that option, can name it before), a union a `js.tagged` with a `js.variant`
-constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods
-(its operand value a `js.method_ref` per method), an implementation a `js.impl` (its operand value the `js.impl_new`
-constructor)."""
+are function dependencies (`function_declare`, then `function_implementation`), so their bodies can call each other and
+themselves. A struct is a `js.record` (a record literal converts to it), declared first and given its fields by
+`js.record_implementation` (so an option of it, or a struct holding that option, can name it before), a union a
+`js.tagged` with a `js.variant` constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a
+`js.object` with methods (its operand value a `js.method_ref` per method), an implementation a `js.impl` (its operand
+value the `js.impl_new` constructor)."""
 
 from . import keys
 
@@ -53,7 +53,7 @@ class Body:
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        builder.field(builder.use("js"), "fn"),
+        builder.field(builder.use("js"), "function"),
         builder.record(
             builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
         ),
@@ -85,7 +85,7 @@ def _declaration(builder, out, declaration, top_body):
         fields = keys.record_of(builder, [(name, type_in(top_body)) for name, type_in in declaration.members])
         out.append(
             builder.call(
-                builder.field(builder.use("js"), "record_impl"),
+                builder.field(builder.use("js"), "record_implementation"),
                 builder.record(
                     builder.entry("rec", builder.use("declaration_type_" + key)), builder.entry("fields", fields)
                 ),
@@ -214,7 +214,7 @@ def program(builder, matrix_file, declarations, functions, statements):
         builder.let(
             "exit",
             builder.call(
-                builder.field(builder.use("js"), "global_fn"),
+                builder.field(builder.use("js"), "global_function"),
                 builder.record(
                     builder.entry("name", builder.string("process.exit")),
                     builder.entry("type", _function_type(builder, [_type(builder, "number")], _type(builder, "void"))),
@@ -245,7 +245,7 @@ def program(builder, matrix_file, declarations, functions, statements):
             builder.let(
                 "function_" + function.key,
                 builder.call(
-                    builder.field(builder.use("js"), "func_declare"),
+                    builder.field(builder.use("js"), "function_declare"),
                     builder.record(
                         builder.entry("name", builder.string(function.key)),
                         builder.entry(
@@ -262,7 +262,7 @@ def program(builder, matrix_file, declarations, functions, statements):
             builder.let(
                 "function_" + function.key,
                 builder.call(
-                    builder.field(builder.use("js"), "func_impl"),
+                    builder.field(builder.use("js"), "function_implementation"),
                     builder.record(
                         builder.entry("dep", builder.use("function_" + function.key)),
                         builder.entry(

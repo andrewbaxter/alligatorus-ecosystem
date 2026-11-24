@@ -4,9 +4,9 @@ from json.atz; this module gives it a representation.
 Memory comes from libc (record-llvm.atz and vec-llvm.atz); an allocation that fails traps.
 
 `parser({name, read, context})` yields `{type, ref, mut, new, next, event}` for a constant reader `read`, a target
-function `(context) -> i32` (a dependency, a `func_fn` result or an import) returning the next byte of input or a
-negative int at its end, `context` the type of the value passed to it, and a constant string `name` naming the reader in
-the dependencies below:
+function `(context) -> i32` (a dependency, a `internal_function` result or an import) returning the next byte of input
+or a negative int at its end, `context` the type of the value passed to it, and a constant string `name` naming the
+reader in the dependencies below:
 - a parser is an owned record (record-llvm.atz): the reader's argument (`context`), the byte vecs (vec.atz) of the
   current token and of the container stack, and the state machine's registers; dropping it drops them all;
 - `new(context)` yields a parser reading through `read`, the value `context` moved into it (`read` gets the record's
@@ -19,8 +19,8 @@ the dependencies below:
   the next call or the parser's drop; keys arrive before their values, strings decoded), `object_begin`, `object_end`,
   `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is no
   depth limit.
-The functions `json_parser_<name>_new` and `_next` are dependencies (`func_dep`): a module gets them when its code
-first uses them, once per reader however many parsers it makes.
+The functions `json_parser_<name>_new` and `_next` are dependencies (`function_dependency`): a module gets them when its
+code first uses them, once per reader however many parsers it makes.
 
 `writer({name, write, context})` yields `{type, ref, mut, new, into, clear, <piece>...}` for a constant sink `write`, a
 target function `(context, i32) -> void` taking a byte of output, `context` the type of its first argument, and a
@@ -166,7 +166,7 @@ class _Target(TargetLlvm):
             builder.let(
                 "null_value",
                 builder.call(
-                    lower_times(builder, builder.field(builder.use("lib"), "ref_fn"), depth),
+                    lower_times(builder, builder.field(builder.use("lib"), "reference_function"), depth),
                     builder.record(
                         entry("ref", builder.string("null")),
                         entry("type", lower_times(builder, builder.use("pointer_u8"), depth)),
@@ -624,7 +624,7 @@ def _dependency(builder, out, name, function, function_type, parameters, functio
             function,
             function_dependency(
                 builder,
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.concatenate(builder.use(name), builder.string("_" + function)),
                 parameters,
                 function_type,
@@ -635,11 +635,11 @@ def _dependency(builder, out, name, function, function_type, parameters, functio
 
 
 def _function_type(builder, parameters, return_type, depth):
-    """A function type over types `depth` below the module: at the module level (0) the const function `lib.fn` over
-    constants, below it the host function."""
+    """A function type over types `depth` below the module: at the module level (0) the const function `lib.function`
+    over constants, below it the host function."""
     if depth == 0:
         return builder.call(
-            builder.field(builder.use("lib"), "fn"),
+            builder.field(builder.use("lib"), "function"),
             builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)),
         )
     return function_type_of(builder, lower_times(builder, builder.use("lib"), depth), parameters, return_type)
@@ -1488,10 +1488,10 @@ def module(builder):
         statements.append(builder.let(prim, builder.field(builder.use("lib"), prim)))
     statements.append(builder.let("bool", builder.field(builder.use("lib"), "i1")))
     statements.append(
-        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
     statements.append(
-        builder.let("pointer_u8", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("u8")))
+        builder.let("pointer_u8", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("u8")))
     )
     statements.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
     statements.append(

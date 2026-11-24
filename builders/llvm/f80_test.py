@@ -52,7 +52,7 @@ def _lower_use(builder, name):
 
 def _function_type(builder, llvm, parameter_types, result_type):
     return builder.call(
-        builder.field(llvm, "fn"),
+        builder.field(llvm, "function"),
         builder.record(
             builder.entry("parameters", builder.tuple(*[builder.use(p) for p in parameter_types])),
             builder.entry("return_type", builder.use(result_type)),
@@ -70,10 +70,10 @@ def module(builder, mode=APP):
     top.append(builder.let("t_f80", builder.field(llvm if mode == ERROR_CORE else builder.use("x86"), "f80")))
     for type_name in ["u8", "u16", "u32", "f80"]:
         top.append(
-            builder.let("t_p" + type_name, builder.call(builder.field(llvm, "ptr"), builder.use("t_" + type_name)))
+            builder.let("t_p" + type_name, builder.call(builder.field(llvm, "pointer"), builder.use("t_" + type_name)))
         )
     signatures = [
-        ("main_fn_t", [], "t_i32"),
+        ("main_function_type", [], "t_i32"),
         ("print_f80_fn_t", ["t_pu8"], "t_void"),
         ("divide_fn_t", ["t_u16", "t_f80", "t_f80"], "t_f80"),
         ("control_word_fn_t", ["t_u16"], "t_void"),
@@ -120,7 +120,7 @@ def module(builder, mode=APP):
     def asm(binding, text, constraints, function_type, indirect):
         declare(
             binding,
-            "asm_fn",
+            "asm_function",
             builder.entry("text", builder.string(text)),
             builder.entry("constraints", builder.string(constraints)),
             builder.entry("type", builder.use(function_type)),
@@ -157,7 +157,7 @@ def module(builder, mode=APP):
             ["left", "right"],
             "plain_fn_t",
             builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
-            "func_fn",
+            "internal_function",
         )
         top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
         return top
@@ -220,7 +220,7 @@ def module(builder, mode=APP):
             ],
             print_formatted("string_newline"),
         ),
-        "func_fn",
+        "internal_function",
     )
 
     def load_control_word(control_word):
@@ -241,7 +241,7 @@ def module(builder, mode=APP):
             *restore,
             builder.return_(builder.use("result")),
         ),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "control_word_read",
@@ -252,7 +252,7 @@ def module(builder, mode=APP):
             call("fnstcw", pointer(_lower_use(builder, "global_control_word_read"), "t_pu16")),
             *restore,
         ),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "truncate_control_word",
@@ -266,7 +266,7 @@ def module(builder, mode=APP):
             *restore,
             builder.return_(builder.use("result")),
         ),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "less_than",
@@ -277,28 +277,28 @@ def module(builder, mode=APP):
             builder.module_builder.as_(builder.number(1), _lower_use(builder, "t_i32")),
             builder.module_builder.as_(builder.number(0), _lower_use(builder, "t_i32")),
         ),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "i2f",
         ["value"],
         "integer_to_f80_fn_t",
         builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "f2i",
         ["value"],
         "f80_to_integer_fn_t",
         builder.call(builder.field(builder.use("value"), "trunc"), _lower_use(builder, "t_i64")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "d2f",
         ["value"],
         "f64_to_f80_fn_t",
         builder.module_builder.as_(builder.use("value"), _lower_use(builder, "t_f80")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     # -((a * b - a) / b + a % b): every f80 operator in one strict function.
     func(
@@ -317,7 +317,7 @@ def module(builder, mode=APP):
                 builder.module_builder.operator_mod(builder.use("left"), builder.use("right")),
             )
         ),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     # An i64 operand widens to the f80 (its 64-bit mantissa holds every i64).
     func(
@@ -325,21 +325,21 @@ def module(builder, mode=APP):
         ["left", "right"],
         "integer_f80_fn_t",
         builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "divide_f64",
         ["left", "right"],
         "divide_f64_fn_t",
         builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
     func(
         "divide_f32",
         ["left", "right"],
         "divide_f32_fn_t",
         builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
-        "func_strict_fn",
+        "internal_strict_function",
     )
 
     labels = []
@@ -482,7 +482,7 @@ def module(builder, mode=APP):
     )
     show("i64+f80", call("integer_mix", big, f80(builder.number(0.5))))
     body.append(builder.return_(builder.number(0)))
-    top.append(main_function(builder, "llvm_module", "main_fn_t", builder.sequence(*body)))
+    top.append(main_function(builder, "llvm_module", "main_function_type", builder.sequence(*body)))
     top.append(
         root_mode_finish(
             APP if mode == ERROR_CORE else mode, builder, builder.use("platform"), builder.use("llvm_module")

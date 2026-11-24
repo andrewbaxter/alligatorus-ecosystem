@@ -37,7 +37,7 @@ Functions (each throws `error`):
   the failing one do not run (the server skips them).
 - `close(connection)`: sends Terminate over the owned connection `connection` (taken) and drops it.
 
-`error` is a union (an llvm exception, `llvm.fn_throws`):
+`error` is a union (an llvm exception, `llvm.function_throws`):
 - `io {code}`: a socket failure, `code` as socket.atz throws it (errno, a resolver code, 0 at the end of the stream);
 - `protocol {type}`: a message the client cannot handle (an unexpected type byte, or a body its reader rejects),
   `type` its type byte;
@@ -869,7 +869,7 @@ def client_body(builder):
             builder.let(
                 name + "_function_type",
                 builder.call(
-                    builder.field(builder.use("lib"), "fn_throws"),
+                    builder.field(builder.use("lib"), "function_throws"),
                     builder.record(
                         entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
                         entry("return_type", builder.use(return_type)),

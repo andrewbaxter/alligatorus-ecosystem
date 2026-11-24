@@ -1,7 +1,7 @@
 """platform-browser.atz: the browser's platform layer, over the llvm target built for wasm32 and its wasm32 extension
-(llvm-wasm32.atz). `main_fn({module, parameters, type, body})` is the app's entry point, `_start`, exported to the host
-(the loader calls it once the module is instantiated). `build` packages an llvm module rendered for the browser (the
-render, `{ir, libs, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
+(llvm-wasm32.atz). `main_function({module, parameters, type, body})` is the app's entry point, `_start`, exported to the
+host (the loader calls it once the module is instantiated). `build` packages an llvm module rendered for the browser
+(the render, `{ir, libs, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
 (main.js.map over main.js.frames.json, main.wasm.map over frames.json, the module's frames). `module_build` packages it
 as an ES module instead (no index.html): main.js exports `start({root, host, wasm})`, which gives the imports of the
 wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls `host.attach(instance)`
@@ -91,10 +91,10 @@ def _bytes_type(builder):
 
 
 def _js_function_type(builder, parameters, return_type):
-    """A function type over host type values (`js.h_fn`: the dynamic types are not constants here)."""
+    """A function type over host type values (`js.host_function`: the dynamic types are not constants here)."""
     return js_constant_call(
         builder,
-        "h_fn",
+        "host_function",
         builder.entry("parameters", builder.list_new(eval_type(builder), *parameters)),
         builder.entry("return_type", return_type),
         builder.entry("throws", builder.option_none(eval_type(builder))),
@@ -163,7 +163,10 @@ def _declare(builder, body, start_parameters):
             builder.let(
                 global_name,
                 js_constant_call(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
                 ),
             )
         )
@@ -363,7 +366,7 @@ def _glue(builder, body):
             "imports",
             js_constant_call(
                 builder,
-                "global_fn",
+                "global_function",
                 builder.entry("name", builder.use("imports_name")),
                 builder.entry("type", builder.use("imports_type")),
             ),
@@ -478,7 +481,7 @@ def _ready(builder, name, parameters, parameter_types, before, start_argument):
     void = builder.lower(builder.field(builder.use("js"), "void"))
     instance = builder.lower(builder.field(builder.use("webidl_dynamic"), "instance"))
     return builder.call(
-        builder.lower(builder.field(builder.use("js"), "func_fn")),
+        builder.lower(builder.field(builder.use("js"), "internal_function")),
         builder.record(
             builder.entry("module", builder.use("js_module")),
             builder.entry("name", builder.string(name)),
@@ -529,18 +532,18 @@ def layer(builder, triple, crt_file, app_compile):
         builder.entry("body", builder.module_builder.types_expr()),
     ]
     target_mb.function_definition(
-        builder, top, "web", "main_fn", builder.record(*function_fields), builder.module_builder.eval_value()
+        builder, top, "web", "main_function", builder.record(*function_fields), builder.module_builder.eval_value()
     )
-    target_mb.function_module_throws(builder, "main_fn")
+    target_mb.function_module_throws(builder, "main_function")
     target_mb.function_implementation(
         builder,
         top,
-        "main_fn",
+        "main_function",
         target_mb.body(
             builder,
             builder.return_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("wasm32"), "export_host_fn")),
+                    builder.lower(builder.field(builder.use("wasm32"), "export_host_function")),
                     builder.record(
                         builder.entry("module", argument(builder, "module")),
                         builder.entry("name", builder.string(ENTRY)),
@@ -673,7 +676,7 @@ def layer(builder, triple, crt_file, app_compile):
             "bind_call",
             js_constant_call(
                 builder,
-                "global_fn",
+                "global_function",
                 builder.entry("name", builder.string("Function.prototype.bind.call")),
                 builder.entry(
                     "type",
@@ -810,7 +813,7 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(
         builder.return_(
             builder.record(
-                builder.entry("main_fn", builder.use("main_fn")),
+                builder.entry("main_function", builder.use("main_function")),
                 builder.entry("build", builder.field(builder.use("build_definition"), "func")),
                 builder.entry("module_build", builder.field(builder.use("module_build_definition"), "func")),
             )

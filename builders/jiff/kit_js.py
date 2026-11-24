@@ -18,8 +18,8 @@ stays a `Uint8Array`: `text_to_string` decodes it with a fatal `TextDecoder`, it
 UTF-8 caught as the error. The kit's sink functions are not exported.
 
 The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
-(`js.data_dep`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the TZif
-data's, and `index`, an `Int32Array` of four per name (jiff-tzdb.atz's flat lists: tzdb_module.flat_lets);
+(`js.data_dependency`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the
+TZif data's, and `index`, an `Int32Array` of four per name (jiff-tzdb.atz's flat lists: tzdb_module.flat_lets);
 `tzdb_bundled()` makes the record over them and a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..eco_mb import entry
@@ -215,7 +215,7 @@ def _text_declarations(builder, statements):
             builder.let(
                 bind,
                 builder.call(
-                    _js(builder, "global_fn"),
+                    _js(builder, "global_function"),
                     builder.record(entry("name", builder.string(name)), entry("type", constructor)),
                 ),
             )
@@ -245,7 +245,8 @@ def _tzdb_declarations(builder, statements):
     )
     statements.append(
         builder.call(
-            _js(builder, "record_impl"), builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields))
+            _js(builder, "record_implementation"),
+            builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields)),
         )
     )
 
@@ -260,7 +261,7 @@ TZDB_DATA = [
 
 
 def _tzdb_data(builder, statements):
-    """The bundled database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dep`
+    """The bundled database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dependency`
     (`<list>_dependency`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
     statements += tzdb_module.lists(builder)
     for _, values, array in TZDB_DATA:
@@ -269,7 +270,9 @@ def _tzdb_data(builder, statements):
             entry("type", builder.field(_js(builder, array), "type")),
             entry("values", builder.use(values)),
         )
-        statements.append(builder.let(values + "_dependency", builder.call(_js(builder, "data_dep"), dependency)))
+        statements.append(
+            builder.let(values + "_dependency", builder.call(_js(builder, "data_dependency"), dependency))
+        )
 
 
 def _dependency(builder, statements, bind, name, parameter_names, type_, code):
@@ -279,12 +282,12 @@ def _dependency(builder, statements, bind, name, parameter_names, type_, code):
         entry("parameters", builder.tuple(*[builder.string(name) for name in parameter_names])),
         entry("type", type_),
     )
-    statements.append(builder.let(bind, builder.call(_js(builder, "func_declare"), declared)))
+    statements.append(builder.let(bind, builder.call(_js(builder, "function_declare"), declared)))
     statements.append(
         builder.let(
             bind,
             builder.call(
-                _js(builder, "func_impl"),
+                _js(builder, "function_implementation"),
                 builder.record(entry("dep", builder.use(bind)), entry("body", builder.stage(code))),
             ),
         )
@@ -363,7 +366,7 @@ def _text_to_string(builder, statements):
         builder, statements, "type_decoder_options", "TextDecoderOptions", [entry("fatal", _js(builder, "bool"))], []
     )
     decode_type = builder.call(
-        _js(builder, "fn"),
+        _js(builder, "function"),
         builder.record(
             entry("parameters", builder.tuple(builder.use("type_text"))),
             entry("return_type", string),
@@ -382,7 +385,7 @@ def _text_to_string(builder, statements):
         builder.let(
             "decoder_fatal_new",
             builder.call(
-                _js(builder, "global_fn"),
+                _js(builder, "global_function"),
                 builder.record(entry("name", builder.string("TextDecoder")), entry("type", constructor)),
             ),
         )
@@ -620,7 +623,7 @@ def module(builder):
         fields = builder.record(*[entry(name, kit.type_of(top, type_)) for name, type_ in struct.fields])
         statements.append(
             builder.call(
-                _js(builder, "record_impl"),
+                _js(builder, "record_implementation"),
                 builder.record(entry("rec", builder.use("struct_" + struct.name)), entry("fields", fields)),
             )
         )
@@ -639,7 +642,7 @@ def module(builder):
             builder.let(
                 "function_" + function.name,
                 builder.call(
-                    _js(builder, "func_declare"),
+                    _js(builder, "function_declare"),
                     builder.record(
                         entry("name", builder.string("jiff_" + function.name)),
                         entry("parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
@@ -665,7 +668,7 @@ def module(builder):
             builder.let(
                 "function_" + function.name,
                 builder.call(
-                    _js(builder, "func_impl"),
+                    _js(builder, "function_implementation"),
                     builder.record(
                         entry("dep", builder.use("function_" + function.name)), entry("body", builder.stage(code))
                     ),

@@ -32,12 +32,12 @@ def module(builder, mode=APP):
     library = builder.use("llvm")
     for type_name in ["i32", "void"]:
         top.append(builder.let("t_" + type_name, builder.field(library, type_name)))
-    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "ptr"), builder.use("t_void"))))
+    top.append(builder.let("t_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("t_void"))))
     top.append(
         builder.let(
-            "main_fn_t",
+            "main_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
                 ),
@@ -45,13 +45,13 @@ def module(builder, mode=APP):
         )
     )
     count_argument = builder.entry("type", builder.use("t_i32"))
-    top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
+    top.append(builder.let("t_pi32", builder.call(builder.field(library, "pointer"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
         builder.let(
             "destroy_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
                     builder.entry("return_type", builder.use("t_void")),
@@ -63,7 +63,7 @@ def module(builder, mode=APP):
         builder.let(
             "count",
             builder.call(
-                builder.field(library, "alloc_dep"),
+                builder.field(library, "allocation_dependency"),
                 builder.record(builder.entry("name", builder.string("destroy_count")), count_argument),
             ),
         )
@@ -86,7 +86,7 @@ def module(builder, mode=APP):
         builder.let(
             "destroy",
             builder.call(
-                builder.field(library, "func_dep"),
+                builder.field(library, "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
                     builder.entry("parameters", builder.tuple(builder.string("pointer"))),
@@ -134,7 +134,7 @@ def module(builder, mode=APP):
         builder.let(
             "renew_function_type",
             builder.call(
-                builder.field(library, "fn"),
+                builder.field(library, "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple(builder.use("block_type"))),
                     builder.entry("return_type", builder.use("block_type")),
@@ -170,7 +170,7 @@ def module(builder, mode=APP):
         builder.let(
             "renew",
             builder.call(
-                builder.field(library, "func_dep"),
+                builder.field(library, "function_dependency"),
                 builder.record(
                     builder.entry("name", builder.string("renew")),
                     builder.entry("parameters", builder.tuple(builder.string("old"))),
@@ -274,12 +274,12 @@ def module(builder, mode=APP):
             builder.let(
                 "bad",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_fn"),
+                    builder.field(builder.use("llvm"), "internal_function"),
                     builder.record(
                         builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
                         builder.entry("parameters", builder.tuple()),
-                        builder.entry("type", builder.use("main_fn_t")),
+                        builder.entry("type", builder.use("main_function_type")),
                         builder.entry("body", builder.stage(builder.sequence(bad, builder.return_(cell())))),
                     ),
                 ),
@@ -302,11 +302,11 @@ def module(builder, mode=APP):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     builder.entry("module", builder.use("llvm_module")),
                     builder.entry("parameters", builder.tuple()),
-                    builder.entry("type", builder.use("main_fn_t")),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(builder.sequence(body, builder.return_(cell())))),
                 ),
             ),

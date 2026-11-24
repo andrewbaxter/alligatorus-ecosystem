@@ -168,15 +168,15 @@ def _struct_of(builder, llvm, name, fields):
 def _host_field(builder, llvm, name, type_):
     """A field in host code (the host function: its type may be made at the host's runtime)."""
     return builder.call(
-        llvm("h_field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("type", type_))
+        llvm("host_field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("type", type_))
     )
 
 
 def _host_struct_of(builder, llvm, name, fields):
     return builder.call(
-        llvm("h_struct"),
+        llvm("host_struct"),
         builder.record(
-            builder.entry("name", name), builder.entry("fields", builder.list_new(llvm("field_t"), *fields))
+            builder.entry("name", name), builder.entry("fields", builder.list_new(llvm("field_type"), *fields))
         ),
     )
 
@@ -308,7 +308,7 @@ def module(builder):
             builder.let("t_" + struct.name, _struct_of(builder, llvm, builder.string(struct.name), fields))
         )
         expressions.append(
-            builder.let("t_p_" + struct.name, builder.call(llvm("ptr"), builder.use("t_" + struct.name)))
+            builder.let("t_p_" + struct.name, builder.call(llvm("pointer"), builder.use("t_" + struct.name)))
         )
     for struct in _TAIL_STRUCTS:
         fields = []
@@ -358,7 +358,7 @@ def module(builder):
         )
     )
     expressions.append(
-        builder.let("t_p_parameters_array", builder.call(llvm("ptr"), builder.use("parameters_array_type")))
+        builder.let("t_p_parameters_array", builder.call(llvm("pointer"), builder.use("parameters_array_type")))
     )
     members = []
     for extern in _EXTERNS:
@@ -429,7 +429,7 @@ def module(builder):
             builder,
             llvm_lowered,
             "data",
-            builder.call(llvm_lowered("h_ptr"), builder.field(builder.use("arg"), "payload")),
+            builder.call(llvm_lowered("host_pointer"), builder.field(builder.use("arg"), "payload")),
         )
     )
     spa_data.append(_host_field(builder, llvm_lowered, "chunk", builder.lower_use("t_p_spa_chunk")))
@@ -437,10 +437,14 @@ def module(builder):
         _host_field(builder, llvm_lowered, "n_metas", builder.lower_use("t_u32")),
         _host_field(builder, llvm_lowered, "n_datas", builder.lower_use("t_u32")),
         _host_field(builder, llvm_lowered, "metas", builder.lower_use("t_pointer_void")),
-        _host_field(builder, llvm_lowered, "datas", builder.call(llvm_lowered("h_ptr"), builder.use("spa_data"))),
+        _host_field(
+            builder, llvm_lowered, "datas", builder.call(llvm_lowered("host_pointer"), builder.use("spa_data"))
+        ),
     ]
     pw_buffer = [
-        _host_field(builder, llvm_lowered, "buffer", builder.call(llvm_lowered("h_ptr"), builder.use("spa_buffer")))
+        _host_field(
+            builder, llvm_lowered, "buffer", builder.call(llvm_lowered("host_pointer"), builder.use("spa_buffer"))
+        )
     ]
     for field in _PW_BUFFER_FIELDS:
         pw_buffer.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("t_" + field.type_name)))
@@ -499,13 +503,13 @@ def module(builder):
             builder.module_builder.option_none_type(),
             builder.stage(
                 builder.call(
-                    llvm_lowered("h_fn"),
+                    llvm_lowered("host_function"),
                     builder.record(
                         builder.entry(
                             "parameters",
                             builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pointer_void")),
                         ),
-                        builder.entry("return_type", builder.call(llvm_lowered("h_ptr"), builder.use("arg"))),
+                        builder.entry("return_type", builder.call(llvm_lowered("host_pointer"), builder.use("arg"))),
                     ),
                 )
             ),
@@ -520,14 +524,14 @@ def module(builder):
             builder.module_builder.option_none_type(),
             builder.stage(
                 builder.call(
-                    llvm_lowered("h_fn"),
+                    llvm_lowered("host_function"),
                     builder.record(
                         builder.entry(
                             "parameters",
                             builder.list_new(
                                 builder.module_builder.eval_type(),
                                 builder.lower_use("t_pointer_void"),
-                                builder.call(llvm_lowered("h_ptr"), builder.use("arg")),
+                                builder.call(llvm_lowered("host_pointer"), builder.use("arg")),
                             ),
                         ),
                         builder.entry("return_type", builder.lower_use("t_i32")),
@@ -545,7 +549,7 @@ def module(builder):
                 extern.name,
                 extern.declare(
                     builder,
-                    builder.lower(builder.field(builder.use("llvm"), "extern_fn")),
+                    builder.lower(builder.field(builder.use("llvm"), "extern_function")),
                     builder.lower_use(extern.name + "_function_type"),
                     LIBRARY,
                 ),
@@ -576,7 +580,7 @@ def module(builder):
             "stream_new_raw",
             target_mb.function_dependency(
                 builder,
-                builder.lower(llvm("h_func_dep")),
+                builder.lower(llvm("host_function_dependency")),
                 builder.string("pipewire_stream_new_owned"),
                 ["loop", "name", "owned_properties", "events", "data"],
                 target_mb.function_type_of(

@@ -77,7 +77,7 @@ class _JsExpressions:
     def function_type(self, parameters, return_type):
         builder = self.builder
         return self.call(
-            "fn",
+            "function",
             builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
             builder.entry("return_type", self.type_(return_type)),
         )
@@ -120,7 +120,7 @@ def _global(builder, js, top, bind, name, type_):
     DECLARED.append(bind)
     top.append(
         builder.let(
-            bind, js.call("global_fn", builder.entry("name", builder.string(name)), builder.entry("type", type_))
+            bind, js.call("global_function", builder.entry("name", builder.string(name)), builder.entry("type", type_))
         )
     )
 
@@ -292,7 +292,7 @@ def _dependency(builder, js, top, bind, name, parameters, type_, body_, block=Tr
         builder.let(
             bind,
             js.call(
-                "func_declare",
+                "function_declare",
                 builder.entry("name", builder.string(name)),
                 builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
                 builder.entry("type", type_),
@@ -302,7 +302,11 @@ def _dependency(builder, js, top, bind, name, parameters, type_, body_, block=Tr
     top.append(
         builder.let(
             bind,
-            js.call("func_impl", builder.entry("dep", builder.use(bind)), builder.entry("body", builder.stage(body_))),
+            js.call(
+                "function_implementation",
+                builder.entry("dep", builder.use(bind)),
+                builder.entry("body", builder.stage(body_)),
+            ),
         )
     )
 

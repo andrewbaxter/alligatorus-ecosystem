@@ -42,13 +42,13 @@ class Kit:
 
     def pointer_type(self, to):
         """The pointer type to the type binding `to`."""
-        return self.builder.call(self.llvm("ptr"), self.builder.use(to))
+        return self.builder.call(self.llvm("pointer"), self.builder.use(to))
 
     def function_type(self, parameters, result):
         """A function type from type binding names (`t_i32`, ...)."""
         builder = self.builder
         return builder.call(
-            self.llvm("fn"),
+            self.llvm("function"),
             builder.record(
                 entry("parameters", builder.tuple(*[builder.use(n) for n in parameters])),
                 entry("return_type", builder.use(result)),
@@ -132,7 +132,7 @@ class Kit:
             builder.let(
                 name,
                 builder.call(
-                    self.llvm("alloc_dep"),
+                    self.llvm("allocation_dependency"),
                     builder.record(entry("name", builder.string(name)), entry("type", builder.use(type_name))),
                 ),
             )
@@ -145,7 +145,7 @@ class Kit:
             builder.let(
                 name,
                 builder.call(
-                    self.llvm("cstr_dep"),
+                    self.llvm("c_string_dependency"),
                     builder.record(entry("name", builder.string(name)), entry("text", builder.string(text))),
                 ),
             )

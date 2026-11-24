@@ -5,17 +5,16 @@ to a directory and run under node (tests/memory/js-borrow-ref-test.sh checks the
 - `size 1`: an owned local `Map` grown by a mutating method (`set`) called in a function taking a mutable borrow of it;
 - `shared 3`: an owned local number read in a function taking a shared borrow of it;
 - `level 6`: an object owned through a lifetime set (`lifetimes.own`), a field assigned, read through `point_level_0`.
-The `-gen` variant (tests/memory/js-borrow-ref-test-gen.att) adds functions `js.gen_fn` generates (`generator` of
-js-borrow-ref-test-gen-lib.atz, this builder's `generator_library`, a generator over the parameter code values): `gen 9`
-a field assigned through the generated function's mutable borrow parameter, `genpass 4` that parameter passed on to
-`set_x`;
-`-err-gen` is a build failure: the generated body keeps a mutable borrow of a number field (bound), which the value
-model refuses as `-err-part` does for a staged body.
-The `-err` variants are build failures (tests/memory/js-borrow-ref-test-err-*.att): a mutable borrow of a slot value (a
-number, an object's number field) cannot be kept (bound, passed, returned) on this target, and a mutable borrow of an
-object passed to a function cannot replace the object in the caller: a plain object through the target's `write` of a
-kept reference, an owned handle through the borrow layer's replacement in place (the old value taken out of the place
-and the new one put in: refused where the kept reference no longer reaches the place, the aspect's `is_place`).
+The `-gen` variant (tests/memory/js-borrow-ref-test-gen.att) adds functions `js.generated_function` generates
+(`generator` of js-borrow-ref-test-gen-lib.atz, this builder's `generator_library`, a generator over the parameter code
+values): `gen 9` a field assigned through the generated function's mutable borrow parameter, `genpass 4` that parameter
+passed on to `set_x`; `-err-gen` is a build failure: the generated body keeps a mutable borrow of a number field
+(bound), which the value model refuses as `-err-part` does for a staged body. The `-err` variants are build failures
+(tests/memory/js-borrow-ref-test-err-*.att): a mutable borrow of a slot value (a number, an object's number field)
+cannot be kept (bound, passed, returned) on this target, and a mutable borrow of an object passed to a function cannot
+replace the object in the caller: a plain object through the target's `write` of a kept reference, an owned handle
+through the borrow layer's replacement in place (the old value taken out of the place and the new one put in: refused
+where the kept reference no longer reaches the place, the aspect's `is_place`).
 """
 
 from .. import target_mb
@@ -81,7 +80,9 @@ def module(builder, kind):
         ),
     ]:
         top.append(
-            builder.let(name, _def(builder, "global_fn", entry("name", builder.string(js_name)), entry("type", type_)))
+            builder.let(
+                name, _def(builder, "global_function", entry("name", builder.string(js_name)), entry("type", type_))
+            )
         )
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
     for name, under in [
@@ -158,7 +159,7 @@ def module(builder, kind):
                 name,
                 _def(
                     builder,
-                    "func_fn",
+                    "internal_function",
                     entry("module", builder.use("js_module")),
                     entry("name", builder.string(name)),
                     entry(
@@ -246,7 +247,7 @@ def module(builder, kind):
                     name,
                     _def(
                         builder,
-                        "gen_fn",
+                        "generated_function",
                         entry("module", builder.use("js_module")),
                         entry("name", builder.string(name)),
                         entry("parameters", builder.tuple(builder.string("borrow"), builder.string("replacement"))),
@@ -392,12 +393,12 @@ def module(builder, kind):
 
 
 def generator_library(builder):
-    """js-borrow-ref-test-gen-lib.atz: the generator the `-gen` variants hand `js.gen_fn` (an object is made in staged
-    code, so a library's const function makes it). `make_generator({form, callee, kept})` yields `generator{form,
-    callee, kept}`, a callable over the parameter code values of a function over `borrow` (a mutable borrow of a point)
-    and `replacement` (a number): its body the staged piece `form` names, `set` (`borrow.x = replacement`), `pass`
-    (`callee((borrow, replacement))`) or `keep` (a mutable borrow of `borrow.x`, of type `kept`, bound in the body and
-    assigned `replacement`). Generators are equal by `form`."""
+    """js-borrow-ref-test-gen-lib.atz: the generator the `-gen` variants hand `js.generated_function` (an object is made
+    in staged code, so a library's const function makes it). `make_generator({form, callee, kept})` yields
+    `generator{form, callee, kept}`, a callable over the parameter code values of a function over `borrow` (a mutable
+    borrow of a point) and `replacement` (a number): its body the staged piece `form` names, `set` (`borrow.x =
+    replacement`), `pass` (`callee((borrow, replacement))`) or `keep` (a mutable borrow of `borrow.x`, of type `kept`,
+    bound in the body and assigned `replacement`). Generators are equal by `form`."""
     out = [
         builder.let("values", builder.import_local("values", values.FILE)),
         builder.let("definer", builder.define()),

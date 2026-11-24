@@ -466,7 +466,7 @@ class Suite:
             self.late_let(
                 name,
                 builder.call(
-                    builder.field(builder.use("llvm"), "data_dep"),
+                    builder.field(builder.use("llvm"), "data_dependency"),
                     builder.record(
                         entry("name", builder.string(name)),
                         entry("element", builder.use("t_u8")),

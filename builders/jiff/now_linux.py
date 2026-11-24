@@ -25,7 +25,7 @@ def _imports(builder, statements):
         builder.let(
             "jiff_c_string_localtime",
             builder.call(
-                builder.field(builder.use("library"), "cstr_dep"),
+                builder.field(builder.use("library"), "c_string_dependency"),
                 builder.record(
                     entry("name", builder.string("jiff_c_string_localtime")),
                     entry("text", builder.string("/etc/localtime")),

@@ -114,7 +114,7 @@ class HeapCheck:
             self.definitions.append(
                 builder.let(
                     extern.name,
-                    extern.declare(builder, self.llvm("extern_fn"), builder.use(extern.name + "_function_type")),
+                    extern.declare(builder, self.llvm("extern_function"), builder.use(extern.name + "_function_type")),
                 )
             )
         self.global_zeroed("heap_live", "t_i64")
@@ -122,7 +122,7 @@ class HeapCheck:
             builder.let(
                 "heap_live_text",
                 builder.call(
-                    self.llvm("cstr_dep"),
+                    self.llvm("c_string_dependency"),
                     builder.record(
                         entry("name", builder.string("heap_live_text")),
                         entry("text", builder.string("heap: %lld blocks live at exit\n")),
@@ -130,7 +130,7 @@ class HeapCheck:
                 ),
             )
         )
-        # module-level dependencies (bodies one stage up), and the exported functions' bodies, staged in `main_fn`
+        # module-level dependencies (bodies one stage up), and the exported functions' bodies, staged in `main_function`
         # (module-level names two stages up)
         self.dependency_kit = Kit(builder, depth=1)
         self.export_kit = Kit(builder, depth=2)
@@ -144,7 +144,7 @@ class HeapCheck:
             builder.let(
                 name,
                 builder.call(
-                    self.llvm("alloc_dep"),
+                    self.llvm("allocation_dependency"),
                     builder.record(entry("name", builder.string(name)), entry("type", type_expression)),
                 ),
             )
@@ -182,7 +182,7 @@ class HeapCheck:
         builder = self.builder
         self.main_definitions.append(
             builder.call(
-                builder.lower(self.llvm("export_fn")),
+                builder.lower(self.llvm("export_function")),
                 builder.record(
                     entry("module", argument(builder, "module")),
                     entry("name", builder.string(name)),

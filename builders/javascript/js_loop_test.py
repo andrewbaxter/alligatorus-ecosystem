@@ -17,7 +17,7 @@ def _utf8(builder, text):
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        builder.field(builder.use("js"), "fn"),
+        builder.field(builder.use("js"), "function"),
         builder.record(
             builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
         ),
@@ -49,7 +49,7 @@ def module(builder):
             builder.let(
                 name,
                 builder.call(
-                    builder.field(builder.use("js"), "global_fn"),
+                    builder.field(builder.use("js"), "global_function"),
                     builder.record(builder.entry("name", builder.string(js_name)), builder.entry("type", type_)),
                 ),
             )
@@ -59,7 +59,7 @@ def module(builder):
             builder.let(
                 variable,
                 builder.call(
-                    builder.field(builder.use("js"), "variable_fn"),
+                    builder.field(builder.use("js"), "variable_function"),
                     builder.record(
                         builder.entry("module", builder.use("js_module")),
                         builder.entry("name", builder.string(variable)),
@@ -73,7 +73,7 @@ def module(builder):
         builder.let(
             "drain",
             builder.call(
-                builder.field(builder.use("js"), "func_fn"),
+                builder.field(builder.use("js"), "internal_function"),
                 builder.record(
                     builder.entry("module", builder.use("js_module")),
                     builder.entry("name", builder.string("drain")),

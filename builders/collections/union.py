@@ -849,7 +849,9 @@ def _implementation_parts(builder, fail):
         ),
         builder.let(
             "pair_type",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_tuple")), builder.use("component_types")),
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "host_tuple")), builder.use("component_types")
+            ),
         ),
         # the declared type gets its payloads
         builder.call_method(

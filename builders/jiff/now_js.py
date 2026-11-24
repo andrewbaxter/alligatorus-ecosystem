@@ -18,7 +18,7 @@ def _js(builder, name):
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        _js(builder, "fn"),
+        _js(builder, "function"),
         builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)),
     )
 
@@ -28,7 +28,8 @@ def _global(builder, statements, bind, name, type_):
         builder.let(
             bind,
             builder.call(
-                _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("type", type_))
+                _js(builder, "global_function"),
+                builder.record(entry("name", builder.string(name)), entry("type", type_)),
             ),
         )
     )

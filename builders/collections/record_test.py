@@ -67,7 +67,7 @@ def module(builder, error_step=None):
         builder.let(
             "block_destroy",
             builder.call(
-                builder.field(library, "func_dep"),
+                builder.field(library, "function_dependency"),
                 builder.record(
                     entry("name", builder.string("block_destroy")),
                     entry("parameters", builder.tuple(builder.string("context"))),

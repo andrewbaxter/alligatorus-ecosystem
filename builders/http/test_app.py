@@ -189,7 +189,7 @@ def module(builder, mode=APP, instrumented=False):
         top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
     top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
     top.append(builder.let("t_span", builder.field(builder.use("ex"), "span")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(builder.let("serve_function_type", kit.function_type(["connection", "t_u64"], "t_void")))
     top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_i32", "t_u64"], "t_void")))
     top.append(builder.let("client_function_type", kit.function_type(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
@@ -1090,11 +1090,11 @@ def module(builder, mode=APP, instrumented=False):
         builder.let(
             "main",
             builder.call(
-                builder.field(builder.use("platform"), "main_fn"),
+                builder.field(builder.use("platform"), "main_function"),
                 builder.record(
                     entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("type", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),

@@ -17,17 +17,18 @@ one that may contain itself: `variant{type, name}` is a variant's constructor, `
 the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with the receiver
 first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object, inner, methods}`
 (an implementation of an object type's methods over an inner value, each a staged body compiled to a function
-dependency; `impl_new{type}` its constructor, the value an object literal converting to `object`). `global_fn{name,
-type}`, `variable_fn{module, name, type}` and `func_fn{module, name, parameters, type, body}` define and declare values;
-`func_declare{name, parameters, type}` declares a module-free function dependency whose body `func_impl{dep, body}`
-gives later (so bodies can call each other and themselves), defined in a module where it is first used; `data_dep{name,
-type, values}` is constant data as a module-free dependency, the typed array `type` (`uint8array.type`,
-`int32array.type`, or another declared typed array object) of the integers `values`, a module-level `const` defined once
-in a module where it is first used, every use that same array. `as` converts losslessly (constants, members into unions,
-anything into `any`); `b.wrap(bigint)`, `x.to_float(number)` and `n.trunc(bigint)` convert between the numbers.
-`gen_fn{module, name, parameters, type, loc, gen}` defines a function whose body `gen` (a callable: its function aspect)
-makes from the parameters, handed to it as one tuple code value: the shape of such a body is the generator's to decide
-(a library building glue over a spec builds its calls from lists).
+dependency; `impl_new{type}` its constructor, the value an object literal converting to `object`).
+`global_function{name, type}`, `variable_function{module, name, type}` and `internal_function{module, name, parameters,
+type, body}` define and declare values; `function_declare{name, parameters, type}` declares a module-free function
+dependency whose body `function_implementation{dep, body}` gives later (so bodies can call each other and themselves),
+defined in a module where it is first used; `data_dependency{name, type, values}` is constant data as a module-free
+dependency, the typed array `type` (`uint8array.type`, `int32array.type`, or another declared typed array object) of the
+integers `values`, a module-level `const` defined once in a module where it is first used, every use that same array.
+`as` converts losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`, `x.to_float(number)`
+and `n.trunc(bigint)` convert between the numbers. `generated_function{module, name, parameters, type, loc, gen}`
+defines a function whose body `gen` (a callable: its function aspect) makes from the parameters, handed to it as one
+tuple code value: the shape of such a body is the generator's to decide (a library building glue over a spec builds its
+calls from lists).
 
 Every call and `new` lands in a fresh `var`; a binding of such a value is that variable itself (no copy), while a
 binding of any other expression copies it into a fresh `var`; operators, fields and literals are pure expressions.
@@ -141,18 +142,18 @@ from ..target_mb import (
 TARGET = "js"
 
 DEFINITION_KINDS = [
-    "global_fn",
-    "func_fn",
-    "gen_fn",
-    "variable_fn",
-    "h_fn",
+    "global_function",
+    "internal_function",
+    "generated_function",
+    "variable_function",
+    "host_function",
     "host_constructor",
-    "fn",
+    "function",
     "ctor",
     "array",
     "record",
     "record_declare",
-    "record_impl",
+    "record_implementation",
     "object",
     "members",
     "index",
@@ -169,12 +170,12 @@ DEFINITION_KINDS = [
 # constructor), `method_ref` (an object type's method, called with the receiver) and `impl_new` (an implementation's
 # constructor); the others are declarations (host functions).
 TYPE_KINDS = [
-    "fn",
+    "function",
     "ctor",
     "array",
     "record",
     "record_declare",
-    "record_impl",
+    "record_implementation",
     "object",
     "members",
     "index",
@@ -188,22 +189,22 @@ TYPE_KINDS = [
     "impl_new",
 ]
 # Host functions making types from host values (types computed dynamically, lists): what a library building glue over
-# a spec uses where the const factories want constants (`h_fn` beside them, declared with the declarations).
+# a spec uses where the const factories want constants (`host_function` beside them, declared with the declarations).
 HOST_TYPE_FUNCTIONS = [
-    "h_object",
-    "h_array",
-    "h_union",
-    "h_members",
-    "h_tagged",
-    "h_tagged_declare",
-    "h_tagged_impl",
-    "h_record_declare",
-    "h_record_impl",
-    "h_variant",
+    "host_object",
+    "host_array",
+    "host_union",
+    "host_members",
+    "host_tagged",
+    "host_tagged_declare",
+    "host_tagged_implementation",
+    "host_record_declare",
+    "host_record_implementation",
+    "host_variant",
 ]
 # The dependencies' host functions: a function dependency's (`_function_dependency_type`), declared first, given its
 # body later, and constant data's (`_data_dependency_type`).
-DEPENDENCY_FUNCTIONS = ["func_declare", "func_impl", "data_dep"]
+DEPENDENCY_FUNCTIONS = ["function_declare", "function_implementation", "data_dependency"]
 
 
 def _function_definition(builder, out, name, argument_type, return_type):
@@ -217,7 +218,7 @@ def function_type(builder, js, parameters, return_type, throws=None):
     fields = [builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)]
     if throws is not None:
         fields.append(builder.entry("throws", throws))
-    return builder.call(builder.field(js, "fn"), builder.record(*fields))
+    return builder.call(builder.field(js, "function"), builder.record(*fields))
 
 
 def _js_module_type(builder):
@@ -1986,7 +1987,8 @@ def _any_type(builder, out):
 
 
 def _host_callable(builder, out, host_name, object_name):
-    """`h_fn`/`host_constructor{parameters, return_type, throws}`: a function (constructor) type over host values."""
+    """`host_function`/`host_constructor{parameters, return_type, throws}`: a function (constructor) type over host
+    values."""
     target_mb.function_definition(
         builder,
         out,
@@ -2079,21 +2081,25 @@ def _canonical(builder, entries, *, as_variants=False):
 
 
 def _host_type_functions(builder, out):
-    """`h_object{name}`, `h_array{element}`, `h_union{variants: [{key, type}, ...]}` and `h_members{object, fields,
-    methods}` (lists of `{name, type}`): the type factories `object`, `array`, `union` and `members` over host values
-    (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a js.object
-    type (a library's misuse otherwise). Likewise `h_tagged{variants}`, `h_tagged_declare{name}`, `h_tagged_impl{type,
-    variants}`, `h_record_declare{name}` and `h_record_impl{rec, fields}` (`variants`/`fields` lists of `{key, type}`,
-    in any order: the types order them canonically, as the const factories do), and `h_variant{type, key}`, the
-    constructor's type (a callable type: its empty value is the constructor) of the variant `key` of a tagged union,
-    which must have it."""
+    """`host_object{name}`, `host_array{element}`, `host_union{variants: [{key, type}, ...]}` and `host_members{object,
+    fields, methods}` (lists of `{name, type}`): the type factories `object`, `array`, `union` and `members` over host
+    values (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a
+    js.object type (a library's misuse otherwise). Likewise `host_tagged{variants}`, `host_tagged_declare{name}`,
+    `host_tagged_implementation{type, variants}`, `host_record_declare{name}` and `host_record_implementation{rec,
+    fields}` (`variants`/`fields` lists of `{key, type}`, in any order: the types order them canonically, as the const
+    factories do), and `host_variant{type, key}`, the constructor's type (a callable type: its empty value is the
+    constructor) of the variant `key` of a tagged union, which must have it."""
     _function_definition(
-        builder, out, "h_tagged", builder.record(builder.entry("variants", _variants_type(builder))), eval_type(builder)
+        builder,
+        out,
+        "host_tagged",
+        builder.record(builder.entry("variants", _variants_type(builder))),
+        eval_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_tagged",
+        "host_tagged",
         body(
             builder,
             *_canonical(builder, argument(builder, "variants"), as_variants=True),
@@ -2113,14 +2119,14 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_tagged_declare",
+        "host_tagged_declare",
         builder.record(builder.entry("name", string_type(builder))),
         eval_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_tagged_declare",
+        "host_tagged_declare",
         body(
             builder,
             builder.return_(
@@ -2139,14 +2145,14 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_tagged_impl",
+        "host_tagged_implementation",
         builder.record(builder.entry("type", eval_type(builder)), builder.entry("variants", _variants_type(builder))),
         target_mb.empty_tuple_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_tagged_impl",
+        "host_tagged_implementation",
         body(
             builder,
             *_canonical(builder, argument(builder, "variants"), as_variants=True),
@@ -2159,14 +2165,14 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_record_declare",
+        "host_record_declare",
         builder.record(builder.entry("name", string_type(builder))),
         eval_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_record_declare",
+        "host_record_declare",
         body(
             builder,
             builder.return_(
@@ -2188,14 +2194,14 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_record_impl",
+        "host_record_implementation",
         builder.record(builder.entry("rec", eval_type(builder)), builder.entry("fields", _variants_type(builder))),
         target_mb.empty_tuple_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_record_impl",
+        "host_record_implementation",
         body(
             builder,
             *_canonical(builder, argument(builder, "fields")),
@@ -2212,7 +2218,7 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_variant",
+        "host_variant",
         builder.record(
             builder.entry("type", eval_type(builder)), builder.entry("key", builder.module_builder.types_constkey())
         ),
@@ -2221,7 +2227,7 @@ def _host_type_functions(builder, out):
     function_implementation(
         builder,
         out,
-        "h_variant",
+        "host_variant",
         body(
             builder,
             builder.let("i", builder.record(builder.entry("value", builder.int_of(0)))),
@@ -2266,12 +2272,12 @@ def _host_type_functions(builder, out):
         ),
     )
     _function_definition(
-        builder, out, "h_object", builder.record(builder.entry("name", string_type(builder))), eval_type(builder)
+        builder, out, "host_object", builder.record(builder.entry("name", string_type(builder))), eval_type(builder)
     )
     function_implementation(
         builder,
         out,
-        "h_object",
+        "host_object",
         body(
             builder,
             builder.return_(
@@ -2295,12 +2301,12 @@ def _host_type_functions(builder, out):
         ),
     )
     _function_definition(
-        builder, out, "h_array", builder.record(builder.entry("element", eval_type(builder))), eval_type(builder)
+        builder, out, "host_array", builder.record(builder.entry("element", eval_type(builder))), eval_type(builder)
     )
     function_implementation(
         builder,
         out,
-        "h_array",
+        "host_array",
         body(
             builder,
             builder.return_(
@@ -2312,12 +2318,16 @@ def _host_type_functions(builder, out):
         ),
     )
     _function_definition(
-        builder, out, "h_union", builder.record(builder.entry("variants", _variants_type(builder))), eval_type(builder)
+        builder,
+        out,
+        "host_union",
+        builder.record(builder.entry("variants", _variants_type(builder))),
+        eval_type(builder),
     )
     function_implementation(
         builder,
         out,
-        "h_union",
+        "host_union",
         body(
             builder,
             builder.return_(
@@ -2331,7 +2341,7 @@ def _host_type_functions(builder, out):
     _function_definition(
         builder,
         out,
-        "h_members",
+        "host_members",
         builder.record(
             builder.entry("object", eval_type(builder)),
             builder.entry("fields", builder.list_type(_declared_type(builder))),
@@ -2342,7 +2352,7 @@ def _host_type_functions(builder, out):
     function_implementation(
         builder,
         out,
-        "h_members",
+        "host_members",
         body(
             builder,
             builder.let("object_type", reinterpret(builder, argument(builder, "object"), "type_object")),
@@ -2597,12 +2607,12 @@ def _function_dependency_fields(builder):
 
 
 def _function_dependency_type(builder, out):
-    """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`func_declare{name, parameters,
-    type}`, given its body once by `func_impl{dep, body}`, compiled then into its cell's unit, in a builder of its own),
-    module-free: its values are empties (the dependency is the lowering wrapper over the type), standing in for `type`
-    (`_stand_in_dispatch`); used in a body, the builder records the cell (the assembler takes the unit from it) and it
-    is the function symbol by identity (a dependency never implemented is found at assembly); its body's compile errors
-    are the first use's.
+    """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`function_declare{name,
+    parameters, type}`, given its body once by `function_implementation{dep, body}`, compiled then into its cell's unit,
+    in a builder of its own), module-free: its values are empties (the dependency is the lowering wrapper over the
+    type), standing in for `type` (`_stand_in_dispatch`); used in a body, the builder records the cell (the assembler
+    takes the unit from it) and it is the function symbol by identity (a dependency never implemented is found at
+    assembly); its body's compile errors are the first use's.
     """
     fields = _function_dependency_fields(builder)
     define_object(
@@ -2749,8 +2759,8 @@ def _data_dependency_fields(builder):
 
 
 def _data_dependency_type(builder, out):
-    """`data_dependency{id, name, type, values, cell}`: constant data as a dependency (`data_dep{name, type, values}`),
-    module-free: the typed array `type` (an object type named after one of TYPED_ARRAYS' constructors,
+    """`data_dependency{id, name, type, values, cell}`: constant data as a dependency (`data_dependency{name, type,
+    values}`), module-free: the typed array `type` (an object type named after one of TYPED_ARRAYS' constructors,
     `uint8array`/`int32array`'s types) holding the integers `values`. Its values are empties (the dependency is the
     lowering wrapper over the type) standing in for `type` (`_stand_in_dispatch`): used in a body, the dependency is a
     unit of its own (its cell, like a function dependency's: one line, `const <symbol> = new <type>([values]);`, the
@@ -3038,12 +3048,12 @@ def _data_dependency_type(builder, out):
             ),
         ),
     )
-    # `data_dep{name, type, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body, the
-    # array)
+    # `data_dependency{name, type, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body,
+    # the array)
     _function_definition(
         builder,
         out,
-        "c_data_dep",
+        "c_data_dependency",
         builder.record(
             builder.entry("name", string_type(builder)),
             builder.entry("type", eval_type(builder)),
@@ -3054,7 +3064,7 @@ def _data_dependency_type(builder, out):
     function_implementation(
         builder,
         out,
-        "c_data_dep",
+        "c_data_dependency",
         body(
             builder,
             builder.return_(
@@ -3660,7 +3670,7 @@ def _member_declared(builder, name, type_):
 
 
 def _declared_type(builder):
-    """A declared member as host code hands it (`h_members`): its js name and its type; the name is its key."""
+    """A declared member as host code hands it (`host_members`): its js name and its type; the name is its key."""
     return builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder)))
 
 
@@ -6667,12 +6677,12 @@ def _definition_function(builder, out, kind):
         return builder.module_builder.as_(builder.boolean(kind == other_kind), bool_type(builder))
 
     want = {
-        "fn": ["parameters", "return_type"],
+        "function": ["parameters", "return_type"],
         "ctor": ["parameters", "return_type"],
         "array": ["element"],
         "record": ["fields"],
         "record_declare": ["name"],
-        "record_impl": ["rec", "fields"],
+        "record_implementation": ["rec", "fields"],
         "tagged_declare": ["name"],
         "tagged_impl": ["type", "variants"],
         "object": ["name"],
@@ -6941,7 +6951,7 @@ def _definition_function(builder, out, kind):
             ),
             target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
         ]
-        if kind in ("fn", "ctor"):
+        if kind in ("function", "ctor"):
             statements += [
                 # the parameters (each of them), the result and the exception are checked before any failure
                 # leaves: their errors together
@@ -7019,7 +7029,7 @@ def _definition_function(builder, out, kind):
                                     has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_js_type"),
                                     and_bool(
                                         builder,
-                                        is_("fn"),
+                                        is_("function"),
                                         has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_void"),
                                     ),
                                 )
@@ -7075,7 +7085,7 @@ def _definition_function(builder, out, kind):
                 builder.let(
                     "signature",
                     builder.if_else(
-                        is_("fn"),
+                        is_("function"),
                         builder.module_builder.as_(
                             construct(
                                 builder,
@@ -7273,7 +7283,7 @@ def _definition_function(builder, out, kind):
                     builder, ok_code_value(builder, code_value_no_value(builder, code_none(builder, loc(builder))))
                 ),
             ]
-        elif kind == "record_impl":
+        elif kind == "record_implementation":
             statements += [
                 # the record and its fields are checked before any failure leaves: their errors together
                 target_mb.gather_let(builder, "__record_implementation_collector"),
@@ -7993,10 +8003,11 @@ def _definition_function(builder, out, kind):
 
 
 def _declaration_functions(builder, out):
-    """The declarations as host functions: `global_fn{name, type}` (a js global of type `type`), `variable_fn{module,
-    name, type}` (a module variable, declared) and `func_fn{module, name, parameters, type, body}` (a function compiled
-    into the module); each yields the lowering wrapper over `js_global` naming the symbol, so a declaration is a host
-    value, and an empty of that type (the place it names) inside a js body."""
+    """The declarations as host functions: `global_function{name, type}` (a js global of type `type`),
+    `variable_function{module, name, type}` (a module variable, declared) and `internal_function{module, name,
+    parameters, type, body}` (a function compiled into the module); each yields the lowering wrapper over `js_global`
+    naming the symbol, so a declaration is a host value, and an empty of that type (the place it names) inside a js
+    body."""
     module_type = builder.field(builder.use("module_object"), "type")
 
     def wrap(name, type_):
@@ -8012,21 +8023,21 @@ def _declaration_functions(builder, out):
         builder,
         out,
         "js",
-        "global_fn",
+        "global_function",
         builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder))),
         builder.module_builder.eval_value(),
     )
     target_mb.function_implementation(
         builder,
         out,
-        "global_fn",
+        "global_function",
         body(builder, builder.return_(wrap(argument(builder, "name"), argument(builder, "type")))),
     )
     target_mb.function_definition(
         builder,
         out,
         "js",
-        "variable_fn",
+        "variable_function",
         builder.record(
             builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
@@ -8037,7 +8048,7 @@ def _declaration_functions(builder, out):
     target_mb.function_implementation(
         builder,
         out,
-        "variable_fn",
+        "variable_function",
         body(
             builder,
             builder.let(
@@ -8055,7 +8066,7 @@ def _declaration_functions(builder, out):
         builder,
         out,
         "js",
-        "func_fn",
+        "internal_function",
         builder.record(
             builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
@@ -8065,11 +8076,11 @@ def _declaration_functions(builder, out):
         ),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "func_fn")
+    target_mb.function_module_throws(builder, "internal_function")
     target_mb.function_implementation(
         builder,
         out,
-        "func_fn",
+        "internal_function",
         body(
             builder,
             builder.let(
@@ -8091,16 +8102,16 @@ def _declaration_functions(builder, out):
             builder.return_(wrap(builder.use("symbol"), argument(builder, "type"))),
         ),
     )
-    # `h_fn{parameters, return_type, throws}`: a function type from a host list of parameter types (`fn` takes a tuple:
-    # this is for host code building signatures from lists, as a library building glue over a spec does);
+    # `host_function{parameters, return_type, throws}`: a function type from a host list of parameter types (`fn` takes
+    # a tuple: this is for host code building signatures from lists, as a library building glue over a spec does);
     # `host_constructor` the same for a constructor's type.
-    for host_name, object_name in [("h_fn", "type_function"), ("host_constructor", "type_constructor")]:
+    for host_name, object_name in [("host_function", "type_function"), ("host_constructor", "type_constructor")]:
         _host_callable(builder, out, host_name, object_name)
     target_mb.function_definition(
         builder,
         out,
         "js",
-        "gen_fn",
+        "generated_function",
         builder.record(
             builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
@@ -8111,11 +8122,11 @@ def _declaration_functions(builder, out):
         ),
         builder.module_builder.eval_value(),
     )
-    target_mb.function_module_throws(builder, "gen_fn")
+    target_mb.function_module_throws(builder, "generated_function")
     target_mb.function_implementation(
         builder,
         out,
-        "gen_fn",
+        "generated_function",
         body(
             builder,
             builder.let(
@@ -10472,7 +10483,9 @@ def _typed_array(builder, top, prefix, js_name):
 
     def function_type(parameters, return_type):
         return factory_call(
-            "fn", builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+            "function",
+            builder.entry("parameters", builder.tuple(*parameters)),
+            builder.entry("return_type", return_type),
         )
 
     top.append(builder.let(prefix + "_type", factory_call("object", builder.entry("name", builder.string(js_name)))))
@@ -10500,7 +10513,7 @@ def _typed_array(builder, top, prefix, js_name):
         builder.let(
             prefix + "_new",
             builder.call(
-                builder.field(builder.use("k"), "global_fn"),
+                builder.field(builder.use("k"), "global_function"),
                 builder.record(
                     builder.entry("name", builder.string(js_name)),
                     builder.entry(

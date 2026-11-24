@@ -1134,13 +1134,14 @@ def fields_parts(builder, label, type_map, fail):
     # The layout is the struct of the field types: the target's composite, laid out as C does.
     parts.append(
         builder.let(
-            "layout", builder.call(builder.lower(builder.field(builder.use("lib"), "h_record")), builder.use("stored"))
+            "layout",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_record")), builder.use("stored")),
         )
     )
     parts.append(
         builder.let(
             "layout_pointer",
-            builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("layout")),
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("layout")),
         )
     )
     parts += size_of(builder, label, builder.use("layout"), "size")
@@ -1214,7 +1215,7 @@ def module_lets(builder, statements, target):
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
     statements.append(
-        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "ptr"), builder.use("void")))
+        builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
     statements.append(builder.let("ptr_cast", builder.field(builder.use("lib"), "ptr_cast")))
     statements.append(builder.let("ptr_to_int", builder.field(builder.use("lib"), "ptr_to_int")))
@@ -1224,7 +1225,7 @@ def module_lets(builder, statements, target):
         builder.let(
             "null_pointer",
             builder.call(
-                builder.field(builder.use("lib"), "ref_fn"),
+                builder.field(builder.use("lib"), "reference_function"),
                 builder.record(entry("ref", builder.string("null")), entry("type", builder.use("pointer_void"))),
             ),
         )
@@ -1341,7 +1342,7 @@ def _over(builder, statements):
         builder.let(
             "drop",
             builder.call(
-                builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
                 builder.record(
                     entry(
                         "name",
