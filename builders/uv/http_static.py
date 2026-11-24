@@ -4,7 +4,7 @@
 `main` ignores SIGPIPE (a peer closing early is a failed write, not a signal), reads `$PORT` (8080 without it; a value
 that is not a number from 1 to 65535 is a message on stdout and exit status 1) and `$HTTP_TIMEOUT_MS` (10000 without
 it; 1 to 86400000 the same way), listens on 0.0.0.0 at the port (the executor's `tcp_listen` takes an IPv4 address,
-so the server is IPv4-only), spawns `ticker`, `acceptor` (checked spawns: `ex.task`; the listener moves into the
+so the server is IPv4-only), spawns `ticker`, `acceptor` (checked spawns: `executor.task`; the listener moves into the
 acceptor) and a `stopper` per SIGTERM and SIGINT (either stops the executor: every task is destroyed, closing what it
 holds, and the process exits 0), then runs the executor; every task prints through the executor's stdout. `acceptor`
 resolves the working directory (the root: the executor's `fs_realpath` of `.`, an owned byte vec; a failure prints a
@@ -128,7 +128,7 @@ def module(builder, mode=APP):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libs(builder, kit, top)
+    tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     top.append(builder.let("http", builder.import_local("http", http.FILE)))
@@ -149,9 +149,9 @@ def module(builder, mode=APP):
     )
     top.append(builder.let("t_option_u8", builder.field(builder.use("option_u8"), "type")))
     top.append(builder.let("t_timeval64", builder.field(builder.use("uv"), "timeval64")))
-    top.append(builder.let("t_p_timeval64", builder.field(builder.use("uv"), "p_timeval64")))
+    top.append(builder.let("t_p_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
     top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
-    top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
+    top.append(builder.let("t_stream", builder.field(builder.use("executor"), "stream")))
     top.append(builder.let("ticker_function_type", kit.function_type(["t_u64"], "t_void")))
     top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_u64", "t_u64"], "t_void")))
     top.append(builder.let("handler_function_type", kit.function_type(["connection", "bytes", "t_u64"], "t_void")))
@@ -222,7 +222,7 @@ def module(builder, mode=APP):
         return kit.number(value, "t_u8")
 
     def now():
-        return io.ex("now", builder.tuple())
+        return io.executor_call("now", builder.tuple())
 
     library_call = http_glue.library_call
     awaited = http_glue.awaited
@@ -652,7 +652,7 @@ def module(builder, mode=APP):
     ticker = builder.sequence(
         kit.loop(
             "ticks",
-            io.await_op(io.ex("sleep", use("milliseconds"))),
+            io.await_operation(io.executor_call("sleep", use("milliseconds"))),
             let("time_of_day", kit.remainder(kit.call("time_now", builder.tuple()), builder.number(SECONDS_PER_DAY))),
             let("line", library_call("bytes_new", builder.tuple())),
             kit.call("push_two_digits", use("line"), kit.divide(use("time_of_day"), builder.number(3600))),
@@ -668,7 +668,7 @@ def module(builder, mode=APP):
             http_glue.print_("line"),
         ),
     )
-    tasks.coro(builder, kit, top, "ticker", ["milliseconds"], "ticker_function_type", ticker)
+    tasks.coroutine(builder, kit, top, "ticker", ["milliseconds"], "ticker_function_type", ticker)
 
     # handler(connection, root, timeout): the requests of one connection, each answered; then the connection (owned)
     # closes as the task ends.
@@ -729,7 +729,7 @@ def module(builder, mode=APP):
 
     def file_read_start(buffer):
         """The pending read of the next chunk into `buffer` at the file's `offset`."""
-        return io.ex("fs_read", use("file"), use(buffer), usize(0), usize(CHUNK), use("offset"))
+        return io.executor_call("fs_read", use("file"), use(buffer), usize(0), usize(CHUNK), use("offset"))
 
     def half(current, received, next_, next_received):
         """Statements: the next chunk read into `next_` while the `received` bytes of `current` go out, the write under
@@ -771,7 +771,7 @@ def module(builder, mode=APP):
                     None,
                     entry("file", builder.call_method_no_argument(use("opened"), "move")),
                     entry(
-                        "err",
+                        "error",
                         builder.sequence(
                             kit.if_else(
                                 kit.equal(use("opened"), kit.lower_field("uv", "e_mfile")),
@@ -785,7 +785,9 @@ def module(builder, mode=APP):
             ),
             # Where the descriptor really is (symbolic links followed): inside the root, or refused.
             let("proc_path", text("string_proc_fd")),
-            http_glue.push_u64(use("proc_path"), kit.numeric_cast(io.ex("file_fd", use("file")), "t_u64")),
+            http_glue.push_u64(
+                use("proc_path"), kit.numeric_cast(io.executor_call("file_descriptor", use("file")), "t_u64")
+            ),
             let("real_length", io.real_path(use("proc_path"), use("real_path_buffer"))),
             kit.if_(kit.less(use("real_length"), builder.number(0)), fail(404)),
             kit.if_(
@@ -824,8 +826,8 @@ def module(builder, mode=APP):
             kit.if_(
                 builder.not_(use("head_only")),
                 # Chunk by chunk, two buffers: the next read runs while the previous chunk goes out.
-                let("first_buffer", io.ex("buf_new", usize(CHUNK))),
-                let("second_buffer", io.ex("buf_new", usize(CHUNK))),
+                let("first_buffer", io.executor_call("buffer_new", usize(CHUNK))),
+                let("second_buffer", io.executor_call("buffer_new", usize(CHUNK))),
                 let("offset", kit.number(0, "t_i64")),
                 let(
                     "first_received",
@@ -869,7 +871,7 @@ def module(builder, mode=APP):
         )
 
     handler = builder.sequence(
-        let("real_path_buffer", io.ex("buf_new", usize(PATH_MAX))),
+        let("real_path_buffer", io.executor_call("buffer_new", usize(PATH_MAX))),
         *http_glue.texts_let("get", "head", "index", *["extension_%d" % i for i in range(len(CONTENT_TYPES))]),
         kit.loop(
             "requests",
@@ -889,7 +891,7 @@ def module(builder, mode=APP):
             None,
         ),
     )
-    tasks.coro(builder, kit, top, "handler", ["connection", "root", "timeout"], "handler_function_type", handler)
+    tasks.coroutine(builder, kit, top, "handler", ["connection", "root", "timeout"], "handler_function_type", handler)
 
     # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
     # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
@@ -913,7 +915,7 @@ def module(builder, mode=APP):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.ex("tcp_new", builder.tuple())),
+            let("tcp_stream", io.executor_call("tcp_new", builder.tuple())),
             let("accept_status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("accept_status"), builder.number(0)),
@@ -922,7 +924,7 @@ def module(builder, mode=APP):
                 io.append(use("message"), use("error_text"), libc_call("strlen", use("error_text"))),
                 push_byte(use("message"), "\n"),
                 http_glue.print_("message"),
-                io.await_op(io.ex("sleep", u64(ACCEPT_RETRY_MS))),
+                io.await_operation(io.executor_call("sleep", u64(ACCEPT_RETRY_MS))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -943,7 +945,7 @@ def module(builder, mode=APP):
         ),
     )
     acceptor = builder.sequence(
-        let("real_path_buffer", io.ex("buf_new", usize(PATH_MAX))),
+        let("real_path_buffer", io.executor_call("buffer_new", usize(PATH_MAX))),
         let("dot", text("string_dot")),
         let("real_length", io.real_path(use("dot"), use("real_path_buffer"))),
         kit.if_else(
@@ -952,16 +954,18 @@ def module(builder, mode=APP):
                 let("message", text("string_root_failed")),
                 http_glue.print_("message"),
                 kit.set(kit.at(kit.global_pointer("exit_status")), i32(1)),
-                io.ex("stop", builder.tuple()),
+                io.executor_call("stop", builder.tuple()),
             ),
             accepting,
         ),
     )
-    tasks.coro(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
+    tasks.coroutine(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
 
     # stopper(signum): once the signal comes, the executor stops.
-    stopper = builder.sequence(io.await_op(io.ex("signal", use("signal_number"))), io.ex("stop", builder.tuple()))
-    tasks.coro(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
+    stopper = builder.sequence(
+        io.await_operation(io.executor_call("signal", use("signal_number"))), io.executor_call("stop", builder.tuple())
+    )
+    tasks.coroutine(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
 
     body = tasks.main_body(
         builder,
@@ -969,11 +973,11 @@ def module(builder, mode=APP):
         http_glue.sigpipe_ignored(),
         *http_glue.environment_u64("port", DEFAULT_PORT, 1, PORT_MAX, "string_port_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("listener", io.ex("tcp_new", builder.tuple())),
+        let("listener", io.executor_call("tcp_new", builder.tuple())),
         let("any", text("string_any")),
         let(
             "listen_status",
-            io.ex("tcp_listen", use("listener"), use("any"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)),
+            io.executor_call("tcp_listen", use("listener"), use("any"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)),
         ),
         kit.if_(
             kit.less(use("listen_status"), builder.number(0)),
@@ -995,7 +999,7 @@ def module(builder, mode=APP):
         ),
         tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_term")),
         tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_int")),
-        let("run_status", io.ex("run", builder.tuple())),
+        let("run_status", io.executor_call("run", builder.tuple())),
         # a task that stopped the executor over a failure set the status
         builder.module_builder.return_to(
             "main",

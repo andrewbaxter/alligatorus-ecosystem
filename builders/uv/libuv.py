@@ -221,7 +221,7 @@ def module(builder):
         )
     for name, _ in STRUCTS:
         fields.append(builder.entry(name, builder.use("t_" + name)))
-        fields.append(builder.entry("p_" + name, builder.use("t_p_" + name)))
+        fields.append(builder.entry("pointer_" + name, builder.use("t_p_" + name)))
     for name, value in CONSTANTS:
         fields.append(builder.entry(name, builder.number(value)))
     top.append(builder.return_(builder.record(*fields)))

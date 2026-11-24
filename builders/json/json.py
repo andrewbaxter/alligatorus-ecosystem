@@ -134,7 +134,7 @@ WRITE_OPS = ["write", "writer"]
 
 def _operation(builder, name):
     """The caller's op (a value in the caller's context), grafted into the generated code."""
-    return graft(builder, builder.use("op_" + name))
+    return graft(builder, builder.use("operation_" + name))
 
 
 def _statement(builder, call):
@@ -150,7 +150,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
     llvm's host_compose), the caller runs `codes` once."""
     out.append(
         builder.let(
-            prefix + "_rk",
+            prefix + "_record_aspect",
             aspect_lookup(
                 builder, xx(builder), code_value_value_type(builder, code_value), aspect_interface(builder, "record")
             ),
@@ -158,7 +158,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
     )
     out.append(
         builder.if_only(
-            builder.not_(builder.field(builder.use(prefix + "_rk"), "is_some")),
+            builder.not_(builder.field(builder.use(prefix + "_record_aspect"), "is_some")),
             return_method(
                 builder,
                 error_code_value(
@@ -176,7 +176,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
                 builder,
                 aspect_interface(builder, "record"),
                 "take_fields",
-                builder.field(builder.use(prefix + "_rk"), "value"),
+                builder.field(builder.use(prefix + "_record_aspect"), "value"),
                 builder.record(
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
@@ -223,24 +223,24 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
 
 
 def take_argument(builder, out, names):
-    """Binds `op_<name>` to the code value of each named field of the argument record, code-free; the argument's
-    code and the fields' are gathered in `__opc` (`ops_module` runs them before the staged body's)."""
-    out.append(builder.let("__opc", builder.list_new(code_type(builder))))
-    out.append(builder.let("argv", argument(builder, "argument")))
+    """Binds `operation_<name>` to the code value of each named field of the argument record, code-free; the argument's
+    code and the fields' are gathered in `__operation_codes` (`ops_module` runs them before the staged body's)."""
+    out.append(builder.let("__operation_codes", builder.list_new(code_type(builder))))
+    out.append(builder.let("argument_value", argument(builder, "argument")))
     out.append(
         builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
             return_method(builder, error_code_value(builder, loc(builder), "json: the argument has no value")),
         )
     )
-    out.append(builder.push(builder.use("__opc"), code_value_code(builder, builder.use("argv"))))
-    take_fields(builder, out, builder.use("argv"), names, "op_", "__opc")
+    out.append(builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("argument_value"))))
+    take_fields(builder, out, builder.use("argument_value"), names, "operation_", "__operation_codes")
 
 
 def ops_module(builder, qualifier, entries, extra=None):
     """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
-    jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `op_<op>` to its
-    argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
+    jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `operation_<op>` to
+    its argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
     event fields), and stages `code()` in the caller's context. The module yields them by name."""
     extra = {} if extra is None else extra
     top = [builder.let("definer", builder.define()), builder.option_type_let()]
@@ -251,7 +251,7 @@ def ops_module(builder, qualifier, entries, extra=None):
             prelude.extend(extra[name]())
         staged_code = code()
         staged = const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged_code))
-        # the argument's and the ops' code (`__opc`, take_argument) runs before the staged body's
+        # the argument's and the ops' code (`__operation_codes`, take_argument) runs before the staged body's
         const_function(
             builder,
             top,
@@ -260,10 +260,10 @@ def ops_module(builder, qualifier, entries, extra=None):
             body(
                 builder,
                 *prelude,
-                builder.let("__r", unwrap_code_value_method(builder, staged)),
-                builder.push(builder.use("__opc"), code_value_code(builder, builder.use("__r"))),
+                builder.let("__result", unwrap_code_value_method(builder, staged)),
+                builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("__result"))),
                 builder.let(
-                    "__c",
+                    "__code",
                     unwrap_method(
                         builder,
                         interface_call(
@@ -272,7 +272,8 @@ def ops_module(builder, qualifier, entries, extra=None):
                             "seq",
                             builder.field(xx(builder), "target"),
                             builder.record(
-                                builder.entry("loc", loc(builder)), builder.entry("entries", builder.use("__opc"))
+                                builder.entry("loc", loc(builder)),
+                                builder.entry("entries", builder.use("__operation_codes")),
                             ),
                         ),
                         builder.module_builder.types_code_value(),
@@ -283,9 +284,11 @@ def ops_module(builder, qualifier, entries, extra=None):
                     ok_code_value(
                         builder,
                         builder.if_else(
-                            code_value_has_value(builder, builder.use("__r")),
-                            code_value_of(builder, builder.use("__c"), code_value_value(builder, builder.use("__r"))),
-                            code_value_no_value(builder, builder.use("__c")),
+                            code_value_has_value(builder, builder.use("__result")),
+                            code_value_of(
+                                builder, builder.use("__code"), code_value_value(builder, builder.use("__result"))
+                            ),
+                            code_value_no_value(builder, builder.use("__code")),
                         ),
                     ),
                 ),
@@ -1050,7 +1053,7 @@ def _write_string(builder, is_key):
 def _next_event_fields(builder):
     """`next`'s event constructors: `event_<event>` for each field of the `event` op."""
     out = []
-    take_fields(builder, out, builder.use("op_event"), EVENTS, "event_")
+    take_fields(builder, out, builder.use("operation_event"), EVENTS, "event_")
     return out
 
 

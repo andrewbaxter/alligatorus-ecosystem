@@ -18,7 +18,7 @@ LABEL = "check"
 
 def operand(builder, name):
     """The caller's operand `name`, grafted into the check's code."""
-    return graft(builder, builder.use("op_" + name))
+    return graft(builder, builder.use("operation_" + name))
 
 
 def typed_constant(builder, value, type_operand="type"):
