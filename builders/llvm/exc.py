@@ -105,7 +105,7 @@ def exception_slot(builder, module, label, type_):
 
 
 def throw_instruction(builder, loc_, exception):
-    return llvm_ir._instruction(builder, loc_, "throw", entry("exc", exception))
+    return llvm_ir._instruction(builder, loc_, "throw", entry("exception", exception))
 
 
 def transfer(builder, out, destination, exception, module, loc_):
@@ -279,21 +279,21 @@ def host_definitions(builder, statements):
                         "exception_check",
                         builder.sequence(
                             builder.let("label_continue", llvm_ir._fresh_label(builder, argument(builder, "mod"))),
-                            builder.let("exc", parameter_field(builder, "exc")),
+                            builder.let("exception_value", parameter_field(builder, "exception")),
                             push(
                                 builder,
                                 builder.use("out"),
                                 llvm_ir._instruction_bare(
                                     builder,
                                     "store",
-                                    entry("val", builder.use("exc")),
+                                    entry("value", builder.use("exception_value")),
                                     entry(
-                                        "ptr",
+                                        "pointer",
                                         exception_slot(
                                             builder,
                                             argument(builder, "mod"),
                                             argument(builder, "label"),
-                                            llvm_ir._value_type_of(builder, builder.use("exc")),
+                                            llvm_ir._value_type_of(builder, builder.use("exception_value")),
                                         ),
                                     ),
                                 ),
@@ -304,9 +304,9 @@ def host_definitions(builder, statements):
                                 llvm_ir._instruction_bare(
                                     builder,
                                     "br_conditional",
-                                    entry("cond", parameter_field(builder, "flag")),
-                                    entry("t", argument(builder, "label")),
-                                    entry("f", builder.use("label_continue")),
+                                    entry("condition", parameter_field(builder, "flag")),
+                                    entry("label_true", argument(builder, "label")),
+                                    entry("label_false", builder.use("label_continue")),
                                 ),
                             ),
                             push(
@@ -353,9 +353,9 @@ def host_definitions(builder, statements):
                                 llvm_ir._instruction_bare(
                                     builder,
                                     "br_conditional",
-                                    entry("cond", parameter_field(builder, "flag")),
-                                    entry("t", builder.use("label_throw")),
-                                    entry("f", builder.use("label_continue")),
+                                    entry("condition", parameter_field(builder, "flag")),
+                                    entry("label_true", builder.use("label_throw")),
+                                    entry("label_false", builder.use("label_continue")),
                                 ),
                             ),
                             push(
@@ -373,7 +373,7 @@ def host_definitions(builder, statements):
                                         "k",
                                         builder.call(
                                             builder.lower_use("instruction_throw"),
-                                            builder.record(entry("exc", parameter_field(builder, "exc"))),
+                                            builder.record(entry("exception", parameter_field(builder, "exception"))),
                                         ),
                                     ),
                                     entry(
@@ -418,9 +418,9 @@ def host_definitions(builder, statements):
             "insertvalue",
             entry("res", aggregate_value(result)),
             entry("ty", argument(builder, "abi")),
-            entry("agg", aggregate_option),
-            entry("val", value),
-            entry("idx", index),
+            entry("aggregate", aggregate_option),
+            entry("value", value),
+            entry("index", index),
         )
 
     def aggregate_value(register):
@@ -470,7 +470,7 @@ def host_definitions(builder, statements):
                                 argument(builder, "loc"),
                                 "ret",
                                 entry(
-                                    "val",
+                                    "value",
                                     builder.option_some(
                                         lowered_object_type(builder, "llvm_value"),
                                         aggregate_value(builder.use("aggregate_part")),
@@ -490,7 +490,7 @@ def host_definitions(builder, statements):
                             argument(builder, "loc"),
                             "ret",
                             entry(
-                                "val",
+                                "value",
                                 builder.option_some(
                                     lowered_object_type(builder, "llvm_value"),
                                     aggregate_value(builder.use("aggregate_flag")),
@@ -523,13 +523,13 @@ def host_definitions(builder, statements):
                     builder.call_method(builder.use("instruction"), "k", builder.tuple()),
                     "p",
                     push(builder, builder.use("out"), builder.use("instruction")),
-                    entry("ret", exit_statements("false", parameter_field(builder, "val"), builder.int_of(1))),
+                    entry("ret", exit_statements("false", parameter_field(builder, "value"), builder.int_of(1))),
                     entry(
                         "throw",
                         exit_statements(
                             "true",
                             builder.option_some(
-                                lowered_object_type(builder, "llvm_value"), parameter_field(builder, "exc")
+                                lowered_object_type(builder, "llvm_value"), parameter_field(builder, "exception")
                             ),
                             builder.use("exception_index"),
                         ),

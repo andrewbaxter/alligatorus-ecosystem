@@ -1548,7 +1548,7 @@ def _dependency_instruction(builder, variant, *fields):
             builder.call(builder.lower_use("metadata_dependency"), builder.record(builder.entry("dep", dependency))),
         ),
     )
-    return _instruction_bare(builder, "metadata", builder.entry("meta", metadata))
+    return _instruction_bare(builder, "metadata", builder.entry("metadata", metadata))
 
 
 def _code_of(builder, instructions):
@@ -1600,7 +1600,7 @@ def _value_type_of(builder, value):
 
 
 def _store_instruction(builder, loc_, value, pointer):
-    return _instruction(builder, loc_, "store", builder.entry("val", value), builder.entry("ptr", pointer))
+    return _instruction(builder, loc_, "store", builder.entry("value", value), builder.entry("pointer", pointer))
 
 
 def _label_instruction(builder, name):
@@ -1620,9 +1620,9 @@ def _instruction_binary_operator_i64(builder, loc_, result, operator_, left, rig
             loc_,
             "binary_operator",
             builder.entry("res", _llvm_value_new(builder, builder.use("i64"), builder.use(result))),
-            builder.entry("op", builder.string(operator_)),
-            builder.entry("a", _llvm_value_new(builder, builder.use("i64"), left)),
-            builder.entry("b", _llvm_value_new(builder, builder.use("i64"), right)),
+            builder.entry("operator", builder.string(operator_)),
+            builder.entry("left", _llvm_value_new(builder, builder.use("i64"), left)),
+            builder.entry("right", _llvm_value_new(builder, builder.use("i64"), right)),
         ),
     )
 
@@ -1633,7 +1633,7 @@ def _load_instruction(builder, loc_, result, type_, pointer):
         loc_,
         "load",
         builder.entry("res", _llvm_value_new(builder, type_, result)),
-        builder.entry("ptr", pointer),
+        builder.entry("pointer", pointer),
     )
 
 
@@ -1914,8 +1914,8 @@ def _float_constrained_instruction(builder, name, result_type, arguments, metada
         builder.entry("res", _llvm_value_new(builder, result_type, builder.use("register"))),
         builder.entry("name", name),
         builder.entry("ret", result_type),
-        builder.entry("args", builder.list_new(lowered_object_type(builder, "llvm_value"), *arguments)),
-        builder.entry("meta", metadata),
+        builder.entry("arguments", builder.list_new(lowered_object_type(builder, "llvm_value"), *arguments)),
+        builder.entry("metadata", metadata),
     )
 
 
@@ -2109,11 +2109,11 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                                         loc(builder),
                                         "br_conditional",
                                         builder.entry(
-                                            "cond",
+                                            "condition",
                                             _llvm_value_of(builder, builder.field(builder.use("condition_o"), "value")),
                                         ),
-                                        builder.entry("t", builder.use("then_label")),
-                                        builder.entry("f", builder.use("next_label")),
+                                        builder.entry("label_true", builder.use("then_label")),
+                                        builder.entry("label_false", builder.use("next_label")),
                                     ),
                                 ),
                             ),
@@ -2565,9 +2565,9 @@ def _component_of(builder, loc_, module_, type_, llvm_value, index, element_type
                         ),
                     ),
                     builder.entry("base", type_),
-                    builder.entry("ptr", _value_memory(builder, llvm_value)),
+                    builder.entry("pointer", _value_memory(builder, llvm_value)),
                     builder.entry(
-                        "idx",
+                        "indices",
                         builder.list_new(
                             lowered_object_type(builder, "llvm_value"),
                             _llvm_value_new(builder, i32, builder.string_constant("0")),
@@ -2584,8 +2584,8 @@ def _component_of(builder, loc_, module_, type_, llvm_value, index, element_type
                     loc_,
                     "extractvalue",
                     builder.entry("res", _llvm_value_new(builder, element_type, builder.use("component_ssa"))),
-                    builder.entry("agg", llvm_value),
-                    builder.entry("idx", index),
+                    builder.entry("aggregate", llvm_value),
+                    builder.entry("index", index),
                 ),
             ),
         ),
@@ -2631,9 +2631,9 @@ def _insert_chain(builder, loc_, module_, type_, part_values):
                         "insertvalue",
                         builder.entry("res", _llvm_value_new(builder, type_, builder.use("register"))),
                         builder.entry("ty", type_),
-                        builder.entry("agg", builder.use("previous")),
-                        builder.entry("val", builder.use("part_value")),
-                        builder.entry("idx", builder.field(builder.use("aggregate_index"), "v")),
+                        builder.entry("aggregate", builder.use("previous")),
+                        builder.entry("value", builder.use("part_value")),
+                        builder.entry("index", builder.field(builder.use("aggregate_index"), "v")),
                     ),
                 ),
                 builder.module_builder.set(
@@ -3416,9 +3416,9 @@ def _composite_type_object(builder, out):
                                 ),
                             ),
                             builder.entry("base", outer(builder)),
-                            builder.entry("ptr", _value_memory(builder, builder.use("self_value"))),
+                            builder.entry("pointer", _value_memory(builder, builder.use("self_value"))),
                             builder.entry(
-                                "idx",
+                                "indices",
                                 builder.list_new(
                                     lowered_object_type(builder, "llvm_value"),
                                     _llvm_value_new(builder, i32, builder.string_constant("0")),
@@ -3448,8 +3448,8 @@ def _composite_type_object(builder, out):
                     loc(builder),
                     "extractvalue",
                     builder.entry("res", _llvm_value_new(builder, element_type, builder.use("register"))),
-                    builder.entry("agg", builder.use("self_value")),
-                    builder.entry("idx", index),
+                    builder.entry("aggregate", builder.use("self_value")),
+                    builder.entry("index", index),
                 ),
             ),
             return_method(
@@ -5343,7 +5343,7 @@ def _define_asm_type(builder, statements):
             builder.entry("res", result),
             builder.entry("ret", return_type),
             builder.entry("callee", builder.use("asm_callee")),
-            builder.entry("args", builder.use("args")),
+            builder.entry("arguments", builder.use("args")),
             builder.entry("indirect", inner_field(builder, "indirect")),
         ),
     )
@@ -5818,16 +5818,16 @@ def _llvm_module_new_statements(builder, id_expr, sip):
                 builder,
                 "llvm_target",
                 builder.entry("mod", builder.use("m")),
-                builder.entry("fret", builder.option_none(builder.module_builder.eval_type())),
+                builder.entry("function_result", builder.option_none(builder.module_builder.eval_type())),
             ),
         ),
-        builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
+        builder.let("evaluation_context", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
             "module_scope",
             builder.call(
                 builder.eval_builtin("scope"),
                 builder.record(
-                    builder.entry("vx", builder.use("vx")),
+                    builder.entry("vx", builder.use("evaluation_context")),
                     builder.entry(
                         "entries",
                         builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_binding()),
@@ -5845,7 +5845,7 @@ def _llvm_module_new_statements(builder, id_expr, sip):
                         "target",
                         builder.module_builder.as_(builder.use("module_target"), builder.module_builder.eval_target()),
                     ),
-                    builder.entry("vx", builder.use("vx")),
+                    builder.entry("vx", builder.use("evaluation_context")),
                     builder.entry("exception_type", builder.module_builder.option_none_type()),
                 ),
             ),
@@ -5963,8 +5963,8 @@ def _function_call_implementation(
                 loc(builder),
                 "call",
                 builder.entry("res", result),
-                builder.entry("fn", builder.use("function_value")),
-                builder.entry("args", builder.use("args")),
+                builder.entry("function", builder.use("function_value")),
+                builder.entry("arguments", builder.use("args")),
             )
 
     def extract_value(result, aggregate, index):
@@ -5973,8 +5973,8 @@ def _function_call_implementation(
             loc(builder),
             "extractvalue",
             builder.entry("res", result),
-            builder.entry("agg", aggregate),
-            builder.entry("idx", index),
+            builder.entry("aggregate", aggregate),
+            builder.entry("index", index),
         )
 
     def throwing_call(value_result):
@@ -6027,7 +6027,7 @@ def _function_call_implementation(
                     loc(builder),
                     "exception_check",
                     builder.entry("flag", builder.use("flag_value")),
-                    builder.entry("exc", builder.use("exception_value")),
+                    builder.entry("exception", builder.use("exception_value")),
                 ),
             ),
             builder.match_of(
@@ -6535,7 +6535,7 @@ def _function_method(builder, statements, is_coroutine):
                 ),
             ),
             builder.let(
-                "fret",
+                "function_result_type",
                 aspect_call(
                     builder, inner_field(builder, "xx", "value"), argument(builder, "ty"), "aspect_function", "ret"
                 ),
@@ -6550,7 +6550,10 @@ def _function_method(builder, statements, is_coroutine):
             builder.let(
                 "abi",
                 exc.abi_result(
-                    builder, inner_field(builder, "xx", "value"), builder.use("fret"), builder.use("throws")
+                    builder,
+                    inner_field(builder, "xx", "value"),
+                    builder.use("function_result_type"),
+                    builder.use("throws"),
                 ),
             ),
             count_let(builder, "sstart"),
@@ -6576,14 +6579,17 @@ def _function_method(builder, statements, is_coroutine):
             # The parameter stores: a plain function's body starts with them; a coroutine's `init` holds them.
             *([builder.let("pre", _instructions_new(builder))] if is_coroutine else []),
             # The function's own context first: its parameters bind in its body scope, not the module's.
-            builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
+            builder.let("evaluation_context", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
             builder.let(
-                "tgt",
+                "function_target",
                 construct(
                     builder,
                     "llvm_target",
                     builder.entry("mod", outer(builder)),
-                    builder.entry("fret", builder.option_some(builder.module_builder.eval_type(), builder.use("fret"))),
+                    builder.entry(
+                        "function_result",
+                        builder.option_some(builder.module_builder.eval_type(), builder.use("function_result_type")),
+                    ),
                 ),
             ),
             builder.let(
@@ -6596,7 +6602,7 @@ def _function_method(builder, statements, is_coroutine):
                             builder.call(
                                 builder.eval_builtin("scope"),
                                 builder.record(
-                                    builder.entry("vx", builder.use("vx")),
+                                    builder.entry("vx", builder.use("evaluation_context")),
                                     builder.entry(
                                         "entries",
                                         builder.map_new(
@@ -6609,9 +6615,11 @@ def _function_method(builder, statements, is_coroutine):
                         ),
                         builder.entry(
                             "target",
-                            builder.module_builder.as_(builder.use("tgt"), builder.module_builder.eval_target()),
+                            builder.module_builder.as_(
+                                builder.use("function_target"), builder.module_builder.eval_target()
+                            ),
                         ),
-                        builder.entry("vx", builder.use("vx")),
+                        builder.entry("vx", builder.use("evaluation_context")),
                         builder.entry("exception_type", builder.use("throws")),
                     ),
                 ),
@@ -6712,7 +6720,7 @@ def _function_method(builder, statements, is_coroutine):
             ),
             return_gathered("__parameter_failures"),
             builder.let(
-                "sc",
+                "body_scope",
                 builder.call(
                     builder.eval_builtin("scope_nested"),
                     builder.record(
@@ -6722,16 +6730,18 @@ def _function_method(builder, statements, is_coroutine):
                 ),
             ),
             builder.let(
-                "ctx",
+                "body_context",
                 builder.call(
                     builder.eval_builtin("expr_context"),
                     builder.record(
-                        builder.entry("scope", builder.use("sc")),
+                        builder.entry("scope", builder.use("body_scope")),
                         builder.entry(
                             "target",
-                            builder.module_builder.as_(builder.use("tgt"), builder.module_builder.eval_target()),
+                            builder.module_builder.as_(
+                                builder.use("function_target"), builder.module_builder.eval_target()
+                            ),
                         ),
-                        builder.entry("vx", builder.use("vx")),
+                        builder.entry("vx", builder.use("evaluation_context")),
                         builder.entry("exception_type", builder.use("throws")),
                     ),
                 ),
@@ -6751,29 +6761,37 @@ def _function_method(builder, statements, is_coroutine):
                 else []
             ),
             builder.let(
-                "r",
+                "body_result",
                 _unwrap_result(
                     builder,
                     builder.call(
                         builder.module_builder.eval_const_eval_function(),
                         builder.record(
-                            builder.entry("xx", builder.use("ctx")), builder.entry("staged", argument(builder, "body"))
+                            builder.entry("xx", builder.use("body_context")),
+                            builder.entry("staged", argument(builder, "body")),
                         ),
                     ),
                 ),
             ),
-            builder.let("ended", code_value_ended(builder, builder.use("r"))),
+            builder.let("ended", code_value_ended(builder, builder.use("body_result"))),
             target_mb.function_result_check(
                 builder,
-                builder.use("ctx"),
+                builder.use("body_context"),
                 builder.use("loc"),
-                builder.use("r"),
+                builder.use("body_result"),
                 lambda errs: return_method(builder, builder.eresult_errors(result_type, errs)),
             ),
-            builder.let("is_void", has_aspect(builder, builder.use("ctx"), builder.use("fret"), "aspect_void")),
+            builder.let(
+                "is_void",
+                has_aspect(builder, builder.use("body_context"), builder.use("function_result_type"), "aspect_void"),
+            ),
             # The body's result (its last value, or what its returns yielded) is cast to the declared result type.
             builder.if_only(
-                and_bool(builder, builder.use("is_void"), _is_llvm(builder, builder.use("ctx"), builder.use("r"))),
+                and_bool(
+                    builder,
+                    builder.use("is_void"),
+                    _is_llvm(builder, builder.use("body_context"), builder.use("body_result")),
+                ),
                 return_method(
                     builder,
                     builder.eresult_error(
@@ -6788,7 +6806,9 @@ def _function_method(builder, statements, is_coroutine):
                     builder,
                     builder.not_(builder.use("is_void")),
                     or_bool(
-                        builder, builder.not_(builder.use("ended")), code_value_has_value(builder, builder.use("r"))
+                        builder,
+                        builder.not_(builder.use("ended")),
+                        code_value_has_value(builder, builder.use("body_result")),
                     ),
                 ),
             ),
@@ -6800,7 +6820,7 @@ def _function_method(builder, statements, is_coroutine):
                     and_bool(
                         builder,
                         builder.not_(builder.use("ended")),
-                        builder.not_(code_value_has_value(builder, builder.use("r"))),
+                        builder.not_(code_value_has_value(builder, builder.use("body_result"))),
                     ),
                 ),
                 return_method(
@@ -6811,7 +6831,7 @@ def _function_method(builder, statements, is_coroutine):
                         builder.concatenate(
                             builder.string("function body yields no value but the function returns "),
                             interface_call_no_argument(
-                                builder, builder.module_builder.eval_type(), "desc", builder.use("fret")
+                                builder, builder.module_builder.eval_type(), "desc", builder.use("function_result_type")
                             ),
                         ),
                     ),
@@ -6822,11 +6842,11 @@ def _function_method(builder, statements, is_coroutine):
             tm.part_option(
                 builder,
                 "__result_failures",
-                "v",
+                "result_value",
                 code_value_type(builder),
                 lambda v_fail: [
                     builder.let(
-                        "v",
+                        "result_value",
                         tm.unwrap_or(
                             builder,
                             builder.if_else(
@@ -6835,15 +6855,15 @@ def _function_method(builder, statements, is_coroutine):
                                     builder,
                                     _operand(
                                         builder,
-                                        builder.use("ctx"),
+                                        builder.use("body_context"),
                                         builder.use("loc"),
                                         outer(builder),
-                                        builder.use("fret"),
-                                        builder.use("r"),
+                                        builder.use("function_result_type"),
+                                        builder.use("body_result"),
                                     ),
                                     code_value_type(builder),
                                 ),
-                                ok_code_value(builder, builder.use("r")),
+                                ok_code_value(builder, builder.use("body_result")),
                             ),
                             v_fail,
                         ),
@@ -6870,7 +6890,7 @@ def _function_method(builder, statements, is_coroutine):
                                 builder.call(
                                     builder.eval_builtin("drop_scope"),
                                     builder.record(
-                                        builder.entry("xx", builder.use("ctx")),
+                                        builder.entry("xx", builder.use("body_context")),
                                         builder.entry("loc", builder.use("loc")),
                                         builder.entry("fork", builder.boolean(False)),
                                     ),
@@ -6891,8 +6911,8 @@ def _function_method(builder, statements, is_coroutine):
                 ),
             ),
             return_gathered("__result_failures"),
-            tm.part_value(builder, "v"),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
+            tm.part_value(builder, "result_value"),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("result_value"))),
             builder.if_only(
                 builder.field(builder.use("drop_code_option"), "is_some"),
                 append_code(builder, builder.use("out"), builder.field(builder.use("drop_code_option"), "value")),
@@ -6906,7 +6926,7 @@ def _function_method(builder, statements, is_coroutine):
                         builder,
                         builder.use("loc"),
                         "ret",
-                        builder.entry("val", builder.option_none(lowered_object_type(builder, "llvm_value"))),
+                        builder.entry("value", builder.option_none(lowered_object_type(builder, "llvm_value"))),
                     ),
                 ),
             ),
@@ -6920,9 +6940,10 @@ def _function_method(builder, statements, is_coroutine):
                         builder.use("loc"),
                         "ret",
                         builder.entry(
-                            "val",
+                            "value",
                             builder.option_some(
-                                lowered_object_type(builder, "llvm_value"), _llvm_value_of(builder, builder.use("v"))
+                                lowered_object_type(builder, "llvm_value"),
+                                _llvm_value_of(builder, builder.use("result_value")),
                             ),
                         ),
                     ),
@@ -6936,7 +6957,7 @@ def _function_method(builder, statements, is_coroutine):
                     "p",
                     builder.sequence(),
                     builder.entry(
-                        "metadata", builder.call_method(outer(builder), "meta", parameter_field(builder, "meta"))
+                        "metadata", builder.call_method(outer(builder), "meta", parameter_field(builder, "metadata"))
                     ),
                 ),
             ),
@@ -7106,7 +7127,7 @@ def _function_pointer_dependency_functions(builder, statements):
         code_value_type(builder),
     )
     function_fails(builder, "host_function_pointer_dependency_call")
-    listed_key_type = builder.call_method(builder.use("k0"), "ty", builder.tuple())
+    listed_key_type = builder.call_method(builder.use("listed_key"), "ty", builder.tuple())
     function_implementation(
         builder,
         statements,
@@ -7125,37 +7146,37 @@ def _function_pointer_dependency_functions(builder, statements):
                     ),
                 ),
             ),
-            builder.let("eir", builder.call_method(builder.use("mod"), "ir", argument(builder, "elem"))),
+            builder.let("element_ir", builder.call_method(builder.use("mod"), "ir", argument(builder, "elem"))),
             builder.let("parts", builder.list_new(string_type(builder))),
             # every dependency key's body errors are the call's, all of them together
-            builder.let("__fpc", builder.call(errors_function(builder, "collector"), builder.tuple())),
+            builder.let("__key_errors", builder.call(errors_function(builder, "collector"), builder.tuple())),
             builder.foreach(
                 argument(builder, "keys"),
-                "k0",
+                "listed_key",
                 builder.if_else(
                     has_aspect(builder, xx(builder), listed_key_type, "type_function_dependency_m"),
                     builder.sequence(
                         builder.let(
-                            "__fc",
+                            "__cell",
                             aspect_call(builder, xx(builder), listed_key_type, "type_function_dependency_m", "cell"),
                         ),
                         builder.foreach(
-                            builder.call_method(builder.use("__fc"), "errs", builder.tuple()),
-                            "__fe",
-                            push(builder, builder.use("__fpc"), builder.use("__fe")),
+                            builder.call_method(builder.use("__cell"), "errs", builder.tuple()),
+                            "__error",
+                            push(builder, builder.use("__key_errors"), builder.use("__error")),
                         ),
                         builder.call_method(
                             builder.use("mod"),
                             "use_cell",
                             builder.record(
-                                builder.entry("cell", builder.use("__fc")), builder.entry("loc", loc(builder))
+                                builder.entry("cell", builder.use("__cell")), builder.entry("loc", loc(builder))
                             ),
                         ),
                         push(
                             builder,
                             builder.use("parts"),
                             builder.concatenate(
-                                builder.use("eir"),
+                                builder.use("element_ir"),
                                 builder.string(" @"),
                                 aspect_call(builder, xx(builder), listed_key_type, "type_function_dependency_m", "sym"),
                             ),
@@ -7165,18 +7186,18 @@ def _function_pointer_dependency_functions(builder, statements):
                         builder,
                         builder.use("parts"),
                         builder.concatenate(
-                            builder.use("eir"),
+                            builder.use("element_ir"),
                             builder.string(" "),
                             aspect_call(builder, xx(builder), listed_key_type, "aspect_global", "ref"),
                         ),
                     ),
                 ),
             ),
-            fail_if_any(builder, builder.use("__fpc")),
-            count_let(builder, "n"),
-            count_loop(builder, "n", argument(builder, "keys")),
+            fail_if_any(builder, builder.use("__key_errors")),
+            count_let(builder, "key_count"),
+            count_loop(builder, "key_count", argument(builder, "keys")),
             builder.let(
-                "ref",
+                "array_reference",
                 builder.call_method(
                     builder.use("mod"),
                     "constant_once",
@@ -7189,7 +7210,7 @@ def _function_pointer_dependency_functions(builder, statements):
                                 builder,
                                 "type_array",
                                 builder.entry("elem", argument(builder, "elem")),
-                                builder.entry("count", builder.field(builder.use("n"), "v")),
+                                builder.entry("count", builder.field(builder.use("key_count"), "v")),
                             ),
                         ),
                         builder.entry(
@@ -7208,7 +7229,7 @@ def _function_pointer_dependency_functions(builder, statements):
                     _llvm_value_new(
                         builder,
                         construct(builder, "type_pointer", builder.entry("pointee", argument(builder, "elem"))),
-                        builder.use("ref"),
+                        builder.use("array_reference"),
                     ),
                 )
             ),
@@ -7479,9 +7500,9 @@ def module(builder):
         inner_statements,
         "br_conditional",
         builder.record(
-            builder.entry("cond", _llvm_value_type(builder)),
-            builder.entry("t", string_type(builder)),
-            builder.entry("f", string_type(builder)),
+            builder.entry("condition", _llvm_value_type(builder)),
+            builder.entry("label_true", string_type(builder)),
+            builder.entry("label_false", string_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7489,13 +7510,13 @@ def module(builder):
         inner_statements,
         "switch",
         builder.record(
-            builder.entry("val", _llvm_value_type(builder)),
+            builder.entry("value", _llvm_value_type(builder)),
             builder.entry("default", string_type(builder)),
             builder.entry(
                 "cases",
                 builder.list_type(
                     builder.record(
-                        builder.entry("n", string_type(builder)), builder.entry("label", string_type(builder))
+                        builder.entry("value", string_type(builder)), builder.entry("label", string_type(builder))
                     )
                 ),
             ),
@@ -7507,9 +7528,9 @@ def module(builder):
         "binary_operator",
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
-            builder.entry("op", string_type(builder)),
-            builder.entry("a", _llvm_value_type(builder)),
-            builder.entry("b", _llvm_value_type(builder)),
+            builder.entry("operator", string_type(builder)),
+            builder.entry("left", _llvm_value_type(builder)),
+            builder.entry("right", _llvm_value_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7518,9 +7539,9 @@ def module(builder):
         "compare",
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
-            builder.entry("op", string_type(builder)),
-            builder.entry("a", _llvm_value_type(builder)),
-            builder.entry("b", _llvm_value_type(builder)),
+            builder.entry("operator", string_type(builder)),
+            builder.entry("left", _llvm_value_type(builder)),
+            builder.entry("right", _llvm_value_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7529,8 +7550,8 @@ def module(builder):
         "unary_operator",
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
-            builder.entry("op", string_type(builder)),
-            builder.entry("a", _llvm_value_type(builder)),
+            builder.entry("operator", string_type(builder)),
+            builder.entry("operand", _llvm_value_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7539,8 +7560,8 @@ def module(builder):
         "convert",
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
-            builder.entry("op", string_type(builder)),
-            builder.entry("a", _llvm_value_type(builder)),
+            builder.entry("operator", string_type(builder)),
+            builder.entry("operand", _llvm_value_type(builder)),
             builder.entry("to", eval_type(builder)),
         ),
     )
@@ -7548,13 +7569,15 @@ def module(builder):
         builder,
         inner_statements,
         "load",
-        builder.record(builder.entry("res", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
+        builder.record(builder.entry("res", _llvm_value_type(builder)), builder.entry("pointer", string_type(builder))),
     )
     _define_instruction_variant(
         builder,
         inner_statements,
         "store",
-        builder.record(builder.entry("val", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
+        builder.record(
+            builder.entry("value", _llvm_value_type(builder)), builder.entry("pointer", string_type(builder))
+        ),
     )
     _define_instruction_variant(
         builder,
@@ -7563,8 +7586,8 @@ def module(builder):
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
             builder.entry("base", eval_type(builder)),
-            builder.entry("ptr", string_type(builder)),
-            builder.entry("idx", builder.list_type(object_type(builder, "llvm_value"))),
+            builder.entry("pointer", string_type(builder)),
+            builder.entry("indices", builder.list_type(object_type(builder, "llvm_value"))),
         ),
     )
     _define_instruction_variant(
@@ -7575,10 +7598,10 @@ def module(builder):
             builder.entry("res", _llvm_value_type(builder)),
             builder.entry("ty", eval_type(builder)),
             builder.entry(
-                "agg", builder.call(builder.module_builder.types_option(), object_type(builder, "llvm_value"))
+                "aggregate", builder.call(builder.module_builder.types_option(), object_type(builder, "llvm_value"))
             ),
-            builder.entry("val", _llvm_value_type(builder)),
-            builder.entry("idx", int_type(builder)),
+            builder.entry("value", _llvm_value_type(builder)),
+            builder.entry("index", int_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7587,8 +7610,8 @@ def module(builder):
         "extractvalue",
         builder.record(
             builder.entry("res", _llvm_value_type(builder)),
-            builder.entry("agg", _llvm_value_type(builder)),
-            builder.entry("idx", int_type(builder)),
+            builder.entry("aggregate", _llvm_value_type(builder)),
+            builder.entry("index", int_type(builder)),
         ),
     )
     _define_instruction_variant(
@@ -7597,8 +7620,8 @@ def module(builder):
         "call",
         builder.record(
             builder.entry("res", builder.call(builder.module_builder.types_option(), _llvm_value_type(builder))),
-            builder.entry("fn", _llvm_value_type(builder)),
-            builder.entry("args", builder.list_type(object_type(builder, "llvm_value"))),
+            builder.entry("function", _llvm_value_type(builder)),
+            builder.entry("arguments", builder.list_type(object_type(builder, "llvm_value"))),
         ),
     )
     _define_instruction_variant(
@@ -7607,32 +7630,32 @@ def module(builder):
         "ret",
         builder.record(
             builder.entry(
-                "val", builder.call(builder.module_builder.types_option(), object_type(builder, "llvm_value"))
+                "value", builder.call(builder.module_builder.types_option(), object_type(builder, "llvm_value"))
             )
         ),
     )
     _define_instruction_variant(builder, inner_statements, "trap", builder.tuple())
-    # A coroutine body's suspension point `n` (its state number): `coro_at` splits the body there; a plain function
+    # A coroutine body's suspension point `state` (its state number): `coro_at` splits the body there; a plain function
     # refuses it.
     _define_instruction_variant(
-        builder, inner_statements, "suspend", builder.record(builder.entry("n", int_type(builder)))
+        builder, inner_statements, "suspend", builder.record(builder.entry("state", int_type(builder)))
     )
-    # Exceptions (exc.py): `throw` raises `exc` out of the function (the ABI aggregate, lowered by the function
-    # compile); `excheck` follows a call of a throwing callee: `flag` set means `exc` was thrown (resolved by
-    # `guarded` into a transfer to a landing, or lowered into a `throw`).
+    # Exceptions (exc.py): `throw` raises `exception` out of the function (the ABI aggregate, lowered by the function
+    # compile); `exception_check` follows a call of a throwing callee: `flag` set means `exception` was thrown (resolved
+    # by `guarded` into a transfer to a landing, or lowered into a `throw`).
     _define_instruction_variant(
-        builder, inner_statements, "throw", builder.record(builder.entry("exc", _llvm_value_type(builder)))
+        builder, inner_statements, "throw", builder.record(builder.entry("exception", _llvm_value_type(builder)))
     )
     _define_instruction_variant(
         builder,
         inner_statements,
         "exception_check",
         builder.record(
-            builder.entry("flag", _llvm_value_type(builder)), builder.entry("exc", _llvm_value_type(builder))
+            builder.entry("flag", _llvm_value_type(builder)), builder.entry("exception", _llvm_value_type(builder))
         ),
     )
-    # A constrained float operation (only in a strict function): `@llvm.experimental.constrained.<name>` of `args`
-    # and the `meta` operands (rounding, exception behavior, or a comparison's predicate), yielding `ret`.
+    # A constrained float operation (only in a strict function): `@llvm.experimental.constrained.<name>` of `arguments`
+    # and the `metadata` operands (rounding, exception behavior, or a comparison's predicate), yielding `ret`.
     _define_instruction_variant(
         builder,
         inner_statements,
@@ -7641,8 +7664,8 @@ def module(builder):
             builder.entry("res", _llvm_value_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("ret", eval_type(builder)),
-            builder.entry("args", builder.list_type(object_type(builder, "llvm_value"))),
-            builder.entry("meta", builder.list_type(string_type(builder))),
+            builder.entry("arguments", builder.list_type(object_type(builder, "llvm_value"))),
+            builder.entry("metadata", builder.list_type(string_type(builder))),
         ),
     )
     # A call of inline asm (`callee` its `asm sideeffect "<text>", "<constraints>"` spelling): the arguments at the
@@ -7655,7 +7678,7 @@ def module(builder):
             builder.entry("res", builder.call(builder.module_builder.types_option(), _llvm_value_type(builder))),
             builder.entry("ret", eval_type(builder)),
             builder.entry("callee", string_type(builder)),
-            builder.entry("args", builder.list_type(object_type(builder, "llvm_value"))),
+            builder.entry("arguments", builder.list_type(object_type(builder, "llvm_value"))),
             builder.entry("indirect", builder.list_type(int_type(builder))),
         ),
     )
@@ -7738,7 +7761,10 @@ def module(builder):
     )
     accessor(builder, inner_statements, "metadata", "k", object_type(builder, "metadata_kind"))
     _define_instruction_variant(
-        builder, inner_statements, "metadata", builder.record(builder.entry("meta", object_type(builder, "metadata")))
+        builder,
+        inner_statements,
+        "metadata",
+        builder.record(builder.entry("metadata", object_type(builder, "metadata"))),
     )
     define_object(
         builder,
@@ -7906,7 +7932,7 @@ def module(builder):
             builder.entry("strict", bool_type(builder)),
         ),
     )
-    # `fret`: the declared result type of the function whose body is compiled with it (none for module code).
+    # `function_result`: the declared result type of the function whose body is compiled with it (none for module code).
     define_object(
         builder,
         inner_statements,
@@ -7915,7 +7941,8 @@ def module(builder):
         builder.record(
             builder.entry("mod", _llvm_module_type(builder)),
             builder.entry(
-                "fret", builder.call(builder.module_builder.types_option(), builder.module_builder.eval_type())
+                "function_result",
+                builder.call(builder.module_builder.types_option(), builder.module_builder.eval_type()),
             ),
         ),
     )
@@ -8933,9 +8960,9 @@ def module(builder):
                                         ),
                                     ),
                                     builder.entry("base", argument(builder, "ty")),
-                                    builder.entry("ptr", argument(builder, "ptr")),
+                                    builder.entry("pointer", argument(builder, "ptr")),
                                     builder.entry(
-                                        "idx",
+                                        "indices",
                                         builder.list_new(
                                             lowered_object_type(builder, "llvm_value"),
                                             _llvm_value_new(
@@ -9247,9 +9274,9 @@ def module(builder):
                         builder.entry(
                             "res", _llvm_value_new(builder, argument(builder, "res"), builder.use("register"))
                         ),
-                        builder.entry("op", argument(builder, "op")),
-                        builder.entry("a", _llvm_value_of(builder, builder.use("left"))),
-                        builder.entry("b", _llvm_value_of(builder, builder.use("right"))),
+                        builder.entry("operator", argument(builder, "op")),
+                        builder.entry("left", _llvm_value_of(builder, builder.use("left"))),
+                        builder.entry("right", _llvm_value_of(builder, builder.use("right"))),
                     ),
                 ),
             ),
@@ -9331,7 +9358,7 @@ def module(builder):
                             "res", _llvm_value_new(builder, _integer_type(builder, "i1"), builder.use("register"))
                         ),
                         builder.entry(
-                            "op",
+                            "operator",
                             builder.concatenate(
                                 builder.if_else(
                                     builder.use("is_float"),
@@ -9341,8 +9368,8 @@ def module(builder):
                                 argument(builder, "op"),
                             ),
                         ),
-                        builder.entry("a", _llvm_value_of(builder, builder.use("left"))),
-                        builder.entry("b", _llvm_value_of(builder, builder.use("right"))),
+                        builder.entry("left", _llvm_value_of(builder, builder.use("left"))),
+                        builder.entry("right", _llvm_value_of(builder, builder.use("right"))),
                     ),
                 ),
             ),
@@ -9383,8 +9410,8 @@ def module(builder):
                     loc(builder),
                     "unary_operator",
                     builder.entry("res", _llvm_value_new(builder, argument(builder, "ty"), builder.use("register"))),
-                    builder.entry("op", argument(builder, "op")),
-                    builder.entry("a", _llvm_value_of(builder, builder.use("operand"))),
+                    builder.entry("operator", argument(builder, "op")),
+                    builder.entry("operand", _llvm_value_of(builder, builder.use("operand"))),
                 ),
             ),
             builder.return_(
@@ -9477,9 +9504,9 @@ def module(builder):
                                 ),
                             ),
                             builder.entry("base", argument(builder, "ty")),
-                            builder.entry("ptr", builder.use("place_slot")),
+                            builder.entry("pointer", builder.use("place_slot")),
                             builder.entry(
-                                "idx",
+                                "indices",
                                 builder.list_new(
                                     lowered_object_type(builder, "llvm_value"),
                                     _llvm_value_new(
@@ -9738,8 +9765,8 @@ def module(builder):
                         builder.entry(
                             "res", _llvm_value_new(builder, argument(builder, "to"), builder.use("register"))
                         ),
-                        builder.entry("op", argument(builder, "op")),
-                        builder.entry("a", _llvm_value_of(builder, builder.use("operand"))),
+                        builder.entry("operator", argument(builder, "op")),
+                        builder.entry("operand", _llvm_value_of(builder, builder.use("operand"))),
                         builder.entry("to", argument(builder, "to")),
                     ),
                 ),
@@ -9777,8 +9804,8 @@ def module(builder):
                         ),
                     ),
                     builder.entry("base", argument(builder, "base")),
-                    builder.entry("ptr", argument(builder, "ptr")),
-                    builder.entry("idx", argument(builder, "idx")),
+                    builder.entry("pointer", argument(builder, "ptr")),
+                    builder.entry("indices", argument(builder, "idx")),
                 ),
             ),
             builder.return_(
@@ -10076,9 +10103,9 @@ def module(builder):
                                 ),
                             ),
                             builder.entry("base", argument(builder, "st")),
-                            builder.entry("ptr", argument(builder, "ptr")),
+                            builder.entry("pointer", argument(builder, "ptr")),
                             builder.entry(
-                                "idx",
+                                "indices",
                                 builder.list_new(
                                     lowered_object_type(builder, "llvm_value"),
                                     _llvm_value_new(builder, builder.use("i64"), builder.string("1")),
@@ -10145,9 +10172,9 @@ def module(builder):
                         ),
                     ),
                     builder.entry("base", argument(builder, "st")),
-                    builder.entry("ptr", argument(builder, "ptr")),
+                    builder.entry("pointer", argument(builder, "ptr")),
                     builder.entry(
-                        "idx",
+                        "indices",
                         builder.list_new(
                             lowered_object_type(builder, "llvm_value"),
                             _llvm_value_new(builder, builder.use("i32"), builder.string("0")),
@@ -10177,9 +10204,9 @@ def module(builder):
                         ),
                     ),
                     builder.entry("base", builder.use("after_type")),
-                    builder.entry("ptr", builder.use("after_address")),
+                    builder.entry("pointer", builder.use("after_address")),
                     builder.entry(
-                        "idx",
+                        "indices",
                         builder.list_new(
                             lowered_object_type(builder, "llvm_value"),
                             _llvm_value_new(builder, builder.use("i64"), builder.string("1")),
@@ -10277,9 +10304,9 @@ def module(builder):
                             builder.entry(
                                 "res", _llvm_value_new(builder, builder.use("i64"), builder.use("length_extended"))
                             ),
-                            builder.entry("op", builder.string("zext")),
+                            builder.entry("operator", builder.string("zext")),
                             builder.entry(
-                                "a",
+                                "operand",
                                 _llvm_value_new(builder, builder.use("length_type"), builder.use("length_register")),
                             ),
                             builder.entry("to", builder.use("i64")),
@@ -10299,9 +10326,9 @@ def module(builder):
                     loc(builder),
                     "convert",
                     builder.entry("res", _llvm_value_new(builder, builder.use("i64"), builder.use("pointer_integer"))),
-                    builder.entry("op", builder.string("ptrtoint")),
+                    builder.entry("operator", builder.string("ptrtoint")),
                     builder.entry(
-                        "a",
+                        "operand",
                         _llvm_value_new(
                             builder,
                             construct(builder, "type_pointer", builder.entry("pointee", argument(builder, "st"))),
@@ -10320,9 +10347,9 @@ def module(builder):
                     loc(builder),
                     "convert",
                     builder.entry("res", _llvm_value_new(builder, builder.use("i64"), builder.use("tail_integer"))),
-                    builder.entry("op", builder.string("ptrtoint")),
+                    builder.entry("operator", builder.string("ptrtoint")),
                     builder.entry(
-                        "a",
+                        "operand",
                         _llvm_value_new(
                             builder,
                             construct(builder, "type_pointer", builder.entry("pointee", builder.use("after_type"))),
@@ -10381,9 +10408,9 @@ def module(builder):
                         ),
                     ),
                     builder.entry("base", _integer_type(builder, "i8")),
-                    builder.entry("ptr", argument(builder, "ptr")),
+                    builder.entry("pointer", argument(builder, "ptr")),
                     builder.entry(
-                        "idx",
+                        "indices",
                         builder.list_new(
                             lowered_object_type(builder, "llvm_value"),
                             _llvm_value_new(builder, builder.use("i64"), builder.use("aligned")),
@@ -12114,8 +12141,8 @@ def module(builder):
                     builder.entry(
                         "br_conditional",
                         builder.sequence(
-                            _count_reference(builder, parameter_field(builder, "t")),
-                            _count_reference(builder, parameter_field(builder, "f")),
+                            _count_reference(builder, parameter_field(builder, "label_true")),
+                            _count_reference(builder, parameter_field(builder, "label_false")),
                         ),
                     ),
                     builder.entry(
@@ -12135,11 +12162,13 @@ def module(builder):
                 builder.use("arg"),
                 "current_instruction",
                 builder.sequence(
-                    builder.let("k", builder.call_method(builder.use("current_instruction"), "k", builder.tuple())),
+                    builder.let(
+                        "current_kind", builder.call_method(builder.use("current_instruction"), "k", builder.tuple())
+                    ),
                     builder.if_only(
                         builder.equal(
                             builder.match_of(
-                                builder.use("k"),
+                                builder.use("current_kind"),
                                 "other_kind",
                                 builder.int_of(0),
                                 builder.entry("label", builder.int_of(1)),
@@ -12149,7 +12178,7 @@ def module(builder):
                         _flush_pending(builder),
                     ),
                     builder.match_of(
-                        builder.use("k"),
+                        builder.use("current_kind"),
                         "p",
                         None,
                         builder.entry("metadata", builder.sequence()),
@@ -12220,11 +12249,11 @@ def module(builder):
                             _render_terminator(
                                 builder,
                                 builder.string("  br i1 "),
-                                _value_reference(builder, parameter_field(builder, "cond")),
+                                _value_reference(builder, parameter_field(builder, "condition")),
                                 builder.string(", label %"),
-                                parameter_field(builder, "t"),
+                                parameter_field(builder, "label_true"),
                                 builder.string(", label %"),
-                                parameter_field(builder, "f"),
+                                parameter_field(builder, "label_false"),
                             ),
                         ),
                         builder.entry(
@@ -12232,7 +12261,7 @@ def module(builder):
                             builder.sequence(
                                 builder.let(
                                     "switch_type",
-                                    _ir_of(builder, _value_type_of(builder, parameter_field(builder, "val"))),
+                                    _ir_of(builder, _value_type_of(builder, parameter_field(builder, "value"))),
                                 ),
                                 builder.let("case_lines", builder.list_new(string_type(builder))),
                                 builder.foreach(
@@ -12244,7 +12273,7 @@ def module(builder):
                                         builder.concatenate(
                                             builder.use("switch_type"),
                                             builder.string(" "),
-                                            builder.field(builder.use("switch_case"), "n"),
+                                            builder.field(builder.use("switch_case"), "value"),
                                             builder.string(", label %"),
                                             builder.field(builder.use("switch_case"), "label"),
                                         ),
@@ -12255,7 +12284,7 @@ def module(builder):
                                     builder.string("  switch "),
                                     builder.use("switch_type"),
                                     builder.string(" "),
-                                    _value_reference(builder, parameter_field(builder, "val")),
+                                    _value_reference(builder, parameter_field(builder, "value")),
                                     builder.string(", label %"),
                                     parameter_field(builder, "default"),
                                     builder.string(" [ "),
@@ -12271,13 +12300,13 @@ def module(builder):
                                 builder.string("  "),
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = "),
-                                parameter_field(builder, "op"),
+                                parameter_field(builder, "operator"),
                                 builder.string(" "),
-                                _ir_of(builder, _value_type_of(builder, parameter_field(builder, "a"))),
+                                _ir_of(builder, _value_type_of(builder, parameter_field(builder, "left"))),
                                 builder.string(" "),
-                                _value_reference(builder, parameter_field(builder, "a")),
+                                _value_reference(builder, parameter_field(builder, "left")),
                                 builder.string(", "),
-                                _value_reference(builder, parameter_field(builder, "b")),
+                                _value_reference(builder, parameter_field(builder, "right")),
                             ),
                         ),
                         builder.entry(
@@ -12287,13 +12316,13 @@ def module(builder):
                                 builder.string("  "),
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = "),
-                                parameter_field(builder, "op"),
+                                parameter_field(builder, "operator"),
                                 builder.string(" "),
-                                _ir_of(builder, _value_type_of(builder, parameter_field(builder, "a"))),
+                                _ir_of(builder, _value_type_of(builder, parameter_field(builder, "left"))),
                                 builder.string(" "),
-                                _value_reference(builder, parameter_field(builder, "a")),
+                                _value_reference(builder, parameter_field(builder, "left")),
                                 builder.string(", "),
-                                _value_reference(builder, parameter_field(builder, "b")),
+                                _value_reference(builder, parameter_field(builder, "right")),
                             ),
                         ),
                         builder.entry(
@@ -12303,9 +12332,9 @@ def module(builder):
                                 builder.string("  "),
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = "),
-                                parameter_field(builder, "op"),
+                                parameter_field(builder, "operator"),
                                 builder.string(" "),
-                                _typed_of(builder, parameter_field(builder, "a")),
+                                _typed_of(builder, parameter_field(builder, "operand")),
                             ),
                         ),
                         builder.entry(
@@ -12315,9 +12344,9 @@ def module(builder):
                                 builder.string("  "),
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = "),
-                                parameter_field(builder, "op"),
+                                parameter_field(builder, "operator"),
                                 builder.string(" "),
-                                _typed_of(builder, parameter_field(builder, "a")),
+                                _typed_of(builder, parameter_field(builder, "operand")),
                                 builder.string(" to "),
                                 _ir_of(builder, parameter_field(builder, "to")),
                             ),
@@ -12331,7 +12360,7 @@ def module(builder):
                                 builder.string(" = load "),
                                 _ir_of(builder, _value_type_of(builder, parameter_field(builder, "res"))),
                                 builder.string(", ptr "),
-                                parameter_field(builder, "ptr"),
+                                parameter_field(builder, "pointer"),
                             ),
                         ),
                         builder.entry(
@@ -12339,9 +12368,9 @@ def module(builder):
                             _render_arm(
                                 builder,
                                 builder.string("  store "),
-                                _typed_of(builder, parameter_field(builder, "val")),
+                                _typed_of(builder, parameter_field(builder, "value")),
                                 builder.string(", ptr "),
-                                parameter_field(builder, "ptr"),
+                                parameter_field(builder, "pointer"),
                             ),
                         ),
                         builder.entry(
@@ -12349,7 +12378,7 @@ def module(builder):
                             builder.sequence(
                                 builder.let("parts", builder.list_new(string_type(builder))),
                                 builder.foreach(
-                                    parameter_field(builder, "idx"),
+                                    parameter_field(builder, "indices"),
                                     "index",
                                     push(builder, builder.use("parts"), _typed_of(builder, builder.use("index"))),
                                 ),
@@ -12360,7 +12389,7 @@ def module(builder):
                                     builder.string(" = getelementptr inbounds "),
                                     _ir_of(builder, parameter_field(builder, "base")),
                                     builder.string(", ptr "),
-                                    parameter_field(builder, "ptr"),
+                                    parameter_field(builder, "pointer"),
                                     builder.string(", "),
                                     builder.join(builder.use("parts"), ", "),
                                 ),
@@ -12374,16 +12403,16 @@ def module(builder):
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = insertvalue "),
                                 builder.if_else(
-                                    builder.field(parameter_field(builder, "agg"), "is_some"),
-                                    _typed_of(builder, builder.field(parameter_field(builder, "agg"), "value")),
+                                    builder.field(parameter_field(builder, "aggregate"), "is_some"),
+                                    _typed_of(builder, builder.field(parameter_field(builder, "aggregate"), "value")),
                                     builder.concatenate(
                                         _ir_of(builder, parameter_field(builder, "ty")), builder.string(" undef")
                                     ),
                                 ),
                                 builder.string(", "),
-                                _typed_of(builder, parameter_field(builder, "val")),
+                                _typed_of(builder, parameter_field(builder, "value")),
                                 builder.string(", "),
-                                to_string(builder, parameter_field(builder, "idx")),
+                                to_string(builder, parameter_field(builder, "index")),
                             ),
                         ),
                         builder.entry(
@@ -12393,9 +12422,9 @@ def module(builder):
                                 builder.string("  "),
                                 _value_reference(builder, parameter_field(builder, "res")),
                                 builder.string(" = extractvalue "),
-                                _typed_of(builder, parameter_field(builder, "agg")),
+                                _typed_of(builder, parameter_field(builder, "aggregate")),
                                 builder.string(", "),
-                                to_string(builder, parameter_field(builder, "idx")),
+                                to_string(builder, parameter_field(builder, "index")),
                             ),
                         ),
                         builder.entry(
@@ -12403,7 +12432,7 @@ def module(builder):
                             builder.sequence(
                                 builder.let("parts", builder.list_new(string_type(builder))),
                                 builder.foreach(
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "call_argument",
                                     push(
                                         builder, builder.use("parts"), _typed_of(builder, builder.use("call_argument"))
@@ -12426,10 +12455,10 @@ def module(builder):
                                     builder.call_method(
                                         outer(builder),
                                         "call_signature",
-                                        _value_type_of(builder, parameter_field(builder, "fn")),
+                                        _value_type_of(builder, parameter_field(builder, "function")),
                                     ),
                                     builder.string(" "),
-                                    _value_reference(builder, parameter_field(builder, "fn")),
+                                    _value_reference(builder, parameter_field(builder, "function")),
                                     builder.string("("),
                                     builder.join(builder.use("parts"), ", "),
                                     builder.string(")"),
@@ -12443,8 +12472,8 @@ def module(builder):
                                 builder,
                                 builder.string("  ret "),
                                 builder.if_else(
-                                    builder.field(parameter_field(builder, "val"), "is_some"),
-                                    _typed_of(builder, builder.field(parameter_field(builder, "val"), "value")),
+                                    builder.field(parameter_field(builder, "value"), "is_some"),
+                                    _typed_of(builder, builder.field(parameter_field(builder, "value"), "value")),
                                     builder.string_constant("void"),
                                 ),
                             ),
@@ -12454,14 +12483,14 @@ def module(builder):
                             builder.sequence(
                                 builder.let("parts", builder.list_new(string_type(builder))),
                                 builder.foreach(
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "call_argument",
                                     push(
                                         builder, builder.use("parts"), _typed_of(builder, builder.use("call_argument"))
                                     ),
                                 ),
                                 builder.foreach(
-                                    parameter_field(builder, "meta"),
+                                    parameter_field(builder, "metadata"),
                                     "metadata_argument",
                                     push(
                                         builder,
@@ -12491,7 +12520,7 @@ def module(builder):
                                 builder.let("parts", builder.list_new(string_type(builder))),
                                 builder.let("argument_index", builder.record(builder.entry("i", builder.int_of(0)))),
                                 builder.foreach(
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "call_argument",
                                     builder.sequence(
                                         builder.let(
@@ -15785,12 +15814,12 @@ def module(builder):
                         return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(inner_field(builder, "fret"), "is_some")),
+                        builder.not_(builder.field(inner_field(builder, "function_result"), "is_some")),
                         builder.module_builder.panic(
                             builder.string("function-level return outside a function compile")
                         ),
                     ),
-                    builder.let("result_type", builder.field(inner_field(builder, "fret"), "value")),
+                    builder.let("result_type", builder.field(inner_field(builder, "function_result"), "value")),
                     builder.if_only(
                         has_aspect(builder, xx(builder), builder.use("result_type"), "aspect_void"),
                         builder.sequence(

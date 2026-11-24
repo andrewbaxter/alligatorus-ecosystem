@@ -196,8 +196,8 @@ def host_definitions(builder, statements):
                 builder.call_method(builder.use("arg"), "k", builder.tuple()),
                 "p",
                 builder.sequence(),
-                entry("load", push(builder, out, parameter_field(builder, "ptr"))),
-                entry("store", push(builder, out, parameter_field(builder, "ptr"))),
+                entry("load", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("store", push(builder, out, parameter_field(builder, "pointer"))),
             ),
             builder.return_(out),
         ),
@@ -215,71 +215,75 @@ def host_definitions(builder, statements):
                 None,
                 entry("label", builder.sequence()),
                 entry("br", builder.sequence()),
-                entry("br_conditional", references(parameter_field(builder, "cond"))),
-                entry("switch", references(parameter_field(builder, "val"))),
+                entry("br_conditional", references(parameter_field(builder, "condition"))),
+                entry("switch", references(parameter_field(builder, "value"))),
                 entry(
                     "binary_operator",
                     builder.sequence(
-                        references(parameter_field(builder, "a")), references(parameter_field(builder, "b"))
+                        references(parameter_field(builder, "left")), references(parameter_field(builder, "right"))
                     ),
                 ),
                 entry(
                     "compare",
                     builder.sequence(
-                        references(parameter_field(builder, "a")), references(parameter_field(builder, "b"))
+                        references(parameter_field(builder, "left")), references(parameter_field(builder, "right"))
                     ),
                 ),
-                entry("unary_operator", references(parameter_field(builder, "a"))),
-                entry("convert", references(parameter_field(builder, "a"))),
+                entry("unary_operator", references(parameter_field(builder, "operand"))),
+                entry("convert", references(parameter_field(builder, "operand"))),
                 entry("load", builder.sequence()),
-                entry("store", references(parameter_field(builder, "val"))),
+                entry("store", references(parameter_field(builder, "value"))),
                 entry(
                     "getelementptr",
                     builder.sequence(
-                        push(builder, out, parameter_field(builder, "ptr")),
+                        push(builder, out, parameter_field(builder, "pointer")),
                         builder.foreach(
-                            parameter_field(builder, "idx"), "index_value", references(builder.use("index_value"))
+                            parameter_field(builder, "indices"), "index_value", references(builder.use("index_value"))
                         ),
                     ),
                 ),
                 entry(
                     "insertvalue",
                     builder.sequence(
-                        _option_references_of(builder, parameter_field(builder, "agg"), out, "aggregate"),
-                        references(parameter_field(builder, "val")),
+                        _option_references_of(builder, parameter_field(builder, "aggregate"), out, "aggregate"),
+                        references(parameter_field(builder, "value")),
                     ),
                 ),
-                entry("extractvalue", references(parameter_field(builder, "agg"))),
+                entry("extractvalue", references(parameter_field(builder, "aggregate"))),
                 entry(
                     "call",
                     builder.sequence(
-                        references(parameter_field(builder, "fn")),
+                        references(parameter_field(builder, "function")),
                         builder.foreach(
-                            parameter_field(builder, "args"), "call_argument", references(builder.use("call_argument"))
+                            parameter_field(builder, "arguments"),
+                            "call_argument",
+                            references(builder.use("call_argument")),
                         ),
                     ),
                 ),
                 entry(
                     "float_constrained",
                     builder.foreach(
-                        parameter_field(builder, "args"), "float_argument", references(builder.use("float_argument"))
+                        parameter_field(builder, "arguments"),
+                        "float_argument",
+                        references(builder.use("float_argument")),
                     ),
                 ),
                 entry(
                     "asm",
                     builder.foreach(
-                        parameter_field(builder, "args"), "asm_argument", references(builder.use("asm_argument"))
+                        parameter_field(builder, "arguments"), "asm_argument", references(builder.use("asm_argument"))
                     ),
                 ),
-                entry("ret", _option_references_of(builder, parameter_field(builder, "val"), out, "return_value")),
+                entry("ret", _option_references_of(builder, parameter_field(builder, "value"), out, "return_value")),
                 entry("trap", builder.sequence()),
                 entry("metadata", builder.sequence()),
                 entry("suspend", builder.sequence()),
-                entry("throw", references(parameter_field(builder, "exc"))),
+                entry("throw", references(parameter_field(builder, "exception"))),
                 entry(
                     "exception_check",
                     builder.sequence(
-                        references(parameter_field(builder, "flag")), references(parameter_field(builder, "exc"))
+                        references(parameter_field(builder, "flag")), references(parameter_field(builder, "exception"))
                     ),
                 ),
             ),
@@ -408,16 +412,16 @@ def host_definitions(builder, statements):
                         "br_conditional",
                         rebuilt(
                             "br_conditional",
-                            entry("cond", substitute_value(parameter_field(builder, "cond"))),
-                            entry("t", parameter_field(builder, "t")),
-                            entry("f", parameter_field(builder, "f")),
+                            entry("condition", substitute_value(parameter_field(builder, "condition"))),
+                            entry("label_true", parameter_field(builder, "label_true")),
+                            entry("label_false", parameter_field(builder, "label_false")),
                         ),
                     ),
                     entry(
                         "switch",
                         rebuilt(
                             "switch",
-                            entry("val", substitute_value(parameter_field(builder, "val"))),
+                            entry("value", substitute_value(parameter_field(builder, "value"))),
                             entry("default", parameter_field(builder, "default")),
                             entry("cases", parameter_field(builder, "cases")),
                         ),
@@ -427,9 +431,9 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "binary_operator",
                             entry("res", parameter_field(builder, "res")),
-                            entry("op", parameter_field(builder, "op")),
-                            entry("a", substitute_value(parameter_field(builder, "a"))),
-                            entry("b", substitute_value(parameter_field(builder, "b"))),
+                            entry("operator", parameter_field(builder, "operator")),
+                            entry("left", substitute_value(parameter_field(builder, "left"))),
+                            entry("right", substitute_value(parameter_field(builder, "right"))),
                         ),
                     ),
                     entry(
@@ -437,9 +441,9 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "compare",
                             entry("res", parameter_field(builder, "res")),
-                            entry("op", parameter_field(builder, "op")),
-                            entry("a", substitute_value(parameter_field(builder, "a"))),
-                            entry("b", substitute_value(parameter_field(builder, "b"))),
+                            entry("operator", parameter_field(builder, "operator")),
+                            entry("left", substitute_value(parameter_field(builder, "left"))),
+                            entry("right", substitute_value(parameter_field(builder, "right"))),
                         ),
                     ),
                     entry(
@@ -447,8 +451,8 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "unary_operator",
                             entry("res", parameter_field(builder, "res")),
-                            entry("op", parameter_field(builder, "op")),
-                            entry("a", substitute_value(parameter_field(builder, "a"))),
+                            entry("operator", parameter_field(builder, "operator")),
+                            entry("operand", substitute_value(parameter_field(builder, "operand"))),
                         ),
                     ),
                     entry(
@@ -456,8 +460,8 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "convert",
                             entry("res", parameter_field(builder, "res")),
-                            entry("op", parameter_field(builder, "op")),
-                            entry("a", substitute_value(parameter_field(builder, "a"))),
+                            entry("operator", parameter_field(builder, "operator")),
+                            entry("operand", substitute_value(parameter_field(builder, "operand"))),
                             entry("to", parameter_field(builder, "to")),
                         ),
                     ),
@@ -466,15 +470,15 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "load",
                             entry("res", parameter_field(builder, "res")),
-                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
                         ),
                     ),
                     entry(
                         "store",
                         rebuilt(
                             "store",
-                            entry("val", substitute_value(parameter_field(builder, "val"))),
-                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
+                            entry("value", substitute_value(parameter_field(builder, "value"))),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
                         ),
                     ),
                     entry(
@@ -483,14 +487,14 @@ def host_definitions(builder, statements):
                             "getelementptr",
                             entry("res", parameter_field(builder, "res")),
                             entry("base", parameter_field(builder, "base")),
-                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
                             entry(
-                                "idx",
+                                "indices",
                                 mapped(
                                     builder,
                                     "indices",
                                     _llvm_value_type(builder),
-                                    parameter_field(builder, "idx"),
+                                    parameter_field(builder, "indices"),
                                     "index_value",
                                     substitute_value,
                                 ),
@@ -503,9 +507,9 @@ def host_definitions(builder, statements):
                             "insertvalue",
                             entry("res", parameter_field(builder, "res")),
                             entry("ty", parameter_field(builder, "ty")),
-                            entry("agg", substitute_option(parameter_field(builder, "agg"), "aggregate")),
-                            entry("val", substitute_value(parameter_field(builder, "val"))),
-                            entry("idx", parameter_field(builder, "idx")),
+                            entry("aggregate", substitute_option(parameter_field(builder, "aggregate"), "aggregate")),
+                            entry("value", substitute_value(parameter_field(builder, "value"))),
+                            entry("index", parameter_field(builder, "index")),
                         ),
                     ),
                     entry(
@@ -513,8 +517,8 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "extractvalue",
                             entry("res", parameter_field(builder, "res")),
-                            entry("agg", substitute_value(parameter_field(builder, "agg"))),
-                            entry("idx", parameter_field(builder, "idx")),
+                            entry("aggregate", substitute_value(parameter_field(builder, "aggregate"))),
+                            entry("index", parameter_field(builder, "index")),
                         ),
                     ),
                     entry(
@@ -522,14 +526,14 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "call",
                             entry("res", parameter_field(builder, "res")),
-                            entry("fn", substitute_value(parameter_field(builder, "fn"))),
+                            entry("function", substitute_value(parameter_field(builder, "function"))),
                             entry(
-                                "args",
+                                "arguments",
                                 mapped(
                                     builder,
                                     "call_arguments",
                                     _llvm_value_type(builder),
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "call_argument",
                                     substitute_value,
                                 ),
@@ -544,17 +548,17 @@ def host_definitions(builder, statements):
                             entry("name", parameter_field(builder, "name")),
                             entry("ret", parameter_field(builder, "ret")),
                             entry(
-                                "args",
+                                "arguments",
                                 mapped(
                                     builder,
                                     "float_arguments",
                                     _llvm_value_type(builder),
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "float_argument",
                                     substitute_value,
                                 ),
                             ),
-                            entry("meta", parameter_field(builder, "meta")),
+                            entry("metadata", parameter_field(builder, "metadata")),
                         ),
                     ),
                     entry(
@@ -565,12 +569,12 @@ def host_definitions(builder, statements):
                             entry("ret", parameter_field(builder, "ret")),
                             entry("callee", parameter_field(builder, "callee")),
                             entry(
-                                "args",
+                                "arguments",
                                 mapped(
                                     builder,
                                     "asm_arguments",
                                     _llvm_value_type(builder),
-                                    parameter_field(builder, "args"),
+                                    parameter_field(builder, "arguments"),
                                     "asm_argument",
                                     substitute_value,
                                 ),
@@ -581,19 +585,22 @@ def host_definitions(builder, statements):
                     entry(
                         "ret",
                         rebuilt(
-                            "ret", entry("val", substitute_option(parameter_field(builder, "val"), "return_value"))
+                            "ret", entry("value", substitute_option(parameter_field(builder, "value"), "return_value"))
                         ),
                     ),
                     entry("trap", argument(builder, "instruction")),
                     entry("metadata", argument(builder, "instruction")),
                     entry("suspend", argument(builder, "instruction")),
-                    entry("throw", rebuilt("throw", entry("exc", substitute_value(parameter_field(builder, "exc"))))),
+                    entry(
+                        "throw",
+                        rebuilt("throw", entry("exception", substitute_value(parameter_field(builder, "exception")))),
+                    ),
                     entry(
                         "exception_check",
                         rebuilt(
                             "exception_check",
                             entry("flag", substitute_value(parameter_field(builder, "flag"))),
-                            entry("exc", substitute_value(parameter_field(builder, "exc"))),
+                            entry("exception", substitute_value(parameter_field(builder, "exception"))),
                         ),
                     ),
                 )
@@ -606,7 +613,9 @@ def suspend_instruction(builder, loc_, state_number):
     return construct(
         builder,
         "instruction",
-        entry("k", builder.call(builder.lower_use("instruction_suspend"), builder.record(entry("n", state_number)))),
+        entry(
+            "k", builder.call(builder.lower_use("instruction_suspend"), builder.record(entry("state", state_number)))
+        ),
         entry("loc", builder.option_some(target_mb.loc_type(builder), loc_)),
     )
 
@@ -629,7 +638,7 @@ def glue_of(builder, xx_, loc_):
 def pre_body(builder, unwrap):
     """Statements of the function compile before a coroutine body compiles: `glue0`, the drop glue of the start
     (the parameters)."""
-    return [builder.let("glue0", unwrap(glue_of(builder, builder.use("ctx"), builder.use("loc"))))]
+    return [builder.let("glue0", unwrap(glue_of(builder, builder.use("body_context"), builder.use("loc"))))]
 
 
 def callee_function_type(builder, callee):
@@ -1350,8 +1359,8 @@ def split_tail(builder, ok_type):
                 ),
             ),
             entry("base", builder.use("frame_t")),
-            entry("ptr", builder.string(FRAME)),
-            entry("idx", builder.list_new(llvm_value_type, value_i32(builder.string("0")), value_i32(index))),
+            entry("pointer", builder.string(FRAME)),
+            entry("indices", builder.list_new(llvm_value_type, value_i32(builder.string("0")), value_i32(index))),
         )
 
     def store(value, pointer):
@@ -1361,7 +1370,7 @@ def split_tail(builder, ok_type):
         return llvm_ir._load_instruction(builder, loc_, register, type_, pointer)
 
     def return_instruction(value_option):
-        return llvm_ir._instruction(builder, loc_, "ret", entry("val", value_option))
+        return llvm_ir._instruction(builder, loc_, "ret", entry("value", value_option))
 
     def return_void():
         return return_instruction(builder.option_none(llvm_value_type))
@@ -1375,22 +1384,26 @@ def split_tail(builder, ok_type):
             loc_,
             "compare",
             entry("res", value_i1(register)),
-            entry("op", builder.string("icmp eq")),
-            entry("a", left),
-            entry("b", right),
+            entry("operator", builder.string("icmp eq")),
+            entry("left", left),
+            entry("right", right),
         )
 
     def branch_conditional(condition, true_label, false_label):
         return llvm_ir._instruction_bare(
-            builder, "br_conditional", entry("cond", condition), entry("t", true_label), entry("f", false_label)
+            builder,
+            "br_conditional",
+            entry("condition", condition),
+            entry("label_true", true_label),
+            entry("label_false", false_label),
         )
 
     def case(number, label_):
-        return builder.record(entry("n", number), entry("label", label_))
+        return builder.record(entry("value", number), entry("label", label_))
 
     def switch(value, default, cases):
         return llvm_ir._instruction_bare(
-            builder, "switch", entry("val", value), entry("default", default), entry("cases", cases)
+            builder, "switch", entry("value", value), entry("default", default), entry("cases", cases)
         )
 
     def label(name):
@@ -1464,7 +1477,7 @@ def split_tail(builder, ok_type):
 
     def suspend_number(match_name):
         """The state number of the `suspend` instruction matched as `match_name`."""
-        return to_string(builder, builder.field(builder.use(match_name), "n"))
+        return to_string(builder, builder.field(builder.use(match_name), "state"))
 
     def glue_instructions(state_text):
         return host_call(builder, "host_instructions", map_get(builder.use("suspends"), state_text))
@@ -1598,7 +1611,7 @@ def split_tail(builder, ok_type):
                     frame_field_address(
                         builder.field(builder.use(result_pointer), "value"),
                         to_string(builder, counter("result_index")),
-                        builder.use("fret"),
+                        builder.use("function_result_type"),
                     ),
                 ),
             ),
@@ -1629,7 +1642,7 @@ def split_tail(builder, ok_type):
             builder.let(
                 cases,
                 builder.list_new(
-                    builder.record(entry("n", string_type(builder)), entry("label", string_type(builder)))
+                    builder.record(entry("value", string_type(builder)), entry("label", string_type(builder)))
                 ),
             ),
             push(builder, builder.use(cases), case(builder.string(STATE_DONE), label_finished)),
@@ -1772,8 +1785,8 @@ def split_tail(builder, ok_type):
                     entry(
                         "br_conditional",
                         builder.sequence(
-                            edge(counter("block"), builder.field(builder.use("payload"), "t")),
-                            edge(counter("block"), builder.field(builder.use("payload"), "f")),
+                            edge(counter("block"), builder.field(builder.use("payload"), "label_true")),
+                            edge(counter("block"), builder.field(builder.use("payload"), "label_false")),
                             builder.module_builder.set(counter("open"), builder.int_of(0)),
                         ),
                     ),
@@ -2163,7 +2176,9 @@ def split_tail(builder, ok_type):
             builder.not_(builder.use("is_void")),
             builder.sequence(
                 builder.module_builder.set(counter("result_index"), counter("field_index")),
-                push(builder, builder.use("fields"), field(builder.string("result"), builder.use("fret"))),
+                push(
+                    builder, builder.use("fields"), field(builder.string("result"), builder.use("function_result_type"))
+                ),
                 builder.increment(counter("field_index")),
             ),
         ),
@@ -2296,12 +2311,12 @@ def split_tail(builder, ok_type):
                         "ret",
                         builder.sequence(
                             builder.if_only(
-                                builder.field(builder.use("payload"), "val", "is_some"),
+                                builder.field(builder.use("payload"), "value", "is_some"),
                                 push(
                                     builder,
                                     builder.use("resume_instructions"),
                                     store(
-                                        builder.field(builder.use("payload"), "val", "value"),
+                                        builder.field(builder.use("payload"), "value", "value"),
                                         builder.field(builder.use("result_pointer"), "value"),
                                     ),
                                 ),
@@ -2338,7 +2353,7 @@ def split_tail(builder, ok_type):
                 builder.use("throws"),
             ),
         ),
-        builder.let("resume_abi", exc.abi_result(builder, builder.use("ctx"), i1, builder.use("throws"))),
+        builder.let("resume_abi", exc.abi_result(builder, builder.use("body_context"), i1, builder.use("throws"))),
         define(
             builder.concatenate(builder.use("fname"), builder.string(".resume")),
             builder.use("resume_abi"),
@@ -2536,14 +2551,18 @@ def split_tail(builder, ok_type):
                     builder,
                     builder.use("result_instructions"),
                     frame_field_address(
-                        builder.use("result_address"), to_string(builder, counter("result_index")), builder.use("fret")
+                        builder.use("result_address"),
+                        to_string(builder, counter("result_index")),
+                        builder.use("function_result_type"),
                     ),
                 ),
                 builder.let("result_value", fresh()),
                 push(
                     builder,
                     builder.use("result_instructions"),
-                    load(builder.use("result_value"), builder.use("fret"), builder.use("result_address")),
+                    load(
+                        builder.use("result_value"), builder.use("function_result_type"), builder.use("result_address")
+                    ),
                 ),
                 push(
                     builder,
@@ -2551,7 +2570,9 @@ def split_tail(builder, ok_type):
                     return_instruction(
                         builder.option_some(
                             llvm_value_type,
-                            llvm_ir._llvm_value_new(builder, builder.use("fret"), builder.use("result_value")),
+                            llvm_ir._llvm_value_new(
+                                builder, builder.use("function_result_type"), builder.use("result_value")
+                            ),
                         )
                     ),
                 ),
@@ -2559,7 +2580,7 @@ def split_tail(builder, ok_type):
         ),
         define(
             builder.concatenate(builder.use("fname"), builder.string(".result")),
-            builder.use("fret"),
+            builder.use("function_result_type"),
             builder.list_new(string_type(builder), builder.string("ptr " + FRAME)),
             builder.use("result_instructions"),
             builder.list_new(lowered_object_type(builder, "function_slot")),
@@ -2618,14 +2639,14 @@ def split_tail(builder, ok_type):
                 "call",
                 entry("res", builder.option_none(llvm_value_type)),
                 entry(
-                    "fn",
+                    "function",
                     llvm_ir._llvm_value_new(
                         builder,
                         builder.use("init_function_type"),
                         builder.concatenate(builder.string("@"), builder.use("fname"), builder.string(".init")),
                     ),
                 ),
-                entry("args", builder.use("new_arguments")),
+                entry("arguments", builder.use("new_arguments")),
             ),
         ),
         builder.let("new_frame_value", fresh()),
@@ -2695,7 +2716,7 @@ def split_tail(builder, ok_type):
                         function_type(
                             builder,
                             builder.list_new(eval_type(builder), builder.use("frame_pointer_type")),
-                            builder.use("fret"),
+                            builder.use("function_result_type"),
                             builder.option_none(eval_type(builder)),
                         ),
                     ),
