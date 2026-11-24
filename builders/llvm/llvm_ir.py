@@ -1253,6 +1253,35 @@ def _lv_is_mem(e, lval_tp):
     return e.eq(e.call_m(lval_tp, "is_mem", e.tup()), num(e, 1))
 
 
+def _holds_frame(e, ty_):
+    return hf_rec(e, "h_holds_frame", e.p("xx", xx(e)), e.p("ty", ty_))
+
+
+def _frame_refuse(e, ty_):
+    """Statement of a failing host function over `xx` and `loc`: the compile error when the type `ty_` is or holds a
+    coroutine frame (`h_holds_frame`), which is never a register value (coro.py: a frame is a place from its
+    construction). The two ways a value is put in a register, `h_ssa` (a binding storing a value, `h_store_new`, an
+    assignment, a block's result) and `h_operand` (a call's argument, a return, a struct initializer's field, an
+    assigned value: every conversion to a type), refuse it here, so a frame is not rebound, passed, returned,
+    assigned, composed or stored by value, and a `co.new(args)` temporary is bound or addressed; a frame made by
+    `co.new(args)` is bound by `h_store_new`'s `slot` arm, which adopts its slot without a register."""
+    return e.if_only(
+        _holds_frame(e, ty_),
+        fail_err(
+            e,
+            loc(e),
+            e.cat(
+                e.s("a coroutine frame is a place, never a register value ("),
+                ty_desc(e, ty_),
+                e.s(
+                    " is or holds one): bind co.new(args), whose binding adopts the frame's slot, or take its address"
+                    " (llvm.addr_of); a frame is not rebound, passed, returned, assigned or stored by value"
+                ),
+            ),
+        ),
+    )
+
+
 def _operand(e, xx_, loc_, mod_, ty_, cv):
     return hf_rec(
         e,
@@ -3625,6 +3654,92 @@ def _reference_impl(e, x, obj):
     )
 
 
+def _struct_shape_impls(e, x, obj, tail):
+    """The impls a struct-shaped type object `obj` (`lt_struct`, `lt_frame`) has over its `name` and `fields`: the
+    llvm type (`ltype`: the IR name `%<name>`, its definition registered with the module rendering it; its own ssa
+    type), `lstruct` (name, fields and the tail expression `tail`), its binding (a slot holding it, `bind_impl`) and
+    its references (pointers to its places, `_reference_impl`)."""
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            t(e, "ltype"),
+            e.p(
+                "ir",
+                e.if_else(
+                    e.fld(_ir_arg_mod(e), "is_some"),
+                    e.call_m(e.fld(_ir_arg_mod(e), "value"), "use_struct", outer(e)),
+                    e.cat(e.s("%"), in_(e, "name")),
+                ),
+            ),
+            e.p("ssa", outer(e)),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            t(e, "lstruct"),
+            e.p("name", in_(e, "name")),
+            e.p("fields", in_(e, "fields")),
+            e.p("tail", tail),
+        )
+    )
+    bind_impl(
+        e,
+        x,
+        obj,
+        lambda rt: _xmod_in(e, rt),
+        lambda r: mk(
+            e,
+            "lbinding",
+            e.p("ty", _lv_ty(e, _lval_of(e, r))),
+            e.p("ptr", _lv_mem(e, _lval_of(e, r))),
+        ),
+    )
+    _reference_impl(e, x, obj)
+
+
+def _frame_type(e, x):
+    """`lt_frame{name, fields}`: a coroutine's frame type (coro.py `split_tail`), the struct `%<name>` (sized,
+    addressed and defined like any struct: `_struct_shape_impls`, no tail) under an identity of its own, marked
+    `lframe`, with the aspects of a place alone: a binding (`h_store_new`'s `slot` arm adopts the slot `co.new(args)`
+    made; any other value reaches `h_ssa`, which refuses a frame: `_frame_refuse`), a reference (its address,
+    `llvm.addr_of`; a write through it converts the value to the frame type, which `h_operand` refuses) and `set`
+    (the same conversion, refused). It converts from itself alone (the value kept as it is, for `h_operand` to refuse),
+    to nothing, and has no field, zero, parts or parameter binding (a function with a frame parameter is refused at
+    its definition): a frame is driven through pointers (`init`/`resume`/`destroy`/`result`), never read by value."""
+    self_type(
+        e,
+        x,
+        "lt_frame",
+        e.cat(e.s("coroutine frame "), in_(e, "name")),
+        e.aspect_dispatch(
+            lv(e, "ltype_id"),
+            lv(e, "lstruct_id"),
+            lv(e, "lframe_id"),
+            asp_id(e, "reference"),
+            asp_id(e, "bind"),
+            asp_id(e, "set"),
+        ),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "lframe"),
+                    e.eq(acc(e, xx(e), a(e, "other"), "lstruct", "name"), in_(e, "name")),
+                )
+            ),
+        ),
+    )
+    x.append(e.impl_interface(e.v("lt_frame"), t(e, "lframe")))
+    _struct_shape_impls(e, x, "lt_frame", e.opt_none(lt(e, "ltail")))
+    set_impl(e, x, "lt_frame", _xmod(e))
+
+
 def _struct_parts(e, x):
     """A named struct's parts (values.atz's `parts_i`): its fields and its tail's views by key."""
 
@@ -3667,6 +3782,13 @@ def _gval(e, cv):
 
 # The named unsafe conversions (const functions `{value, to}`), exported beside the type factories.
 CONV_NAMES = ["ptr_cast", "fn_to_ptr", "ptr_to_fn", "addr_of", "ptr_to_int", "int_to_ptr", "num_cast"]
+# Host functions for libraries building over coroutines (coro-dyn-llvm.atz), exported under the `h_` names: the parts
+# of a function type (`h_fn_parts({xx, ty})`), the constructor of the callable type `await` (`lawait_t.new`: over the
+# two function types `resume` and `result`) and the boxing constructor `h_coro_box({xx, init, dep})` (an `lbox_t` over
+# a checked `init`'s function and the dependency taking the frame's pointer), each a type the library lowers into
+# bodies as a function. An entry naming itself is a host function of this level; another names the callable type
+# whose `new` it is.
+CORO_HOST = [("h_fn_parts", "h_fn_parts"), ("h_await", "lawait_t"), ("h_coro_box", "h_coro_box")]
 
 
 def _def_extern_type(e, x):
@@ -5670,6 +5792,9 @@ def module(e):
         e.p("fields", e.list_type(t(e, "lfield"))),
         e.p("tail", _ltail_opt_t(e)),
     )
+    # the mark of a coroutine frame type (`lt_frame`, `_frame_type`): a struct-shaped type whose values are places
+    # only, kept out of registers by `_frame_refuse`
+    def_iface(e, x, "lframe")
     def_iface(
         e,
         x,
@@ -6119,6 +6244,15 @@ def module(e):
             e.p("tail", _ltail_opt_t(e)),
         ),
     )
+    # a coroutine's frame (coro.py `split_tail`): the struct `%<name>` (`lstruct`: its fields, no tail) under a type of
+    # its own whose values are places and never registers (`_frame_type`)
+    def_obj(
+        e,
+        x,
+        "lt_frame",
+        "llvm coroutine frame type",
+        e.rec(e.p("name", str_(e)), e.p("fields", e.list_type(t(e, "lfield")))),
+    )
     def_obj(
         e,
         x,
@@ -6294,6 +6428,7 @@ def module(e):
         e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))),
         e.mb.types_bool(),
     )
+    _fn_def(e, x, "h_holds_frame", e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))), e.mb.types_bool())
     _composite_defs(e, x)
     _union_defs(e, x)
     _fn_def(
@@ -6607,6 +6742,38 @@ def module(e):
             ),
         ),
     )
+    # `h_holds_frame{xx, ty}`: whether `ty` is a coroutine frame type (`lframe`) or an aggregate (a struct's fields, a
+    # composite's elements, an array's element) with one somewhere inside: what `_frame_refuse` keeps out of registers.
+    fn_impl(
+        e,
+        x,
+        "h_holds_frame",
+        body(
+            e,
+            e.if_only(has(e, xx(e), a(e, "ty"), "lframe"), ret_m(e, e.not_(dfalse(e)))),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "lstruct"),
+                e.foreach(
+                    acc(e, xx(e), a(e, "ty"), "lstruct", "fields"),
+                    "__hf",
+                    e.if_only(_holds_frame(e, e.call_m(e.v("__hf"), "ty", e.tup())), ret_m(e, e.not_(dfalse(e)))),
+                ),
+            ),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "ltuple"),
+                e.foreach(
+                    acc(e, xx(e), a(e, "ty"), "ltuple", "elems"),
+                    "__he",
+                    e.if_only(_holds_frame(e, e.v("__he")), ret_m(e, e.not_(dfalse(e)))),
+                ),
+            ),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "larr"),
+                ret_m(e, _holds_frame(e, acc(e, xx(e), a(e, "ty"), "larr", "elem"))),
+            ),
+            e.ret(dfalse(e)),
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -6617,6 +6784,7 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 fail_err(e, loc(e), "expression has no value"),
             ),
+            _frame_refuse(e, cve_type(e, a(e, "cv"))),
             e.let(
                 "scv",
                 hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))),
@@ -6930,6 +7098,7 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 fail_err(e, loc(e), "operand has no value"),
             ),
+            _frame_refuse(e, a(e, "ty")),
             # The parameter type decides how the argument is taken (a borrow views it, an owner moves it) before
             # anything materializes it: the cast first, then the settled value.
             e.let(
@@ -11222,46 +11391,11 @@ def module(e):
             ),
         ),
     )
-    x.append(
-        e.impl_interface(
-            e.v("lt_struct"),
-            t(e, "ltype"),
-            e.p(
-                "ir",
-                e.if_else(
-                    e.fld(_ir_arg_mod(e), "is_some"),
-                    e.call_m(e.fld(_ir_arg_mod(e), "value"), "use_struct", outer(e)),
-                    e.cat(e.s("%"), in_(e, "name")),
-                ),
-            ),
-            e.p("ssa", outer(e)),
-        )
-    )
-    x.append(
-        e.impl_interface(
-            e.v("lt_struct"),
-            t(e, "lstruct"),
-            e.p("name", in_(e, "name")),
-            e.p("fields", in_(e, "fields")),
-            e.p("tail", in_(e, "tail")),
-        )
-    )
-    bind_impl(
-        e,
-        x,
-        "lt_struct",
-        lambda rt: _xmod_in(e, rt),
-        lambda r: mk(
-            e,
-            "lbinding",
-            e.p("ty", _lv_ty(e, _lval_of(e, r))),
-            e.p("ptr", _lv_mem(e, _lval_of(e, r))),
-        ),
-    )
+    _struct_shape_impls(e, x, "lt_struct", in_(e, "tail"))
     set_impl(e, x, "lt_struct", _xmod(e))
     _struct_parts(e, x)
     _zero_impl(e, x, "lt_struct")
-    _reference_impl(e, x, "lt_struct")
+    _frame_type(e, x)
     x.append(
         e.impl_interface(
             e.v("lt_struct"),
@@ -12330,16 +12464,19 @@ def module(e):
         e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lambda t_: or_b(e, lfn(t_), has(e, xx(e), t_, "lfdep_m")), lptr, fn_ref
     )
 
-    # The address of an aggregate place (a struct or array binding, field or element: it lives in memory) under a
-    # pointer type; an aggregate value not in memory (a register) has none.
+    # The address of an aggregate place (a struct or array binding, field or element, a composite at its one slot,
+    # a slot not yet bound such as a coroutine frame `new` made: it lives in memory, `_lv_place`) under a pointer type;
+    # an aggregate value not in memory (a register, a literal) has none.
     def aggregate(ty_):
         return or_b(e, has(e, xx(e), ty_, "lstruct"), has(e, xx(e), ty_, "larr"))
 
     def addr_of(cv, to):
-        return e.if_else(
-            _lv_is_mem(e, _lval_of(e, cv)),
-            ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_mem(e, _lval_of(e, cv))))),
-            err_cve(e, loc(e), "llvm.addr_of: the value is not in memory"),
+        return e.match_of(
+            _lv_place(e, _lval_of(e, cv)),
+            "__ap",
+            None,
+            e.p("some", ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, e.v("__ap"))))),
+            e.p("none", err_cve(e, loc(e), "llvm.addr_of: the value is not in memory")),
         )
 
     target_mb.named_conv(e, x, "addr_of_b", "llvm.addr_of", aggregate, lptr, addr_of)
@@ -12537,6 +12674,67 @@ def module(e):
     # `range(elem)`: the range constructor's lowering wrapper (its function value in a body).
     tm.const_factory(e, x, "range_b", "llvm.range", e.v("c_range"), "type", result="wrapper")
     tm.record_impl_const_fn(e, x, "llvm")
+    # `h_fn_parts({xx, ty})`: the parts of a function type for libraries' host code (a coroutine's declared type
+    # taken apart: coro-dyn-llvm.atz): its parameter types, result type and exception type; none when `ty` is not a
+    # function type.
+    fn_parts_t = e.rec(e.p("params", e.list_type(ty(e))), e.p("ret", ty(e)), e.p("throws", exc.opt_ty(e)))
+    _fn_def(
+        e,
+        x,
+        "h_fn_parts",
+        e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))),
+        e.call(e.mb.types_option(), fn_parts_t),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_fn_parts",
+        body(
+            e,
+            e.if_only(e.not_(has(e, xx(e), a(e, "ty"), "lfn")), e.ret(e.opt_none(fn_parts_t))),
+            e.let("lf", asp(e, xx(e), a(e, "ty"), "lfn")),
+            e.ret(
+                e.opt_some(
+                    fn_parts_t,
+                    e.rec(
+                        e.p("params", im0(e, "lfn", "params", e.v("lf"))),
+                        e.p("ret", im0(e, "lfn", "ret", e.v("lf"))),
+                        e.p("throws", im0(e, "lfn", "throws", e.v("lf"))),
+                    ),
+                )
+            ),
+        ),
+    )
+    # `h_coro_box({xx, init, dep})`: the boxing constructor of a coroutine (coro-dyn-llvm.atz): an `lbox_t` over the
+    # function the checked `init` (`lco_in_t`) holds and the dependency `dep` taking the frame's pointer; none when
+    # `init` is not a coroutine's checked init.
+    _fn_def(
+        e,
+        x,
+        "h_coro_box",
+        e.rec(e.p("xx", xx_t(e)), e.p("init", ty(e)), e.p("dep", ty(e))),
+        e.call(e.mb.types_option(), ty(e)),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_coro_box",
+        body(
+            e,
+            e.if_only(e.not_(has(e, xx(e), a(e, "init"), "lco_in_t_m")), e.ret(e.opt_none(ty(e)))),
+            e.ret(
+                e.opt_some(
+                    ty(e),
+                    mk(
+                        e,
+                        "lbox_t",
+                        e.p("fn", acc(e, xx(e), a(e, "init"), "lco_in_t_m", "fn")),
+                        e.p("dep", a(e, "dep")),
+                    ),
+                )
+            ),
+        ),
+    )
     x.append(e.finish(e.v("d")))
     passthrough = [
         "field_t",
@@ -12624,9 +12822,13 @@ def module(e):
         "lawait_t",
         "lcall_t",
         "lco_in_t",
+        "lco_new_t",
+        "lbox_t",
         "lthrow_t",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
+    for name, inner in CORO_HOST:
+        defs.append(e.p(name, e.v(inner) if inner == name else e.fld(e.v(inner), "new")))
     x.append(e.ret(e.rec(*defs)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
@@ -12950,6 +13152,8 @@ def module(e):
         base = name[2:] if name.startswith("h_") else name
         ydefs.append(e.p(name, e.v(base) if base in [n for n, _, _ in SIP_FACTORIES] else e.fld(e.v("k"), name)))
     ydefs.append(e.p("deps_check", e.v("deps_check")))
+    for name, _ in CORO_HOST:
+        ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
     y.append(e.ret(e.rec(*ydefs)))
@@ -12967,6 +13171,8 @@ def module(e):
     for factory in DATA_FACTORIES:
         exports.append(e.p(factory, e.fld(e.v("k"), factory)))
     exports.append(e.p("deps_check", e.fld(e.v("k"), "deps_check")))
+    for name, _ in CORO_HOST:
+        exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in (
         passthrough
         + ["h_" + n for n in passthrough[1:]]

@@ -5,8 +5,7 @@ crate expects to fail failing with a `range` error, the others writing their byt
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
 themodel-llvm)."""
 
-from ..llvm.app import AppTest
-from ..llvm.kit import bytes_same
+from ..llvm.app import AppTest, bytes_same
 from ..core import values
 from ..eco_mb import p
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm

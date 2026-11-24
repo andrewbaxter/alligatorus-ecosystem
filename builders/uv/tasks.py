@@ -35,7 +35,7 @@ def bind_text(e, top):
 
 def coro(e, k, top, name, params, fn_t, body, spawned=True):
     """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
-    `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
+    `spawned`, its checked spawn (`ex.task`) as `<name>_spawn` and its frame pointer type as `<name>_frame_p`."""
     coro_expr(e, k, top, name, params, fn_t, e.stage(body), spawned)
 
 
@@ -58,11 +58,14 @@ def coro_expr(e, k, top, name, params, fn_t, body, spawned=True):
     )
     if spawned:
         top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task"), e.v(name))))
+        top.append(e.let(name + "_frame_p", e.call(k.llvm("ptr"), e.fld(e.v(name), "frame_t"))))
 
 
 def spawn(e, k, name, *args):
-    """Spawns the coroutine `name` on `args`: its frame by value (`new`), moved into a task."""
-    return k.call(name + "_spawn", e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0]))
+    """Spawns the coroutine `name` on `args`: its frame made in the caller's function (`new`, a place), its address
+    (`<name>_frame_p`) given to the task, which copies the bytes into its heap block."""
+    frame = e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0])
+    return k.call(name + "_spawn", conv(e, k.lof("llvm", "addr_of"), frame, k.lo(name + "_frame_p")))
 
 
 def main_body(e, k, *stmts):

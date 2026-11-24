@@ -323,3 +323,12 @@ class AppTest:
 
     def counted_loop(self, label, limit, body):
         return counted_loop(self.e, self.loop(), self.lo("t_i32"), label, limit, body)
+
+
+def bytes_same(e, lo, v, data):
+    """Whether the byte vec expression `v` holds `data` (bytes or text); `lo(name)` a module binding."""
+    data = data.encode() if isinstance(data, str) else data
+    cond = e.eq(e.fld(v, "len"), e.n(len(data)))
+    for i, b in enumerate(data):
+        cond = e.if_else(cond, e.eq(e.call(e.fld(v, "at"), e.n(i)), e.n(b)), e.mb.as_(e.b(False), lo("t_i1")))
+    return cond

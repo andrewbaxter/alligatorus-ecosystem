@@ -129,6 +129,7 @@ SYS_IMPORTERS = (
     }
     | {
         ("llvm", "scratch"),
+        ("llvm", "coro_dyn"),
         ("llvm", "llvm_coro_test"),
         ("llvm", "llvm_coro_dep_test"),
         ("llvm", "llvm_exc_test"),
@@ -138,6 +139,7 @@ SYS_IMPORTERS = (
         ("uv", "executor"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
         ("uv", "executor_cancel_test"),
+        ("uv", "coro_dyn_test"),
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
@@ -155,7 +157,8 @@ SYS_IMPORTERS = (
         # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
         # here as the one place the editors hand raw memory to a host; it imports no sys-only module
         ("editor", "editor_mem"),
-        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's `data_key`
+        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's
+        # `data_key`
         ("editor", "editor_ui"),
     }
 )
@@ -317,6 +320,7 @@ LIBS = {
         ("llvm-arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm-x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
         ("llvm-wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
+        ("coro-dyn-llvm.atz", "coro_dyn", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "libc": [("libc-core.atz", "libc_core", (), (ARCH_X86_64, ARCH_WASM32))],
     "numeric": [
@@ -443,6 +447,9 @@ LINUX = {
         *LLVM_TESTS,
         ("struct-decl-err.atz", "struct_decl_test", ("err",)),
         ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
+        ("llvm-coro-test-err-rebind.atz", "llvm_coro_test", ("err_rebind",)),
+        ("llvm-coro-test-err-pass.atz", "llvm_coro_test", ("err_pass",)),
+        ("llvm-coro-test-err-temp.atz", "llvm_coro_test", ("err_temp",)),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
@@ -495,6 +502,8 @@ LINUX = {
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
+        ("coro-dyn-uv-test.atz", "coro_dyn_test", ()),
+        ("coro-dyn-uv-test-err-borrow.atz", "coro_dyn_test", ("err_borrow",)),
         ("http-static-uv.atz", "http_static", (), PRODUCTION),
     ],
     "pipewire": [

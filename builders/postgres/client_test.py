@@ -14,8 +14,7 @@ a harness (`Blocking` here; postgres-uv-test.atz awaits the same calls as corout
 
 import struct
 
-from ..llvm.app import AppTest
-from ..llvm.kit import bytes_same
+from ..llvm.app import AppTest, bytes_same
 from ..eco_mb import p
 from . import client
 

@@ -24,16 +24,31 @@ A case is `{name, db, versions, steps}`:
     `expect`:
     - `("ok",)`: the query succeeds, its result unchecked;
     - `("fail",)`: the query fails (the test's `.is_err()`);
-    - `("eq", result)`: the result is exactly `result`: none: never (`("ok",)` instead), maybe_one: None (no row) or
-      the row, one: the row, many: the list of rows in order;
-    - `("some",)`: a maybe_one query returns a row (`.is_some()`), its values unchecked;
+    - `("eq", result, types)`: the result is exactly `result`: none: never (`("ok",)` instead), maybe_one: None (no
+      row) or the row, one: the row, many: the list of rows in order;
+    - `("some",)`: a maybe_one query returns a row (`.is_some()`), its values unchecked (`("some", types)` were the
+      row's type asserted: no test does);
     - `("len", n)`: a many query returns `n` rows (`.len()`), their values unchecked;
-    - `("unordered", rows)`: a many query returns `rows` in some order (the test sorts the result before comparing);
-    - `("partial", [checks, ...])`: the query returns exactly `len(checks)` rows (one: its single row) and row `i`'s
-      outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after", ms)` (a time
-      later than `ms`); the other outputs are unchecked.
+    - `("unordered", rows, types)`: a many query returns `rows` in some order (the test sorts the result before
+      comparing);
+    - `("partial", [checks, ...], types)`: the query returns exactly `len(checks)` rows (one: its single row) and row
+      `i`'s outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after", ms)` (a
+      time later than `ms`); the other outputs are unchecked.
     A row is its value when the query has one output (the crate's generated function returns the value itself), else
     `{output name: value}`.
+    `types`, the last element of an expectation reading outputs, is the expected type of every compared output (the
+    driver asserts the built query's output types): a bare type when the query has one output, else `{output name:
+    type}` naming exactly the compared outputs (`eq`: all of them; `partial`: the checked ones; an output the test
+    never compares has no entry), None when no output is compared (`("eq", None, None)`, a maybe_one without row). A
+    type is written like a parameter's: `(prim or "ct:<custom id>", mods...)` (`("i64",)`, `("i32", "opt")`,
+    `("str", "opt")`, `("ct:MyI64",)`), the prim one of PRIMS. The types are the Rust test's assertions: the literal's
+    suffix (`1i64`, `4000000000u32`, `5.0f64`), `Some(..)` against a plain value (an optional output; a maybe_one's
+    `Some(row)` is the row's presence, not an option output), `String`/`&str` str, `true` bool, a float literal f64,
+    a compared variable's or struct field's declared type (`ref_date`, `MyI64(7)`, `x_0`), an unsuffixed int literal
+    the i32 of the compared field (the queries' fields are declared i32 in build_pg.rs) except where postgres fixes
+    the result type and the test's tokio-postgres decoding is strict about it (`count(..)` i64 like the `1i64`
+    assertions on `count(*)`, `with ordinality` i64, `generate_series(int, int)` and a `1` literal i32), an
+    `is_none()`/`None` on a one query the field's declared optional type.
   - `("sql", text)`: the statement `text` run as is on the connection (the test's raw `db.0.execute(text, &[])`).
 Values (parameters and results), by the type of the parameter or output: integers (i16, i32, i64, u32, auto) int,
 f32/f64 float, bool bool, str str, bytes bytes, None NULL (an opt value, a maybe_one without row), a list an arr value,
@@ -76,6 +91,22 @@ Port differences from the Rust tests:
 - The tests' server (pglite through tokio-postgres) is the driver's: a postgres cluster per case.
 """
 
+# the prims of parameter and output types (the docstring's value kinds)
+PRIMS = [
+    "i16",
+    "i32",
+    "i64",
+    "u32",
+    "auto",
+    "f32",
+    "f64",
+    "bool",
+    "str",
+    "bytes",
+    "utctime_s",
+    "utctime_ms",
+    "any_time",
+]
 CUSTOMS = [
     ("MyBool", "bool"),
     ("MyI32", "i32"),
@@ -234,20 +265,32 @@ SOME = ("some",)
 MIGRATE = ("migrate", {})
 
 
-def res(value):
-    return ("eq", value)
+def res(value, types=None):
+    """The result is `value`, its compared outputs of the types `types` (None when none is compared)."""
+    return ("eq", value, types)
 
 
 def rows_len(n):
     return ("len", n)
 
 
-def unordered(rows):
-    return ("unordered", rows)
+def unordered(rows, types):
+    return ("unordered", rows, types)
 
 
-def partial(*rows):
-    return ("partial", [{k: v if isinstance(v, tuple) else ("eq", v) for k, v in r.items()} for r in rows])
+def partial(*rows, types):
+    return (
+        "partial",
+        [{k: v if isinstance(v, tuple) else ("eq", v) for k, v in r.items()} for r in rows],
+        types,
+    )
+
+
+STR = ("str",)
+STR_OPT = ("str", "opt")
+I32 = ("i32",)
+I64 = ("i64",)
+I64_OPT = ("i64", "opt")
 
 
 def param_types(x, out):
@@ -581,7 +624,7 @@ FIXES = [
             ),
             order=BY_NAME,
         ),
-        res(["a"]),
+        res(["a"], STR),
         p1=1,
         p2=0,
     ),
@@ -589,7 +632,7 @@ FIXES = [
         t_names(
             where=and_(eq(f("t", "n"), p("p2", "i32")), bn("not_equals", f("t", "name"), p("p1", "str"))), order=BY_NAME
         ),
-        res(["c"]),
+        res(["c"], STR),
         p1="b",
         p2=2,
     ),
@@ -601,17 +644,17 @@ FIXES = [
         ),
         p1=7,
     ),
-    q(select("one", tid("t"), returns=[nm("c", ("fn", "count", f("t", "id")))]), res(3)),
-    q(select("one", tid("t"), returns=[ex(f("t", "u"))], where=NAME_A), res(4000000000)),
+    q(select("one", tid("t"), returns=[nm("c", ("fn", "count", f("t", "id")))]), res(3, I64)),
+    q(select("one", tid("t"), returns=[ex(f("t", "u"))], where=NAME_A), res(4000000000, ("u32",))),
     q(insert("u", [("uname", p("p1", "str")), ("t_id", p("p2", "i64", "opt"))]), p1="x", p2=1),
-    q(select("one", tid("t"), returns=[nm("c", ("fn", "count_distinct", f("t", "n")))]), res(2)),
+    q(select("one", tid("t"), returns=[nm("c", ("fn", "count_distinct", f("t", "n")))]), res(2, I64)),
     q(
         select(
             "one",
             ("empty",),
             returns=[nm("x", ("subsel", sel(tid("t"), returns=[T_NAME], where=eq(f("t", "n"), ai(99)))))],
         ),
-        res(None),
+        res(None, STR_OPT),
     ),
     q(
         select(
@@ -622,7 +665,7 @@ FIXES = [
             order=[(f("", "h"), "desc")],
             limit=ai(2),
         ),
-        res(["x", "c"]),
+        res(["x", "c"], STR),
     ),
     # `select *`: t's then u's fields, each sorted by id
     q(
@@ -632,14 +675,18 @@ FIXES = [
             returns=[rf("t", c) for c in ["f", "id", "n", "name", "u", "x"]] + [rf("u", c) for c in ["t_id", "uname"]],
             joins=[join("inner", "u", eq(f("u", "t_id"), f("t", "id")))],
         ),
-        partial({"name": "a", "uname": "x", "t_id": 1}),
+        partial({"name": "a", "uname": "x", "t_id": 1}, types={"name": STR, "uname": STR, "t_id": I64_OPT}),
     ),
     q(
         t_names(where=bn("in", f("t", "n"), ("tuple", [p("p1", "i32", "arr")])), order=BY_NAME),
-        res(["b", "c"]),
+        res(["b", "c"], STR),
         p1=[2, 3],
     ),
-    q(t_names(where=bn("in", f("t", "name"), p("p1", "str", "arr")), order=BY_NAME), res(["a", "c"]), p1=["a", "c"]),
+    q(
+        t_names(where=bn("in", f("t", "name"), p("p1", "str", "arr")), order=BY_NAME),
+        res(["a", "c"], STR),
+        p1=["a", "c"],
+    ),
     q(
         select(
             "many",
@@ -693,7 +740,7 @@ FIXES = [
                 ],
             ),
         ),
-        res([1, 2, 3]),
+        res([1, 2, 3], I32),
     ),
     q(
         select(
@@ -719,7 +766,10 @@ FIXES = [
             where=and_(bn("greater_than", f("t", "f"), af(1.5)), bn("less_than", f("t", "f"), ai(10))),
             order=BY_NAME,
         ),
-        res([{"v": 0, "s": "2", "up": "B", "l": 1, "a": 5.0}, {"v": 0, "s": "2", "up": "C", "l": 1, "a": 7.0}]),
+        res(
+            [{"v": 0, "s": "2", "up": "B", "l": 1, "a": 5.0}, {"v": 0, "s": "2", "up": "C", "l": 1, "a": 7.0}],
+            {"v": I64, "s": STR, "up": STR, "l": I32, "a": ("f64",)},
+        ),
     ),
     q(
         insert(
@@ -728,8 +778,8 @@ FIXES = [
             conflict=("do_update", ["name"], [("n", f("excluded", "n"))]),
         )
     ),
-    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(5)),
-    q(t_names(distinct_on=[f("t", "n")], order=[(f("t", "n"), "asc"), (f("t", "name"), "asc")]), res(["b", "a"])),
+    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(5, I32)),
+    q(t_names(distinct_on=[f("t", "n")], order=[(f("t", "n"), "asc"), (f("t", "name"), "asc")]), res(["b", "a"], STR)),
     q(t_names(joins=[join("cross", "u", None)], where=eq(f("u", "t_id"), f("t", "id"))), rows_len(1)),
     # `join "t" as "b" using ("n")`
     q(
@@ -744,7 +794,7 @@ FIXES = [
         rows_len(2),
     ),
     q(update("t", [("n", ai(7))], alias="a", where=eq(f("u", "t_id"), f("a", "id")), **{"from": [(tid("u"), "u")]})),
-    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(7)),
+    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(7, I32)),
     q(
         delete(
             "u",
@@ -765,11 +815,14 @@ FIXES = [
             ],
             where=NAME_A,
         ),
-        partial({"s": "a", "r": 1.0, "c": "a!", "t": ("after", Y2020)}),
+        partial(
+            {"s": "a", "r": 1.0, "c": "a!", "t": ("after", Y2020)},
+            types={"s": STR, "r": ("f64",), "c": STR, "t": ("any_time",)},
+        ),
     ),
-    q(select("one", tid("t"), returns=[nm("g", string_agg(f("t", "name"), s(",")))], where=NAME_A), res("a")),
-    q(t_names(order=[(NULLIF_N, "asc_nulls_first"), (f("t", "name"), "asc")]), res(["b", "c", "a"])),
-    q(t_names(order=[(NULLIF_N, "desc_nulls_last"), (f("t", "name"), "asc")]), res(["a", "b", "c"])),
+    q(select("one", tid("t"), returns=[nm("g", string_agg(f("t", "name"), s(",")))], where=NAME_A), res("a", STR_OPT)),
+    q(t_names(order=[(NULLIF_N, "asc_nulls_first"), (f("t", "name"), "asc")]), res(["b", "c", "a"], STR)),
+    q(t_names(order=[(NULLIF_N, "desc_nulls_last"), (f("t", "name"), "asc")]), res(["a", "b", "c"], STR)),
     q(
         select(
             "one",
@@ -786,7 +839,7 @@ FIXES = [
                 )
             ],
         ),
-        res("c,b,a"),
+        res("c,b,a", STR_OPT),
     ),
     q(
         select(
@@ -804,7 +857,7 @@ FIXES = [
             ],
             order=[(f("x", "name"), "asc")],
         ),
-        res([{"name": "a", "c": 1}, {"name": "b", "c": 2}, {"name": "c", "c": 2}]),
+        res([{"name": "a", "c": 1}, {"name": "b", "c": 2}, {"name": "c", "c": 2}], {"name": STR, "c": I64}),
     ),
     q(
         select(
@@ -816,7 +869,7 @@ FIXES = [
             where=eq(f("x", "name"), s("b")),
             order=[(f("g", "i"), "asc")],
         ),
-        res([{"name": "b", "i": 1}, {"name": "b", "i": 2}]),
+        res([{"name": "b", "i": 1}, {"name": "b", "i": 2}], {"name": STR, "i": I32}),
     ),
     q(
         select(
@@ -826,7 +879,7 @@ FIXES = [
             returns=[ex(f("u", "v")), ex(f("u", "i"))],
             order=[(f("u", "i"), "asc")],
         ),
-        res([{"v": "x", "i": 1}, {"v": "y", "i": 2}]),
+        res([{"v": "x", "i": 1}, {"v": "y", "i": 2}], {"v": STR, "i": I64}),
     ),
     q(
         select(
@@ -836,7 +889,7 @@ FIXES = [
             returns=[ex(f("g", "g")), ex(f("g", "ordinality"))],
             order=[(f("g", "g"), "asc")],
         ),
-        res([{"g": 5, "ordinality": 1}, {"g": 6, "ordinality": 2}]),
+        res([{"g": 5, "ordinality": 1}, {"g": 6, "ordinality": 2}], {"g": I32, "ordinality": I64}),
     ),
     q(
         t_names(
@@ -851,9 +904,9 @@ FIXES = [
             ),
             order=BY_NAME,
         ),
-        res(["b"]),
+        res(["b"], STR),
     ),
-    q(t_names(where=bn("in", f("t", "n"), ("array", [ai(2), ai(9)])), order=BY_NAME), res(["b", "c"])),
+    q(t_names(where=bn("in", f("t", "n"), ("array", [ai(2), ai(9)])), order=BY_NAME), res(["b", "c"], STR)),
     q(
         select(
             "one",
@@ -867,7 +920,7 @@ FIXES = [
             ],
             where=NAME_A,
         ),
-        res({"a": True, "b": False, "c": True, "d": False, "e": False}),
+        res({"a": True, "b": False, "c": True, "d": False, "e": False}, {k: ("bool",) for k in "abcde"}),
     ),
     q(
         select(
@@ -875,11 +928,11 @@ FIXES = [
             tid("t"),
             returns=[nm("g", ("agg", string_agg(f("t", "name"), s(",")), None, [(f("t", "name"), "desc")]))],
         ),
-        res("c,b,a"),
+        res("c,b,a", STR_OPT),
     ),
-    q(t_names(order=BY_NAME, offset=ai(1), fetch=(ai(1), False)), res(["b"])),
-    q(t_names(order=[(f("t", "n"), "asc")], fetch=(ai(1), True)), unordered(["b", "c"])),
-    q(t_names(where=NAME_A, locks=[("update", [], "wait")]), res(["a"])),
+    q(t_names(order=BY_NAME, offset=ai(1), fetch=(ai(1), False)), res(["b"], STR)),
+    q(t_names(order=[(f("t", "n"), "asc")], fetch=(ai(1), True)), unordered(["b", "c"], STR)),
+    q(t_names(where=NAME_A, locks=[("update", [], "wait")]), res(["a"], STR)),
     q(
         select(
             "many",
@@ -889,9 +942,9 @@ FIXES = [
             where=eq(f("x", "name"), s("a")),
             locks=[("share", ["x"], "skip_locked")],
         ),
-        res(["a"]),
+        res(["a"], STR),
     ),
-    q(t_names(where=NAME_A, locks=[("update", ["t"], "nowait")]), res(["a"])),
+    q(t_names(where=NAME_A, locks=[("update", ["t"], "nowait")]), res(["a"], STR)),
     # one with several rows is an error
     q(select("one", tid("t"), returns=[T_NAME]), FAIL),
 ]
@@ -905,7 +958,7 @@ CASES = [
         [
             MIGRATE,
             q(insert("bannanana", [("hizat", p("p1", "str"))]), p1="soy"),
-            q(get("one", "bannanana", "hizat"), res("soy")),
+            q(get("one", "bannanana", "hizat"), res("soy", STR)),
         ],
     ),
     case(
@@ -914,7 +967,7 @@ CASES = [
         [
             MIGRATE,
             insert_lits("b", ("hizat", s("seeon"))),
-            q(get("maybe_one", "b", "hizat"), res("seeon")),
+            q(get("maybe_one", "b", "hizat"), res("seeon", STR)),
             q(delete("b")),
             q(get("maybe_one", "b", "hizat"), res(None)),
         ],
@@ -960,7 +1013,7 @@ CASES = [
             MIGRATE,
             insert_lits("ba", ("hizat", s("seeon"))),
             q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="nozo"),
-            q(get("maybe_one", "ba", "hizat"), res("seeon")),
+            q(get("maybe_one", "ba", "hizat"), res("seeon", STR)),
             q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="seeon"),
             q(get("maybe_one", "ba", "hizat"), res(None)),
         ],
@@ -987,7 +1040,7 @@ CASES = [
             [
                 MIGRATE,
                 q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22),
-                q(get("one", "bananna", "hizat", where=eq(f("bananna", "hizat"), p("p1", "i32"))), res(22), p1=22),
+                q(get("one", "bananna", "hizat", where=eq(f("bananna", "hizat"), p("p1", "i32"))), res(22, I32), p1=22),
             ],
         )
         for name, db in [
@@ -1027,7 +1080,7 @@ CASES = [
                     conflict=("do_update", ["hizat"], [("two", bn("plus", f("bannanana", "two"), ai(1)))]),
                     returns=[rf("bannanana", "two")],
                 ),
-                res(want),
+                res(want, I32),
                 p1=hizat,
                 p2=two,
             )
@@ -1041,7 +1094,10 @@ CASES = [
             migrate({0: [q(insert("bannna", [("hizat", s("nizoot"))]), version=0)]}),
             q(
                 get("maybe_one", "bannna", "hizat", "zomzom", "zamzam", "zemzem"),
-                res({"hizat": "nizoot", "zomzom": True, "zamzam": 7, "zemzem": 5}),
+                res(
+                    {"hizat": "nizoot", "zomzom": True, "zamzam": 7, "zemzem": 5},
+                    {"hizat": STR, "zomzom": ("bool",), "zamzam": ("ct:MyI64",), "zemzem": ("ct:MyI64",)},
+                ),
             ),
             q(update("bannna", [("zamzam", neg(9)), ("zemzem", ("paren", ai(4)))])),
             insert_lits("bannna", ("hizat", s("b")), ("zomzom", bl(False)), ("zamzam", neg(1)), ("zemzem", ai(2))),
@@ -1051,7 +1107,8 @@ CASES = [
                     [
                         {"hizat": "b", "zamzam": -1, "zemzem": 2},
                         {"hizat": "nizoot", "zamzam": -9, "zemzem": 4},
-                    ]
+                    ],
+                    {"hizat": STR, "zamzam": ("ct:MyI64",), "zemzem": ("ct:MyI64",)},
                 ),
             ),
         ],
@@ -1108,7 +1165,7 @@ CASES = [
         "migrate_rename_table",
         [
             migrate({0: [q(insert("migrate_rename_table_bnanana", [("hizat", s("survives"))]), version=0)]}),
-            q(get("maybe_one", "bana", "hizat"), res("survives")),
+            q(get("maybe_one", "bana", "hizat"), res("survives", STR)),
         ],
     ),
     case(
@@ -1135,7 +1192,7 @@ CASES = [
                         ("paren", bn("or", f("t", "a"), f("t", "b"))),
                     ),
                 ),
-                res([2]),
+                res([2], I32),
                 p1=1,
             )
         ],
@@ -1153,14 +1210,21 @@ CASES = [
             ),
             q(
                 get("one", "bananna", *["x_" + str(i) for i in range(len(CUSTOM_FIELDS))]),
-                res({"x_" + str(i): v for i, v in enumerate(CUSTOM_VALUES)}),
+                res(
+                    {"x_" + str(i): v for i, v in enumerate(CUSTOM_VALUES)},
+                    {"x_" + str(i): ("ct:" + c,) for i, c in enumerate(CUSTOM_FIELDS)},
+                ),
             ),
         ],
     ),
     case(
         "param_i32",
         "param_i32",
-        [MIGRATE, q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22), q(get("one", "bananna", "hizat"), res(22))],
+        [
+            MIGRATE,
+            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22),
+            q(get("one", "bananna", "hizat"), res(22, I32)),
+        ],
     ),
     case(
         "param_opt_custom",
@@ -1168,7 +1232,7 @@ CASES = [
         [
             MIGRATE,
             q(insert("bananna", [("hizat", p("p1", "ct:MyString", "opt"))]), p1="higgins"),
-            q(get("one", "bananna", "hizat"), res("higgins")),
+            q(get("one", "bananna", "hizat"), res("higgins", ("ct:MyString", "opt"))),
         ],
     ),
     case(
@@ -1177,13 +1241,17 @@ CASES = [
         [
             MIGRATE,
             q(insert("bananna", [("hizat", p("p1", "i32", "opt"))]), p1=47),
-            q(get("one", "bananna", "hizat"), res(47)),
+            q(get("one", "bananna", "hizat"), res(47, ("i32", "opt"))),
         ],
     ),
     case(
         "param_opt_i32_null",
         "param_opt_i32_null",
-        [MIGRATE, insert_lits("bananna", ("hizat", NULL)), q(get("one", "bananna", "hizat"), res(None))],
+        [
+            MIGRATE,
+            insert_lits("bananna", ("hizat", NULL)),
+            q(get("one", "bananna", "hizat"), res(None, ("i32", "opt"))),
+        ],
     ),
     case(
         "param_utctime_chrono",
@@ -1191,7 +1259,7 @@ CASES = [
         [
             MIGRATE,
             q(insert("bananna", [("hizat", p("p1", "utctime_s"))]), p1=DATE),
-            q(get("one", "bananna", "hizat"), res(DATE)),
+            q(get("one", "bananna", "hizat"), res(DATE, ("utctime_s",))),
         ],
     ),
     case(
@@ -1200,7 +1268,7 @@ CASES = [
         [
             MIGRATE,
             insert_lits("bannanana", ("hizat", s("a")), ("hizat2", ai(5))),
-            q(count("bannanana", ("between", f("", "hizat2"), False, ai(1), ai(10))), res(1)),
+            q(count("bannanana", ("between", f("", "hizat2"), False, ai(1), ai(10))), res(1, I64)),
         ],
     ),
     case(
@@ -1225,7 +1293,7 @@ CASES = [
                         )
                     ],
                 ),
-                res("positive"),
+                res("positive", STR),
             ),
         ],
     ),
@@ -1242,7 +1310,7 @@ CASES = [
                     returns=[nm("x", f("", "hizat"))],
                     where=eq(("collate", f("", "hizat"), "C"), s("abc")),
                 ),
-                res("abc"),
+                res("abc", STR),
             ),
         ],
     ),
@@ -1256,7 +1324,7 @@ CASES = [
                 select(
                     "one", tid("bananna"), returns=[nm("out", bn("string_concat", f("bananna", "hizat"), s(" world")))]
                 ),
-                res("hello world"),
+                res("hello world", STR),
             ),
         ],
     ),
@@ -1303,7 +1371,7 @@ CASES = [
                         )
                     ],
                 ),
-                res(1),
+                res(1, ("i32", "opt")),
             ),
         ],
     ),
@@ -1322,7 +1390,7 @@ CASES = [
                     tid("bananna"),
                     returns=[nm("x", ("agg", ("fn", "sum", f("", "two")), eq(f("", "hizat"), s("a")), []))],
                 ),
-                res(10),
+                res(10, I64_OPT),
             )
         ],
     ),
@@ -1341,7 +1409,7 @@ CASES = [
                     group=[f("", "hizat")],
                     having=bn("greater_than", ("fn", "sum", f("", "two")), ai(15)),
                 ),
-                res(["b"]),
+                res(["b"], STR),
             ),
         ],
     ),
@@ -1351,8 +1419,8 @@ CASES = [
         [
             MIGRATE,
             insert_lits("bananna", ("hizat", NULL)),
-            q(count("bananna", bn("is_distinct_from", f("", "hizat"), s("abc"))), res(1)),
-            q(count("bananna", bn("is_not_distinct_from", f("", "hizat"), NULL)), res(1)),
+            q(count("bananna", bn("is_distinct_from", f("", "hizat"), s("abc"))), res(1, I64)),
+            q(count("bananna", bn("is_not_distinct_from", f("", "hizat"), NULL)), res(1, I64)),
         ],
     ),
     case(
@@ -1368,7 +1436,7 @@ CASES = [
                     returns=[nm("count", COUNT)],
                     where=bn("is_not", f("bananna", "hizat"), NULL),
                 ),
-                res(1),
+                res(1, I64),
             ),
         ],
     ),
@@ -1380,7 +1448,7 @@ CASES = [
             q(insert("bananna", [("hizat", p("p1", "str"))]), p1="apple pie"),
             q(
                 get("one", "bananna", "hizat", where=("like", f("bananna", "hizat"), p("p1", "str"), None, False)),
-                res("apple pie"),
+                res("apple pie", STR),
                 p1="apple%",
             ),
         ],
@@ -1391,7 +1459,7 @@ CASES = [
         [
             MIGRATE,
             insert_lits("bananna", ("hizat", s("a%b"))),
-            q(count("bananna", ("like", f("", "hizat"), s("a!%b"), s("!"), False)), res(1)),
+            q(count("bananna", ("like", f("", "hizat"), s("a!%b"), s("!"), False)), res(1, I64)),
         ],
     ),
     case(
@@ -1409,7 +1477,7 @@ CASES = [
                         nm("row_num", ("window", ("fn", "row_number"), [], [(f("bananna", "hizat"), "asc")], None)),
                     ],
                 ),
-                res([{"hizat": "a", "row_num": 1}, {"hizat": "b", "row_num": 2}]),
+                res([{"hizat": "a", "row_num": 1}, {"hizat": "b", "row_num": 2}], {"hizat": STR, "row_num": I64}),
             )
         ],
     ),
@@ -1427,7 +1495,7 @@ CASES = [
                     where=bn("less_than", ("tuple", [f("", "hizat"), f("", "hizat2")]), ("tuple", [s("b"), ai(3)])),
                     order=[(f("", "hizat"), "asc")],
                 ),
-                res(["a", "b"]),
+                res(["a", "b"], STR),
             ),
             q(
                 select(
@@ -1436,7 +1504,7 @@ CASES = [
                     returns=[ex(f("", "hizat"))],
                     where=eq(("tuple", [f("", "hizat"), f("", "hizat2")]), ("tuple", [s("b"), ai(2)])),
                 ),
-                res(["b"]),
+                res(["b"], STR),
             ),
         ],
     ),
@@ -1458,7 +1526,7 @@ CASES = [
                     ),
                     order=[(f("", "hizat"), "asc")],
                 ),
-                res(["a", "c"]),
+                res(["a", "c"], STR),
             ),
         ],
     ),
@@ -1500,7 +1568,7 @@ CASES = [
                         )
                     ],
                 ),
-                res([1, 3, 6]),
+                res([1, 3, 6], I64_OPT),
             )
         ],
     ),
@@ -1535,7 +1603,7 @@ CASES = [
             )
             for date, rank in [(20260501, 10), (20260502, 5)]
         ]
-        + [q(get("one", "genrerank", "date"), res(20260502)), q(get("one", "genrerank", "rank"), res(5))],
+        + [q(get("one", "genrerank", "date"), res(20260502, I32)), q(get("one", "genrerank", "rank"), res(5, I32))],
     ),
     case(
         "returning_wildcard",
@@ -1549,7 +1617,7 @@ CASES = [
                     "one",
                     returns=[rf("bannanana", "hizat"), rf("bannanana", "hizat2")],
                 ),
-                partial({"hizat": "hi"}),
+                partial({"hizat": "hi"}, types={"hizat": STR}),
             ),
         ],
     ),
@@ -1575,7 +1643,7 @@ CASES = [
                         ],
                     ),
                 ),
-                unordered([7, 99]),
+                unordered([7, 99], I32),
             )
         ],
     ),
@@ -1592,11 +1660,18 @@ CASES = [
                     returns=[nm("hizat2", ("fn", "sum", f("bannanana", "hizat2")))],
                     group=[f("bannanana", "hizat")],
                 ),
-                unordered([13, 106]),
+                unordered([13, 106], I64_OPT),
             )
         ],
     ),
-    join_case("select_join", "left", "one", [("key", 33)], [("key", "no")], res({"three": 33, "two": "no"})),
+    join_case(
+        "select_join",
+        "left",
+        "one",
+        [("key", 33)],
+        [("key", "no")],
+        res({"three": 33, "two": "no"}, {"three": I32, "two": STR_OPT}),
+    ),
     join_case("select_join_cross", "cross", "many", [("a", 1), ("b", 2)], [("x", "y"), ("z", "w")], rows_len(4)),
     join_case(
         "select_join_full",
@@ -1612,7 +1687,7 @@ CASES = [
         "many",
         [("key", 33), ("nomatch", 44)],
         [("key", "yes")],
-        res([{"three": 33, "two": "yes"}]),
+        res([{"three": 33, "two": "yes"}], {"three": I32, "two": STR}),
     ),
     join_case(
         "select_join_right", "right", "many", [("key", 33)], [("key", "yes"), ("nomatch", "orphan")], rows_len(2)
@@ -1639,7 +1714,7 @@ CASES = [
                     limit=ai(2),
                     offset=p("p1", "i64"),
                 ),
-                res(want),
+                res(want, I32),
                 p1=off,
             )
             for off, want in [(2, [2, 3]), (4, [4])]
@@ -1650,7 +1725,7 @@ CASES = [
         "select_order",
         [MIGRATE]
         + [q(insert("bannanana", [("hizat", p("p1", "i32"))]), p1=v) for v in [0, 12, 9]]
-        + [q(get("many", "bannanana", "hizat", order=[(f("bannanana", "hizat"), "asc")]), res([0, 9, 12]))],
+        + [q(get("many", "bannanana", "hizat", order=[(f("bannanana", "hizat"), "asc")]), res([0, 9, 12], I32))],
     ),
     case(
         "select_window",
@@ -1675,7 +1750,7 @@ CASES = [
                         )
                     ],
                 ),
-                unordered([13, 13, 106, 106]),
+                unordered([13, 13, 106, 106], I64_OPT),
             )
         ],
     ),
@@ -1711,9 +1786,9 @@ CASES = [
         [
             MIGRATE,
             insert_lits("bananna", ("hizat", s("yog"))),
-            q(get("one", "bananna", "hizat"), res("yog")),
+            q(get("one", "bananna", "hizat"), res("yog", STR)),
             q(update("bananna", [("hizat", s("tep"))])),
-            q(get("one", "bananna", "hizat"), res("tep")),
+            q(get("one", "bananna", "hizat"), res("tep", STR)),
         ],
     ),
     case(
@@ -1722,13 +1797,13 @@ CASES = [
         [
             MIGRATE,
             insert_lits("b", ("hizat", s("yog"))),
-            q(update("b", [("hizat", s("tep"))], "maybe_one", returns=[rf("b", "hizat")]), res("tep")),
+            q(update("b", [("hizat", s("tep"))], "maybe_one", returns=[rf("b", "hizat")]), res("tep", STR)),
         ],
     ),
     case(
         "update_where",
         "update_where",
-        [MIGRATE, insert_lits("ban", ("hizat", s("yog"))), q(get("one", "ban", "hizat"), res("yog"))]
+        [MIGRATE, insert_lits("ban", ("hizat", s("yog"))), q(get("one", "ban", "hizat"), res("yog", STR))]
         + [
             step
             for where, want in [("yog2", "yog"), ("yog", "tep")]
@@ -1738,7 +1813,7 @@ CASES = [
                     p1="tep",
                     p2=where,
                 ),
-                q(get("one", "ban", "hizat"), res(want)),
+                q(get("one", "ban", "hizat"), res(want, STR)),
             ]
         ],
     ),

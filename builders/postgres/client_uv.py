@@ -12,8 +12,9 @@ re-exported here) and yields it as a record of constants: a module using it make
 Types:
 - `conn` is the connection: an owned record `{stream, buf, state}` of the executor stream connected to the server
   (`ex.stream`, a pipe), its read buffer (8192 bytes: messages are read through it, so a read from the stream takes
-  what the server has sent, many messages at once) and the buffer's state (a box-llvm.atz box: what of the buffer is
-  unread); dropping a connection closes its stream without a Terminate message. `conn_ref`/`conn_mut` are
+  what the server has sent, many messages at once) and the buffer's state (a record: what of the buffer is unread,
+  assigned through the connection's mutable borrow); dropping a connection closes its stream without a Terminate
+  message. `conn_ref`/`conn_mut` are
   lifetimes.atz's borrows of it; the coroutines take `conn_mut`.
 - Texts (the socket path, user, database, password, SQL) are borrowed byte vecs, `buf_ref`: `buf` is the owned byte
   vec (themodel-llvm's `bytes` vecinfo, the same vec as `ex.buf`; `buf_new(())` an empty one, `buf_mut` its mutable
@@ -46,7 +47,6 @@ notifications (a NotificationResponse is a `protocol` error), deadlines.
 from ..core import values
 from ..eco_mb import p
 from ..llvm.kit import Kit
-from ..memory import box
 from ..target_mb import lib_coro_dep, lib_func_dep, loc, xx
 from ..uv import tasks
 from . import client
@@ -65,7 +65,7 @@ class Executor:
 
     FILE = FILE
     LABEL = "postgres_uv.client"
-    IMPORTS = ["ex", "uv", "box", "lt", "values"]
+    IMPORTS = ["ex", "uv", "lt", "values"]
     MEMBERS = ["conn_mut"]
 
     def __init__(self, e):
@@ -77,7 +77,6 @@ class Executor:
         e = self.e
         top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
         top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
-        top.append(e.let("box", e.import_local("box", box.FILES[box.BOX])))
         top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
         top.append(e.let("values", e.import_local("values", values.FILE)))
 
@@ -92,15 +91,12 @@ class Executor:
         x.append(let("stream", e.fld(v("ex"), "stream")))
         x.append(let("span", e.fld(v("ex"), "span")))
         x.append(let("t_state", e.call(e.fld(v("lib"), "record"), e.rec(*[p(n, v(t_)) for n, t_ in STATE]))))
-        x.append(let("state_box", e.call(e.fld(v("box"), "type"), v("t_state"))))
-        x.append(let("state_t", e.fld(v("state_box"), "type")))
-        x.append(let("state_new", e.fld(v("state_box"), "new")))
         x.append(
             let(
                 "conn",
                 e.call(
                     e.fld(v("lib"), "record"),
-                    e.rec(p("stream", v("stream")), p("buf", v("buf")), p("state", v("state_t"))),
+                    e.rec(p("stream", v("stream")), p("buf", v("buf")), p("state", v("t_state"))),
                 ),
             )
         )
@@ -155,8 +151,8 @@ class Executor:
         v = e.v
 
         def st(name):
-            """The place of the field `name` of the connection `s`'s state (in its box)."""
-            return e.fld(e.call(e.fld(e.fld(v("s"), "state"), "get"), e.tup()), name)
+            """The place of the field `name` of the connection `s`'s state."""
+            return e.fld(e.fld(v("s"), "state"), name)
 
         def blen(b):
             return k.num(e.fld(b, "len"), "t_usize")
@@ -172,7 +168,7 @@ class Executor:
                     e.rec(
                         p("stream", v("st")),
                         p("buf", io.ex("buf_new", k.num(CAP, "t_usize"))),
-                        p("state", e.call(k.lo("state_new"), e.call(k.lof("values", "zero"), k.lo("t_state")))),
+                        p("state", e.call(k.lof("values", "zero"), k.lo("t_state"))),
                     ),
                     k.lo("conn"),
                 )

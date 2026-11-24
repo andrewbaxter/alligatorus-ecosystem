@@ -859,6 +859,15 @@ def is_equal(e, xx_, self_, other):
     return bim(e, e.mb.eval_type(), "is_equal", self_, e.rec(p("xx", xx_), p("other", other)))
 
 
+def opt_types_same(e, xx_, a_, b_):
+    """Whether the type options `a_` and `b_` are both none or both the same type."""
+    return e.if_else(
+        e.fld(a_, "is_some"),
+        and_b(e, e.fld(b_, "is_some"), is_equal(e, xx_, e.fld(a_, "value"), e.fld(b_, "value"))),
+        e.not_(e.fld(b_, "is_some")),
+    )
+
+
 def type_aspect(e, xx_, self_, key):
     return bim(e, e.mb.eval_type(), "aspect", self_, e.rec(p("xx", xx_), p("key", key)))
 
@@ -1461,6 +1470,30 @@ def spec_type(e, spec):
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
+def host_arg(e, bind, loc_):
+    """Host statements binding `bind` to the `{xx, loc}` record `xx(e)`/`loc(e)` read (when `bind` is `arg`) in host
+    code running at the host's runtime (a plain host function, a const function's runtime twin): a fresh context of
+    the host's own evaluation (a compile-time context is evaluation-local, never lifted) under the dynamic target,
+    with no exception type, and the location `loc_`."""
+    scope = e.call(
+        e.eval_builtin("scope"),
+        e.rec(p("vx", e.v("__vx")), p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding()))),
+    )
+    ctx = e.call(
+        e.eval_builtin("expr_context"),
+        e.rec(
+            p("scope", scope),
+            p("target", e.call(e.eval_builtin("target_dynamic"), e.tup())),
+            p("vx", e.v("__vx")),
+            p("exception_type", e.mb.opt_none_type()),
+        ),
+    )
+    return [
+        e.let("__vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+        e.let(bind, e.rec(p("xx", ctx), p("loc", loc_))),
+    ]
+
+
 def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
     """A const function (`define.const_func`): `body_` runs when the caller compiles, with `arg` = {xx, loc,
     argument} and an eresult(cve) result, so staged code inside it sees the caller's values.
@@ -1491,45 +1524,8 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
         runtime = e.mb.labeled(
             "r",
             e.seq(
-                # `arg` for `xx(e)`/`loc(e)` inside the stage: the host's runtime context (a compile-time context is
-                # evaluation-local, never lifted), under the dynamic target, and the call's location lowered in.
-                e.let("__vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-                e.let(
-                    "arg",
-                    e.rec(
-                        p(
-                            "xx",
-                            e.call(
-                                e.eval_builtin("expr_context"),
-                                e.rec(
-                                    p(
-                                        "scope",
-                                        e.call(
-                                            e.eval_builtin("scope"),
-                                            e.rec(
-                                                p("vx", e.v("__vx")),
-                                                p(
-                                                    "entries",
-                                                    e.map_new(
-                                                        e.mb.types_constkey(),
-                                                        e.mb.eval_binding(),
-                                                    ),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                    p(
-                                        "target",
-                                        e.call(e.eval_builtin("target_dynamic"), e.tup()),
-                                    ),
-                                    p("vx", e.v("__vx")),
-                                    p("exception_type", e.mb.opt_none_type()),
-                                ),
-                            ),
-                        ),
-                        p("loc", e.lower(loc(e))),
-                    ),
-                ),
+                # `arg` for `xx(e)`/`loc(e)` inside the stage: the host's own context, the call's location lowered in
+                *host_arg(e, "arg", e.lower(loc(e))),
                 e.let("__v", graft(e, a(e, "argument"))),
                 # The runtime argument as a constant: lifted by a stage of its own.
                 # Errors here are the host's own at its runtime (module-level code): they are thrown to its top level.
@@ -2075,7 +2071,9 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts, exception_type=
     `<obj>_m`, every field exposed): described by `desc` (a host string expression), its own type, equal to another
     object of the interface when `same(other)` holds (`None`: any object of the interface), converting to and from
     nothing, bound by the empty binding `binding`; its call runs the host statements `stmts` (over `function` and
-    `argument`) and throws `exception_type` (an expression over the object's fields; none by default).
+    `argument`) and throws `exception_type` (an expression over the object's fields; none by default). An instance
+    answers its own interface as an aspect, so host code holding one (`same`, a library over a coroutine's checked
+    `init`) reads its fields through `acc(xx, instance, "<obj>_m", field)`.
     """
     iface = obj + "_m"
     def_iface(e, x, iface, *fields)
@@ -2087,7 +2085,7 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts, exception_type=
         x,
         obj,
         desc,
-        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind"), lv(e, iface + "_id")),
         no_cast_from(e),
         cast_from_panic(e),
         no_cast_to(e),

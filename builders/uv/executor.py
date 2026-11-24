@@ -2,8 +2,10 @@
 libuv-1.52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
 
 Tasks: `task(co)` checks the coroutine `co` (a `coro_fn` result) can run detached, neither throwing nor returning a
-value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
-(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until
+value (else a compile error at the coroutine), and yields its `spawn`: a function taking the address of a frame never
+resumed (`llvm.addr_of` on `co.new(args)`, a `ptr(frame)`) and moving its bytes (`memcpy`) into a heap task; a frame
+is never a value (coro.py: it would be unpacked leaf by leaf by the optimizer). `run()` resumes ready tasks in FIFO
+order, each until
 it suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run`
 once: it blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0),
 when a task called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the
@@ -101,14 +103,14 @@ task; the event goes with its last owner) is an auto-reset flag: `event_set(even
 the loop's time in milliseconds (for deadlines).
 """
 
-from ..llvm.kit import Kit
+from ..llvm.kit import Kit, co_record_t
 from ..eco_mb import p
 from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
 from .libuv import SOCKADDR_STORAGE
 from .. import target_mb as tm
-from ..target_mb import errs_t, loc_t, module_fail
+from ..target_mb import errs_t, module_fail
 
 FILE = "executor-uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
@@ -2193,20 +2195,9 @@ def module(e):
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("task_b", e.def_func(e.v("d"), "task")))
-    co_t = e.rec(
-        p("frame_t", e.mb.eval_type()),
-        p("init", e.mb.eval_value()),
-        p("resume", e.mb.eval_value()),
-        p("destroy", e.mb.eval_value()),
-        p("result", e.mb.eval_value()),
-        p("await", e.mb.eval_value()),
-        p("call", e.mb.eval_value()),
-        p("new", e.mb.eval_value()),
-        p("throws", e.mb.types_bool()),
-        p("returns", e.mb.types_bool()),
-        p("loc", loc_t(e)),
-    )
-    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
+    co_t = co_record_t(e)
+    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one. The
+    # frame's bytes move from the caller's place into the task's block (never a frame value: the module's doc).
     k2 = Kit(e, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
     spawn_body = e.seq(
@@ -2220,7 +2211,7 @@ def module(e):
                 e.call(k2.lof("llvm", "trap"), e.tup()),
             ),
         ),
-        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+        k2.lib("c", "memcpy", v("p"), k2.cast_to(v("fr"), k2.lo("t_pv")), k2.sizeof(fr_ptr_t)),
         k2.call(
             "ex_spawn",
             v("p"),
@@ -2266,7 +2257,7 @@ def module(e):
                                     e.call(
                                         lo_llvm("h_fn"),
                                         e.rec(
-                                            p("params", e.list_new(e.mb.eval_type(), arg("frame_t"))),
+                                            p("params", e.list_new(e.mb.eval_type(), e.v("fr_ptr_t"))),
                                             p("ret", e.lower(e.v("t_void"))),
                                         ),
                                     ),

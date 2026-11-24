@@ -1,17 +1,22 @@
 """good-ormning-pg-uv-test.atz: good-ormning-pg-uv.atz against a server (tests/ormning/good-ormning-pg-uv-test.att,
 over tests/postgres/postgres-test.sh's temporary cluster). The versions, the migration and the queries are built with
-good-ormning-pg.atz one stage up (`mk`); the checks run as a coroutine on the executor: the migration (fresh, with a
-callback, then again on the migrated database), `get_schema_version` before and after, a round trip of every codec
-base with a parameter type (plain, opt with and without a value, arr), a record row, every res count (`one` with no
-row and with two rows failing) and decode errors (a u32 column holding -1: `range`; a fixed offset time literal, text
-to postgres: `oid`). The app exits with its number of failed checks."""
+good-ormning-pg.atz one stage up (`mk`, their results constants at the top level: `queries` takes them with each
+query's parameter names as its argument order, `versions` and `migration` the migration); the checks run as a
+coroutine on the executor: the migration (fresh, with the app's callback coroutine inserting a row at version 1, then
+again on the migrated database), `get_schema_version`
+before and after, a round trip of every codec base with a parameter type (plain, opt with and without a value, arr; the
+time one a jiff `timestamp` of jiff-llvm.atz's `timestamp_from_millisecond` (pg_db_test.with_timestamp), compared
+by `timestamp_as_millisecond`), a record row, every res count (`one` with no row and with two rows failing) and decode
+errors (a u32 column holding -1: `range`; a fixed offset time literal, text to postgres: `oid`). The app exits with its
+number of failed checks."""
 
 from ..eco_mb import p
-from ..llvm.kit import Kit, bytes_same
+from ..llvm.app import bytes_same
+from ..llvm.kit import Kit
 from ..postgres import client_test, client_uv, client_uv_test
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
-from . import pg, pg_uv
+from . import pg_db_test, pg_uv
 from . import pg_db_spec as ds
 from .pg_test import Case
 
@@ -26,7 +31,7 @@ def _echo(*types):
     return ("select", ("empty",), {"returns": outs}, "one")
 
 
-# echo queries: (name, param type); the checks below pass and compare their values
+# echo queries: (name, param type); the checks below pass and compare their values (the parameter is `p_x`)
 ECHO = [
     ("e_i16", ("i16",)),
     ("e_i32", ("i32",)),
@@ -43,17 +48,22 @@ ECHO = [
     ("e_arr_i32", ("i32", "arr")),
     ("e_arr_str", ("str", "arr")),
 ]
+# the queries: (name, spec, the parameter names in the order the checks pass them)
 QUERIES = [
-    *[(n, _echo(t_)) for n, t_ in ECHO],
-    ("e_rec", _echo(("i32",), ("str",))),
+    *[(n, _echo(t_), ["p_x"]) for n, t_ in ECHO],
+    ("e_rec", _echo(("i32",), ("str",)), ["p_x", "p_y"]),
     # a fixed offset time (no parameter type: good-ormning-pg.atz's `types` has none), a literal: text to postgres
-    ("e_fixed", ("select", ("empty",), {"returns": [ds.nm("x", ("fixed", 1700000000123, 120))]}, "one")),
-    ("ins", ds.insert("t", [("k", ds.p("k", "i32")), ("u", ds.p("u", "u32")), ("s", ds.p("s", "str"))])),
-    ("get_one", ds.get("one", "t", "k", where=K_IS)),
-    ("get_opt", ds.get("maybe_one", "t", "s", where=K_IS)),
-    ("get_many", ds.get("many", "t", "k", where=K_IS)),
-    ("get_u", ds.get("one", "t", "u", where=K_IS)),
-    ("cb_ins", ds.insert("t", [("k", ("i32", 100)), ("u", ("u32", 1)), ("s", ("str", "cb"))])),
+    ("e_fixed", ("select", ("empty",), {"returns": [ds.nm("x", ("fixed", 1700000000123, 120))]}, "one"), []),
+    (
+        "ins",
+        ds.insert("t", [("k", ds.p("k", "i32")), ("u", ds.p("u", "u32")), ("s", ds.p("s", "str"))]),
+        ["k", "u", "s"],
+    ),
+    ("get_one", ds.get("one", "t", "k", where=K_IS), ["k"]),
+    ("get_opt", ds.get("maybe_one", "t", "s", where=K_IS), ["k"]),
+    ("get_many", ds.get("many", "t", "k", where=K_IS), ["k"]),
+    ("get_u", ds.get("one", "t", "u", where=K_IS), ["k"]),
+    ("cb_ins", ds.insert("t", [("k", ("i32", 100)), ("u", ("u32", 1)), ("s", ("str", "cb"))]), []),
 ]
 TEXTS = [
     ("s_hello", "hello"),
@@ -66,23 +76,6 @@ TEXTS = [
     ("s_upd", "update t set u = -1 where k = 9"),
 ]
 TIME_MS = 1700000000123
-
-
-def _mk(e):
-    """The block (one stage up) making `{<query>: qspec, ..., mig: mspec}`."""
-    v = e.v
-    c = Case(e)
-    blk = [e.let("S", e.import_local("S", pg.FILE)), e.let("G", e.import_local("G", pg_uv.FILE))]
-    blk.append(e.let("vs", e.list_new(e.tup(e.mb.types_long(), c.lib("version", "type")))))
-    for i, ops in enumerate([V0, V1]):
-        blk += c.version(ops, "v")
-        blk.append(e.push(v("vs"), e.tup(e.mb.as_(e.n(i), e.mb.types_long()), v("v"))))
-    for name, spec in QUERIES:
-        built = e.call(c.lib("build_query"), e.tup(v("v"), c.query(spec)))
-        blk.append(e.let("q_" + name, e.call(e.fld(v("G"), "query_spec"), built)))
-    blk.append(e.let("mig", e.call(e.fld(v("G"), "migration_spec"), e.call(c.lib("migrate"), v("vs")))))
-    blk.append(e.ret(e.rec(*[p(n, v("q_" + n)) for n, _ in QUERIES], p("mig", v("mig")))))
-    return e.seq(*blk)
 
 
 class _Checks:
@@ -184,7 +177,14 @@ def _inner(e, k, io, ch):
         *round_trip("e_str", v("t_hello"), lambda r: ch.same(r, "hello")),
         text("s_bytes", "t_bytes"),
         *round_trip("e_bytes", v("t_bytes"), lambda r: ch.same(r, "\x01\x02\x7f")),
-        *round_trip("e_time", k.num(TIME_MS, "t_i64"), lambda r: eq(r, k.num(TIME_MS, "t_i64"))),
+        pg_db_test.with_timestamp(
+            e,
+            k,
+            TIME_MS,
+            "t_time",
+            e.seq(*round_trip("e_time", v("t_time"), lambda r: eq(pg_db_test.ms_of(e, r), k.num(TIME_MS, "t_i64")))),
+            ch.check(e.b(False)),
+        ),
         *round_trip(
             "e_opt_i32",
             e.call(mk_type("o_i32", "some"), k.num(7, "t_i32")),
@@ -250,6 +250,7 @@ def module(e):
     tasks.bind_libs(e, k, top)
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(e.let("jiff", e.import_local("jiff", "jiff-llvm.atz")))
     for name, text in [("s_path", "sock/.s.PGSQL.5432"), ("s_user", "at"), ("s_db", "postgres"), ("s_empty", "")]:
         k.text(top, name, text)
     for name, text in TEXTS:
@@ -257,32 +258,61 @@ def module(e):
     k.text(top, "s_fail", "fail %d\n")
     k.global_(top, "fails", "t_i32")
     client_test.pg_let(e, top, client_uv.FILE)
-    top.append(e.let("mk", e.lower(_mk(e))))
+    # the versions, then every query built against the last one, and the migration
+    queries = [(n, 1, spec) for n, spec, _ in QUERIES]
+    top.append(e.let("mk", e.lower(pg_db_test.mk_block(e, Case(e), [(0, V0), (1, V1)], queries))))
     top.append(e.let("gopu", e.import_local("gopu", pg_uv.FILE)))
     top.append(e.let("rt", e.call(e.fld(v("gopu"), "runtime"), v("pg"))))
-    top.append(
-        e.let(
-            "qs",
-            e.call(
-                e.fld(v("gopu"), "queries"),
-                e.rec(p("rt", v("rt")), p("queries", e.rec(*[p(n, e.fld(v("mk"), n)) for n, _ in QUERIES]))),
-            ),
-        )
-    )
+    qs = [
+        p(n, e.rec(p("query", e.fld(v("mk"), "q_" + n)), p("order", e.tup(*[e.s(a) for a in args]))))
+        for n, _, args in QUERIES
+    ]
+    top.append(e.let("qs", e.call(e.fld(v("gopu"), "queries"), e.rec(p("rt", v("rt")), p("queries", e.rec(*qs))))))
+    top.append(e.let("version", e.call(e.fld(v("gopu"), "versions"), e.fld(v("mk"), "mig"))))
     # the types the checks make values of
     for name, elem in [("i32", v("t_i32")), ("buf", e.fld(v("pg"), "buf"))]:
         top.append(e.let("o_" + name, e.call(e.fld(v("option"), "type"), elem)))
         top.append(e.let("v_" + name, e.call(e.fld(v("vec"), "type"), elem)))
     io = tasks.Io(e, k)
     ch = _Checks(e, k, io)
-    # version 1's migration callback: a constant coroutine over the transaction's connection (`cb_ins`)
-    callbacks = e.mb.record([(e.n(1), e.fld(v("qs"), "cb_ins", "call"))])
+    # the migration callback: the app's coroutine over the version and the transaction's connection; version 1 runs
+    # `cb_ins` on it
+    top.append(
+        e.let(
+            "cb_fn_t",
+            e.call(
+                k.llvm("fn_throws"),
+                e.rec(
+                    p("params", e.tup(v("version"), e.fld(v("pg"), "conn_mut"))),
+                    p("ret", v("t_void")),
+                    p("throws", e.fld(v("rt"), "error")),
+                ),
+            ),
+        )
+    )
+    cb_ins = e.call(e.lower(e.fld(v("qs"), "cb_ins", "call")), v("c"))
+    tasks.coro(
+        e,
+        k,
+        top,
+        "cb",
+        ["v", "c"],
+        "cb_fn_t",
+        e.match_of(v("v"), "__u", None, ("v0", e.seq()), ("v1", cb_ins)),
+        spawned=False,
+    )
+    callback = e.call_m(e.fld(v("gopu"), "callback_t"), "some", v("cb"))
     top.append(
         e.let(
             "mig",
             e.call(
                 e.fld(v("gopu"), "migration"),
-                e.rec(p("rt", v("rt")), p("migration", e.fld(v("mk"), "mig")), p("callbacks", callbacks)),
+                e.rec(
+                    p("rt", v("rt")),
+                    p("migration", e.fld(v("mk"), "mig")),
+                    p("version", v("version")),
+                    p("callback", callback),
+                ),
             ),
         )
     )

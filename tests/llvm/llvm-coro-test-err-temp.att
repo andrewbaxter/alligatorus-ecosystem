@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/llvm-coro-test-err-temp.atz",
+  "mode": "build_fail"
+}
