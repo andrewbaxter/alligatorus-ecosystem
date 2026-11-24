@@ -1,6 +1,6 @@
 """The ecosystem's projects: each a directory under `builders/` (a Python package) and under `code/` (its modules).
 A module is registered by its name (the file other modules import it by: `resolve`, so an import names only the
-name) with its builder module, extra builder args and the builds it has.
+name) with its builder module, extra builder arguments and the builds it has.
 
 A build is what a module importing the llvm target (llvm-ir-22.atz), directly or through another module, is compiled
 for, one of:
@@ -79,8 +79,8 @@ SYS_FILES = {"lifetimes-sys.atz", "destructor-sys.atz", "vec-llvm-sys.atz"}
 # sockets, PipeWire, WebIDL) and the tests of those.
 SYS_IMPORTERS = (
     {
-        ("memory", m)
-        for m in [
+        ("memory", module)
+        for module in [
             "lifetimes",
             "destructor",
             "readonly",
@@ -104,8 +104,8 @@ SYS_IMPORTERS = (
         ]
     }
     | {
-        ("collections", m)
-        for m in [
+        ("collections", module)
+        for module in [
             "vec",
             "closure",
             "union_test",
@@ -141,8 +141,9 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
-        # the codec's serialization layer: it writes wire bytes into byte vec storage through its runtime's C-contract
-        # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), so it reads vec's `data_key`
+        # the codec's serialization layer: it writes wire bytes into byte vec storage through its support library's
+        # C-contract functions (`inarybay_copy`, the integer and varint puts, the UTF-8 check), so it reads vec's
+        # `data_key`
         ("model", "inarybay_llvm"),
         # the library's test app: its sink check overwrites a buffer under a suspended write, which no borrow allows,
         # through vec's `data_key`
@@ -155,12 +156,13 @@ SYS_IMPORTERS = (
         # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
         # here as the one place the editors hand raw memory to a host; it imports no sys-only module
         ("editor", "editor_mem"),
-        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's `data_key`
+        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's
+        # `data_key`
         ("editor", "editor_ui"),
     }
 )
 
-# The modules importing no llvm target, by project: (name, builder module, args).
+# The modules importing no llvm target, by project: (name, builder module, arguments).
 FREE = {
     "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
     "ormning": [
@@ -310,7 +312,7 @@ FREE = {
     ],
 }
 
-# The llvm libraries portable on architectures, by project: (name, builder module, args, architectures).
+# The llvm libraries portable on architectures, by project: (name, builder module, arguments, architectures).
 LIBS = {
     "llvm": [
         ("llvm-ir-22.atz", "llvm_ir", (), (ARCH_X86_64, ARCH_WASM32)),
@@ -429,7 +431,8 @@ JIFF_LLVM_TESTS = [
     (jiff_table.NOW_ROOTS[jiff_table.KIT_LLVM], "now_roots", (jiff_table.KIT_LLVM,)),
 ]
 
-# The modules of each triple, by project: (name, builder module, args), a production app's with `PRODUCTION` fourth.
+# The modules of each triple, by project: (name, builder module, arguments), a production app's with `PRODUCTION`
+# fourth.
 LINUX = {
     "ormning": sqlite_db_spec.registry_entries(),
     "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
@@ -840,35 +843,35 @@ OF_TRIPLE = {TRIPLE_LINUX: LINUX, TRIPLE_WASI: WASI, TRIPLE_BROWSER: BROWSER}
 
 
 def _entries():
-    """Every (project, name, builder module, args, builds) entry: the builds of a name registered under several
-    triples merged (its builder, args and project agree); and the names of the production apps."""
+    """Every (project, name, builder module, arguments, builds) entry: the builds of a name registered under several
+    triples merged (its builder, arguments and project agree); and the names of the production apps."""
     out = {}
     production = set()
 
-    def add(project, name, builder, args, builds):
+    def add(project, name, builder, arguments, builds):
         if name in out:
             known = out[name]
-            assert known[:3] == (project, builder, args), "the module " + name + " registered twice"
+            assert known[:3] == (project, builder, arguments), "the module " + name + " registered twice"
             out[name] = (*known[:3], known[3] + builds)
         else:
-            out[name] = (project, builder, args, builds)
+            out[name] = (project, builder, arguments, builds)
 
     for project, items in FREE.items():
-        for name, builder, args in items:
-            add(project, name, builder, args, ())
+        for name, builder, arguments in items:
+            add(project, name, builder, arguments, ())
     for project, items in LIBS.items():
-        for name, builder, args, arches in items:
-            add(project, name, builder, args, arches)
+        for name, builder, arguments, architectures in items:
+            add(project, name, builder, arguments, architectures)
     for platforms in [PLATFORMS, PLATFORMS_TEST]:
         for triple, (project, name, builder) in platforms.items():
             add(project, name, builder, (triple,), (triple,))
     for triple, projects in OF_TRIPLE.items():
         for project, items in projects.items():
-            for name, builder, args, *layer in items:
+            for name, builder, arguments, *layer in items:
                 assert layer in ([], [PRODUCTION]), (name, layer)
                 if layer:
                     production.add(name)
-                add(project, name, builder, args, (triple,))
+                add(project, name, builder, arguments, (triple,))
     return out, production
 
 
@@ -889,15 +892,16 @@ def file_of(name, build):
 
 
 def modules():
-    """All (project, file, builder module, args, build, name) entries, a module with no build once with build None."""
+    """All (project, file, builder module, arguments, build, name) entries, a module with no build once with build
+    None."""
     out = []
-    for name, (project, builder, args, builds) in _ENTRIES.items():
+    for name, (project, builder, arguments, builds) in _ENTRIES.items():
         for build in builds or (None,):
-            out.append((project, file_of(name, build) if build else name, builder, args, build, name))
+            out.append((project, file_of(name, build) if build else name, builder, arguments, build, name))
     return out
 
 
-assert len({f for _, f, _, _, _, _ in modules()}) == len(modules()), "two modules have one file"
+assert len({file for _, file, _, _, _, _ in modules()}) == len(modules()), "two modules have one file"
 
 
 def platform_of(name, triple):

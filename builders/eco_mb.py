@@ -1,4 +1,4 @@
-"""Shorthand builders over `Mb` shared by every ecosystem module."""
+"""Shorthand builders over `ModuleBuilder` shared by every ecosystem module."""
 
 from .mb import ModuleBuilder
 from .registry import ARCH_OF, ARCH_X86_64, SYS_FILES, SYS_IMPORTERS, platform_of, resolve
@@ -27,7 +27,7 @@ class SourceBuilder:
         self.triple = build if build in ARCH_OF else None
         self.arch = ARCH_OF.get(build, build)
         self.function_signatures = {}
-        # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
+        # The result type of each host function by name, and of those that fail (`target_mb.function_fails`).
         self.function_return_types = {}
         self.fail_types = {}
         self.module_builder = ModuleBuilder()
@@ -56,14 +56,14 @@ class SourceBuilder:
             expr = self.module_builder.field(expr, self.module_builder.string(key))
         return expr
 
-    def call(self, func, arg):
-        return self.module_builder.call(func, arg)
+    def call(self, function, argument):
+        return self.module_builder.call(function, argument)
 
-    def pipe(self, self_, func, arg):
-        return self.module_builder.pipe(self_, func, arg)
+    def pipe(self, self_, function, argument):
+        return self.module_builder.pipe(self_, function, argument)
 
-    def call_method(self, receiver, method, arg):
-        return self.module_builder.call(self.field(receiver, method), arg)
+    def call_method(self, receiver, method, argument):
+        return self.module_builder.call(self.field(receiver, method), argument)
 
     def call_method_no_argument(self, receiver, method):
         return self.call_method(receiver, method, self.module_builder.tuple_of())
@@ -166,26 +166,26 @@ class SourceBuilder:
     def finish(self, definer):
         return self.call_method_no_argument(definer, "finish")
 
-    def function_implementation(self, func_builder, arg, ret, exception_type, staged_body):
+    def function_implementation(self, function_builder, argument, return_type, exception_type, staged_body):
         return self.call_method(
-            func_builder,
+            function_builder,
             "impl",
             self.record(
-                entry("arg", arg),
-                entry("ret", ret),
+                entry("arg", argument),
+                entry("ret", return_type),
                 entry("impl_body", staged_body),
                 entry("exception_type", exception_type),
                 entry("description", self.option_none(self.module_builder.types_string())),
             ),
         )
 
-    def method_implementation(self, object_builder, name, arg, ret, exception_type, staged_body):
+    def method_implementation(self, object_builder, name, argument, return_type, exception_type, staged_body):
         return self.call_method(
             self.call_method(object_builder, "func", self.module_builder.string(name)),
             "impl",
             self.record(
-                entry("arg", arg),
-                entry("ret", ret),
+                entry("arg", argument),
+                entry("ret", return_type),
                 entry("impl_body", staged_body),
                 entry("exception_type", exception_type),
             ),
@@ -229,8 +229,8 @@ class SourceBuilder:
         file = path.rsplit("/", 1)[-1]
         if file in SYS_FILES and (self.project, self.builder_module) not in SYS_IMPORTERS:
             raise ValueError(
-                f"{self.project}.{self.builder_module} imports the sys-only module {file}: only the sys layers (registry.py "
-                "SYS_IMPORTERS) may"
+                f"{self.project}.{self.builder_module} imports the sys-only module {file}: only the sys layers "
+                "(registry.py SYS_IMPORTERS) may"
             )
         registered = resolve(path, self.build)
         if registered is None:
@@ -238,8 +238,8 @@ class SourceBuilder:
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
         target, file = registered
-        rel = file if target == self.project else "../" + target + "/" + file
-        return self.module_builder.source_local(self.module_builder.string(rel))
+        relative_path = file if target == self.project else "../" + target + "/" + file
+        return self.module_builder.source_local(self.module_builder.string(relative_path))
 
     def import_platform(self, key):
         """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
@@ -270,7 +270,7 @@ class SourceBuilder:
         )
         return self.module_builder.field(self.module_builder.import_record([entry]), self.module_builder.string(key))
 
-    def implement_interface(self, object_builder, iface_ref, *methods):
+    def implement_interface(self, object_builder, interface_reference, *methods):
         staged = []
         for key, value in methods:
             staged.append((key, self.module_builder.stage(value)))
@@ -289,7 +289,7 @@ class SourceBuilder:
         return self.call_method(
             object_builder,
             "impl_interface",
-            self.record(entry("iface_ref", iface_ref), entry("record", record)),
+            self.record(entry("iface_ref", interface_reference), entry("record", record)),
         )
 
     def eresult_ok(self, result_type, value):
@@ -335,24 +335,26 @@ class SourceBuilder:
             out.append((self.module_builder.string(tag), body))
         return self.module_builder.match_of(base, self.module_builder.string(key), out, fallback)
 
-    def match_eresult(self, base, key, ok, errs):
-        """A match on the eresult `base` naming every variant, its payload bound as `key`: `ok` is the `ok` arm's
-        body, `errs` the `errs` arm's (`key` the errors); the `mixed` arm takes the errors path too, its value set
-        aside: a copy of `errs` where `key` reads the payload's `errs`."""
-        return self.match_of(base, key, None, ("ok", ok), ("errs", errs), ("mixed", self._mixed_errors(errs, key)))
+    def match_eresult(self, base, key, ok_body, errors_body):
+        """A match on the eresult `base` naming every variant, its payload bound as `key`: `ok_body` is the `ok` arm's
+        body, `errors_body` the `errs` arm's (`key` the errors); the `mixed` arm takes the errors path too, its value
+        set aside: a copy of `errors_body` where `key` reads the payload's `errs`."""
+        return self.match_of(
+            base, key, None, ("ok", ok_body), ("errs", errors_body), ("mixed", self._mixed_errors(errors_body, key))
+        )
 
     def _mixed_errors(self, body, key):
         """A copy of `body` (fresh node ids) with each use of `key` read as `key.errs`."""
         if isinstance(body, list):
-            return [self._mixed_errors(x, key) for x in body]
+            return [self._mixed_errors(element, key) for element in body]
         if not isinstance(body, dict):
             return body
         variant = body.get("variant")
         if isinstance(variant, dict) and len(variant) == 1:
-            ((kind, v),) = variant.items()
-            if kind == "scope_use" and v["variant"].get("literal", {}).get("str") == key:
+            ((kind, payload),) = variant.items()
+            if kind == "scope_use" and payload["variant"].get("literal", {}).get("str") == key:
                 return self.field(self.use(key), "errs")
-        out = {k: self._mixed_errors(x, key) for k, x in body.items()}
+        out = {field_key: self._mixed_errors(element, key) for field_key, element in body.items()}
         if "id" in out and isinstance(out["id"], int):
             out["id"] = self.module_builder._fresh_id()
         return out
@@ -365,11 +367,11 @@ class SourceBuilder:
     def map_new(self, key_type, value_type, *entries):
         return self.call_method(self.map_type(key_type, value_type), "new", self.record(*entries))
 
-    def not_(self, a):
-        return self.module_builder.operator_bit_not(a)
+    def not_(self, operand):
+        return self.module_builder.operator_bit_not(operand)
 
-    def equal(self, a, b):
-        return self.module_builder.operator_eq(a, b)
+    def equal(self, left, right):
+        return self.module_builder.operator_eq(left, right)
 
     def aspect_dispatch(self, *aspect_ids):
         branches = []
@@ -389,8 +391,8 @@ Z_BASE_32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
 
 def _z_base_32(data):
     out, buffer, bits = [], 0, 0
-    for b in data:
-        buffer = (buffer << 8) | b
+    for byte in data:
+        buffer = (buffer << 8) | byte
         bits += 8
         while bits >= 5:
             bits -= 5
@@ -417,8 +419,8 @@ def sys_gate_check():
     ]:
         try:
             outsider.source_local(path)
-        except ValueError as err:
-            if "sys-only" not in str(err):
+        except ValueError as error:
+            if "sys-only" not in str(error):
                 raise
         else:
             raise AssertionError(f"the sys gate admitted net.socket_test to {path}")

@@ -6,10 +6,10 @@ import argparse
 import sys
 
 
-def main(prog, directory, files, owned):
-    parser = argparse.ArgumentParser(prog=prog)
+def main(program, directory, files, owned):
+    parser = argparse.ArgumentParser(prog=program)
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
+    arguments = parser.parse_args()
     directory.mkdir(exist_ok=True)
     differs = []
     for name, text in files.items():
@@ -17,7 +17,7 @@ def main(prog, directory, files, owned):
         if path.exists() and path.read_text() == text:
             continue
         differs.append(name)
-        if args.check:
+        if arguments.check:
             print(f"differs: {path}", file=sys.stderr)
         else:
             path.write_text(text)
@@ -27,10 +27,10 @@ def main(prog, directory, files, owned):
             if path.name in files:
                 continue
             differs.append(path.name)
-            if args.check:
+            if arguments.check:
                 print(f"stale: {path}", file=sys.stderr)
             else:
                 path.unlink()
                 print(f"removed: {path}")
-    if args.check and differs:
+    if arguments.check and differs:
         sys.exit(1)

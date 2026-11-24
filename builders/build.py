@@ -58,18 +58,18 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dups", action="store_true")
     parser.add_argument("files", nargs="*")
-    args = parser.parse_args()
-    if args.dups:
+    arguments = parser.parse_args()
+    if arguments.dups:
         dupcheck.main()
         return
     known = {file for _, file, _, _, _, _ in modules()}
-    unknown = [f for f in args.files if f not in known]
+    unknown = [file_name for file_name in arguments.files if file_name not in known]
     if unknown:
         parser.error("unknown module file(s): " + ", ".join(unknown))
     code = pathlib.Path(__file__).resolve().parent.parent / "code"
     mismatched = []
     for project, file, _, _, _, _ in modules():
-        if args.files and file not in args.files:
+        if arguments.files and file not in arguments.files:
             continue
         text = build_text(file)
         path = code / project / file
@@ -78,7 +78,7 @@ def main():
             continue
         if path.exists() and _decompress(path) == text:
             continue
-        if args.check:
+        if arguments.check:
             mismatched.append(file)
             print(f"differs: {file}", file=sys.stderr)
         else:
@@ -86,6 +86,6 @@ def main():
             print(f"wrote: {file}")
     if mismatched:
         sys.exit(1)
-    if args.check:
+    if arguments.check:
         sys_gate_check()
         dupcheck.main()
