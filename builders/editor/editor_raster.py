@@ -386,7 +386,7 @@ def module(builder):
     f64 = kit.f64
 
     def library_caller(name):
-        return lambda function, *arguments: kit.lib(name, function, *arguments)
+        return lambda function, *arguments: kit.library_call(name, function, *arguments)
 
     (
         json_call,
@@ -418,7 +418,7 @@ def module(builder):
     )
 
     def text_string(name):
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     def state_field(name):
         return builder.field(use("raster"), name)
@@ -438,18 +438,18 @@ def module(builder):
         return kit.to_f64(brush_field(name)) if name in BRUSH_INTEGERS else brush_field(name)
 
     def brush_from_number(name, value):
-        return kit.trunc(value) if name in BRUSH_INTEGERS else value
+        return kit.truncate(value) if name in BRUSH_INTEGERS else value
 
     def stop(i):
         """Stop `i`'s place (an `rgb_type`)."""
-        return kit.m(state_field("stops"), "at", i)
+        return kit.call_method(state_field("stops"), "at", i)
 
     def ink_rgb(red, green, blue):
-        return builder.module_builder.as_(builder.tuple(red, green, blue), kit.lo("rgb_type"))
+        return builder.module_builder.as_(builder.tuple(red, green, blue), kit.lower_use("rgb_type"))
 
     def widget_element(element, prefix):
         """A control's element (an owned duplicate the state keeps), as a reference to `prefix`'s handle type."""
-        return builder.module_builder.as_(element, kit.lo(prefix + "_ref"))
+        return builder.module_builder.as_(element, kit.lower_use(prefix + "_ref"))
 
     def dpi_widget():
         return widget_element(state_field("dpi_input"), "input")
@@ -480,15 +480,16 @@ def module(builder):
             "active_painting",
             None,
             entry(
-                "active", builder.module_builder.as_(builder.field(use("active_painting"), "done"), kit.lo("t_bool"))
+                "active",
+                builder.module_builder.as_(builder.field(use("active_painting"), "done"), kit.lower_use("t_bool")),
             ),
-            entry("idle", kit.b(False)),
-            entry("waiting", kit.b(False)),
+            entry("idle", kit.boolean(False)),
+            entry("waiting", kit.boolean(False)),
         )
 
     def model_index(model):
         """The model's position in its select: its index in the enumeration."""
-        return builder.module_builder.as_(model, kit.lo("t_i32"))
+        return builder.module_builder.as_(model, kit.lower_use("t_i32"))
 
     def model_at(index):
         """The model at a select position (the select's options are the enumeration's variants, in order)."""
@@ -507,13 +508,15 @@ def module(builder):
 
     def model_of_name(name):
         """The model a document names; an unknown name traps."""
-        known = kit.b(False)
+        known = kit.boolean(False)
         for model_variant in MODELS:
-            known = kit.or_(known, kit.lib("types", "string_equal", name, text_string("value_" + model_variant)))
+            known = kit.or_(
+                known, kit.library_call("types", "string_equal", name, text_string("value_" + model_variant))
+            )
         out = constant(builder, kit, "color_model", MODELS[-1])
         for model_variant in reversed(MODELS[:-1]):
             out = kit.if_else(
-                kit.lib("types", "string_equal", name, text_string("value_" + model_variant)),
+                kit.library_call("types", "string_equal", name, text_string("value_" + model_variant)),
                 constant(builder, kit, "color_model", model_variant),
                 out,
             )
@@ -523,23 +526,23 @@ def module(builder):
         return widget_element(state_field("model_select"), "select")
 
     def ink_widget(i):
-        return widget_element(kit.m(state_field("ink_elements"), "at", builder.number(i)), "input")
+        return widget_element(kit.call_method(state_field("ink_elements"), "at", builder.number(i)), "input")
 
     def brush_widget(i):
-        return widget_element(kit.m(state_field("brush_elements"), "at", builder.number(i)), "input")
+        return widget_element(kit.call_method(state_field("brush_elements"), "at", builder.number(i)), "input")
 
     def status(*parts):
         """The status line: the texts and `str` `parts` (a text name, or ("str", expr))."""
         out = [
             builder.let("status_buffer", kit.mut(state_field("buffer"), "bytes")),
-            kit.m(use("status_buffer"), "clear", builder.tuple()),
+            kit.call_method(use("status_buffer"), "clear", builder.tuple()),
         ]
         for part in parts:
             if isinstance(part, tuple):
-                out.append(kit.m(use("status_buffer"), "extend", part[1]))
+                out.append(kit.call_method(use("status_buffer"), "extend", part[1]))
             else:
-                out.append(kit.m(use("status_buffer"), "extend", text_string(part)))
-        out.append(ui_call("text", state_field("status"), kit.bytes_str(use("status_buffer"))))
+                out.append(kit.call_method(use("status_buffer"), "extend", text_string(part)))
+        out.append(ui_call("text", state_field("status"), kit.bytes_string(use("status_buffer"))))
         return builder.sequence(*out)
 
     def with_effective_spline(i, *body_):
@@ -559,7 +562,7 @@ def module(builder):
             ),
         )
 
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_defaults",
         ["raster"],
@@ -574,8 +577,8 @@ def module(builder):
             ],
             *[kit.set(brush_field(name), brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS],
             builder.let("path", kit.mut(state_field("path"), "bytes")),
-            kit.m(use("path"), "clear", builder.tuple()),
-            kit.m(use("path"), "extend", text_string("default_output")),
+            kit.call_method(use("path"), "clear", builder.tuple()),
+            kit.call_method(use("path"), "extend", text_string("default_output")),
         ),
     )
 
@@ -584,7 +587,7 @@ def module(builder):
         return stop(builder.number(i))
 
     # The controls show the settings.
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_show",
         ["raster"],
@@ -598,10 +601,10 @@ def module(builder):
                 ui_call("set_value", brush_widget(i), brush_number(field))
                 for i, (field, *_) in enumerate(BRUSH_CONTROLS)
             ],
-            ui_call("textbox_set", output_widget(), kit.bytes_str(state_field("path"))),
+            ui_call("textbox_set", output_widget(), kit.bytes_string(state_field("path"))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_on_change",
         ["raster"],
@@ -616,10 +619,10 @@ def module(builder):
                 for i, (field, *_) in enumerate(BRUSH_CONTROLS)
             ],
             builder.let("path", kit.mut(state_field("path"), "bytes")),
-            kit.m(use("path"), "clear", builder.tuple()),
+            kit.call_method(use("path"), "clear", builder.tuple()),
             builder.sequence(
                 builder.let("got", ui_call("textbox_get", output_widget())),
-                kit.m(use("path"), "extend", kit.bytes_str(use("got"))),
+                kit.call_method(use("path"), "extend", kit.bytes_string(use("got"))),
             ),
             # the settings' entry
             builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
@@ -658,7 +661,7 @@ def module(builder):
             ],
             json_call("json_writer_object_end", use("writer")),
             json_call("json_writer_key", use("writer"), text_string("key_output")),
-            json_call("json_writer_string", use("writer"), kit.bytes_str(use("path"))),
+            json_call("json_writer_string", use("writer"), kit.bytes_string(use("path"))),
             json_call("json_writer_object_end", use("writer")),
             state_call(
                 "store_put", state_field("store"), state_field("section"), kit.i32(0), written(builder, use("writer"))
@@ -696,7 +699,7 @@ def module(builder):
                                         kit,
                                         "change",
                                         builder.field(builder.use("self"), "change"),
-                                        kit.m(builder.use("arg"), "move", builder.tuple()),
+                                        kit.call_method(builder.use("arg"), "move", builder.tuple()),
                                     ),
                                 )
                             ),
@@ -723,13 +726,16 @@ def module(builder):
                 kit.call("host_as_input", builder.field(use(name), "element")),
                 "duplicate",
                 None,
-                entry("some", kit.m(elements, "push", kit.m(use("duplicate"), "move", builder.tuple()))),
+                entry(
+                    "some",
+                    kit.call_method(elements, "push", kit.call_method(use("duplicate"), "move", builder.tuple())),
+                ),
                 entry("none", trap(builder)),
             ),
-            kit.m(widgets, "push", kit.m(use(name), "move", builder.tuple())),
+            kit.call_method(widgets, "push", kit.call_method(use(name), "move", builder.tuple())),
         ]
 
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_new",
         ["store", "key", "channel_pressure", "channel_speed", "channel_tilt_x", "channel_tilt_y", "parent", "changed"],
@@ -748,10 +754,10 @@ def module(builder):
             builder.let("stops", kit.call("rgbs_new", builder.tuple())),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.number(3),
                 "stops",
-                kit.m(use("stops"), "push", ink_rgb(f64(0), f64(0), f64(0))),
+                kit.call_method(use("stops"), "push", ink_rgb(f64(0), f64(0), f64(0))),
             ),
             builder.let(
                 "brush",
@@ -776,7 +782,9 @@ def module(builder):
             *[ui_call("option", use("model_select"), text_string("text_" + model_variant)) for model_variant in MODELS],
             builder.let(
                 "change_owner",
-                component.shared_value(builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())),
+                component.shared_value(
+                    builder, kit, "change", kit.call_method(use("changed"), "move", builder.tuple())
+                ),
             ),
             builder.let(
                 "raster_owner",
@@ -796,21 +804,21 @@ def module(builder):
                         ("tile_buffer", kit.call("bytes_new", builder.tuple())),
                         ("png", kit.call("bytes_new", builder.tuple())),
                         ("path", kit.call("bytes_new", builder.tuple())),
-                        ("stops", kit.m(use("stops"), "move", builder.tuple())),
-                        ("brush", kit.m(use("brush"), "move", builder.tuple())),
+                        ("stops", kit.call_method(use("stops"), "move", builder.tuple())),
+                        ("brush", kit.call_method(use("brush"), "move", builder.tuple())),
                         ("buffer", kit.call("bytes_new", builder.tuple())),
-                        ("status", kit.m(use("status"), "move", builder.tuple())),
-                        ("dpi_input", kit.m(use("dpi_input"), "move", builder.tuple())),
-                        ("output_textbox", kit.m(use("output_textbox"), "move", builder.tuple())),
-                        ("model_select", kit.m(use("model_select"), "move", builder.tuple())),
+                        ("status", kit.call_method(use("status"), "move", builder.tuple())),
+                        ("dpi_input", kit.call_method(use("dpi_input"), "move", builder.tuple())),
+                        ("output_textbox", kit.call_method(use("output_textbox"), "move", builder.tuple())),
+                        ("model_select", kit.call_method(use("model_select"), "move", builder.tuple())),
                         ("ink_elements", kit.call("input_elements_new", builder.tuple())),
                         ("brush_elements", kit.call("input_elements_new", builder.tuple())),
                         ("channel_pressure", use("channel_pressure")),
                         ("channel_speed", use("channel_speed")),
                         ("channel_tilt_x", use("channel_tilt_x")),
                         ("channel_tilt_y", use("channel_tilt_y")),
-                        ("total", kit.num(0, "t_usize")),
-                        ("done", kit.num(0, "t_usize")),
+                        ("total", kit.number(0, "t_usize")),
+                        ("done", kit.number(0, "t_usize")),
                         ("dpi", f64(DEFAULTS["dpi"])),
                         ("changed_at", f64(0)),
                     ],
@@ -888,8 +896,8 @@ def module(builder):
                                 "brush_ranges",
                             ]
                         ],
-                        entry("state", kit.m(use("raster_owner"), "move", builder.tuple())),
-                        entry("change", kit.m(use("change_owner"), "move", builder.tuple())),
+                        entry("state", kit.call_method(use("raster_owner"), "move", builder.tuple())),
+                        entry("change", kit.call_method(use("change_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
@@ -906,16 +914,16 @@ def module(builder):
             entry(
                 "some",
                 builder.module_builder.as_(
-                    sample_channel_at(kit, builder, use("stroke_samples"), j, use("__slot")), kit.lo("t_f64")
+                    sample_channel_at(kit, builder, use("stroke_samples"), j, use("__slot")), kit.lower_use("t_f64")
                 ),
             ),
             entry("none", f64(default)),
         )
 
     def sample_field(j, name):
-        return builder.field(kit.m(use("stroke_samples"), "at", j), name)
+        return builder.field(kit.call_method(use("stroke_samples"), "at", j), name)
 
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_dabs",
         ["raster", "stroke_samples", "dabs"],
@@ -923,10 +931,10 @@ def module(builder):
         "t_void",
         kit.for_(
             "j",
-            kit.num(0, "t_usize"),
+            kit.number(0, "t_usize"),
             builder.field(use("stroke_samples"), "len"),
             "samples",
-            kit.m(
+            kit.call_method(
                 use("dabs"),
                 "push",
                 builder.module_builder.as_(
@@ -941,7 +949,7 @@ def module(builder):
                         entry("tilt_y", sample_channel(state_field("channel_tilt_y"), use("j"), 0.0)),
                         entry("time", sample_field(use("j"), "t")),
                     ),
-                    kit.lo("dab_type"),
+                    kit.lower_use("dab_type"),
                 ),
             ),
         ),
@@ -952,7 +960,7 @@ def module(builder):
             set_phase("waiting"), kit.set(state_field("changed_at"), ui_call("now")), status("status_waiting")
         )
 
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_sync",
         ["raster"],
@@ -960,10 +968,10 @@ def module(builder):
         "t_void",
         builder.sequence(
             kit.if_(
-                kit.eq(
+                kit.equal(
                     state_call("store_changed_count", state_field("store"), state_field("section")), builder.number(0)
                 ),
-                kit.ret(),
+                kit.return_(),
             ),
             state_call("store_changed_clear", state_field("store"), state_field("section")),
             kit.call("raster_defaults", use("raster")),
@@ -1010,7 +1018,7 @@ def module(builder):
                                 (
                                     text_string("key_inks"),
                                     [
-                                        builder.let("i", kit.num(0, "t_usize")),
+                                        builder.let("i", kit.number(0, "t_usize")),
                                         *[builder.let("channel_%d" % part, f64(0)) for part in range(3)],
                                         *read_array(
                                             kit,
@@ -1032,7 +1040,7 @@ def module(builder):
                                             ],
                                             expect(kit, builder, use("parser"), "array_end"),
                                             kit.if_(
-                                                kit.lt(use("i"), builder.number(3)),
+                                                kit.less(use("i"), builder.number(3)),
                                                 kit.set(
                                                     stop(use("i")),
                                                     ink_rgb(use("channel_0"), use("channel_1"), use("channel_2")),
@@ -1081,8 +1089,8 @@ def module(builder):
                                             builder,
                                             use("parser"),
                                             "string",
-                                            kit.m(use("path"), "clear", builder.tuple()),
-                                            kit.m(use("path"), "extend", use("event")),
+                                            kit.call_method(use("path"), "clear", builder.tuple()),
+                                            kit.call_method(use("path"), "extend", use("event")),
                                         )
                                     ],
                                 ),
@@ -1099,10 +1107,10 @@ def module(builder):
 
     def segment_column(name, segment_index):
         """The control point coordinate `name` of segment `s`."""
-        return builder.field(kit.m(use("segments"), "at", segment_index), name)
+        return builder.field(kit.call_method(use("segments"), "at", segment_index), name)
 
     # Starts painting: the image over the strokes and the brush's reach, the strokes sampled a dab apart.
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_start",
         ["raster", "spline_editor"],
@@ -1110,10 +1118,10 @@ def module(builder):
         "t_void",
         builder.sequence(
             kit.if_(
-                kit.eq(edit_call("spline_editor_count", use("spline_editor")), builder.number(0)),
+                kit.equal(edit_call("spline_editor_count", use("spline_editor")), builder.number(0)),
                 set_phase("idle"),
                 status("status_empty"),
-                kit.ret(),
+                kit.return_(),
             ),
             builder.let("x0", f64(1e300)),
             builder.let("y0", f64(1e300)),
@@ -1121,7 +1129,7 @@ def module(builder):
             builder.let("y1", f64(-1e300)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 edit_call("spline_editor_count", use("spline_editor")),
                 "strokes",
                 with_effective_spline(
@@ -1129,7 +1137,7 @@ def module(builder):
                     builder.let("segments", kit.ref(builder.field(use("effective_spline"), "segments"), "segments")),
                     kit.for_(
                         "segment_index",
-                        kit.num(0, "t_usize"),
+                        kit.number(0, "t_usize"),
                         builder.field(use("segments"), "len"),
                         "segments",
                         *[
@@ -1168,36 +1176,39 @@ def module(builder):
                 ),
             ),
             kit.if_(
-                kit.gt(use("x0"), use("x1")),
+                kit.greater(use("x0"), use("x1")),
                 set_phase("idle"),
                 status("status_empty"),
-                kit.ret(),
+                kit.return_(),
             ),
             builder.let("padding", brush_call("brush_reach", state_field("brush"))),
-            assign("x0", kit.sub(use("x0"), use("padding"))),
-            assign("y0", kit.sub(use("y0"), use("padding"))),
+            assign("x0", kit.subtract(use("x0"), use("padding"))),
+            assign("y0", kit.subtract(use("y0"), use("padding"))),
             assign("x1", kit.add(use("x1"), use("padding"))),
             assign("y1", kit.add(use("y1"), use("padding"))),
             builder.let(
-                "millimeters_per_pixel", kit.div(builder.number(25.4), kit.fmax(state_field("dpi"), builder.number(1)))
+                "millimeters_per_pixel",
+                kit.divide(builder.number(25.4), kit.fmax(state_field("dpi"), builder.number(1))),
             ),
             builder.let(
-                "width", kit.trunc(kit.ceil(kit.div(kit.sub(use("x1"), use("x0")), use("millimeters_per_pixel"))))
+                "width",
+                kit.truncate(kit.ceil(kit.divide(kit.subtract(use("x1"), use("x0")), use("millimeters_per_pixel")))),
             ),
             builder.let(
-                "height", kit.trunc(kit.ceil(kit.div(kit.sub(use("y1"), use("y0")), use("millimeters_per_pixel"))))
+                "height",
+                kit.truncate(kit.ceil(kit.divide(kit.subtract(use("y1"), use("y0")), use("millimeters_per_pixel")))),
             ),
             kit.if_(
-                kit.gt(
-                    kit.mul(
-                        kit.div(kit.add(use("width"), builder.number(TILE - 1)), builder.number(TILE)),
-                        kit.div(kit.add(use("height"), builder.number(TILE - 1)), builder.number(TILE)),
+                kit.greater(
+                    kit.multiply(
+                        kit.divide(kit.add(use("width"), builder.number(TILE - 1)), builder.number(TILE)),
+                        kit.divide(kit.add(use("height"), builder.number(TILE - 1)), builder.number(TILE)),
                     ),
                     builder.number(MAX_TILES),
                 ),
                 set_phase("idle"),
                 status("status_large"),
-                kit.ret(),
+                kit.return_(),
             ),
             # the new image and the new job, the strokes sampled into the job, then the active painting over them (the
             # old painting drops with its strokes)
@@ -1221,7 +1232,7 @@ def module(builder):
             kit.set(state_field("done"), builder.number(0)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 edit_call("spline_editor_count", use("spline_editor")),
                 "sample",
                 with_effective_spline(
@@ -1239,7 +1250,7 @@ def module(builder):
                     ),
                     builder.let("dabs", brush_call("dabs_new", builder.tuple())),
                     kit.call("raster_dabs", use("raster"), use("stroke_samples"), use("dabs")),
-                    brush_call("brush_stroke", use("job"), kit.m(use("dabs"), "move", builder.tuple())),
+                    brush_call("brush_stroke", use("job"), kit.call_method(use("dabs"), "move", builder.tuple())),
                 ),
             ),
             brush_call("brush_start", use("job")),
@@ -1250,9 +1261,9 @@ def module(builder):
                     kit.call(
                         "paint_make",
                         builder.record(
-                            entry("image", kit.m(use("image"), "move", builder.tuple())),
-                            entry("job", kit.m(use("job"), "move", builder.tuple())),
-                            entry("done", kit.b(False)),
+                            entry("image", kit.call_method(use("image"), "move", builder.tuple())),
+                            entry("job", kit.call_method(use("job"), "move", builder.tuple())),
+                            entry("done", kit.boolean(False)),
                         ),
                     ),
                 ),
@@ -1260,16 +1271,18 @@ def module(builder):
         ),
     )
     # The paper texture: one opaque white pixel.
-    kit.dep(
+    kit.dependency(
         statements,
         "texture_new_paper",
         ["canvas_state", "buffer"],
         ["canvas_shared_ref", "bytes_mut"],
         "texture_type",
         builder.sequence(
-            kit.m(use("buffer"), "clear", builder.tuple()),
+            kit.call_method(use("buffer"), "clear", builder.tuple()),
             *[
-                kit.m(use("buffer"), "push", builder.module_builder.as_(builder.number(255), kit.lo("t_u8")))
+                kit.call_method(
+                    use("buffer"), "push", builder.module_builder.as_(builder.number(255), kit.lower_use("t_u8"))
+                )
                 for _ in range(4)
             ],
             builder.let("texture", canvas_call("canvas_texture_new", use("canvas_state"))),
@@ -1281,12 +1294,12 @@ def module(builder):
                 builder.number(1),
                 use("buffer"),
             ),
-            builder.return_(kit.m(use("texture"), "move", builder.tuple())),
+            builder.return_(kit.call_method(use("texture"), "move", builder.tuple())),
         ),
     )
     # The painted tiles to their textures (each dirty tile's painted rectangle only; a tile not yet uploaded, or
     # painted all over, whole), until `deadline` (editor-ui's `now`): whether every tile is uploaded.
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_upload",
         ["raster", "canvas_state", "deadline"],
@@ -1296,8 +1309,8 @@ def module(builder):
             state_field("painting"),
             "active_painting",
             None,
-            entry("idle", kit.ret(kit.b(True))),
-            entry("waiting", kit.ret(kit.b(True))),
+            entry("idle", kit.return_(kit.boolean(True))),
+            entry("waiting", kit.return_(kit.boolean(True))),
             entry(
                 "active",
                 builder.sequence(
@@ -1306,8 +1319,13 @@ def module(builder):
                     builder.let("textures", kit.mut(state_field("textures"), "textures")),
                     kit.loop(
                         "textures",
-                        kit.if_(kit.ge(builder.field(use("textures"), "len"), use("tile_count")), kit.brk("textures")),
-                        kit.m(use("textures"), "push", canvas_call("canvas_texture_new", use("canvas_state"))),
+                        kit.if_(
+                            kit.greater_equal(builder.field(use("textures"), "len"), use("tile_count")),
+                            kit.break_("textures"),
+                        ),
+                        kit.call_method(
+                            use("textures"), "push", canvas_call("canvas_texture_new", use("canvas_state"))
+                        ),
                     ),
                     builder.let("tile_buffer", kit.mut(state_field("tile_buffer"), "bytes")),
                     # the paper: one white pixel, stretched over the absent tiles
@@ -1325,7 +1343,9 @@ def module(builder):
                                 ),
                                 kit.set(
                                     state_field("paper"),
-                                    kit.call("texture_option_some", kit.m(use("white"), "move", builder.tuple())),
+                                    kit.call(
+                                        "texture_option_some", kit.call_method(use("white"), "move", builder.tuple())
+                                    ),
                                 ),
                             ),
                         ),
@@ -1333,11 +1353,13 @@ def module(builder):
                     builder.let("color", color_call("color_new", state_field("model"))),
                     kit.for_(
                         "i",
-                        kit.num(0, "t_usize"),
+                        kit.number(0, "t_usize"),
                         use("tile_count"),
                         "tiles",
-                        kit.if_(kit.not_(tiles_call("image_tile_dirty", use("image"), use("i"))), kit.cont("tiles")),
-                        kit.if_(kit.ge(ui_call("now"), use("deadline")), kit.ret(kit.b(False))),
+                        kit.if_(
+                            kit.not_(tiles_call("image_tile_dirty", use("image"), use("i"))), kit.continue_("tiles")
+                        ),
+                        kit.if_(kit.greater_equal(ui_call("now"), use("deadline")), kit.return_(kit.boolean(False))),
                         builder.let("tile_width", tiles_call("image_tile_width", use("image"), use("i"))),
                         builder.let("tile_height", tiles_call("image_tile_height", use("image"), use("i"))),
                         builder.let(
@@ -1354,7 +1376,7 @@ def module(builder):
                         builder.let(
                             "rectangle_width",
                             kit.add(
-                                kit.sub(
+                                kit.subtract(
                                     builder.field(use("dirty_rectangle"), "x1"),
                                     builder.field(use("dirty_rectangle"), "x0"),
                                 ),
@@ -1364,7 +1386,7 @@ def module(builder):
                         builder.let(
                             "rectangle_height",
                             kit.add(
-                                kit.sub(
+                                kit.subtract(
                                     builder.field(use("dirty_rectangle"), "y1"),
                                     builder.field(use("dirty_rectangle"), "y0"),
                                 ),
@@ -1373,13 +1395,13 @@ def module(builder):
                         ),
                         kit.if_else(
                             kit.and_(
-                                kit.eq(use("rectangle_width"), use("tile_width")),
-                                kit.eq(use("rectangle_height"), use("tile_height")),
+                                kit.equal(use("rectangle_width"), use("tile_width")),
+                                kit.equal(use("rectangle_height"), use("tile_height")),
                             ),
                             canvas_call(
                                 "canvas_texture_set",
                                 use("canvas_state"),
-                                kit.m(use("textures"), "at", use("i")),
+                                kit.call_method(use("textures"), "at", use("i")),
                                 use("tile_width"),
                                 use("tile_height"),
                                 use("tile_buffer"),
@@ -1387,7 +1409,7 @@ def module(builder):
                             canvas_call(
                                 "canvas_texture_sub_image",
                                 use("canvas_state"),
-                                kit.m(use("textures"), "at", use("i")),
+                                kit.call_method(use("textures"), "at", use("i")),
                                 builder.field(use("dirty_rectangle"), "x0"),
                                 builder.field(use("dirty_rectangle"), "y0"),
                                 use("rectangle_width"),
@@ -1396,12 +1418,12 @@ def module(builder):
                             ),
                         ),
                     ),
-                    kit.ret(kit.b(True)),
+                    kit.return_(kit.boolean(True)),
                 ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_frame",
         ["raster", "spline_editor", "canvas_state"],
@@ -1415,8 +1437,8 @@ def module(builder):
                     state_field("seen"),
                     "seen",
                     None,
-                    entry("some", kit.ne(use("version"), use("seen"))),
-                    entry("none", kit.b(True)),
+                    entry("some", kit.not_equal(use("version"), use("seen"))),
+                    entry("none", kit.boolean(True)),
                 ),
                 kit.set(state_field("seen"), kit.call("option_i32_some", use("version"))),
                 waiting(),
@@ -1428,7 +1450,9 @@ def module(builder):
                 entry(
                     "waiting",
                     kit.if_(
-                        kit.ge(kit.sub(use("now"), state_field("changed_at")), builder.number(DEBOUNCE_MILLISECONDS)),
+                        kit.greater_equal(
+                            kit.subtract(use("now"), state_field("changed_at")), builder.number(DEBOUNCE_MILLISECONDS)
+                        ),
                         kit.call("raster_start", use("raster"), use("spline_editor")),
                     ),
                 ),
@@ -1440,12 +1464,14 @@ def module(builder):
                 state_field("painting"),
                 "active_painting",
                 None,
-                entry("idle", kit.ret(kit.b(False))),
-                entry("waiting", builder.sequence(ui_call("invalidate"), kit.ret(kit.b(False)))),
-                entry("active", kit.if_(builder.field(use("active_painting"), "done"), kit.ret(kit.b(False)))),
+                entry("idle", kit.return_(kit.boolean(False))),
+                entry("waiting", builder.sequence(ui_call("invalidate"), kit.return_(kit.boolean(False)))),
+                entry(
+                    "active", kit.if_(builder.field(use("active_painting"), "done"), kit.return_(kit.boolean(False)))
+                ),
             ),
             ui_call("invalidate"),
-            builder.let("finished", kit.b(False)),
+            builder.let("finished", kit.boolean(False)),
             with_active(
                 builder.let("image", kit.mut(builder.field(use("active_painting"), "image"), "image")),
                 builder.let("job", kit.mut(builder.field(use("active_painting"), "job"), "job")),
@@ -1457,13 +1483,15 @@ def module(builder):
                         ),
                         kit.set(state_field("done"), kit.add(state_field("done"), use("painted"))),
                         kit.if_(
-                            kit.lt(use("painted"), builder.number(SLICE_DABS)),
-                            assign("finished", kit.b(True)),
-                            kit.brk("slice"),
+                            kit.less(use("painted"), builder.number(SLICE_DABS)),
+                            assign("finished", kit.boolean(True)),
+                            kit.break_("slice"),
                         ),
                         kit.if_(
-                            kit.ge(kit.sub(ui_call("now"), use("now")), builder.number(SLICE_MILLISECONDS)),
-                            kit.brk("slice"),
+                            kit.greater_equal(
+                                kit.subtract(ui_call("now"), use("now")), builder.number(SLICE_MILLISECONDS)
+                            ),
+                            kit.break_("slice"),
                         ),
                     ),
                 ),
@@ -1489,9 +1517,9 @@ def module(builder):
                 builder.let(
                     "percent_value",
                     kit.if_else(
-                        kit.gt(state_field("total"), builder.number(0)),
-                        kit.div(kit.mul(state_field("done"), builder.number(100)), state_field("total")),
-                        kit.num(0, "t_usize"),
+                        kit.greater(state_field("total"), builder.number(0)),
+                        kit.divide(kit.multiply(state_field("done"), builder.number(100)), state_field("total")),
+                        kit.number(0, "t_usize"),
                     ),
                 ),
                 builder.let(
@@ -1501,10 +1529,10 @@ def module(builder):
                     ),
                 ),
                 status("status_painting", ("str", use("percent_text")), "status_percent"),
-                kit.ret(kit.b(False)),
+                kit.return_(kit.boolean(False)),
             ),
             # done: the PNG
-            kit.m(use("png"), "clear", builder.tuple()),
+            kit.call_method(use("png"), "clear", builder.tuple()),
             with_active(
                 builder.let("image", kit.ref(builder.field(use("active_painting"), "image"), "image")),
                 builder.let("color", color_call("color_new", state_field("model"))),
@@ -1525,18 +1553,18 @@ def module(builder):
                     builder.field(use("image"), "height"),
                     "rows",
                     tiles_call("image_rgb8_row", use("image"), use("color"), use("y"), use("row_buffer")),
-                    png_call("png_row", use("png_writer"), use("png"), kit.bytes_str(use("row_buffer"))),
+                    png_call("png_row", use("png_writer"), use("png"), kit.bytes_string(use("row_buffer"))),
                 ),
-                png_call("png_end", kit.m(use("png_writer"), "move", builder.tuple()), use("png")),
-                kit.set(builder.field(use("active_painting"), "done"), kit.b(True)),
+                png_call("png_end", kit.call_method(use("png_writer"), "move", builder.tuple()), use("png")),
+                kit.set(builder.field(use("active_painting"), "done"), kit.boolean(True)),
             ),
             status("status_ready"),
-            builder.return_(kit.b(True)),
+            builder.return_(kit.boolean(True)),
         ),
     )
     # the PNG and its path leave as owned copies (a view would outlive the state's guard)
     for name, field in [("raster_png", "png"), ("raster_path", "path")]:
-        kit.dep(
+        kit.dependency(
             statements,
             name,
             ["raster"],
@@ -1544,11 +1572,11 @@ def module(builder):
             "bytes_type",
             builder.sequence(
                 builder.let("copy", kit.call("bytes_new", builder.tuple())),
-                kit.m(use("copy"), "extend", kit.bytes_str(state_field(field))),
-                builder.return_(kit.m(use("copy"), "move", builder.tuple())),
+                kit.call_method(use("copy"), "extend", kit.bytes_string(state_field(field))),
+                builder.return_(kit.call_method(use("copy"), "move", builder.tuple())),
             ),
         )
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_written",
         ["raster", "ok"],
@@ -1558,12 +1586,12 @@ def module(builder):
             kit.if_(is_done(), set_phase("idle")),
             kit.if_else(
                 use("ok"),
-                status("status_saved", ("str", kit.bytes_str(state_field("path")))),
-                status("status_failed", ("str", kit.bytes_str(state_field("path")))),
+                status("status_saved", ("str", kit.bytes_string(state_field("path")))),
+                status("status_failed", ("str", kit.bytes_string(state_field("path")))),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "raster_draw",
         ["raster", "canvas_state", "alpha"],
@@ -1584,40 +1612,40 @@ def module(builder):
                     builder.let("view", canvas_call("canvas_view", use("canvas_state"))),
                     # nothing to draw until the textures are made; tiles outside the view are skipped
                     kit.if_(
-                        kit.ge(builder.field(use("textures"), "len"), use("tile_count")),
+                        kit.greater_equal(builder.field(use("textures"), "len"), use("tile_count")),
                         kit.for_(
                             "i",
-                            kit.num(0, "t_usize"),
+                            kit.number(0, "t_usize"),
                             use("tile_count"),
                             "tiles",
                             builder.let("tile_rectangle", tiles_call("image_tile_rectangle", use("image"), use("i"))),
                             kit.if_(
                                 kit.or_(
                                     kit.or_(
-                                        kit.lt(
+                                        kit.less(
                                             builder.field(use("tile_rectangle"), "x1"), builder.field(use("view"), "x0")
                                         ),
-                                        kit.gt(
+                                        kit.greater(
                                             builder.field(use("tile_rectangle"), "x0"), builder.field(use("view"), "x1")
                                         ),
                                     ),
                                     kit.or_(
-                                        kit.lt(
+                                        kit.less(
                                             builder.field(use("tile_rectangle"), "y1"), builder.field(use("view"), "y0")
                                         ),
-                                        kit.gt(
+                                        kit.greater(
                                             builder.field(use("tile_rectangle"), "y0"), builder.field(use("view"), "y1")
                                         ),
                                     ),
                                 ),
-                                kit.cont("tiles"),
+                                kit.continue_("tiles"),
                             ),
                             kit.if_else(
                                 tiles_call("image_tile_allocated", use("image"), use("i")),
                                 canvas_call(
                                     "canvas_image",
                                     use("canvas_state"),
-                                    kit.m(use("textures"), "at", use("i")),
+                                    kit.call_method(use("textures"), "at", use("i")),
                                     *[
                                         builder.field(use("tile_rectangle"), field_name)
                                         for field_name in editor_types.RECTANGLE_FIELDS

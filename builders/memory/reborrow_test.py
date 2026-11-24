@@ -48,7 +48,7 @@ it is consumed), `field_twice` one field of a record borrow as both mutable borr
 """
 
 from ..eco_mb import entry
-from ..llvm.app import fails_check, frame_dep, func, llvm_setup, main_func
+from ..llvm.app import fails_check, frame_dependency, module_function, llvm_setup, main_function
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
@@ -211,7 +211,7 @@ def module(builder, mode=APP):
 
     def coroutine(name, parameters, function_type, *statements):
         top.append(
-            func(
+            module_function(
                 builder,
                 "llvm",
                 "llvm_module",
@@ -224,7 +224,11 @@ def module(builder, mode=APP):
         )
 
     def plain(name, parameters, function_type, *statements):
-        top.append(func(builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)))
+        top.append(
+            module_function(
+                builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)
+            )
+        )
 
     def plain_call(name, *arguments):
         return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -480,8 +484,8 @@ def module(builder, mode=APP):
                 )
             ),
         )
-        top.append(frame_dep(builder, "outer"))
-        top.append(frame_dep(builder, "block_outer"))
+        top.append(frame_dependency(builder, "outer"))
+        top.append(frame_dependency(builder, "block_outer"))
         check = fails_check(builder)
 
         def run(coroutine, frame, argument, want):
@@ -652,7 +656,7 @@ def module(builder, mode=APP):
         plain("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
         checks = [builder.return_(plain_call("bad", i32(1)))]
     else:
-        top.append(frame_dep(builder, "bump"))
+        top.append(frame_dependency(builder, "bump"))
         bodies = {
             "new": [
                 local("local"),
@@ -675,12 +679,12 @@ def module(builder, mode=APP):
             ],
         }
         coroutine("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
-        top.append(frame_dep(builder, "bad"))
+        top.append(frame_dependency(builder, "bad"))
         checks = [
             builder.let("frame", builder.call(lower_use("bad_frame"), builder.tuple())),
             builder.call(lower_field("bad", "init"), builder.tuple(builder.use("frame"), i32(1))),
             builder.return_(i32(0)),
         ]
-    top.append(main_func(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
+    top.append(main_function(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

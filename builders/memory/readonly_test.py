@@ -3,7 +3,7 @@ The app reads a read-only value and a sealed value (assigned, then sealed) and p
 read-only value, and a sealed value after sealing, which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
-from ..llvm.app import llvm_setup, llvm_top
+from ..llvm.app import llvm_setup, llvm_top_start
 from .. import target_mb
 
 ERROR_READONLY = "error_readonly"
@@ -35,7 +35,7 @@ def module(builder, mode):
     )
 
     top = []
-    llvm_top(builder, top, setup)
+    llvm_top_start(builder, top, setup)
     puts = builder.lower(builder.field(builder.use("c"), "puts"))
     for name, text in [("text_ok", "ok"), ("text_bad", "bad")]:
         top.append(builder.let(name, builder.call_method(builder.use("llvm_module"), "cstr", builder.string(text))))

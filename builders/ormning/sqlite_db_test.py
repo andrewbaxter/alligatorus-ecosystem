@@ -10,7 +10,7 @@ array of its elements (built as a `values`, then shared with `new`) bound with `
 `Rc<Vec<Value>>` arrays.
 """
 
-from ..llvm.app import func, llvm_setup, main_func
+from ..llvm.app import module_function, llvm_setup, main_function
 from ..root_mode import APP, root_mode_finish
 from ..sqlite.sqlite import FILE as SQLITE_FILE
 from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE
@@ -581,7 +581,7 @@ def module(builder, case_name):
             builder.return_(builder.use("fails")),
         )
         function_name = "case_" + name
-        top.append(func(builder, "llvm", "llvm_module", function_name, [], "case_function_type", body))
+        top.append(module_function(builder, "llvm", "llvm_module", function_name, [], "case_function_type", body))
         case_names.append(function_name)
     main_body = builder.sequence(
         builder.let("fails", i32(0)),
@@ -596,6 +596,6 @@ def module(builder, case_name):
         ],
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "llvm_module", "case_function_type", main_body))
+    top.append(main_function(builder, "llvm_module", "case_function_type", main_body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

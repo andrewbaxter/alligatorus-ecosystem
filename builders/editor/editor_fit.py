@@ -68,10 +68,10 @@ def module(builder):
     f64 = kit.f64
 
     def math_call(function, *arguments):
-        return kit.lib("math", function, *arguments)
+        return kit.library_call("math", function, *arguments)
 
     def spline_call(function, *arguments):
-        return kit.lib("spline", function, *arguments)
+        return kit.library_call("spline", function, *arguments)
 
     def assign(name, value):
         return builder.module_builder.set(use(name), value)
@@ -81,7 +81,7 @@ def module(builder):
 
     def element_field(elements, name, i):
         """The place of the field `name` of element `i` of the vec `elements` (segments, track samples)."""
-        return builder.field(kit.m(elements, "at", i), name)
+        return builder.field(kit.call_method(elements, "at", i), name)
 
     def node_field(spline, name, i):
         """The place of the field `name` of node `i` of the spline `spline`."""
@@ -119,51 +119,56 @@ def module(builder):
 
     def zeros(name, count):
         """Statements binding `name` to a new owned `f64s` of `count` zeros (the fit's scratch)."""
-        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.m(use(name), "zeroed", count)]
+        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.call_method(use(name), "zeroed", count)]
 
     def scratch(name, j):
         """The fit's scratch column `name` at `j`."""
-        return kit.m(use(name), "at", j)
+        return kit.call_method(use(name), "at", j)
 
-    kit.dep(statements, "track_new", [], [], "track_type", builder.return_(kit.call("track_vec_new", builder.tuple())))
+    kit.dependency(
+        statements, "track_new", [], [], "track_type", builder.return_(kit.call("track_vec_new", builder.tuple()))
+    )
 
     def track_channel(j, channel):
         return sample_channel_at(kit, builder, use("track"), j, channel)
 
     def integer_zeros(name, count):
         """Statements binding `name` to a new owned `integers` of `count` zeros."""
-        return [builder.let(name, kit.call("integers_new", builder.tuple())), kit.m(use(name), "zeroed", count)]
+        return [
+            builder.let(name, kit.call("integers_new", builder.tuple())),
+            kit.call_method(use(name), "zeroed", count),
+        ]
 
     # The speed (mm/s) at each sample of the track into `out`: the distance from the sample before over the time (at
     # least a millisecond); the first sample's is its successor's.
-    kit.dep(
+    kit.dependency(
         statements,
         "fit_speeds",
         ["track", "out"],
         ["track_ref", "f64s_mut"],
         "t_void",
         builder.sequence(
-            kit.m(use("out"), "clear", builder.tuple()),
-            builder.let("sample_count", kit.num(builder.field(use("track"), "len"), "t_usize")),
+            kit.call_method(use("out"), "clear", builder.tuple()),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "t_usize")),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "speeds",
                 kit.if_else(
-                    kit.eq(use("j"), builder.number(0)),
-                    kit.m(use("out"), "push", f64(0)),
+                    kit.equal(use("j"), builder.number(0)),
+                    kit.call_method(use("out"), "push", f64(0)),
                     builder.sequence(
-                        builder.let("previous_index", kit.sub(use("j"), builder.number(1))),
+                        builder.let("previous_index", kit.subtract(use("j"), builder.number(1))),
                         builder.let(
                             "step_distance",
                             math_call(
                                 "m_hypot",
-                                kit.sub(
+                                kit.subtract(
                                     element_field(use("track"), "x", use("j")),
                                     element_field(use("track"), "x", use("previous_index")),
                                 ),
-                                kit.sub(
+                                kit.subtract(
                                     element_field(use("track"), "y", use("j")),
                                     element_field(use("track"), "y", use("previous_index")),
                                 ),
@@ -172,28 +177,31 @@ def module(builder):
                         builder.let(
                             "step_duration",
                             kit.fmax(
-                                kit.sub(
+                                kit.subtract(
                                     element_field(use("track"), "t", use("j")),
                                     element_field(use("track"), "t", use("previous_index")),
                                 ),
                                 builder.number(1e-3),
                             ),
                         ),
-                        kit.m(
+                        kit.call_method(
                             use("out"),
                             "push",
-                            kit.div(kit.mul(use("step_distance"), builder.number(1000)), use("step_duration")),
+                            kit.divide(kit.multiply(use("step_distance"), builder.number(1000)), use("step_duration")),
                         ),
                     ),
                 ),
             ),
             kit.if_(
-                kit.gt(use("sample_count"), builder.number(1)),
-                kit.set(kit.m(use("out"), "at", builder.number(0)), kit.m(use("out"), "at", builder.number(1))),
+                kit.greater(use("sample_count"), builder.number(1)),
+                kit.set(
+                    kit.call_method(use("out"), "at", builder.number(0)),
+                    kit.call_method(use("out"), "at", builder.number(1)),
+                ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "fit_spline",
         ["track", "channel_count", "amount", "out"],
@@ -202,32 +210,32 @@ def module(builder):
         builder.sequence(
             spline_call("spline_clear", use("out")),
             kit.set(field_of(use("out"), "channel_count"), use("channel_count")),
-            builder.let("sample_count", kit.num(builder.field(use("track"), "len"), "t_usize")),
-            kit.if_(kit.eq(use("sample_count"), builder.number(0)), kit.ret()),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "t_usize")),
+            kit.if_(kit.equal(use("sample_count"), builder.number(0)), kit.return_()),
             # per sample: distance along the track, then the smoothed x, y, t and channels
             *zeros("distance", use("sample_count")),
             *zeros("smoothed_x", use("sample_count")),
             *zeros("smoothed_y", use("sample_count")),
             *zeros("smoothed_time", use("sample_count")),
-            *zeros("smoothed_channels", kit.mul(use("sample_count"), use("channel_count"))),
+            *zeros("smoothed_channels", kit.multiply(use("sample_count"), use("channel_count"))),
             builder.let("accumulated", f64(0)),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "distances",
                 kit.if_(
-                    kit.gt(use("j"), builder.number(0)),
-                    builder.let("previous_index", kit.sub(use("j"), builder.number(1))),
+                    kit.greater(use("j"), builder.number(0)),
+                    builder.let("previous_index", kit.subtract(use("j"), builder.number(1))),
                     builder.let(
                         "step_distance",
                         math_call(
                             "m_hypot",
-                            kit.sub(
+                            kit.subtract(
                                 element_field(use("track"), "x", use("j")),
                                 element_field(use("track"), "x", use("previous_index")),
                             ),
-                            kit.sub(
+                            kit.subtract(
                                 element_field(use("track"), "y", use("j")),
                                 element_field(use("track"), "y", use("previous_index")),
                             ),
@@ -238,22 +246,24 @@ def module(builder):
                 kit.set(scratch("distance", use("j")), use("accumulated")),
             ),
             builder.let("sigma", kit.fmax(use("amount"), builder.number(1e-6))),
-            builder.let("reach", kit.mul(use("sigma"), builder.number(3))),
-            builder.let("window_start", kit.num(0, "t_usize")),
+            builder.let("reach", kit.multiply(use("sigma"), builder.number(3))),
+            builder.let("window_start", kit.number(0, "t_usize")),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "smooth",
                 builder.let("center_distance", scratch("distance", use("j"))),
                 kit.loop(
                     "advance",
                     kit.if_(
-                        kit.ge(kit.sub(use("center_distance"), scratch("distance", use("window_start"))), use("reach")),
+                        kit.greater_equal(
+                            kit.subtract(use("center_distance"), scratch("distance", use("window_start"))), use("reach")
+                        ),
                         assign("window_start", kit.add(use("window_start"), builder.number(1))),
-                        kit.cont("advance"),
+                        kit.continue_("advance"),
                     ),
-                    kit.brk("advance"),
+                    kit.break_("advance"),
                 ),
                 builder.let("weight_sum", f64(0)),
                 builder.let("weighted_x", f64(0)),
@@ -266,65 +276,69 @@ def module(builder):
                     "window",
                     builder.let("neighbor_distance", scratch("distance", use("neighbor"))),
                     kit.if_(
-                        kit.gt(kit.sub(use("neighbor_distance"), use("center_distance")), use("reach")),
-                        kit.brk("window"),
+                        kit.greater(kit.subtract(use("neighbor_distance"), use("center_distance")), use("reach")),
+                        kit.break_("window"),
                     ),
                     builder.let(
-                        "normalized", kit.div(kit.sub(use("neighbor_distance"), use("center_distance")), use("sigma"))
+                        "normalized",
+                        kit.divide(kit.subtract(use("neighbor_distance"), use("center_distance")), use("sigma")),
                     ),
                     builder.let(
                         "weight",
                         math_call(
-                            "m_exp", kit.mul(kit.mul(use("normalized"), use("normalized")), builder.number(-0.5))
+                            "m_exp",
+                            kit.multiply(kit.multiply(use("normalized"), use("normalized")), builder.number(-0.5)),
                         ),
                     ),
                     assign("weight_sum", kit.add(use("weight_sum"), use("weight"))),
                     assign(
                         "weighted_x",
                         kit.add(
-                            use("weighted_x"), kit.mul(use("weight"), element_field(use("track"), "x", use("neighbor")))
+                            use("weighted_x"),
+                            kit.multiply(use("weight"), element_field(use("track"), "x", use("neighbor"))),
                         ),
                     ),
                     assign(
                         "weighted_y",
                         kit.add(
-                            use("weighted_y"), kit.mul(use("weight"), element_field(use("track"), "y", use("neighbor")))
+                            use("weighted_y"),
+                            kit.multiply(use("weight"), element_field(use("track"), "y", use("neighbor"))),
                         ),
                     ),
                     assign(
                         "weighted_time",
                         kit.add(
                             use("weighted_time"),
-                            kit.mul(use("weight"), element_field(use("track"), "t", use("neighbor"))),
+                            kit.multiply(use("weight"), element_field(use("track"), "t", use("neighbor"))),
                         ),
                     ),
                     kit.for_(
                         "channel",
-                        kit.num(0, "t_usize"),
+                        kit.number(0, "t_usize"),
                         use("channel_count"),
                         "channels",
-                        builder.let("slot", kit.add(kit.mul(use("j"), use("channel_count")), use("channel"))),
+                        builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
                         kit.set(
                             scratch("smoothed_channels", use("slot")),
                             kit.add(
                                 scratch("smoothed_channels", use("slot")),
-                                kit.mul(use("weight"), track_channel(use("neighbor"), use("channel"))),
+                                kit.multiply(use("weight"), track_channel(use("neighbor"), use("channel"))),
                             ),
                         ),
                     ),
                 ),
-                kit.set(scratch("smoothed_x", use("j")), kit.div(use("weighted_x"), use("weight_sum"))),
-                kit.set(scratch("smoothed_y", use("j")), kit.div(use("weighted_y"), use("weight_sum"))),
-                kit.set(scratch("smoothed_time", use("j")), kit.div(use("weighted_time"), use("weight_sum"))),
+                kit.set(scratch("smoothed_x", use("j")), kit.divide(use("weighted_x"), use("weight_sum"))),
+                kit.set(scratch("smoothed_y", use("j")), kit.divide(use("weighted_y"), use("weight_sum"))),
+                kit.set(scratch("smoothed_time", use("j")), kit.divide(use("weighted_time"), use("weight_sum"))),
                 kit.for_(
                     "channel",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     use("channel_count"),
                     "normalize",
-                    builder.let("slot", kit.add(kit.mul(use("j"), use("channel_count")), use("channel"))),
+                    builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
                     kit.set(
                         scratch("smoothed_channels", use("slot")),
-                        kit.div(scratch("smoothed_channels", use("slot")), use("weight_sum")),
+                        kit.divide(scratch("smoothed_channels", use("slot")), use("weight_sum")),
                     ),
                 ),
             ),
@@ -332,26 +346,29 @@ def module(builder):
             *integer_zeros("keep", use("sample_count")),
             builder.let("stack", kit.call("usizes_new", builder.tuple())),
             kit.set(scratch("keep", builder.number(0)), kit.i32(1)),
-            kit.set(scratch("keep", kit.sub(use("sample_count"), builder.number(1))), kit.i32(1)),
-            builder.let("tolerance", kit.fmax(kit.mul(use("amount"), builder.number(0.25)), builder.number(0.05))),
-            kit.m(use("stack"), "push", kit.num(0, "t_usize")),
-            kit.m(use("stack"), "push", kit.sub(use("sample_count"), builder.number(1))),
+            kit.set(scratch("keep", kit.subtract(use("sample_count"), builder.number(1))), kit.i32(1)),
+            builder.let("tolerance", kit.fmax(kit.multiply(use("amount"), builder.number(0.25)), builder.number(0.05))),
+            kit.call_method(use("stack"), "push", kit.number(0, "t_usize")),
+            kit.call_method(use("stack"), "push", kit.subtract(use("sample_count"), builder.number(1))),
             kit.loop(
                 "simplify",
-                kit.if_(kit.eq(builder.field(use("stack"), "len"), builder.number(0)), kit.brk("simplify")),
+                kit.if_(kit.equal(builder.field(use("stack"), "len"), builder.number(0)), kit.break_("simplify")),
                 builder.let(
-                    "end_index", scratch("stack", kit.sub(builder.field(use("stack"), "len"), builder.number(1)))
+                    "end_index", scratch("stack", kit.subtract(builder.field(use("stack"), "len"), builder.number(1)))
                 ),
                 builder.let(
-                    "start_index", scratch("stack", kit.sub(builder.field(use("stack"), "len"), builder.number(2)))
+                    "start_index", scratch("stack", kit.subtract(builder.field(use("stack"), "len"), builder.number(2)))
                 ),
-                builder.sequence(builder.let("removed_end", kit.m(use("stack"), "pop", builder.tuple()))),
-                builder.sequence(builder.let("removed_start", kit.m(use("stack"), "pop", builder.tuple()))),
-                kit.if_(kit.le(kit.sub(use("end_index"), use("start_index")), builder.number(1)), kit.cont("simplify")),
+                builder.sequence(builder.let("removed_end", kit.call_method(use("stack"), "pop", builder.tuple()))),
+                builder.sequence(builder.let("removed_start", kit.call_method(use("stack"), "pop", builder.tuple()))),
+                kit.if_(
+                    kit.less_equal(kit.subtract(use("end_index"), use("start_index")), builder.number(1)),
+                    kit.continue_("simplify"),
+                ),
                 builder.let("start_x", scratch("smoothed_x", use("start_index"))),
                 builder.let("start_y", scratch("smoothed_y", use("start_index"))),
-                builder.let("chord_x", kit.sub(scratch("smoothed_x", use("end_index")), use("start_x"))),
-                builder.let("chord_y", kit.sub(scratch("smoothed_y", use("end_index")), use("start_y"))),
+                builder.let("chord_x", kit.subtract(scratch("smoothed_x", use("end_index")), use("start_x"))),
+                builder.let("chord_y", kit.subtract(scratch("smoothed_y", use("end_index")), use("start_y"))),
                 builder.let("chord_length", math_call("m_hypot", use("chord_x"), use("chord_y"))),
                 builder.let("best", f64(0)),
                 builder.let("best_index", kit.add(use("start_index"), builder.number(1))),
@@ -360,17 +377,17 @@ def module(builder):
                     kit.add(use("start_index"), builder.number(1)),
                     use("end_index"),
                     "farthest",
-                    builder.let("offset_x", kit.sub(scratch("smoothed_x", use("candidate")), use("start_x"))),
-                    builder.let("offset_y", kit.sub(scratch("smoothed_y", use("candidate")), use("start_y"))),
+                    builder.let("offset_x", kit.subtract(scratch("smoothed_x", use("candidate")), use("start_x"))),
+                    builder.let("offset_y", kit.subtract(scratch("smoothed_y", use("candidate")), use("start_y"))),
                     builder.let(
                         "deviation",
                         kit.if_else(
-                            kit.gt(use("chord_length"), builder.number(1e-9)),
-                            kit.div(
+                            kit.greater(use("chord_length"), builder.number(1e-9)),
+                            kit.divide(
                                 kit.fabs(
-                                    kit.sub(
-                                        kit.mul(use("offset_x"), use("chord_y")),
-                                        kit.mul(use("offset_y"), use("chord_x")),
+                                    kit.subtract(
+                                        kit.multiply(use("offset_x"), use("chord_y")),
+                                        kit.multiply(use("offset_y"), use("chord_x")),
                                     )
                                 ),
                                 use("chord_length"),
@@ -379,27 +396,27 @@ def module(builder):
                         ),
                     ),
                     kit.if_(
-                        kit.gt(use("deviation"), use("best")),
+                        kit.greater(use("deviation"), use("best")),
                         assign("best", use("deviation")),
                         assign("best_index", use("candidate")),
                     ),
                 ),
                 kit.if_(
-                    kit.gt(use("best"), use("tolerance")),
+                    kit.greater(use("best"), use("tolerance")),
                     kit.set(scratch("keep", use("best_index")), kit.i32(1)),
-                    kit.m(use("stack"), "push", use("start_index")),
-                    kit.m(use("stack"), "push", use("best_index")),
-                    kit.m(use("stack"), "push", use("best_index")),
-                    kit.m(use("stack"), "push", use("end_index")),
+                    kit.call_method(use("stack"), "push", use("start_index")),
+                    kit.call_method(use("stack"), "push", use("best_index")),
+                    kit.call_method(use("stack"), "push", use("best_index")),
+                    kit.call_method(use("stack"), "push", use("end_index")),
                 ),
             ),
             # the kept samples become the nodes
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "nodes",
-                kit.if_(kit.eq(scratch("keep", use("j")), builder.number(0)), kit.cont("nodes")),
+                kit.if_(kit.equal(scratch("keep", use("j")), builder.number(0)), kit.continue_("nodes")),
                 builder.let("i", spline_call("spline_push", use("out"))),
                 kit.set(node_field(use("out"), "x", use("i")), scratch("smoothed_x", use("j"))),
                 kit.set(node_field(use("out"), "y", use("i")), scratch("smoothed_y", use("j"))),
@@ -407,12 +424,14 @@ def module(builder):
                 kit.set(node_field(use("out"), "geometry", use("i")), geometry_constant("catmull")),
                 kit.for_(
                     "channel",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     use("channel_count"),
                     "channels",
                     kit.set(
                         channel_place(use("out"), use("i"), use("channel")),
-                        scratch("smoothed_channels", kit.add(kit.mul(use("j"), use("channel_count")), use("channel"))),
+                        scratch(
+                            "smoothed_channels", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))
+                        ),
                     ),
                     kit.set(
                         interpolation_place(use("out"), use("i"), use("channel")), interpolation_constant("linear")
@@ -424,25 +443,25 @@ def module(builder):
             spline_call("spline_prepare", use("out"), use("segments")),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(use("segments"), "len"),
                 "handles",
                 builder.let("end_index", kit.add(use("i"), builder.number(1))),
                 kit.set(
                     node_field(use("out"), "handle_out_x", use("i")),
-                    kit.sub(element_field(use("segments"), "x1", use("i")), node_x(use("out"), use("i"))),
+                    kit.subtract(element_field(use("segments"), "x1", use("i")), node_x(use("out"), use("i"))),
                 ),
                 kit.set(
                     node_field(use("out"), "handle_out_y", use("i")),
-                    kit.sub(element_field(use("segments"), "y1", use("i")), node_y(use("out"), use("i"))),
+                    kit.subtract(element_field(use("segments"), "y1", use("i")), node_y(use("out"), use("i"))),
                 ),
                 kit.set(
                     node_field(use("out"), "handle_in_x", use("end_index")),
-                    kit.sub(element_field(use("segments"), "x2", use("i")), node_x(use("out"), use("end_index"))),
+                    kit.subtract(element_field(use("segments"), "x2", use("i")), node_x(use("out"), use("end_index"))),
                 ),
                 kit.set(
                     node_field(use("out"), "handle_in_y", use("end_index")),
-                    kit.sub(element_field(use("segments"), "y2", use("i")), node_y(use("out"), use("end_index"))),
+                    kit.subtract(element_field(use("segments"), "y2", use("i")), node_y(use("out"), use("end_index"))),
                 ),
             ),
         ),

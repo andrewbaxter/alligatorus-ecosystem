@@ -79,10 +79,10 @@ def module(builder):
         "function_file_type": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
     }
     for name, (parameters, result) in types.items():
-        top.append(builder.let(name, kit.fn_t(parameters, result)))
+        top.append(builder.let(name, kit.function_type(parameters, result)))
     # `_start` takes the pane's element owned.
     top.append(builder.let("root_type", builder.field(use("root_handle_definition"), "type")))
-    top.append(builder.let("function_start_type", kit.fn_t(["root_type"], "t_void")))
+    top.append(builder.let("function_start_type", kit.function_type(["root_type"], "t_void")))
     for name in HOST:
         top.append(
             builder.let(
@@ -103,10 +103,10 @@ def module(builder):
     # document the text is, else null: freed when the text changes and at stop)
     top.append(
         builder.let(
-            "cells_type", kit.struct_t("cells", [("document", "t_pu8"), ("length", "t_usize"), ("held", "t_pu8")])
+            "cells_type", kit.struct_type("cells", [("document", "t_pu8"), ("length", "t_usize"), ("held", "t_pu8")])
         )
     )
-    kit.global_(top, "cells", "cells_type")
+    kit.global_zeroed(top, "cells", "cells_type")
     # the state: the root's and the paragraph's handles, owned; the global holds an option of it
     top.append(
         builder.let(
@@ -156,14 +156,14 @@ def module(builder):
     )
 
     def cell(name):
-        return kit.fld(kit.gptr("cells"), name)
+        return kit.field(kit.global_pointer("cells"), name)
 
     def kept():
         """The global's place: the option of the state."""
-        return builder.field(builder.module_builder.as_(kit.gptr("keep"), kit.lo("keep_raw")), "state")
+        return builder.field(builder.module_builder.as_(kit.global_pointer("keep"), kit.lower_use("keep_raw")), "state")
 
     def length(text):
-        return kit.num(len(text.encode()), "t_usize")
+        return kit.number(len(text.encode()), "t_usize")
 
     def show(pointer, byte_count):
         """Sets the paragraph's text to the `byte_count` bytes at `pointer` (the state is set by `_start`; none
@@ -180,7 +180,7 @@ def module(builder):
                     kit.some("option_bytes", builder.tuple(pointer, byte_count)),
                 ),
             ),
-            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
         )
 
     start = builder.sequence(
@@ -190,7 +190,7 @@ def module(builder):
             kit.call("host_owner_document", use("root")),
             "document",
             None,
-            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
             builder.entry(
                 "some",
                 builder.sequence(
@@ -199,7 +199,7 @@ def module(builder):
                         kit.call(
                             "host_create_element",
                             use("document"),
-                            kit.cstr("text_p"),
+                            kit.c_string("text_p"),
                             builder.number(1),
                             kit.none("option_bytes"),
                         ),
@@ -207,13 +207,15 @@ def module(builder):
                     kit.call(
                         "host_set_text_content",
                         use("paragraph"),
-                        kit.some("option_bytes", builder.tuple(kit.cstr("text_hello"), builder.number(len("hello")))),
+                        kit.some(
+                            "option_bytes", builder.tuple(kit.c_string("text_hello"), builder.number(len("hello")))
+                        ),
                     ),
                     kit.call("host_append_child", use("root"), use("paragraph")),
                     builder.let(
                         "state",
                         builder.call(
-                            kit.lo("state_new"),
+                            kit.lower_use("state_new"),
                             builder.record(
                                 builder.entry(
                                     "root", builder.call(builder.field(use("root"), "move"), builder.tuple())
@@ -227,7 +229,7 @@ def module(builder):
                     kit.set(
                         kept(),
                         builder.call(
-                            kit.lof("state_option", "some"),
+                            kit.lower_field("state_option", "some"),
                             builder.call(builder.field(use("state"), "move"), builder.tuple()),
                         ),
                     ),
@@ -235,14 +237,18 @@ def module(builder):
             ),
         ),
         kit.call(
-            "doc_open", kit.cstr("text_document_name"), length("hello.txt"), kit.cstr("text_document_key"), length("1")
+            "doc_open",
+            kit.c_string("text_document_name"),
+            length("hello.txt"),
+            kit.c_string("text_document_key"),
+            length("1"),
         ),
     )
 
     def release():
         """Frees the held host buffer (none: null, free does nothing)."""
         return builder.sequence(
-            kit.lib("memory", "memory_free", cell("held")), kit.set(cell("held"), kit.null("t_pu8"))
+            kit.library_call("memory", "memory_free", cell("held")), kit.set(cell("held"), kit.null("t_pu8"))
         )
 
     on_doc = builder.sequence(
@@ -251,16 +257,16 @@ def module(builder):
         kit.set(cell("document"), use("pointer")),
         kit.set(cell("length"), use("length")),
         kit.if_(
-            kit.eq(use("length"), builder.number(0)),
-            kit.set(cell("document"), kit.cstr("text_edited")),
+            kit.equal(use("length"), builder.number(0)),
+            kit.set(cell("document"), kit.c_string("text_edited")),
             kit.set(cell("length"), length(EDITED)),
-            kit.call("doc_edit", kit.cstr("text_level"), length("L")),
+            kit.call("doc_edit", kit.c_string("text_level"), length("L")),
         ),
         show(cell("document"), cell("length")),
         kit.call(
             "fs_write",
-            kit.num(7, "t_i32"),
-            kit.cstr("text_output_path"),
+            kit.number(7, "t_i32"),
+            kit.c_string("text_output_path"),
             length("out.txt"),
             cell("document"),
             cell("length"),
@@ -268,19 +274,19 @@ def module(builder):
     )
     # the level's bytes are not read: freed at once
     on_level = builder.sequence(
-        kit.lib("memory", "memory_free", use("pointer")),
+        kit.library_call("memory", "memory_free", use("pointer")),
         release(),
-        kit.set(cell("document"), kit.cstr("text_edited")),
+        kit.set(cell("document"), kit.c_string("text_edited")),
         kit.set(
             cell("length"),
-            builder.if_else(kit.eq(use("redo"), builder.number(0)), kit.num(0, "t_usize"), length(EDITED)),
+            builder.if_else(kit.equal(use("redo"), builder.number(0)), kit.number(0, "t_usize"), length(EDITED)),
         ),
         show(cell("document"), cell("length")),
     )
     stop = builder.sequence(
-        show(kit.cstr("text_stopped"), length("stopped")),
+        show(kit.c_string("text_stopped"), length("stopped")),
         # assigning none drops the state: the handles are released
-        kit.set(kept(), builder.call(kit.lof("state_option", "none"), builder.tuple())),
+        kit.set(kept(), builder.call(kit.lower_field("state_option", "none"), builder.tuple())),
         release(),
     )
     exports = [
@@ -289,7 +295,7 @@ def module(builder):
             "alloc",
             ["size"],
             "function_allocate_type",
-            builder.return_(kit.lib("memory", "memory_allocate", use("size"))),
+            builder.return_(kit.library_call("memory", "memory_allocate", use("size"))),
         ),
         ("doc_ptr", [], "function_return_pointer_type", builder.return_(cell("document"))),
         ("doc_len", [], "function_return_length_type", builder.return_(cell("length"))),
@@ -299,7 +305,7 @@ def module(builder):
             "on_fs",
             ["request", "status", "pointer", "length"],
             "function_file_type",
-            kit.call("log", kit.cstr("text_file_done"), length("fs done")),
+            kit.call("log", kit.c_string("text_file_done"), length("fs done")),
         ),
     ]
     # the entry point `_start` (the platform's `main_fn`), then the exports

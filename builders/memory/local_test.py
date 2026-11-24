@@ -17,7 +17,7 @@ to `set_i32`, and `plain_parameter` a plain parameter to `set_i32`. Its builder 
 `SYS_IMPORTERS`.
 """
 
-from ..llvm.app import fails_check, func, llvm_setup, main_func
+from ..llvm.app import fails_check, module_function, llvm_setup, main_function
 from ..eco_mb import entry
 from ..root_mode import APP, root_mode_finish
 
@@ -101,7 +101,11 @@ def module(builder, mode=APP):
         return builder.record(entry("value", i32(first)), entry("mark", i32(second)))
 
     def plain(name, parameters, function_type, *statements):
-        top.append(func(builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)))
+        top.append(
+            module_function(
+                builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)
+            )
+        )
 
     def plain_call(name, *arguments):
         return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
@@ -214,6 +218,6 @@ def module(builder, mode=APP):
         }
         plain("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
         checks = [builder.return_(plain_call("bad", i32(1)))]
-    top.append(main_func(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
+    top.append(main_function(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

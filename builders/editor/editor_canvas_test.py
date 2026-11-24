@@ -59,7 +59,7 @@ def module(builder):
     )
 
     def canvas_operation(function, *arguments):
-        return kit.lib(
+        return kit.library_call(
             "canvas",
             function,
             builder.module_builder.as_(
@@ -70,7 +70,7 @@ def module(builder):
         )
 
     def canvas_start_operation(function, *arguments):
-        return kit.lib(
+        return kit.library_call(
             "canvas",
             function,
             builder.module_builder.as_(
@@ -83,17 +83,17 @@ def module(builder):
     # against the canvas's size and scale)
     logged = builder.sequence(
         builder.let("view", canvas_operation("canvas_view")),
-        builder.let("writer", kit.lib("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
-        kit.lib("json", "json_writer_array_begin", use("writer")),
-        kit.lib("json", "json_writer_f64", use("writer"), builder.field(use("pointer"), "x")),
-        kit.lib("json", "json_writer_f64", use("writer"), builder.field(use("pointer"), "y")),
+        builder.let("writer", kit.library_call("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
+        kit.library_call("json", "json_writer_array_begin", use("writer")),
+        kit.library_call("json", "json_writer_f64", use("writer"), builder.field(use("pointer"), "x")),
+        kit.library_call("json", "json_writer_f64", use("writer"), builder.field(use("pointer"), "y")),
         *[
-            kit.lib("json", "json_writer_f64", use("writer"), builder.field(use("view"), field_name))
+            kit.library_call("json", "json_writer_f64", use("writer"), builder.field(use("view"), field_name))
             for field_name in RECTANGLE_FIELDS
         ],
-        kit.lib("json", "json_writer_array_end", use("writer")),
+        kit.library_call("json", "json_writer_array_end", use("writer")),
         builder.let("buffer", written(builder, use("writer"))),
-        kit.call("log", *kit.sargs(kit.bytes_str(use("buffer")))),
+        kit.call("log", *kit.string_arguments(kit.bytes_string(use("buffer")))),
     )
     app.implement(
         "tool",
@@ -117,7 +117,7 @@ def module(builder):
                 builder.sequence(
                     builder.let(
                         "scratch_canvas",
-                        kit.lib(
+                        kit.library_call(
                             "canvas",
                             "canvas_new",
                             use("scratch"),
@@ -134,23 +134,23 @@ def module(builder):
         ),
         builder.let("after", kit.call("host_handle_count")),
         builder.sequence(
-            builder.let("writer", kit.lib("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
-            kit.lib(
+            builder.let("writer", kit.library_call("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            kit.library_call(
                 "json",
                 "json_writer_int",
                 use("writer"),
-                kit.sub(
-                    kit.m(use("after"), "wrap", kit.lo("t_i32")),
-                    kit.m(use("before"), "wrap", kit.lo("t_i32")),
+                kit.subtract(
+                    kit.call_method(use("after"), "wrap", kit.lower_use("t_i32")),
+                    kit.call_method(use("before"), "wrap", kit.lower_use("t_i32")),
                 ),
             ),
             builder.let("buffer", written(builder, use("writer"))),
-            kit.call("log", *kit.sargs(kit.bytes_str(use("buffer")))),
+            kit.call("log", *kit.string_arguments(kit.bytes_string(use("buffer")))),
         ),
         builder.let("main", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_app"))),
         builder.let(
             "canvas_component",
-            kit.lib(
+            kit.library_call(
                 "canvas",
                 "canvas_new",
                 use("main"),
@@ -162,12 +162,14 @@ def module(builder):
         builder.let("texture", canvas_start_operation("canvas_texture_new")),
         # the pixels copied into a byte vec the texture upload borrows
         builder.let("pixel_bytes", kit.call("bytes_new", builder.tuple())),
-        kit.m(use("pixel_bytes"), "extend", kit.str_of(kit.gptr("pixels"), builder.number(len(PIXELS)))),
+        kit.call_method(
+            use("pixel_bytes"), "extend", kit.string_of(kit.global_pointer("pixels"), builder.number(len(PIXELS)))
+        ),
         canvas_start_operation(
             "canvas_texture_set", use("texture"), builder.number(2), builder.number(2), use("pixel_bytes")
         ),
     )
-    fields = {name: kit.m(use(name), "move", builder.tuple()) for name in ["canvas_component", "texture"]}
+    fields = {name: kit.call_method(use(name), "move", builder.tuple()) for name in ["canvas_component", "texture"]}
     # the frame draws with every vector-layer call: the circle and line, a rectangle outline, a filled polygon (the
     # triangle under the circle) and a text (the check counts the overlay's drawn pixels and reads the triangle)
     app.frame(
@@ -188,12 +190,14 @@ def module(builder):
                 kit.f64(2),
                 constant(builder, kit, "canvas_blend", "normal"),
             ),
-            canvas_operation("canvas_circle", kit.f64(0), kit.f64(0), kit.f64(15), kit.b(False)),
+            canvas_operation("canvas_circle", kit.f64(0), kit.f64(0), kit.f64(15), kit.boolean(False)),
             canvas_operation("canvas_line", kit.f64(-20), kit.f64(20), kit.f64(20), kit.f64(20)),
-            canvas_operation("canvas_rectangle", kit.f64(-25), kit.f64(-25), kit.f64(25), kit.f64(25), kit.b(False)),
+            canvas_operation(
+                "canvas_rectangle", kit.f64(-25), kit.f64(-25), kit.f64(25), kit.f64(25), kit.boolean(False)
+            ),
             builder.let("points", kit.call("f64s_new", builder.tuple())),
-            *[kit.m(use("points"), "push", kit.f64(coordinate)) for coordinate in [-6, 22, 6, 22, 0, 30]],
-            canvas_operation("canvas_polygon", use("points"), kit.b(True)),
+            *[kit.call_method(use("points"), "push", kit.f64(coordinate)) for coordinate in [-6, 22, 6, 22, 0, 30]],
+            canvas_operation("canvas_polygon", use("points"), kit.boolean(True)),
             canvas_operation("canvas_text", kit.f64(-30), kit.f64(-30), app.string("text_label")),
         )
     )
@@ -233,9 +237,9 @@ def module(builder):
                             if field_type == "option_f64_type"
                         ],
                         entry("button", kit.i32(0)),
-                        *[entry(field_name, kit.b(False)) for field_name in ["shift", "control", "alt"]],
+                        *[entry(field_name, kit.boolean(False)) for field_name in ["shift", "control", "alt"]],
                     ),
-                    kit.lo("pointer_type"),
+                    kit.lower_use("pointer_type"),
                 ),
             ),
         ),
@@ -243,7 +247,7 @@ def module(builder):
     # `tex_set_n(count)` / `tex_sub_n(count)`: the texture's upload (the whole 2x2 / the 1x1 rectangle at (0, 0)) from
     # the first `count` pixel bytes; a length other than 16 / 4 traps (the check calls each with the right length, then
     # with one byte less, on a page of its own)
-    app.let("function_count_type", kit.fn_t(["t_usize"], "t_void"))
+    app.let("function_count_type", kit.function_type(["t_usize"], "t_void"))
     for name, function, dimensions in [
         ("tex_set_n", "canvas_texture_set", [2, 2]),
         ("tex_sub_n", "canvas_texture_sub_image", [0, 0, 1, 1]),
@@ -254,7 +258,9 @@ def module(builder):
             "function_count_type",
             app.with_app(
                 builder.let("pixel_bytes", kit.call("bytes_new", builder.tuple())),
-                kit.m(use("pixel_bytes"), "extend", kit.str_of(kit.gptr("pixels"), use("count"))),
+                kit.call_method(
+                    use("pixel_bytes"), "extend", kit.string_of(kit.global_pointer("pixels"), use("count"))
+                ),
                 canvas_operation(
                     function,
                     app.field("texture"),

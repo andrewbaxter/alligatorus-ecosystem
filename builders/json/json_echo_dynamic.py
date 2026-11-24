@@ -7,7 +7,7 @@ and the app exit with status 1.
 """
 
 from .. import target_mb
-from ..llvm.app import fn_types, llvm_setup, main_func
+from ..llvm.app import function_types, llvm_setup, main_function
 from ..root_mode import APP, root_mode_finish
 from . import json_dynamic
 
@@ -119,7 +119,7 @@ def _host(builder):
 def module(builder):
     top = []
     llvm_setup(builder, top)
-    fn_types(builder, top, "llvm", [("main_fn_t", [], "t_i32")])
+    function_types(builder, top, "llvm", [("main_fn_t", [], "t_i32")])
     top.extend(_host(builder))
     top.append(
         builder.let("string_text", builder.call_method(builder.use("llvm_module"), "cstr", builder.use("message")))
@@ -139,6 +139,6 @@ def module(builder):
             builder.module_builder.as_(builder.lower(builder.use("status")), builder.lower(builder.use("t_i32")))
         ),
     )
-    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

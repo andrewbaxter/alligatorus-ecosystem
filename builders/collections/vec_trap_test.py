@@ -2,7 +2,7 @@
 prints nothing, since buffered stdout is lost in the trap."""
 
 from ..root_mode import APP, root_mode_finish
-from ..llvm.app import llvm_setup, llvm_top
+from ..llvm.app import llvm_setup, llvm_top_start
 
 
 def module(builder):
@@ -19,7 +19,7 @@ def module(builder):
     )
 
     top = []
-    llvm_top(builder, top, setup)
+    llvm_top_start(builder, top, setup)
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
     for member in ["type", "new"]:

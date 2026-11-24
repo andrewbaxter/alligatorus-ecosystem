@@ -18,11 +18,11 @@ BLOCKS = [
 def _types(builder, app, implement):
     """The declared records and their pointer types; `implement` gives them their fields (the error module skips
     `node`'s)."""
-    lib = app.lib_v()
+    lib = app.target_use()
     app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     for name in ["node", "record_a", "record_b"]:
         app.let(name, builder.call(builder.field(lib, "record_declare"), builder.string(name)))
-        app.ptr("t_p" + name, name)
+        app.pointer_type("t_p" + name, name)
 
     def implement_record(name, fields):
         app.setup.append(
@@ -105,5 +105,5 @@ def module(builder, mode=None):
     _types(builder, app, mode != ERROR)
     for name, type_name in BLOCKS:
         app.block(name, type_name)
-    check = app.lower()
-    return app.finish(_checks(builder, app.lo, check, mode == ERROR))
+    check = app.top_start()
+    return app.finish(_checks(builder, app.lower_use, check, mode == ERROR))

@@ -21,7 +21,7 @@ from ..eco_mb import entry
 from ..memory import destructor
 from ..target_mb import TargetLlvm, convert
 from .kit import Kit
-from .extern import bind_types, llvm_top
+from .extern import bind_types, llvm_field_accessor
 
 SLOT = 8
 
@@ -41,7 +41,7 @@ def prelude(builder, out, raw_name, raw_file, sizes):
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     out.append(builder.let("raw", builder.import_local(raw_name, raw_file)))
     out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     out.append(builder.let("llvm", builder.use("lib")))
     bind_types(builder, out, llvm)
     # TargetLlvm's helpers read these names
@@ -92,7 +92,9 @@ def _lets(builder, out, sizes):
             )
         )
         out.append(
-            builder.let(f"t_scratch_{words}", Kit(builder).struct_t(f"scratch.{words}", [("w", f"t_scratch_a{words}")]))
+            builder.let(
+                f"t_scratch_{words}", Kit(builder).struct_type(f"scratch.{words}", [("w", f"t_scratch_a{words}")])
+            )
         )
 
 
@@ -117,7 +119,7 @@ def block(builder, name, size):
     ]
 
 
-def cstr_copy(builder, name, bytes_name):
+def c_string_copy(builder, name, bytes_name):
     """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into the owned byte vec `<name>_v`, alive as
     long as that binding) of the bound bytes `bytes_name`, and `<name>_whole` to whether the copy reads as all of them
     (no NUL byte among them)."""

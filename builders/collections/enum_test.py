@@ -105,15 +105,15 @@ def module(builder, mode=APP):
             "color_" + name,
             builder.call_method(builder.field(builder.use("color"), "make"), "get", builder.string(name)),
         )
-    app.fn_type("next_function_type", ["color_type"], "color_type")
+    app.function_type("next_function_type", ["color_type"], "color_type")
     app.sibling("vec")
-    check = app.lower()
+    check = app.top_start()
     app.top.append(
         builder.let("color_vecs", builder.call(builder.field(builder.use("vec"), "type"), builder.use("color_type")))
     )
     app.top.append(builder.let("color_vecs_new", builder.field(builder.use("color_vecs"), "new")))
-    lower_use = app.lo
-    app.func("next", ["current"], "next_function_type", _next_body(builder, lower_use))
+    lower_use = app.lower_use
+    app.function("next", ["current"], "next_function_type", _next_body(builder, lower_use))
     if mode == ERROR:
         return _error_entry(builder, app, _error_body(builder, lower_use))
     if mode == ERROR_SET:

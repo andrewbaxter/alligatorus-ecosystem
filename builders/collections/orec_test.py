@@ -60,7 +60,7 @@ element views (`own_pref`, the vec steps), not through `as`.
 """
 
 from .. import target_mb
-from ..llvm.app import lifetime_func_deps, typed_func_dep
+from ..llvm.app import lifetime_function_dependencies, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERROR_STEPS = [
@@ -237,7 +237,7 @@ def module(builder, mode=APP):
         )
 
     def function_dependency(name, parameters, parameter_types, result, body):
-        return typed_func_dep(builder, library, name, parameters, parameter_types, result, body)
+        return typed_function_dependency(builder, library, name, parameters, parameter_types, result, body)
 
     # a block's destroy counts and frees it
     top.append(
@@ -657,7 +657,9 @@ def module(builder, mode=APP):
     def lifetime_function(name, parameters, types, result, body):
         """A lifetime function `name`: each borrow parameter an input at its own level, the result the output."""
         top.extend(
-            lifetime_func_deps(builder, library, builder.use("lifetimes"), name, parameters, types, result, body)
+            lifetime_function_dependencies(
+                builder, library, builder.use("lifetimes"), name, parameters, types, result, body
+            )
         )
 
     # `identity(borrow: mut block) -> mut block` returns its parameter; `nested` returns a call's result over its

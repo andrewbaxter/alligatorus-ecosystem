@@ -25,7 +25,7 @@ part) and moves `level_0_owner` out while it is alive, which must fail to compil
 composite). The error modes log the rendered IR instead of building."""
 
 from .. import target_mb
-from ..llvm.app import frame_dep, func, typed_func_dep
+from ..llvm.app import frame_dependency, module_function, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERROR_DROP = "error_drop"
@@ -130,7 +130,7 @@ def module(builder, mode):
 
     # The block's destroy: counted, then freed.
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             library,
             "release",
@@ -240,7 +240,7 @@ def module(builder, mode):
 
     if mode == ERROR_RETURN:
         top.append(
-            typed_func_dep(
+            typed_function_dependency(
                 builder,
                 library,
                 "leak",
@@ -264,7 +264,7 @@ def module(builder, mode):
             )
         )
         top.append(
-            func(
+            module_function(
                 builder,
                 "llvm",
                 "llvm_module",
@@ -278,7 +278,7 @@ def module(builder, mode):
                 kind="coro_fn",
             )
         )
-        top.append(frame_dep(builder, "keep"))
+        top.append(frame_dependency(builder, "keep"))
 
     uses = [
         owned_block("owner"),

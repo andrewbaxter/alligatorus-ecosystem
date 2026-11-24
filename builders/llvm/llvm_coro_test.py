@@ -14,7 +14,7 @@ number of failed checks.
 """
 
 from .. import target_mb
-from .app import fails_check, frame_dep, func, llvm_setup
+from .app import fails_check, frame_dependency, module_function, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 
@@ -75,10 +75,10 @@ def module(builder, mode=APP):
         return builder.module_builder.labeled(label, builder.module_builder.loop(builder.sequence(*statements)))
 
     def coroutine(name, parameter, function_type, body_):
-        return func(builder, "llvm", "llvm_module", name, [parameter], function_type, body_, kind="coro_fn")
+        return module_function(builder, "llvm", "llvm_module", name, [parameter], function_type, body_, kind="coro_fn")
 
     def frame(coroutine):
-        return frame_dep(builder, coroutine)
+        return frame_dependency(builder, coroutine)
 
     def try_(body_, name, exception_type, catch_body):
         return builder.module_builder.try_catch_finally(body_, (name, exception_type, catch_body), None)

@@ -68,15 +68,15 @@ def module(builder, mode=APP):
     app.let("seconds_type", builder.field(builder.use("seconds"), "type"))
     for name in ["of", "raw"]:
         app.let("seconds_" + name, builder.field(builder.use("seconds"), name))
-    app.fn_type("bump_function_type", ["seconds_type"], "seconds_type")
+    app.function_type("bump_function_type", ["seconds_type"], "seconds_type")
     app.sibling("vec")
-    check = app.lower()
+    check = app.top_start()
     app.top.append(
         builder.let("seconds_vec", builder.call(builder.field(builder.use("vec"), "type"), builder.use("seconds_type")))
     )
     app.top.append(builder.let("seconds_vec_new", builder.field(builder.use("seconds_vec"), "new")))
-    lower_use = app.lo
-    app.func("bump", ["current"], "bump_function_type", _bump_body(builder, lower_use))
+    lower_use = app.lower_use
+    app.function("bump", ["current"], "bump_function_type", _bump_body(builder, lower_use))
     if mode == ERROR:
         # an integer literal cast to the handle (a build error), then 0
         return app.entry(builder.sequence(_error_body(builder, lower_use), builder.return_(builder.number(0))))

@@ -40,10 +40,10 @@ def module(builder):
         )
 
     def canvas_operation(function, *arguments):
-        return kit.lib("canvas", function, canvas_state(), *arguments)
+        return kit.library_call("canvas", function, canvas_state(), *arguments)
 
     def recorder_operation(function, *arguments):
-        return kit.lib("recorder", function, app.field("recorder"), *arguments)
+        return kit.library_call("recorder", function, app.field("recorder"), *arguments)
 
     refresh = recorder_operation("recorder_sync")
     # the canvas's child: the pointer events the canvas did not take record strokes
@@ -73,7 +73,7 @@ def module(builder):
         builder.let("main", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_app"))),
         builder.let(
             "canvas_component",
-            kit.lib(
+            kit.library_call(
                 "canvas",
                 "canvas_new",
                 use("main"),
@@ -87,10 +87,11 @@ def module(builder):
             "clear_button",
             app.ui_call("button", use("side"), app.string("text_clear"), app.handler("on_clear")),
         ),
-        builder.let("recorder", kit.lib("recorder", "recorder_new", use("store"), app.string("key_strokes"))),
+        builder.let("recorder", kit.library_call("recorder", "recorder_new", use("store"), app.string("key_strokes"))),
     )
     fields = {
-        name: kit.m(use(name), "move", builder.tuple()) for name in ["canvas_component", "recorder", "clear_button"]
+        name: kit.call_method(use(name), "move", builder.tuple())
+        for name in ["canvas_component", "recorder", "clear_button"]
     }
     app.event("on_fit", canvas_operation("canvas_fit", recorder_operation("recorder_extent")))
     app.event("on_clear", builder.sequence(recorder_operation("recorder_clear"), app.commit(), refresh))

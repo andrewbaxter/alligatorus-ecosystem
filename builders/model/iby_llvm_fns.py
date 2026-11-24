@@ -9,20 +9,20 @@ code of its result: inarybay_llvm.py).
 A function's body is a snippet (staged llvm code the generator evaluates in the generated reader's or writer's
 context, with the argument record's fields bound under their names in a scope nested in its own:
 inarybay_llvm_nodes `_function_lets`), so it inlines where the generated code calls it and throws the codec's `custom`
-error (`llvm.throw` of `ibl.error.type`) straight out of the enclosing generated function. `LlvmFns` collects the
+error (`llvm.throw` of `ibl.error.type`) straight out of the enclosing generated function. `LlvmFunctions` collects the
 declarations (the `fn_<name>` bodies and the C strings of the failure details); `names` maps the names the schemas
-use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snippet helpers: `U(name)` a setup module
-binding (one lowering: the body is staged at the module), `T(primitive)` the llvm type `t_<primitive>`, `n(value,
-primitive)` a typed literal, `arg(field)` an argument record field (a scope use of its binding: the value, not its code
-again), `wrap(value, primitive)` an int conversion, `valued(label, *statements)` a block yielding its last element,
-`throw(detail)` the custom error at the node's position (`node_context`)."""
+use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snippet helpers: `module_use(name)` a setup
+module binding (one lowering: the body is staged at the module), `primitive_type(primitive)` the llvm type
+`t_<primitive>`, `number(value, primitive)` a typed literal, `argument(field)` an argument record field (a scope use of
+its binding: the value, not its code again), `wrap(value, primitive)` an int conversion, `valued(label, *statements)` a
+block yielding its last element, `throw(detail)` the custom error at the node's position (`node_context`)."""
 
 from ..eco_mb import entry
 from .iby_snip import up
 
 # The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
-# `bytes_new` (`LlvmFns.new_bytes`); a custom node's `types`, `constructors` and `lists` too (`LlvmFns.model_type`,
-# `make`, `list_new`).
+# `bytes_new` (`LlvmFunctions.new_bytes`); a custom node's `types`, `constructors` and `lists` too
+# (`LlvmFunctions.model_type`, `make`, `list_new`).
 READ = ["node_context", "inputs", "context", "types", "constructors", "lists"]
 WRITE = ["node_context", "value", "context", "types", "constructors", "lists"]
 DERIVE = ["node_context", "context"]
@@ -30,61 +30,61 @@ CHECK = ["node_context", "inputs", "context"]
 COMPUTE = ["node_context", "context"]
 
 
-class LlvmFns:
+class LlvmFunctions:
     def __init__(self, builder, qualifier):
         self.builder = builder
-        self.qual = qualifier
-        self.decls = []
+        self.qualifier = qualifier
+        self.declarations = []
         self.names = {}
         self._details = {}
 
     # --- in snippets ---
 
-    def U(self, name):
+    def module_use(self, name):
         """In a body: the module binding `name` (a body is staged inside the setup function: two lowerings)."""
         return up(self.builder, self.builder.use(name))
 
-    def T(self, primitive):
-        return self.U("t_" + primitive)
+    def primitive_type(self, primitive):
+        return self.module_use("t_" + primitive)
 
-    def n(self, value, primitive):
-        return self.builder.module_builder.as_(self.builder.number(value), self.T(primitive))
+    def number(self, value, primitive):
+        return self.builder.module_builder.as_(self.builder.number(value), self.primitive_type(primitive))
 
     def true(self):
-        return self.builder.module_builder.as_(self.builder.boolean(True), self.T("i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(True), self.primitive_type("i1"))
 
     def false(self):
-        return self.builder.module_builder.as_(self.builder.boolean(False), self.T("i1"))
+        return self.builder.module_builder.as_(self.builder.boolean(False), self.primitive_type("i1"))
 
-    def arg(self, field):
+    def argument(self, field):
         """In a body: the field of the argument record, bound under its name in the generator's nested scope where the
         body is evaluated (inarybay_llvm_nodes `_function_lets`): a plain scope use."""
         return self.builder.use(field)
 
     def wrap(self, value, primitive):
-        return self.builder.call(self.builder.field(value, "wrap"), self.T(primitive))
+        return self.builder.call(self.builder.field(value, "wrap"), self.primitive_type(primitive))
 
     def new_bytes(self):
         """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
         builder = self.builder
-        return builder.call(self.arg("bytes_new"), builder.tuple())
+        return builder.call(self.argument("bytes_new"), builder.tuple())
 
     def list_new(self, port):
         """In a custom node's body: a new owned vec of the list-typed port `port` of the node (`output` the value's;
         the argument record's `lists`)."""
         builder = self.builder
-        return builder.call(builder.field(self.arg("lists"), port), builder.tuple())
+        return builder.call(builder.field(self.argument("lists"), port), builder.tuple())
 
     def model_type(self, name):
         """In a custom node's body: the llvm type of the model's named type `name` (the argument record's `types`)."""
-        return self.builder.field(self.arg("types"), name)
+        return self.builder.field(self.argument("types"), name)
 
     def make(self, union, variant, payload):
         """In a custom node's body: the union value of the model union `union`'s variant `variant` over `payload`
         (the argument record's `constructors`; `()` for a variant carrying nothing), typed by the union."""
         builder = self.builder
         return builder.module_builder.as_(
-            builder.call(builder.field(self.arg("constructors"), union, variant), payload), self.model_type(union)
+            builder.call(builder.field(self.argument("constructors"), union, variant), payload), self.model_type(union)
         )
 
     def valued(self, label, *statements):
@@ -122,7 +122,7 @@ class LlvmFns:
         if detail not in self._details:
             name = f"s_detail_{len(self._details)}"
             self._details[detail] = name
-            self.decls.append(
+            self.declarations.append(
                 builder.let(
                     name,
                     builder.call(
@@ -132,28 +132,29 @@ class LlvmFns:
                 )
             )
         text = builder.module_builder.field(
-            builder.call(self.U(self._details[detail]), builder.tuple()), builder.number(0)
+            builder.call(self.module_use(self._details[detail]), builder.tuple()), builder.number(0)
         )
-        payload = builder.module_builder.as_(builder.record(entry("detail", text)), self.U("ekp_custom"))
+        payload = builder.module_builder.as_(builder.record(entry("detail", text)), self.module_use("ekp_custom"))
         error = builder.module_builder.as_(
             builder.record(
-                entry("kind", builder.call(self.U("ek_custom"), payload)),
-                entry("node", builder.field(self.arg("node_context"), "node")),
-                entry("offset", builder.field(self.arg("node_context"), "offset")),
+                entry("kind", builder.call(self.module_use("ek_custom"), payload)),
+                entry("node", builder.field(self.argument("node_context"), "node")),
+                entry("offset", builder.field(self.argument("node_context"), "offset")),
             ),
-            self.U("err_t"),
+            self.module_use("err_t"),
         )
         return builder.call(up(builder, builder.field(builder.use("llvm"), "throw")), error)
 
     # --- module level ---
 
-    def func(self, name, fields, expr):
+    def function(self, name, fields, expr):
         """The function `name`: a staged body (a constant `types.expr`, a host value the schema holds like the dynamic
         layer's function values) whose result is the snippet `expr` (a statement for a function yielding nothing)
-        over the argument record's `fields`, read by `arg` as plain names: the generator binds them in a nested scope
-        and evaluates the body there (inarybay_llvm_nodes `node_function`). The body is staged where the schema uses it
-        (inside the setup function: a module-level constant lowered in would resolve the names at the module).
-        Module references in it (`U`) are two lowerings. The value is the constant expression a `stage` in a constant
-        function's body yields (the schema's `value` fields hold host values; `node_function` casts it to `types.expr`).
+        over the argument record's `fields`, read by `argument` as plain names: the generator binds them in a nested
+        scope and evaluates the body there (inarybay_llvm_nodes `node_function`). The body is staged where the schema
+        uses it (inside the setup function: a module-level constant lowered in would resolve the names at the module).
+        Module references in it (`module_use`) are two lowerings. The value is the constant expression a `stage` in a
+        constant function's body yields (the schema's `value` fields hold host values; `node_function` casts it to
+        `types.expr`).
         """
         self.names[name] = self.builder.stage(expr)

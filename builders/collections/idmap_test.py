@@ -3,7 +3,7 @@ printed per failed check) with i32 values and with owned values (vec(i32)), thro
 (an idmap stored in a record's layout); its exit status is the number of failed checks."""
 
 from .. import target_mb
-from ..llvm.app import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value
+from ..llvm.app import llvm_check, llvm_finish, llvm_setup, llvm_top_start, option_pointer_value
 from .idmap import FILE
 
 # got_len's length of an absent value: no stored vec is that long
@@ -31,7 +31,7 @@ def module(builder):
     setup.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))
 
     top = []
-    printf = llvm_top(builder, top, setup)
+    printf = llvm_top_start(builder, top, setup)
     top.append(builder.let("idmap", builder.import_local("idmap", FILE)))
     top.append(
         builder.let("number_map", builder.call(builder.field(builder.use("idmap"), "type"), builder.use("t_i32")))
@@ -72,7 +72,7 @@ def module(builder):
         )
 
     def got(binding, id_):
-        return opt_ptr_value(builder, lower_use, method(binding, "get", builder.number(id_)))
+        return option_pointer_value(builder, lower_use, method(binding, "get", builder.number(id_)))
 
     def got_length(binding, id_):
         return builder.match_of(

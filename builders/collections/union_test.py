@@ -13,7 +13,7 @@ failed checks. The `ERROR_*` apps must fail to compile.
 """
 
 from .. import target_mb
-from ..llvm.app import typed_func_dep
+from ..llvm.app import typed_function_dependency
 from ..memory.counted import owned_block
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
@@ -502,7 +502,7 @@ def _union_lets(builder, top, library):
         payloads.append((key, builder.use("layout_" + key + "_type")))
     _union(builder, top, "layout", tuple(key for key, _ in LAYOUT), payloads)
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use(library),
             "layout_id",
@@ -536,7 +536,7 @@ def _owned_union_lets(builder, top, library):
     top.append(builder.let("block_ref", builder.field(builder.use("block"), "ref")))
     # 1 for a block taken by shared borrow (a use of the borrow)
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use(library),
             "block_live",
@@ -550,7 +550,7 @@ def _owned_union_lets(builder, top, library):
     )
     # a union taken by mutable borrow beside one taken whole (which drops at the end): 1
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use(library),
             "owned_union_mut_eat",
@@ -564,7 +564,7 @@ def _owned_union_lets(builder, top, library):
     )
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use(library),
             "owned_union_tag",

@@ -20,14 +20,14 @@ def module(builder):
         use = builder.use
 
         def json_call(function, *arguments):
-            return kit.lib("json", function, *arguments)
+            return kit.library_call("json", function, *arguments)
 
         def text(content):
             """A constant text as a `str`."""
             return kit.str_const(content)
 
         def byte(text_value, index):
-            return builder.module_builder.as_(kit.m(text_value, "at", index), kit.lo("t_i32"))
+            return builder.module_builder.as_(kit.call_method(text_value, "at", index), kit.lower_use("t_i32"))
 
         def same(buffer, expected):
             return check_utf8(kit, builder, buffer, expected)
@@ -39,7 +39,7 @@ def module(builder):
             """Statements binding `name` to new `bytes` holding the constant text `content`."""
             return [
                 builder.let(name, kit.call("bytes_new", builder.tuple())),
-                kit.m(use(name), "extend", text(content)),
+                kit.call_method(use(name), "extend", text(content)),
             ]
 
         def event_is(kind, inner=None):
@@ -76,65 +76,69 @@ def module(builder):
             *same(use("buffer"), WRITTEN),
             # read back: the events in order
             builder.let("parser", json_call("json_parser_new", use("buffer"))),
-            kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("object_begin"), builder.number(0))),
             kit.check(
-                kit.ne(
-                    event_is("key", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(7))),
+                kit.not_equal(
+                    event_is("key", lambda payload: kit.equal(json_call("json_read_int", payload), builder.number(7))),
                     builder.number(0),
                 )
             ),
-            kit.check(kit.ne(event_is("array_begin"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("array_begin"), builder.number(0))),
             kit.check(
-                kit.ne(
-                    event_is("number", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(1))),
-                    builder.number(0),
-                )
-            ),
-            kit.check(
-                kit.ne(
+                kit.not_equal(
                     event_is(
-                        "number", lambda payload: kit.eq(json_call("json_read_int", payload), builder.number(-20))
+                        "number", lambda payload: kit.equal(json_call("json_read_int", payload), builder.number(1))
                     ),
                     builder.number(0),
                 )
             ),
             kit.check(
-                kit.ne(
-                    event_is("string", lambda payload: kit.eq(builder.field(payload, "len"), builder.number(6))),
+                kit.not_equal(
+                    event_is(
+                        "number", lambda payload: kit.equal(json_call("json_read_int", payload), builder.number(-20))
+                    ),
                     builder.number(0),
                 )
             ),
-            kit.check(kit.ne(event_is("array_end"), builder.number(0))),
             kit.check(
-                kit.ne(
-                    event_is("key", lambda payload: kit.eq(builder.field(payload, "len"), builder.number(1))),
+                kit.not_equal(
+                    event_is("string", lambda payload: kit.equal(builder.field(payload, "len"), builder.number(6))),
+                    builder.number(0),
+                )
+            ),
+            kit.check(kit.not_equal(event_is("array_end"), builder.number(0))),
+            kit.check(
+                kit.not_equal(
+                    event_is("key", lambda payload: kit.equal(builder.field(payload, "len"), builder.number(1))),
                     builder.number(0),
                 )
             ),
             # the inner object copied out as text, then the document ends
             builder.let("inner", json_call("json_parser_value", use("parser"))),
             *same(use("inner"), INNER),
-            kit.check(kit.ne(event_is("object_end"), builder.number(0))),
-            kit.check(kit.ne(event_is("end"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("object_end"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("end"), builder.number(0))),
             # a value skipped: the array of the second parse, then the key after it
             builder.let("parser", json_call("json_parser_new", use("buffer"))),
-            kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
-            kit.check(kit.ne(event_is("key"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("object_begin"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("key"), builder.number(0))),
             json_call("json_parser_skip", use("parser")),
             kit.check(
-                kit.ne(
-                    event_is("key", lambda payload: kit.eq(byte(payload, builder.number(0)), builder.number(ord("k")))),
+                kit.not_equal(
+                    event_is(
+                        "key", lambda payload: kit.equal(byte(payload, builder.number(0)), builder.number(ord("k")))
+                    ),
                     builder.number(0),
                 )
             ),
             # null (nothing) or a value
             *text_bytes("inner_text", INNER),
             builder.let("parser", json_call("json_parser_new", use("inner_text"))),
-            kit.check(kit.ne(event_is("object_begin"), builder.number(0))),
-            kit.check(kit.ne(event_is("key"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("object_begin"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("key"), builder.number(0))),
             builder.let("none_value", json_call("json_parser_value_or_null", use("parser"))),
-            kit.check(kit.eq(builder.field(use("none_value"), "len"), builder.number(0))),
-            kit.check(kit.ne(event_is("key"), builder.number(0))),
+            kit.check(kit.equal(builder.field(use("none_value"), "len"), builder.number(0))),
+            kit.check(kit.not_equal(event_is("key"), builder.number(0))),
             builder.let("some_value", json_call("json_parser_value_or_null", use("parser"))),
             *same(use("some_value"), "true"),
             kit.check(json_call("json_read_bool", use("some_value"))),

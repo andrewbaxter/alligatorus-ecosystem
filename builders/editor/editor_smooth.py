@@ -214,7 +214,7 @@ def module(builder):
     f64 = kit.f64
 
     def library_call(name):
-        return lambda function, *arguments: kit.lib(name, function, *arguments)
+        return lambda function, *arguments: kit.library_call(name, function, *arguments)
 
     json_call, state_call, ui_call, canvas_call, recorder_call, spline_call, fit_call, types_call, math_call = (
         library_call(name)
@@ -232,7 +232,7 @@ def module(builder):
     )
 
     def text_string(name):
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     def smooth_field(name):
         return builder.field(use("smooth"), name)
@@ -244,10 +244,10 @@ def module(builder):
 
     def at(elements, name, i):
         """The place of the field `name` of element `i` of the vec `elements` (a track, a stroke's points)."""
-        return builder.field(kit.m(elements, "at", i), name)
+        return builder.field(kit.call_method(elements, "at", i), name)
 
     # The amount of entry `id` of the section `section` (the strokes' or the layer's), none when it has none.
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_entry_inner",
         ["smooth", "section", "id"],
@@ -284,14 +284,14 @@ def module(builder):
                             )
                         ],
                     ),
-                    kit.ret(kit.call("option_f64_some", use("amount"))),
+                    kit.return_(kit.call("option_f64_some", use("amount"))),
                 ),
             ),
-            entry("none", kit.ret(kit.call("option_f64_none"))),
+            entry("none", kit.return_(kit.call("option_f64_none"))),
         ),
     )
     # The layer's own amount (its section's one entry), the default when it has none.
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_layer",
         ["smooth"],
@@ -308,7 +308,7 @@ def module(builder):
         ),
     )
     # The amount stroke `id` is fitted with: its own, else the layer's.
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_amount",
         ["smooth", "id"],
@@ -324,7 +324,7 @@ def module(builder):
             )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_put_inner",
         ["smooth", "section", "id", "amount"],
@@ -346,14 +346,14 @@ def module(builder):
 
     def channel_count():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return kit.num(builder.field(smooth_field("map"), "len"), "t_usize")
+        return kit.number(builder.field(smooth_field("map"), "len"), "t_usize")
 
     def widget_element(name):
         """A range control's input element (`amount_input`, `own_input`) as a reference."""
-        return builder.module_builder.as_(smooth_field(name), kit.lo("input_ref"))
+        return builder.module_builder.as_(smooth_field(name), kit.lower_use("input_ref"))
 
     # The controls show the layer's amount and the selected stroke's.
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_show",
         ["smooth"],
@@ -380,7 +380,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_select",
         ["smooth", "id"],
@@ -389,7 +389,7 @@ def module(builder):
         builder.sequence(kit.set(smooth_field("selected"), use("id")), kit.call("smooth_show", use("smooth"))),
     )
     # The controls' handlers: the layer's amount, the selected stroke's own amount, back to the shared amount.
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_on_amount",
         ["smooth"],
@@ -408,7 +408,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_on_own",
         ["smooth"],
@@ -434,7 +434,7 @@ def module(builder):
             entry("none", builder.sequence()),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_on_shared",
         ["smooth"],
@@ -486,7 +486,7 @@ def module(builder):
                                             kit,
                                             "change",
                                             change,
-                                            kit.m(builder.use("arg"), "move", builder.tuple()),
+                                            kit.call_method(builder.use("arg"), "move", builder.tuple()),
                                         ),
                                     )
                                 ),
@@ -502,7 +502,7 @@ def module(builder):
         """An owned closure owning a share of the layer's state and of the editor's callable (in `smooth_new`)."""
         return component.notifying_closure(builder, kit, name, "smooth")
 
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_new",
         ["store", "key", "layer_key", "map", "parent", "changed"],
@@ -532,7 +532,9 @@ def module(builder):
             ],
             builder.let(
                 "change_owner",
-                component.shared_value(builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())),
+                component.shared_value(
+                    builder, kit, "change", kit.call_method(use("changed"), "move", builder.tuple())
+                ),
             ),
             builder.let(
                 "smooth_owner",
@@ -545,11 +547,11 @@ def module(builder):
                         ("store", state_call("store_share", use("store"))),
                         ("section", use("section")),
                         ("layer_section", use("layer_section")),
-                        ("map", kit.m(use("map"), "move", builder.tuple())),
+                        ("map", kit.call_method(use("map"), "move", builder.tuple())),
                         ("fits", kit.call("fits_new", builder.tuple())),
                         ("selected", kit.call("option_i32_none")),
-                        ("amount_input", kit.m(use("amount_input"), "move", builder.tuple())),
-                        ("own_input", kit.m(use("own_input"), "move", builder.tuple())),
+                        ("amount_input", kit.call_method(use("amount_input"), "move", builder.tuple())),
+                        ("own_input", kit.call_method(use("own_input"), "move", builder.tuple())),
                         ("stamp", kit.i32(0)),
                         ("track", fit_call("track_new")),
                         ("speeds", kit.call("f64s_new", builder.tuple())),
@@ -589,14 +591,14 @@ def module(builder):
                             entry(field, builder.field(use("controls"), field))
                             for field in ["amount_listener", "own_listener", "shared_button"]
                         ],
-                        entry("state", kit.m(use("smooth_owner"), "move", builder.tuple())),
-                        entry("change", kit.m(use("change_owner"), "move", builder.tuple())),
+                        entry("state", kit.call_method(use("smooth_owner"), "move", builder.tuple())),
+                        entry("change", kit.call_method(use("change_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_has",
         ["smooth", "id"],
@@ -604,17 +606,17 @@ def module(builder):
         "t_bool",
         builder.return_(
             builder.match_of(
-                kit.m(smooth_field("fits"), "index_of", use("id")),
+                kit.call_method(smooth_field("fits"), "index_of", use("id")),
                 "_",
                 None,
-                entry("some", kit.b(True)),
-                entry("none", kit.b(False)),
+                entry("some", kit.boolean(True)),
+                entry("none", kit.boolean(False)),
             )
         ),
     )
     # The track of the stroke `stroke`: its time, position and, per selector of the map, the field or the speed (the
     # speeds come from the track once its positions and times are in).
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_track",
         ["smooth", "stroke"],
@@ -624,24 +626,24 @@ def module(builder):
             builder.let("track", kit.mut(smooth_field("track"), "track")),
             builder.let("speeds", kit.mut(smooth_field("speeds"), "f64s")),
             builder.let("points", kit.ref(builder.field(use("stroke"), "points"), "points")),
-            kit.m(use("track"), "clear", builder.tuple()),
-            builder.let("sample_count", kit.num(builder.field(use("points"), "len"), "t_usize")),
+            kit.call_method(use("track"), "clear", builder.tuple()),
+            builder.let("sample_count", kit.number(builder.field(use("points"), "len"), "t_usize")),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "samples",
                 builder.let("sample_channels", kit.call("f64s_new", builder.tuple())),
                 kit.for_(
                     "channel",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     channel_count(),
                     "channels",
-                    kit.m(
+                    kit.call_method(
                         use("sample_channels"),
                         "push",
                         builder.match_of(
-                            kit.m(smooth_field("map"), "at", use("channel")),
+                            kit.call_method(smooth_field("map"), "at", use("channel")),
                             "_",
                             None,
                             entry("speed", f64(0)),
@@ -662,7 +664,7 @@ def module(builder):
                         ),
                     ),
                 ),
-                kit.m(
+                kit.call_method(
                     use("track"),
                     "push",
                     kit.call(
@@ -670,7 +672,7 @@ def module(builder):
                         builder.record(
                             # the sample's time and position, 0 where the device gave none
                             *[entry(field, or_zero(at(use("points"), field, use("j")))) for field in ["t", "x", "y"]],
-                            entry("channels", kit.m(use("sample_channels"), "move", builder.tuple())),
+                            entry("channels", kit.call_method(use("sample_channels"), "move", builder.tuple())),
                         ),
                     ),
                 ),
@@ -678,23 +680,23 @@ def module(builder):
             fit_call("fit_speeds", use("track"), use("speeds")),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("sample_count"),
                 "speeds",
                 kit.for_(
                     "channel",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     channel_count(),
                     "channels",
                     builder.match_of(
-                        kit.m(smooth_field("map"), "at", use("channel")),
+                        kit.call_method(smooth_field("map"), "at", use("channel")),
                         "_",
                         None,
                         entry(
                             "speed",
                             kit.set(
-                                kit.m(at(use("track"), "channels", use("j")), "at", use("channel")),
-                                kit.m(use("speeds"), "at", use("j")),
+                                kit.call_method(at(use("track"), "channels", use("j")), "at", use("channel")),
+                                kit.call_method(use("speeds"), "at", use("j")),
                             ),
                         ),
                         *[entry(name, builder.sequence()) for name in SELECTORS[1:]],
@@ -703,7 +705,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_sync",
         ["smooth", "recorder"],
@@ -714,28 +716,28 @@ def module(builder):
             # fits of strokes no longer recorded go (from the end: the positions shift)
             builder.sequence(
                 builder.let("fits", kit.mut(smooth_field("fits"), "fits")),
-                builder.let("i", kit.num(builder.field(use("fits"), "len"), "t_usize")),
+                builder.let("i", kit.number(builder.field(use("fits"), "len"), "t_usize")),
                 kit.loop(
                     "gone",
-                    kit.if_(kit.le(use("i"), builder.number(0)), kit.brk("gone")),
-                    builder.module_builder.set(use("i"), kit.sub(use("i"), builder.number(1))),
-                    builder.let("fit_id", kit.m(use("fits"), "id_at", use("i"))),
+                    kit.if_(kit.less_equal(use("i"), builder.number(0)), kit.break_("gone")),
+                    builder.module_builder.set(use("i"), kit.subtract(use("i"), builder.number(1))),
+                    builder.let("fit_id", kit.call_method(use("fits"), "id_at", use("i"))),
                     kit.if_(
                         kit.not_(recorder_call("recorder_has", use("recorder"), use("fit_id"))),
-                        builder.sequence(builder.let("removed", kit.m(use("fits"), "remove", use("fit_id")))),
+                        builder.sequence(builder.let("removed", kit.call_method(use("fits"), "remove", use("fit_id")))),
                     ),
                 ),
             ),
             kit.for_(
                 "stroke_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 recorder_call("recorder_count", use("recorder")),
                 "strokes",
                 builder.let("id", recorder_call("recorder_id", use("recorder"), use("stroke_index"))),
                 builder.let("amount", kit.call("smooth_amount", use("smooth"), use("id"))),
                 kit.if_(
                     kit.not_(kit.call("smooth_has", use("smooth"), use("id"))),
-                    kit.m(
+                    kit.call_method(
                         smooth_field("fits"),
                         "put",
                         builder.tuple(
@@ -767,17 +769,17 @@ def module(builder):
                             "some",
                             kit.if_(
                                 kit.and_(
-                                    kit.eq(use("fit_raw_stamp"), use("recorded_stamp")),
-                                    kit.eq(builder.field(use("current_fit"), "amount"), use("amount")),
+                                    kit.equal(use("fit_raw_stamp"), use("recorded_stamp")),
+                                    kit.equal(builder.field(use("current_fit"), "amount"), use("amount")),
                                 ),
-                                kit.cont("strokes"),
+                                kit.continue_("strokes"),
                             ),
                         ),
                         entry("none", builder.sequence()),
                     ),
                 ),
                 builder.match_of(
-                    kit.m(builder.field(use("recorder"), "strokes"), "get", use("id")),
+                    kit.call_method(builder.field(use("recorder"), "strokes"), "get", use("id")),
                     "stroke_payload",
                     None,
                     entry(
@@ -817,36 +819,38 @@ def module(builder):
             kit.call("smooth_show", use("smooth")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_count",
         ["smooth"],
         ["smooth_ref"],
         "t_usize",
-        builder.return_(kit.val(builder.field(smooth_field("fits"), "len"), "t_usize")),
+        builder.return_(kit.value_copy(builder.field(smooth_field("fits"), "len"), "t_usize")),
     )
-    kit.dep(statements, "smooth_channel_count", ["smooth"], ["smooth_ref"], "t_usize", builder.return_(channel_count()))
-    kit.dep(
+    kit.dependency(
+        statements, "smooth_channel_count", ["smooth"], ["smooth_ref"], "t_usize", builder.return_(channel_count())
+    )
+    kit.dependency(
         statements,
         "smooth_id",
         ["smooth", "i"],
         ["smooth_ref", "t_usize"],
         "t_i32",
-        builder.return_(kit.m(smooth_field("fits"), "id_at", use("i"))),
+        builder.return_(kit.call_method(smooth_field("fits"), "id_at", use("i"))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_stamp",
         ["smooth", "i"],
         ["smooth_ref", "t_usize"],
         "t_i32",
         with_fit(
-            kit.m(smooth_field("fits"), "id_at", use("i")),
+            kit.call_method(smooth_field("fits"), "id_at", use("i")),
             "ref",
-            kit.ret(kit.val(builder.field(use("current_fit"), "stamp"), "t_i32")),
+            kit.return_(kit.value_copy(builder.field(use("current_fit"), "stamp"), "t_i32")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_draw",
         ["smooth", "canvas", "alpha"],
@@ -862,11 +866,11 @@ def module(builder):
             ),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 kit.call("smooth_count", use("smooth")),
                 "fits",
                 with_fit(
-                    kit.m(smooth_field("fits"), "id_at", use("i")),
+                    kit.call_method(smooth_field("fits"), "id_at", use("i")),
                     "ref",
                     builder.let("segments", kit.ref(builder.field(use("current_fit"), "segments"), "segments")),
                     draw_segments(builder, kit, spline_call, canvas_call, use("canvas"), use("segments")),
@@ -875,25 +879,27 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "smooth_stale",
         ["smooth", "recorder"],
         ["smooth_mut", "recorder_ref"],
         "t_void",
         builder.sequence(
-            builder.let("i", kit.num(0, "t_usize")),
+            builder.let("i", kit.number(0, "t_usize")),
             kit.loop(
                 "entries",
                 kit.if_(
-                    kit.ge(use("i"), state_call("store_count", smooth_field("store"), smooth_field("section"))),
-                    kit.brk("entries"),
+                    kit.greater_equal(
+                        use("i"), state_call("store_count", smooth_field("store"), smooth_field("section"))
+                    ),
+                    kit.break_("entries"),
                 ),
                 builder.let("id", state_call("store_id_at", smooth_field("store"), smooth_field("section"), use("i"))),
                 kit.if_(
                     kit.not_(recorder_call("recorder_has", use("recorder"), use("id"))),
                     state_call("store_delete", smooth_field("store"), smooth_field("section"), use("id")),
-                    kit.cont("entries"),
+                    kit.continue_("entries"),
                 ),
                 builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
             ),

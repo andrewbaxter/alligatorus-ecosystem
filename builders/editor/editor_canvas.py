@@ -71,11 +71,11 @@ def default_options(builder, kit, options_type):
                 "background",
                 builder.module_builder.as_(
                     builder.tuple(builder.number(GREY), builder.number(GREY), builder.number(GREY), builder.number(1)),
-                    kit.lo("rgba_type"),
+                    kit.lower_use("rgba_type"),
                 ),
             ),
             builder.entry("units", builder.number(MILLIMETERS_PER_PIXEL)),
-            builder.entry("blend", builder.call(kit.lo("canvas_blend_difference"), builder.tuple())),
+            builder.entry("blend", builder.call(kit.lower_use("canvas_blend_difference"), builder.tuple())),
         ),
         options_type,
     )
@@ -477,7 +477,7 @@ def module(builder):
             )
     editor_ui.hook_options(builder, statements)
     # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
-    statements.append(builder.let("resize_arguments_type", kit.tuple_t(["any_type", "resize_observer_type"])))
+    statements.append(builder.let("resize_arguments_type", kit.tuple_type(["any_type", "resize_observer_type"])))
     for state_field in CONSTANTS:
         statements.append(
             builder.let(
@@ -543,7 +543,7 @@ def module(builder):
         )
     )
     statements.append(builder.let("resize_raw", builder.field(builder.use("resize_layout"), "raw")))
-    kit.dep(
+    kit.dependency(
         statements,
         "resize_stop",
         ["observer_record"],
@@ -645,10 +645,10 @@ def module(builder):
     use = builder.use
 
     def math_call(function, *arguments):
-        return kit.lib("math", function, *arguments)
+        return kit.library_call("math", function, *arguments)
 
     def ui_call(function, *arguments):
-        return kit.lib("ui", function, *arguments)
+        return kit.library_call("ui", function, *arguments)
 
     def share():
         """Another owner of the canvas's state, for a closure it registers (canvas_new)."""
@@ -658,13 +658,13 @@ def module(builder):
         return builder.field(use("canvas"), name)
 
     def text_string(name):
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     def text_arguments(name):
-        return kit.sargs(text_string(name))
+        return kit.string_arguments(text_string(name))
 
     def webgl_constant(constant_name):
-        return kit.lo("constant_" + constant_name)
+        return kit.lower_use("constant_" + constant_name)
 
     def gl():
         return state_field("gl")
@@ -673,7 +673,7 @@ def module(builder):
         return state_field(name)
 
     def f64(value):
-        return builder.module_builder.as_(value, kit.lo("t_f64"))
+        return builder.module_builder.as_(value, kit.lower_use("t_f64"))
 
     def return_payload(option):
         """Returns the payload of the option `option`, a downcast that holds here (none traps)."""
@@ -681,12 +681,12 @@ def module(builder):
             option,
             "payload",
             None,
-            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
+            entry("some", kit.return_(kit.call_method(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         )
 
     # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_element_new",
         ["parent"],
@@ -694,7 +694,8 @@ def module(builder):
         "canvas_element_type",
         builder.sequence(
             builder.let(
-                "element", ui_call("element", use("parent"), text_string("text_canvas"), kit.sconst("text_empty"))
+                "element",
+                ui_call("element", use("parent"), text_string("text_canvas"), kit.string_constant("text_empty")),
             ),
             return_payload(kit.call("host_as_canvas_element", use("element"))),
         ),
@@ -702,7 +703,7 @@ def module(builder):
 
     # The nullable results the canvas needs are never null here (a fresh canvas gives its contexts, a live WebGL
     # context its shaders and uniform locations): a missing one traps.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_context",
         ["canvas_element", "kind", "length"],
@@ -712,11 +713,11 @@ def module(builder):
             kit.call("host_context", use("canvas_element"), use("kind"), use("length"), kit.call("any_none")),
             "payload",
             None,
-            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
+            entry("some", kit.return_(kit.call_method(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_shader",
         ["gl", "kind"],
@@ -726,11 +727,11 @@ def module(builder):
             kit.call("gl_create_shader", use("gl"), use("kind")),
             "payload",
             None,
-            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
+            entry("some", kit.return_(kit.call_method(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_uniform_location",
         ["gl", "program", "name", "length"],
@@ -740,7 +741,7 @@ def module(builder):
             kit.call("gl_uniform_location", use("gl"), use("program"), use("name"), use("length")),
             "payload",
             None,
-            entry("some", kit.ret(kit.m(use("payload"), "move", builder.tuple()))),
+            entry("some", kit.return_(kit.call_method(use("payload"), "move", builder.tuple()))),
             entry("none", trap(builder)),
         ),
     )
@@ -750,7 +751,7 @@ def module(builder):
         ("canvas_context_2d", "context_2d_type", "host_as_context_2d"),
         ("canvas_context_gl", "gl_type", "host_as_gl"),
     ]:
-        kit.dep(
+        kit.dependency(
             statements,
             name,
             ["canvas_element", "kind", "length"],
@@ -770,49 +771,57 @@ def module(builder):
         """Statements compiling a shader and attaching it to `program` (the shader handle released after)."""
         return [
             builder.let("compiled_shader", kit.call("canvas_shader", gl_context, webgl_constant(kind))),
-            kit.call("gl_shader_source", gl_context, use("compiled_shader"), kit.cstr(text), kit.clen(text)),
+            kit.call(
+                "gl_shader_source", gl_context, use("compiled_shader"), kit.c_string(text), kit.c_string_length(text)
+            ),
             kit.call("gl_compile_shader", gl_context, use("compiled_shader")),
             kit.call("gl_attach", gl_context, program, use("compiled_shader")),
         ]
 
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_scale",
         ["canvas"],
         ["canvas_ref"],
         "t_f64",
-        builder.return_(kit.val(state_field("scale"), "t_f64")),
+        builder.return_(kit.value_copy(state_field("scale"), "t_f64")),
     )
     # The area captures the pointer of `event` (a child's drag goes on outside the area).
 
     # world to CSS pixels of the area
     def area_x(world_x):
         return kit.add(
-            kit.mul(kit.sub(world_x, state_field("center_x")), state_field("scale")),
-            kit.mul(state_field("area_width"), builder.number(0.5)),
+            kit.multiply(kit.subtract(world_x, state_field("center_x")), state_field("scale")),
+            kit.multiply(state_field("area_width"), builder.number(0.5)),
         )
 
     def area_y(world_y):
         return kit.add(
-            kit.mul(kit.sub(world_y, state_field("center_y")), state_field("scale")),
-            kit.mul(state_field("area_height"), builder.number(0.5)),
+            kit.multiply(kit.subtract(world_y, state_field("center_y")), state_field("scale")),
+            kit.multiply(state_field("area_height"), builder.number(0.5)),
         )
 
     def world_x_of(pixel_x):
         return kit.add(
             state_field("center_x"),
-            kit.div(kit.sub(pixel_x, kit.mul(state_field("area_width"), builder.number(0.5))), state_field("scale")),
+            kit.divide(
+                kit.subtract(pixel_x, kit.multiply(state_field("area_width"), builder.number(0.5))),
+                state_field("scale"),
+            ),
         )
 
     def world_y_of(pixel_y):
         return kit.add(
             state_field("center_y"),
-            kit.div(kit.sub(pixel_y, kit.mul(state_field("area_height"), builder.number(0.5))), state_field("scale")),
+            kit.divide(
+                kit.subtract(pixel_y, kit.multiply(state_field("area_height"), builder.number(0.5))),
+                state_field("scale"),
+            ),
         )
 
     def set_world(context_name):
         """The 2D context drawing in world coordinates."""
-        device_scale = kit.mul(state_field("scale"), state_field("device_pixel_ratio"))
+        device_scale = kit.multiply(state_field("scale"), state_field("device_pixel_ratio"))
         return kit.call(
             "context_set_transform",
             state_context(context_name),
@@ -820,17 +829,17 @@ def module(builder):
             kit.f64(0),
             kit.f64(0),
             device_scale,
-            kit.mul(
-                kit.sub(
-                    kit.mul(state_field("area_width"), builder.number(0.5)),
-                    kit.mul(state_field("center_x"), state_field("scale")),
+            kit.multiply(
+                kit.subtract(
+                    kit.multiply(state_field("area_width"), builder.number(0.5)),
+                    kit.multiply(state_field("center_x"), state_field("scale")),
                 ),
                 state_field("device_pixel_ratio"),
             ),
-            kit.mul(
-                kit.sub(
-                    kit.mul(state_field("area_height"), builder.number(0.5)),
-                    kit.mul(state_field("center_y"), state_field("scale")),
+            kit.multiply(
+                kit.subtract(
+                    kit.multiply(state_field("area_height"), builder.number(0.5)),
+                    kit.multiply(state_field("center_y"), state_field("scale")),
                 ),
                 state_field("device_pixel_ratio"),
             ),
@@ -844,7 +853,7 @@ def module(builder):
 
     # The grid: lines every 1, 2 or 5 times a power of ten millimetres, at least 24 CSS pixels apart; the origin's
     # axes stronger.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_grid_draw",
         ["canvas"],
@@ -855,47 +864,56 @@ def module(builder):
             builder.let("step", kit.f64(1)),
             kit.loop(
                 "down",
-                kit.if_(kit.lt(kit.mul(use("step"), state_field("scale")), builder.number(24)), kit.brk("down")),
-                builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(0.1))),
+                kit.if_(
+                    kit.less(kit.multiply(use("step"), state_field("scale")), builder.number(24)), kit.break_("down")
+                ),
+                builder.module_builder.set(use("step"), kit.multiply(use("step"), builder.number(0.1))),
             ),
             kit.loop(
                 "pick",
-                kit.if_(kit.ge(kit.mul(use("step"), state_field("scale")), builder.number(24)), kit.brk("pick")),
+                kit.if_(
+                    kit.greater_equal(kit.multiply(use("step"), state_field("scale")), builder.number(24)),
+                    kit.break_("pick"),
+                ),
                 kit.if_else(
-                    kit.lt(kit.mul(kit.mul(use("step"), builder.number(2)), state_field("scale")), builder.number(24)),
-                    kit.if_else(
-                        kit.lt(
-                            kit.mul(kit.mul(use("step"), builder.number(5)), state_field("scale")), builder.number(24)
-                        ),
-                        builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(10))),
-                        builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(5))),
+                    kit.less(
+                        kit.multiply(kit.multiply(use("step"), builder.number(2)), state_field("scale")),
+                        builder.number(24),
                     ),
-                    builder.module_builder.set(use("step"), kit.mul(use("step"), builder.number(2))),
+                    kit.if_else(
+                        kit.less(
+                            kit.multiply(kit.multiply(use("step"), builder.number(5)), state_field("scale")),
+                            builder.number(24),
+                        ),
+                        builder.module_builder.set(use("step"), kit.multiply(use("step"), builder.number(10))),
+                        builder.module_builder.set(use("step"), kit.multiply(use("step"), builder.number(5))),
+                    ),
+                    builder.module_builder.set(use("step"), kit.multiply(use("step"), builder.number(2))),
                 ),
             ),
             set_world("grid_context"),
             *white("grid_context"),
             kit.call("context_alpha", state_context("grid_context"), kit.f64(0.25)),
             kit.call(
-                "context_line_width", state_context("grid_context"), kit.div(builder.number(1), state_field("scale"))
+                "context_line_width", state_context("grid_context"), kit.divide(builder.number(1), state_field("scale"))
             ),
             builder.let("x0", world_x_of(kit.f64(0))),
             builder.let("x1", world_x_of(state_field("area_width"))),
             builder.let("y0", world_y_of(kit.f64(0))),
             builder.let("y1", world_y_of(state_field("area_height"))),
             kit.call("context_begin", state_context("grid_context")),
-            builder.let("grid_x", kit.mul(kit.floor(kit.div(use("x0"), use("step"))), use("step"))),
+            builder.let("grid_x", kit.multiply(kit.floor(kit.divide(use("x0"), use("step"))), use("step"))),
             kit.loop(
                 "vertical",
-                kit.if_(kit.gt(use("grid_x"), use("x1")), kit.brk("vertical")),
+                kit.if_(kit.greater(use("grid_x"), use("x1")), kit.break_("vertical")),
                 kit.call("context_move", state_context("grid_context"), use("grid_x"), use("y0")),
                 kit.call("context_line", state_context("grid_context"), use("grid_x"), use("y1")),
                 builder.module_builder.set(use("grid_x"), kit.add(use("grid_x"), use("step"))),
             ),
-            builder.let("grid_y", kit.mul(kit.floor(kit.div(use("y0"), use("step"))), use("step"))),
+            builder.let("grid_y", kit.multiply(kit.floor(kit.divide(use("y0"), use("step"))), use("step"))),
             kit.loop(
                 "horizontal",
-                kit.if_(kit.gt(use("grid_y"), use("y1")), kit.brk("horizontal")),
+                kit.if_(kit.greater(use("grid_y"), use("y1")), kit.break_("horizontal")),
                 kit.call("context_move", state_context("grid_context"), use("x0"), use("grid_y")),
                 kit.call("context_line", state_context("grid_context"), use("x1"), use("grid_y")),
                 builder.module_builder.set(use("grid_y"), kit.add(use("grid_y"), use("step"))),
@@ -913,7 +931,7 @@ def module(builder):
     )
     # The area's CSS size and the device pixel ratio, as they are now (the observer's callback, and a fit before the
     # first observation).
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_measure",
         ["canvas"],
@@ -928,7 +946,7 @@ def module(builder):
             kit.set(state_field("area_height"), f64(kit.call("host_client_height", state_field("element")))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_begin",
         ["canvas"],
@@ -941,16 +959,16 @@ def module(builder):
             kit.set(state_field("device_pixel_ratio"), kit.call("host_device_pixel_ratio", use("window"))),
             builder.let(
                 "device_width",
-                kit.trunc(kit.ceil(kit.mul(state_field("area_width"), state_field("device_pixel_ratio")))),
+                kit.truncate(kit.ceil(kit.multiply(state_field("area_width"), state_field("device_pixel_ratio")))),
             ),
             builder.let(
                 "device_height",
-                kit.trunc(kit.ceil(kit.mul(state_field("area_height"), state_field("device_pixel_ratio")))),
+                kit.truncate(kit.ceil(kit.multiply(state_field("area_height"), state_field("device_pixel_ratio")))),
             ),
             kit.if_(
                 kit.or_(
-                    kit.ne(use("device_width"), state_field("device_width")),
-                    kit.ne(use("device_height"), state_field("device_height")),
+                    kit.not_equal(use("device_width"), state_field("device_width")),
+                    kit.not_equal(use("device_height"), state_field("device_height")),
                 ),
                 kit.set(state_field("device_width"), use("device_width")),
                 kit.set(state_field("device_height"), use("device_height")),
@@ -959,12 +977,12 @@ def module(builder):
                         kit.call(
                             "host_set_width",
                             state_field(canvas_name),
-                            kit.m(use("device_width"), "wrap", kit.lo("t_u32")),
+                            kit.call_method(use("device_width"), "wrap", kit.lower_use("t_u32")),
                         ),
                         kit.call(
                             "host_set_height",
                             state_field(canvas_name),
-                            kit.m(use("device_height"), "wrap", kit.lo("t_u32")),
+                            kit.call_method(use("device_height"), "wrap", kit.lower_use("t_u32")),
                         ),
                     )
                     for canvas_name in ["grid_canvas", "gl_canvas", "overlay_canvas"]
@@ -1008,32 +1026,34 @@ def module(builder):
         return ui_call(
             "hex_byte",
             buffer,
-            kit.trunc(
+            kit.truncate(
                 kit.add(
-                    kit.mul(math_call("m_clamp", channel, kit.f64(0), kit.f64(1)), builder.number(255)),
+                    kit.multiply(math_call("m_clamp", channel, kit.f64(0), kit.f64(1)), builder.number(255)),
                     builder.number(0.5),
                 )
             ),
         )
 
     # A colour as CSS text (`#rrggbb` for three channels, `#rrggbbaa` for four) in a byte buffer.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_css",
         ["buffer", "red", "green", "blue", "opacity"],
         ["bytes_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         builder.sequence(
-            kit.m(use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lo("t_u8"))),
+            kit.call_method(
+                use("buffer"), "push", builder.module_builder.as_(builder.number(35), kit.lower_use("t_u8"))
+            ),
             hex_push(use("buffer"), use("red")),
             hex_push(use("buffer"), use("green")),
             hex_push(use("buffer"), use("blue")),
-            kit.if_(kit.lt(use("opacity"), kit.f64(1)), hex_push(use("buffer"), use("opacity"))),
+            kit.if_(kit.less(use("opacity"), kit.f64(1)), hex_push(use("buffer"), use("opacity"))),
         ),
     )
     # The vector layer's style for what follows: the colour (stroke and fill), the line width in world units and
     # the blend of the drawing over the layer.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_style",
         ["canvas", "color", "width", "blend"],
@@ -1049,16 +1069,16 @@ def module(builder):
             kit.call(
                 "context_stroke_style",
                 state_context("overlay_context"),
-                *kit.sargs(kit.bytes_str(use("buffer"))),
+                *kit.string_arguments(kit.bytes_string(use("buffer"))),
             ),
             kit.call(
                 "context_fill_style",
                 state_context("overlay_context"),
-                *kit.sargs(kit.bytes_str(use("buffer"))),
+                *kit.string_arguments(kit.bytes_string(use("buffer"))),
             ),
             kit.call("context_alpha", state_context("overlay_context"), kit.f64(1)),
             kit.call(
-                "context_line_width", state_context("overlay_context"), kit.div(use("width"), state_field("scale"))
+                "context_line_width", state_context("overlay_context"), kit.divide(use("width"), state_field("scale"))
             ),
             builder.match_of(
                 use("blend"),
@@ -1077,7 +1097,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_rectangle",
         ["canvas", "x0", "y0", "x1", "y1", "fill"],
@@ -1090,8 +1110,8 @@ def module(builder):
                 state_context("overlay_context"),
                 use("x0"),
                 use("y0"),
-                kit.sub(use("x1"), use("x0")),
-                kit.sub(use("y1"), use("y0")),
+                kit.subtract(use("x1"), use("x0")),
+                kit.subtract(use("y1"), use("y0")),
             ),
             kit.if_else(
                 use("fill"),
@@ -1101,32 +1121,34 @@ def module(builder):
         ),
     )
     # A polygon over `pts` (x, y pairs; fewer than two points draw nothing), closed.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_polygon",
         ["canvas", "coordinates", "fill"],
         ["canvas_mut", "f64s_ref", "t_bool"],
         "t_void",
         builder.sequence(
-            builder.let("count", kit.div(builder.field(use("coordinates"), "len"), builder.number(2))),
-            kit.if_(kit.lt(use("count"), builder.number(2)), kit.ret()),
+            builder.let("count", kit.divide(builder.field(use("coordinates"), "len"), builder.number(2))),
+            kit.if_(kit.less(use("count"), builder.number(2)), kit.return_()),
             kit.call("context_begin", state_context("overlay_context")),
             kit.call(
                 "context_move",
                 state_context("overlay_context"),
-                kit.m(use("coordinates"), "at", builder.number(0)),
-                kit.m(use("coordinates"), "at", builder.number(1)),
+                kit.call_method(use("coordinates"), "at", builder.number(0)),
+                kit.call_method(use("coordinates"), "at", builder.number(1)),
             ),
             kit.for_(
                 "i",
-                kit.num(1, "t_usize"),
+                kit.number(1, "t_usize"),
                 use("count"),
                 "points",
                 kit.call(
                     "context_line",
                     state_context("overlay_context"),
-                    kit.m(use("coordinates"), "at", kit.mul(use("i"), builder.number(2))),
-                    kit.m(use("coordinates"), "at", kit.add(kit.mul(use("i"), builder.number(2)), builder.number(1))),
+                    kit.call_method(use("coordinates"), "at", kit.multiply(use("i"), builder.number(2))),
+                    kit.call_method(
+                        use("coordinates"), "at", kit.add(kit.multiply(use("i"), builder.number(2)), builder.number(1))
+                    ),
                 ),
             ),
             kit.call("context_close", state_context("overlay_context")),
@@ -1138,7 +1160,7 @@ def module(builder):
         ),
     )
     # Text at a world position, in device pixels (unscaled: the transform is reset for it, then restored).
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_text",
         ["canvas", "x", "y", "text"],
@@ -1148,15 +1170,15 @@ def module(builder):
             builder.let(
                 "pixel_x",
                 kit.add(
-                    kit.mul(kit.sub(use("x"), state_field("center_x")), state_field("scale")),
-                    kit.mul(state_field("area_width"), builder.number(0.5)),
+                    kit.multiply(kit.subtract(use("x"), state_field("center_x")), state_field("scale")),
+                    kit.multiply(state_field("area_width"), builder.number(0.5)),
                 ),
             ),
             builder.let(
                 "pixel_y",
                 kit.add(
-                    kit.mul(kit.sub(use("y"), state_field("center_y")), state_field("scale")),
-                    kit.mul(state_field("area_height"), builder.number(0.5)),
+                    kit.multiply(kit.subtract(use("y"), state_field("center_y")), state_field("scale")),
+                    kit.multiply(state_field("area_height"), builder.number(0.5)),
                 ),
             ),
             kit.call("context_reset", state_context("overlay_context")),
@@ -1174,7 +1196,7 @@ def module(builder):
             kit.call(
                 "context_fill_text",
                 state_context("overlay_context"),
-                *kit.sargs(use("text")),
+                *kit.string_arguments(use("text")),
                 use("pixel_x"),
                 use("pixel_y"),
                 kit.call("option_f64_none"),
@@ -1182,7 +1204,7 @@ def module(builder):
             set_world("overlay_context"),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_line",
         ["canvas", "x0", "y0", "x1", "y1"],
@@ -1195,7 +1217,7 @@ def module(builder):
             kit.call("context_stroke", state_context("overlay_context")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_circle",
         ["canvas", "x", "y", "radius", "fill"],
@@ -1221,7 +1243,7 @@ def module(builder):
         ),
     )
     # A path: `canvas_move` starts it at a point, `canvas_line_to` extends it, `canvas_stroke` strokes it.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_move",
         ["canvas", "x", "y"],
@@ -1232,7 +1254,7 @@ def module(builder):
             kit.call("context_move", state_context("overlay_context"), use("x"), use("y")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_line_to",
         ["canvas", "x", "y"],
@@ -1240,7 +1262,7 @@ def module(builder):
         "t_void",
         kit.call("context_line", state_context("overlay_context"), use("x"), use("y")),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_stroke",
         ["canvas"],
@@ -1248,7 +1270,7 @@ def module(builder):
         "t_void",
         kit.call("context_stroke", state_context("overlay_context")),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_texture_new",
         ["canvas"],
@@ -1285,7 +1307,7 @@ def module(builder):
                 webgl_constant("TEXTURE_WRAP_T"),
                 webgl_constant("CLAMP_TO_EDGE"),
             ),
-            builder.return_(kit.m(use("texture"), "move", builder.tuple())),
+            builder.return_(kit.call_method(use("texture"), "move", builder.tuple())),
         ),
     )
 
@@ -1295,20 +1317,22 @@ def module(builder):
         (the GL call reads exactly `byte_count` bytes from it)."""
         return [
             kit.if_(
-                kit.or_(kit.lt(use("image_width"), builder.number(0)), kit.lt(use("image_height"), builder.number(0))),
+                kit.or_(
+                    kit.less(use("image_width"), builder.number(0)), kit.less(use("image_height"), builder.number(0))
+                ),
                 trap(builder),
             ),
             builder.let(
                 "byte_count",
-                kit.mul(
-                    kit.mul(kit.wrap(use("image_width"), "t_usize"), kit.wrap(use("image_height"), "t_usize")),
+                kit.multiply(
+                    kit.multiply(kit.wrap(use("image_width"), "t_usize"), kit.wrap(use("image_height"), "t_usize")),
                     builder.number(4),
                 ),
             ),
-            kit.if_(kit.ne(builder.field(use("pixels"), "len"), use("byte_count")), trap(builder)),
+            kit.if_(kit.not_equal(builder.field(use("pixels"), "len"), use("byte_count")), trap(builder)),
         ]
 
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_texture_set",
         ["canvas", "texture", "image_width", "image_height", "pixels"],
@@ -1330,7 +1354,7 @@ def module(builder):
                 webgl_constant("UNSIGNED_BYTE"),
                 kit.call(
                     "option_bytes_some",
-                    builder.tuple(builder.field(kit.bytes_str(use("pixels")), "data"), use("byte_count")),
+                    builder.tuple(builder.field(kit.bytes_string(use("pixels")), "data"), use("byte_count")),
                 ),
             ),
             kit.call("gl_mipmap", gl(), webgl_constant("TEXTURE_2D")),
@@ -1339,7 +1363,7 @@ def module(builder):
 
     # A rectangle of a texture's pixels replaced (RGBA8 rows, `image_width` wide), at (x, y) of a texture
     # `canvas_texture_set` filled.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_texture_sub_image",
         ["canvas", "texture", "x", "y", "image_width", "image_height", "pixels"],
@@ -1361,7 +1385,7 @@ def module(builder):
                 webgl_constant("UNSIGNED_BYTE"),
                 kit.call(
                     "option_bytes_some",
-                    builder.tuple(builder.field(kit.bytes_str(use("pixels")), "data"), use("byte_count")),
+                    builder.tuple(builder.field(kit.bytes_string(use("pixels")), "data"), use("byte_count")),
                 ),
             ),
             kit.call("gl_mipmap", gl(), webgl_constant("TEXTURE_2D")),
@@ -1369,19 +1393,19 @@ def module(builder):
     )
 
     def clip_x(world_x):
-        return kit.sub(
-            kit.mul(kit.div(area_x(world_x), state_field("area_width")), builder.number(2)), builder.number(1)
+        return kit.subtract(
+            kit.multiply(kit.divide(area_x(world_x), state_field("area_width")), builder.number(2)), builder.number(1)
         )
 
     def clip_y(world_y):
-        return kit.sub(
-            builder.number(1), kit.mul(kit.div(area_y(world_y), state_field("area_height")), builder.number(2))
+        return kit.subtract(
+            builder.number(1), kit.multiply(kit.divide(area_y(world_y), state_field("area_height")), builder.number(2))
         )
 
     def f32(value):
-        return kit.m(value, "to_float", kit.lo("t_f32"))
+        return kit.call_method(value, "to_float", kit.lower_use("t_f32"))
 
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_image",
         ["canvas", "texture", "x0", "y0", "x1", "y1", "alpha"],
@@ -1417,7 +1441,7 @@ def module(builder):
             target_mb.return_method(
                 builder,
                 kit.if_else(
-                    kit.ne(use("raw"), use("raw")),
+                    kit.not_equal(use("raw"), use("raw")),
                     kit.call("option_f64_none", builder.tuple()),
                     kit.call("option_f64_some", use("raw")),
                 ),
@@ -1439,7 +1463,10 @@ def module(builder):
                     entry("y", world_y_of(use("offset_y"))),
                     entry("px", use("offset_x")),
                     entry("py", use("offset_y")),
-                    entry("button", builder.module_builder.as_(kit.call("host_button", mouse_event), kit.lo("t_i32"))),
+                    entry(
+                        "button",
+                        builder.module_builder.as_(kit.call("host_button", mouse_event), kit.lower_use("t_i32")),
+                    ),
                     entry("pressure", pen(lambda pointer_event: given(f64(kit.call("host_pressure", pointer_event))))),
                     entry(
                         "tilt_x",
@@ -1477,7 +1504,7 @@ def module(builder):
                     entry("control", kit.call("host_control", mouse_event)),
                     entry("alt", kit.call("host_alt", mouse_event)),
                 ),
-                kit.lo("pointer_type"),
+                kit.lower_use("pointer_type"),
             )
         )
 
@@ -1487,7 +1514,7 @@ def module(builder):
         ("canvas_event", "pointer_event_ref", use("event")),
         ("canvas_event_mouse", "mouse_ref", None),
     ]:
-        kit.dep(
+        kit.dependency(
             statements,
             name,
             ["canvas", "event", "kind"],
@@ -1500,7 +1527,7 @@ def module(builder):
             ),
         )
     # The visible world rectangle.
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_view",
         ["canvas"],
@@ -1516,7 +1543,7 @@ def module(builder):
             )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_pointer",
         ["canvas", "event", "kind"],
@@ -1526,52 +1553,54 @@ def module(builder):
             builder.let("client_x", f64(kit.call("host_client_x", use("event")))),
             builder.let("client_y", f64(kit.call("host_client_y", use("event")))),
             kit.if_(
-                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "down")),
+                kit.equal(use("kind"), constant(builder, kit, "pointer_kind", "down")),
                 builder.let(
-                    "button", builder.module_builder.as_(kit.call("host_button", use("event")), kit.lo("t_i32"))
+                    "button", builder.module_builder.as_(kit.call("host_button", use("event")), kit.lower_use("t_i32"))
                 ),
                 kit.if_(
-                    kit.and_(kit.ne(use("button"), builder.number(1)), kit.ne(use("button"), builder.number(2))),
-                    kit.ret(kit.b(False)),
+                    kit.and_(
+                        kit.not_equal(use("button"), builder.number(1)), kit.not_equal(use("button"), builder.number(2))
+                    ),
+                    kit.return_(kit.boolean(False)),
                 ),
-                kit.set(state_field("panning"), kit.b(True)),
+                kit.set(state_field("panning"), kit.boolean(True)),
                 kit.set(state_field("pan_x"), use("client_x")),
                 kit.set(state_field("pan_y"), use("client_y")),
                 kit.call("host_capture", state_field("overlay_canvas"), kit.call("host_pointer_id", use("event"))),
                 ui_call("prevent", use("event")),
-                kit.ret(kit.b(True)),
+                kit.return_(kit.boolean(True)),
             ),
-            kit.if_(kit.not_(state_field("panning")), kit.ret(kit.b(False))),
+            kit.if_(kit.not_(state_field("panning")), kit.return_(kit.boolean(False))),
             # a cancelled pointer ends the pan where it is (the event's position means nothing)
             kit.if_(
-                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "cancel")),
-                kit.set(state_field("panning"), kit.b(False)),
-                kit.ret(kit.b(True)),
+                kit.equal(use("kind"), constant(builder, kit, "pointer_kind", "cancel")),
+                kit.set(state_field("panning"), kit.boolean(False)),
+                kit.return_(kit.boolean(True)),
             ),
             kit.set(
                 state_field("center_x"),
-                kit.sub(
+                kit.subtract(
                     state_field("center_x"),
-                    kit.div(kit.sub(use("client_x"), state_field("pan_x")), state_field("scale")),
+                    kit.divide(kit.subtract(use("client_x"), state_field("pan_x")), state_field("scale")),
                 ),
             ),
             kit.set(
                 state_field("center_y"),
-                kit.sub(
+                kit.subtract(
                     state_field("center_y"),
-                    kit.div(kit.sub(use("client_y"), state_field("pan_y")), state_field("scale")),
+                    kit.divide(kit.subtract(use("client_y"), state_field("pan_y")), state_field("scale")),
                 ),
             ),
             kit.set(state_field("pan_x"), use("client_x")),
             kit.set(state_field("pan_y"), use("client_y")),
             kit.if_(
-                kit.eq(use("kind"), constant(builder, kit, "pointer_kind", "up")),
-                kit.set(state_field("panning"), kit.b(False)),
+                kit.equal(use("kind"), constant(builder, kit, "pointer_kind", "up")),
+                kit.set(state_field("panning"), kit.boolean(False)),
             ),
-            builder.return_(kit.b(True)),
+            builder.return_(kit.boolean(True)),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_wheel",
         ["canvas", "event"],
@@ -1581,47 +1610,49 @@ def module(builder):
             ui_call("prevent", use("event")),
             builder.let("delta_y", kit.call("host_delta_y", use("event"))),
             # lines and pages as about 16 and 400 pixels
-            builder.let("mode", kit.m(kit.call("host_delta_mode", use("event")), "wrap", kit.lo("t_i32"))),
-            kit.if_(
-                kit.eq(use("mode"), builder.number(1)),
-                builder.module_builder.set(use("delta_y"), kit.mul(use("delta_y"), builder.number(16))),
+            builder.let(
+                "mode", kit.call_method(kit.call("host_delta_mode", use("event")), "wrap", kit.lower_use("t_i32"))
             ),
             kit.if_(
-                kit.eq(use("mode"), builder.number(2)),
-                builder.module_builder.set(use("delta_y"), kit.mul(use("delta_y"), builder.number(400))),
+                kit.equal(use("mode"), builder.number(1)),
+                builder.module_builder.set(use("delta_y"), kit.multiply(use("delta_y"), builder.number(16))),
+            ),
+            kit.if_(
+                kit.equal(use("mode"), builder.number(2)),
+                builder.module_builder.set(use("delta_y"), kit.multiply(use("delta_y"), builder.number(400))),
             ),
             builder.let("offset_x", kit.call("host_offset_x", use("event"))),
             builder.let("offset_y", kit.call("host_offset_y", use("event"))),
             builder.let("world_x", world_x_of(use("offset_x"))),
             builder.let("world_y", world_y_of(use("offset_y"))),
-            builder.let("factor", math_call("m_exp", kit.mul(use("delta_y"), builder.number(-0.0015)))),
+            builder.let("factor", math_call("m_exp", kit.multiply(use("delta_y"), builder.number(-0.0015)))),
             kit.set(
                 state_field("scale"),
-                math_call("m_clamp", kit.mul(state_field("scale"), use("factor")), kit.f64(0.01), kit.f64(10000)),
+                math_call("m_clamp", kit.multiply(state_field("scale"), use("factor")), kit.f64(0.01), kit.f64(10000)),
             ),
             kit.set(
                 state_field("center_x"),
-                kit.sub(
+                kit.subtract(
                     use("world_x"),
-                    kit.div(
-                        kit.sub(use("offset_x"), kit.mul(state_field("area_width"), builder.number(0.5))),
+                    kit.divide(
+                        kit.subtract(use("offset_x"), kit.multiply(state_field("area_width"), builder.number(0.5))),
                         state_field("scale"),
                     ),
                 ),
             ),
             kit.set(
                 state_field("center_y"),
-                kit.sub(
+                kit.subtract(
                     use("world_y"),
-                    kit.div(
-                        kit.sub(use("offset_y"), kit.mul(state_field("area_height"), builder.number(0.5))),
+                    kit.divide(
+                        kit.subtract(use("offset_y"), kit.multiply(state_field("area_height"), builder.number(0.5))),
                         state_field("scale"),
                     ),
                 ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_recenter",
         ["canvas"],
@@ -1633,7 +1664,7 @@ def module(builder):
             kit.set(state_field("scale"), state_field("unit_scale")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_fit",
         ["canvas", "rectangle"],
@@ -1660,26 +1691,26 @@ def module(builder):
                 entry("none", builder.sequence()),
             ),
             kit.if_(
-                kit.or_(kit.le(use("x1"), use("x0")), kit.le(use("y1"), use("y0"))),
+                kit.or_(kit.less_equal(use("x1"), use("x0")), kit.less_equal(use("y1"), use("y0"))),
                 kit.call("canvas_recenter", use("canvas")),
-                kit.ret(),
+                kit.return_(),
             ),
             kit.call("canvas_measure", use("canvas")),
-            kit.set(state_field("center_x"), kit.mul(kit.add(use("x0"), use("x1")), builder.number(0.5))),
-            kit.set(state_field("center_y"), kit.mul(kit.add(use("y0"), use("y1")), builder.number(0.5))),
+            kit.set(state_field("center_x"), kit.multiply(kit.add(use("x0"), use("x1")), builder.number(0.5))),
+            kit.set(state_field("center_y"), kit.multiply(kit.add(use("y0"), use("y1")), builder.number(0.5))),
             kit.set(
                 state_field("scale"),
-                kit.mul(
+                kit.multiply(
                     kit.fmin(
-                        kit.div(state_field("area_width"), kit.sub(use("x1"), use("x0"))),
-                        kit.div(state_field("area_height"), kit.sub(use("y1"), use("y0"))),
+                        kit.divide(state_field("area_width"), kit.subtract(use("x1"), use("x0"))),
+                        kit.divide(state_field("area_height"), kit.subtract(use("y1"), use("y0"))),
                     ),
                     builder.number(0.9),
                 ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_grid",
         ["canvas"],
@@ -1813,11 +1844,11 @@ def module(builder):
                 # the hooks' u32 count and index are wasm32's `usize`
                 builder.let("count", kit.call("host_sequence_length", use("sequence"))),
                 kit.if_else(
-                    kit.eq(use("count"), builder.number(0)),
+                    kit.equal(use("count"), builder.number(0)),
                     one(builder.use("arg")),
                     kit.for_(
                         "i",
-                        kit.num(0, "t_usize"),
+                        kit.number(0, "t_usize"),
                         use("count"),
                         "coalesced",
                         builder.let("coalesced_handle", kit.call("host_sequence_get", use("sequence"), use("i"))),
@@ -1920,7 +1951,7 @@ def module(builder):
             captures.append(entry("child", component.share(builder, kit, "child", use("child_owner"))))
         return component.closure(builder, kit, name, builder.record(*captures))
 
-    kit.dep(
+    kit.dependency(
         statements,
         "canvas_new",
         ["parent", "fit", "child", "options"],
@@ -1935,7 +1966,9 @@ def module(builder):
             builder.sequence(
                 builder.let("css", kit.call("bytes_new", builder.tuple())),
                 *[
-                    kit.m(use("css"), "push", builder.module_builder.as_(builder.number(byte), kit.lo("t_u8")))
+                    kit.call_method(
+                        use("css"), "push", builder.module_builder.as_(builder.number(byte), kit.lower_use("t_u8"))
+                    )
                     for byte in b"background: "
                 ],
                 kit.call(
@@ -1950,7 +1983,7 @@ def module(builder):
                     "host_set_attribute",
                     use("element"),
                     *text_arguments("text_style"),
-                    *kit.sargs(kit.bytes_str(use("css"))),
+                    *kit.string_arguments(kit.bytes_string(use("css"))),
                 ),
             ),
             *[
@@ -2010,7 +2043,7 @@ def module(builder):
             kit.call("gl_blend", use("gl"), webgl_constant("ONE"), webgl_constant("ONE_MINUS_SRC_ALPHA")),
             builder.let(
                 "child_owner",
-                component.shared_value(builder, kit, "child", kit.m(use("child"), "move", builder.tuple())),
+                component.shared_value(builder, kit, "child", kit.call_method(use("child"), "move", builder.tuple())),
             ),
             builder.let(
                 "canvas_owner",
@@ -2019,9 +2052,9 @@ def module(builder):
                     kit,
                     "canvas",
                     [
-                        *[(field, kit.m(use(field), "move", builder.tuple())) for field, _ in MADE_FIELDS],
-                        ("grid_on", kit.b(True)),
-                        ("panning", kit.b(False)),
+                        *[(field, kit.call_method(use(field), "move", builder.tuple())) for field, _ in MADE_FIELDS],
+                        ("grid_on", kit.boolean(True)),
+                        ("panning", kit.boolean(False)),
                         ("device_width", kit.i32(0)),
                         ("device_height", kit.i32(0)),
                         ("area_width", kit.f64(0)),
@@ -2029,10 +2062,10 @@ def module(builder):
                         ("device_pixel_ratio", kit.f64(1)),
                         ("center_x", kit.f64(0)),
                         ("center_y", kit.f64(0)),
-                        ("scale", kit.div(builder.number(1), builder.field(use("options"), "units"))),
+                        ("scale", kit.divide(builder.number(1), builder.field(use("options"), "units"))),
                         ("pan_x", kit.f64(0)),
                         ("pan_y", kit.f64(0)),
-                        ("unit_scale", kit.div(builder.number(1), builder.field(use("options"), "units"))),
+                        ("unit_scale", kit.divide(builder.number(1), builder.field(use("options"), "units"))),
                     ],
                 ),
             ),
@@ -2042,7 +2075,7 @@ def module(builder):
             builder.sequence(
                 *component.guarded(builder, kit, "canvas", use("canvas_owner"), "canvas"),
                 *[
-                    kit.m(
+                    kit.call_method(
                         use("listeners"),
                         "push",
                         ui_call("listen_" + LISTENED[event], state_field("overlay_canvas"), closure(event + "_make")),
@@ -2052,13 +2085,15 @@ def module(builder):
             ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
             builder.let(
-                "resize_closure", builder.call(kit.lo("resize_make"), builder.record(entry("canvas", share())))
+                "resize_closure", builder.call(kit.lower_use("resize_make"), builder.record(entry("canvas", share())))
             ),
             builder.let(
                 "resize_callback",
                 kit.call(
                     "host_resize_observer_callback",
-                    kit.lib("closure", "callback_of", kit.m(use("resize_closure"), "move", builder.tuple())),
+                    kit.library_call(
+                        "closure", "callback_of", kit.call_method(use("resize_closure"), "move", builder.tuple())
+                    ),
                 ),
             ),
             builder.let("resize_observer", kit.call("host_resize_observer_new", use("resize_callback"))),
@@ -2073,8 +2108,8 @@ def module(builder):
                 kit.call(
                     "resize_new",
                     builder.record(
-                        entry("resize_observer", kit.m(use("resize_observer"), "move", builder.tuple())),
-                        entry("function", kit.m(use("resize_callback"), "move", builder.tuple())),
+                        entry("resize_observer", kit.call_method(use("resize_observer"), "move", builder.tuple())),
+                        entry("function", kit.call_method(use("resize_callback"), "move", builder.tuple())),
                     ),
                 ),
             ),
@@ -2085,7 +2120,12 @@ def module(builder):
             ),
             builder.let(
                 "fit_button",
-                ui_call("button", use("toolbar"), text_string("text_fit"), kit.m(use("fit"), "move", builder.tuple())),
+                ui_call(
+                    "button",
+                    use("toolbar"),
+                    text_string("text_fit"),
+                    kit.call_method(use("fit"), "move", builder.tuple()),
+                ),
             ),
             builder.let(
                 "grid_button", ui_call("button", use("toolbar"), text_string("text_grid"), closure("grid_make"))
@@ -2094,13 +2134,13 @@ def module(builder):
                 kit.call(
                     "canvas_component_make",
                     builder.record(
-                        entry("listeners", kit.m(use("listeners"), "move", builder.tuple())),
+                        entry("listeners", kit.call_method(use("listeners"), "move", builder.tuple())),
                         *[
-                            entry(button, kit.m(use(button + "_button"), "move", builder.tuple()))
+                            entry(button, kit.call_method(use(button + "_button"), "move", builder.tuple()))
                             for button in ["recenter", "fit", "grid"]
                         ],
-                        entry("resize", kit.m(use("resize_record"), "move", builder.tuple())),
-                        entry("state", kit.m(use("canvas_owner"), "move", builder.tuple())),
+                        entry("resize", kit.call_method(use("resize_record"), "move", builder.tuple())),
+                        entry("state", kit.call_method(use("canvas_owner"), "move", builder.tuple())),
                     ),
                 )
             ),

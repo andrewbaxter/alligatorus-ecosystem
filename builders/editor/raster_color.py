@@ -105,10 +105,12 @@ def module(builder):
         statements.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
         component.vec(builder, statements, "rgbs", "rgb_type")
         statements.append(
-            builder.let("deposit_arguments_type", kit.tuple_t(["f32s_mut", "t_usize", "ink_type", "t_f64"]))
+            builder.let("deposit_arguments_type", kit.tuple_type(["f32s_mut", "t_usize", "ink_type", "t_f64"]))
         )
-        statements.append(builder.let("take_arguments_type", kit.tuple_t(["f32s_mut", "t_usize", "t_f64", "ink_type"])))
-        statements.append(builder.let("rgb_arguments_type", kit.tuple_t(["f32s_ref", "t_usize"])))
+        statements.append(
+            builder.let("take_arguments_type", kit.tuple_type(["f32s_mut", "t_usize", "t_f64", "ink_type"]))
+        )
+        statements.append(builder.let("rgb_arguments_type", kit.tuple_type(["f32s_ref", "t_usize"])))
         return [
             "f64s_ref",
             "t_pointer_void",
@@ -163,7 +165,7 @@ def module(builder):
         f64 = kit.f64
 
         def math_call(function, *arguments):
-            return kit.lib("math", function, *arguments)
+            return kit.library_call("math", function, *arguments)
 
         def ink(channel_0, channel_1, channel_2, amount):
             return builder.module_builder.as_(
@@ -173,7 +175,7 @@ def module(builder):
                     entry("channel_2", channel_2),
                     entry("amount", amount),
                 ),
-                kit.lo("ink_type"),
+                kit.lower_use("ink_type"),
             )
 
         def ink_channel(value, channel):
@@ -181,23 +183,27 @@ def module(builder):
             return builder.field(value, "amount" if channel == 3 else "channel_%d" % channel)
 
         def rgb(*values):
-            return builder.module_builder.as_(builder.tuple(*values), kit.lo("rgb_type"))
+            return builder.module_builder.as_(builder.tuple(*values), kit.lower_use("rgb_type"))
 
         def tuple_item(tuple_value, i):
             return builder.module_builder.field(tuple_value, builder.number(i))
 
         def pixel_value(i):
             """The paper value `i` from the pixel's index (f32), as f64."""
-            return kit.m(kit.m(use("data"), "at", kit.add(use("i"), builder.number(i))), "to_float", kit.lo("t_f64"))
+            return kit.call_method(
+                kit.call_method(use("data"), "at", kit.add(use("i"), builder.number(i))),
+                "to_float",
+                kit.lower_use("t_f64"),
+            )
 
         def set_pixel_value(i, value):
             return kit.set(
-                kit.m(use("data"), "at", kit.add(use("i"), builder.number(i))),
-                kit.m(value, "to_float", kit.lo("t_f32")),
+                kit.call_method(use("data"), "at", kit.add(use("i"), builder.number(i))),
+                kit.call_method(value, "to_float", kit.lower_use("t_f32")),
             )
 
         # sRGB decoding and encoding (the standard curve).
-        kit.dep(
+        kit.dependency(
             statements,
             "color_linear",
             ["channel"],
@@ -205,13 +211,13 @@ def module(builder):
             "t_f64",
             builder.sequence(
                 kit.if_(
-                    kit.le(use("channel"), builder.number(0.04045)),
-                    kit.ret(kit.div(use("channel"), builder.number(12.92))),
+                    kit.less_equal(use("channel"), builder.number(0.04045)),
+                    kit.return_(kit.divide(use("channel"), builder.number(12.92))),
                 ),
                 builder.return_(
                     math_call(
                         "m_pow",
-                        kit.div(kit.add(use("channel"), builder.number(0.055)), builder.number(1.055)),
+                        kit.divide(kit.add(use("channel"), builder.number(0.055)), builder.number(1.055)),
                         kit.f64(2.4),
                     )
                 ),
@@ -234,25 +240,25 @@ def module(builder):
         )
 
         def table_f64(table, i):
-            return kit.m(kit.at(table, i), "to_float", kit.lo("t_f64"))
+            return kit.call_method(kit.at(table, i), "to_float", kit.lower_use("t_f64"))
 
-        kit.dep(
+        kit.dependency(
             statements,
             "color_srgb",
             ["channel"],
             ["t_f64"],
             "t_u8",
             builder.sequence(
-                builder.let("encoder_table", builder.call(kit.lo("srgb_table"), builder.tuple())),
+                builder.let("encoder_table", builder.call(kit.lower_use("srgb_table"), builder.tuple())),
                 builder.let(
                     "table_position",
-                    kit.mul(math_call("m_clamp", use("channel"), f64(0), f64(1)), builder.number(SRGB_TABLE_SIZE)),
+                    kit.multiply(math_call("m_clamp", use("channel"), f64(0), f64(1)), builder.number(SRGB_TABLE_SIZE)),
                 ),
                 # the table position (`table_position` is clamped non-negative)
-                builder.let("i", kit.m(kit.floor(use("table_position")), "trunc", kit.lo("t_usize"))),
+                builder.let("i", kit.call_method(kit.floor(use("table_position")), "trunc", kit.lower_use("t_usize"))),
                 kit.if_(
-                    kit.ge(use("i"), builder.number(SRGB_TABLE_SIZE)),
-                    kit.ret(kit.at(use("encoder_table"), builder.number(SRGB_TABLE_SIZE))),
+                    kit.greater_equal(use("i"), builder.number(SRGB_TABLE_SIZE)),
+                    kit.return_(kit.at(use("encoder_table"), builder.number(SRGB_TABLE_SIZE))),
                 ),
                 builder.let("lower", table_f64(use("encoder_table"), use("i"))),
                 builder.let("upper", table_f64(use("encoder_table"), kit.add(use("i"), builder.number(1)))),
@@ -260,13 +266,18 @@ def module(builder):
                     "encoded",
                     kit.add(
                         use("lower"),
-                        kit.mul(
-                            kit.sub(use("upper"), use("lower")), kit.sub(use("table_position"), kit.to_f64(use("i")))
+                        kit.multiply(
+                            kit.subtract(use("upper"), use("lower")),
+                            kit.subtract(use("table_position"), kit.to_f64(use("i"))),
                         ),
                     ),
                 ),
                 builder.return_(
-                    kit.m(kit.trunc(kit.floor(kit.add(use("encoded"), builder.number(0.5)))), "wrap", kit.lo("t_u8"))
+                    kit.call_method(
+                        kit.truncate(kit.floor(kit.add(use("encoded"), builder.number(0.5)))),
+                        "wrap",
+                        kit.lower_use("t_u8"),
+                    )
                 ),
             ),
         )
@@ -274,14 +285,14 @@ def module(builder):
         def kubelka_munk_ratio(reflectance):
             """Kubelka-Munk absorption over scattering of a reflectance (kept within 0.001..0.999)."""
             clamped = math_call("m_clamp", reflectance, f64(0.001), f64(0.999))
-            return kit.div(
-                kit.mul(kit.sub(builder.number(1), clamped), kit.sub(builder.number(1), clamped)),
-                kit.mul(builder.number(2), clamped),
+            return kit.divide(
+                kit.multiply(kit.subtract(builder.number(1), clamped), kit.subtract(builder.number(1), clamped)),
+                kit.multiply(builder.number(2), clamped),
             )
 
         # The two models' methods: dependencies over the model handle and the method's argument tuple.
         def method(name, arguments_type, result_type, names, *body):
-            kit.dep(
+            kit.dependency(
                 statements,
                 name,
                 ["self", "arguments"],
@@ -324,14 +335,14 @@ def module(builder):
             "t_void",
             ["data", "i", "ink", "amount"],
             builder.let("have", ink_channel(use("ink"), 3)),
-            kit.if_(kit.le(use("have"), builder.number(1e-12)), kit.ret()),
+            kit.if_(kit.less_equal(use("have"), builder.number(1e-12)), kit.return_()),
             builder.let("clamped_amount", math_call("m_clamp", use("amount"), f64(0), f64(1))),
             *[
                 set_pixel_value(
                     channel,
                     kit.add(
-                        kit.mul(kit.div(ink_channel(use("ink"), channel), use("have")), use("clamped_amount")),
-                        kit.mul(pixel_value(channel), kit.sub(builder.number(1), use("clamped_amount"))),
+                        kit.multiply(kit.divide(ink_channel(use("ink"), channel), use("have")), use("clamped_amount")),
+                        kit.multiply(pixel_value(channel), kit.subtract(builder.number(1), use("clamped_amount"))),
                     ),
                 )
                 for channel in range(3)
@@ -339,7 +350,8 @@ def module(builder):
             set_pixel_value(
                 3,
                 kit.add(
-                    use("clamped_amount"), kit.mul(pixel_value(3), kit.sub(builder.number(1), use("clamped_amount")))
+                    use("clamped_amount"),
+                    kit.multiply(pixel_value(3), kit.subtract(builder.number(1), use("clamped_amount"))),
                 ),
             ),
         )
@@ -350,13 +362,13 @@ def module(builder):
             "t_void",
             ["data", "i", "ink", "amount"],
             builder.let("have", ink_channel(use("ink"), 3)),
-            kit.if_(kit.le(use("have"), builder.number(1e-12)), kit.ret()),
+            kit.if_(kit.less_equal(use("have"), builder.number(1e-12)), kit.return_()),
             *[
                 set_pixel_value(
                     channel,
                     kit.add(
                         pixel_value(channel),
-                        kit.mul(kit.div(ink_channel(use("ink"), channel), use("have")), use("amount")),
+                        kit.multiply(kit.divide(ink_channel(use("ink"), channel), use("have")), use("amount")),
                     ),
                 )
                 for channel in range(3)
@@ -370,11 +382,11 @@ def module(builder):
             "ink_type",
             ["data", "i", "fraction", "ink"],
             *[
-                builder.let("taken_%d" % channel, kit.mul(pixel_value(channel), use("fraction")))
+                builder.let("taken_%d" % channel, kit.multiply(pixel_value(channel), use("fraction")))
                 for channel in range(4)
             ],
             *[
-                set_pixel_value(channel, kit.sub(pixel_value(channel), use("taken_%d" % channel)))
+                set_pixel_value(channel, kit.subtract(pixel_value(channel), use("taken_%d" % channel)))
                 for channel in range(4)
             ],
             builder.return_(
@@ -389,7 +401,10 @@ def module(builder):
             ["data", "i"],
             builder.return_(
                 rgb(
-                    *[kit.add(pixel_value(channel), kit.sub(builder.number(1), pixel_value(3))) for channel in range(3)]
+                    *[
+                        kit.add(pixel_value(channel), kit.subtract(builder.number(1), pixel_value(3)))
+                        for channel in range(3)
+                    ]
                 )
             ),
         )
@@ -406,12 +421,12 @@ def module(builder):
             builder.return_(
                 rgb(
                     *[
-                        kit.sub(
+                        kit.subtract(
                             kit.add(builder.number(1), use("ratio_%d" % channel)),
                             kit.sqrt(
                                 kit.add(
-                                    kit.mul(use("ratio_%d" % channel), use("ratio_%d" % channel)),
-                                    kit.mul(builder.number(2), use("ratio_%d" % channel)),
+                                    kit.multiply(use("ratio_%d" % channel), use("ratio_%d" % channel)),
+                                    kit.multiply(builder.number(2), use("ratio_%d" % channel)),
                                 )
                             ),
                         )
@@ -420,7 +435,7 @@ def module(builder):
                 )
             ),
         )
-        kit.dep(
+        kit.dependency(
             statements,
             "color_mix",
             ["held", "refill", "fraction"],
@@ -440,40 +455,45 @@ def module(builder):
                 )
             ),
         )
-        kit.dep(
+        kit.dependency(
             statements,
             "color_gradient",
             ["stops", "position"],
             ["rgbs_ref", "t_f64"],
             "rgb_type",
             builder.sequence(
-                builder.let("stop_count", kit.num(builder.field(use("stops"), "len"), "t_usize")),
-                kit.if_(kit.eq(use("stop_count"), builder.number(0)), trap(builder)),
+                builder.let("stop_count", kit.number(builder.field(use("stops"), "len"), "t_usize")),
+                kit.if_(kit.equal(use("stop_count"), builder.number(0)), trap(builder)),
                 kit.if_(
-                    kit.eq(use("stop_count"), builder.number(1)),
-                    builder.let("only", kit.m(use("stops"), "at", builder.number(0))),
-                    kit.ret(rgb(*[kit.call("color_linear", tuple_item(use("only"), channel)) for channel in range(3)])),
+                    kit.equal(use("stop_count"), builder.number(1)),
+                    builder.let("only", kit.call_method(use("stops"), "at", builder.number(0))),
+                    kit.return_(
+                        rgb(*[kit.call("color_linear", tuple_item(use("only"), channel)) for channel in range(3)])
+                    ),
                 ),
                 builder.let(
                     "stop_position",
-                    kit.mul(
+                    kit.multiply(
                         math_call("m_clamp", use("position"), f64(0), f64(1)),
-                        kit.to_f64(kit.sub(use("stop_count"), builder.number(1))),
+                        kit.to_f64(kit.subtract(use("stop_count"), builder.number(1))),
                     ),
                 ),
                 builder.let(
                     "lower_index",
-                    kit.m(
+                    kit.call_method(
                         kit.fmin(
-                            kit.floor(use("stop_position")), kit.to_f64(kit.sub(use("stop_count"), builder.number(2)))
+                            kit.floor(use("stop_position")),
+                            kit.to_f64(kit.subtract(use("stop_count"), builder.number(2))),
                         ),
                         "trunc",
-                        kit.lo("t_usize"),
+                        kit.lower_use("t_usize"),
                     ),
                 ),
-                builder.let("stop_fraction", kit.sub(use("stop_position"), kit.to_f64(use("lower_index")))),
-                builder.let("lower", kit.m(use("stops"), "at", use("lower_index"))),
-                builder.let("upper", kit.m(use("stops"), "at", kit.add(use("lower_index"), builder.number(1)))),
+                builder.let("stop_fraction", kit.subtract(use("stop_position"), kit.to_f64(use("lower_index")))),
+                builder.let("lower", kit.call_method(use("stops"), "at", use("lower_index"))),
+                builder.let(
+                    "upper", kit.call_method(use("stops"), "at", kit.add(use("lower_index"), builder.number(1)))
+                ),
                 builder.return_(
                     rgb(
                         *[
@@ -531,7 +551,7 @@ def module(builder):
                 )
             )
         use = builder.use
-        kit.dep(
+        kit.dependency(
             statements,
             "color_new",
             ["model"],

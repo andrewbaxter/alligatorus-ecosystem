@@ -8,7 +8,7 @@ raw value as an owned one (`adopt`: `destructor.adopt` of the vec type), making 
 (`type`: `destructor.type`), and reading the raw pointer out of an owned vec (`raw`: `values.raw()`) or giving up its
 ownership (`forget`: `values.forget()`), the fields only the sys surface's keys name."""
 
-from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, main_func
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start, main_function
 from ..root_mode import APP, root_mode_finish
 
 ERROR_STEPS = ["adopt", "type", "raw", "forget"]
@@ -63,7 +63,7 @@ def module(builder, mode=APP):
             )
         )
     top = []
-    printf = llvm_top(builder, top, setup)
+    printf = llvm_top_start(builder, top, setup)
     check = llvm_check(builder, printf, lambda name: _lower_use(builder, name))
 
     def method(receiver, name, *arguments):
@@ -96,7 +96,7 @@ def module(builder, mode=APP):
     elif error == "forget":
         statements.append(builder.let("pointer", method("values", "forget", builder.tuple())))
     top.append(
-        main_func(
+        main_function(
             builder,
             "llvm_module",
             "main_function_type",

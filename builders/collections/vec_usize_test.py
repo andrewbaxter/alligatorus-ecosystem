@@ -13,7 +13,7 @@ number constant takes `usize` itself.
 - vec-usize-err-i32.atz (`error_i32`) must fail to build: `at(i)` with `i` an `i32`."""
 
 from ..root_mode import APP, root_mode_finish
-from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start
 
 AT_MAX = "at_max"
 SUB_MAX = "sub_max"
@@ -40,7 +40,7 @@ def module(builder, mode):
         )
     )
     top = []
-    printf = llvm_top(builder, top, setup)
+    printf = llvm_top_start(builder, top, setup)
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_i32"))))
     top.append(builder.let("ints_new", builder.field(builder.use("ints"), "new")))

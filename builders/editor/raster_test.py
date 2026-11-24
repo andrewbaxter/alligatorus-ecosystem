@@ -41,12 +41,12 @@ def module(builder):
         use = builder.use
 
         def spline_call(function, *arguments):
-            return kit.lib("spline", function, *arguments)
+            return kit.library_call("spline", function, *arguments)
 
         def node_field(spline, name, i):
             """The field `name` of node `i` of the spline `spline`."""
             node = builder.module_builder.as_(
-                kit.m(builder.field(spline, "nodes"), "at", i),
+                kit.call_method(builder.field(spline, "nodes"), "at", i),
                 builder.lower(builder.field(builder.use("spline"), "node_mut")),
             )
             return builder.field(node, name)
@@ -84,7 +84,7 @@ def module(builder):
                     "stops",
                     builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple()),
                 ),
-                kit.m(
+                kit.call_method(
                     use("stops"),
                     "push",
                     builder.module_builder.as_(
@@ -102,22 +102,22 @@ def module(builder):
                 ),
                 builder.let(
                     "job",
-                    kit.lib(
+                    kit.library_call(
                         "brush",
                         "brush_new",
-                        kit.lib("color", "color_new", color_model_constant(model)),
+                        kit.library_call("color", "color_new", color_model_constant(model)),
                         use("brush"),
                         use("stops"),
                     ),
                 ),
                 # the samples as dabs: full pressure, no speed or tilt
-                builder.let("dabs", kit.lib("brush", "dabs_new", builder.tuple())),
+                builder.let("dabs", kit.library_call("brush", "dabs_new", builder.tuple())),
                 kit.for_(
                     "j",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     builder.field(use("copy"), "len"),
                     "dabs",
-                    kit.m(
+                    kit.call_method(
                         use("dabs"),
                         "push",
                         builder.module_builder.as_(
@@ -127,15 +127,15 @@ def module(builder):
                                     for name, value in zip(
                                         DAB_FIELDS,
                                         [
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "x"),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "y"),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "tangent_x"),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "tangent_y"),
+                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "x"),
+                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "y"),
+                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_x"),
+                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_y"),
                                             kit.f64(1),
                                             kit.f64(0),
                                             kit.f64(0),
                                             kit.f64(0),
-                                            builder.field(kit.m(use("copy"), "at", use("j")), "t"),
+                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "t"),
                                         ],
                                     )
                                 ]
@@ -144,21 +144,24 @@ def module(builder):
                         ),
                     ),
                 ),
-                kit.lib("brush", "brush_stroke", use("job"), kit.m(use("dabs"), "move", builder.tuple())),
-                kit.lib("brush", "brush_start", use("job")),
+                kit.library_call(
+                    "brush", "brush_stroke", use("job"), kit.call_method(use("dabs"), "move", builder.tuple())
+                ),
+                kit.library_call("brush", "brush_start", use("job")),
                 kit.check(
-                    kit.eq(
-                        kit.lib("brush", "brush_step", use("job"), use("image"), builder.number(3)), builder.number(3)
+                    kit.equal(
+                        kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(3)),
+                        builder.number(3),
                     )
                 ),
                 kit.loop(
                     "paint",
                     kit.if_(
-                        kit.lt(
-                            kit.lib("brush", "brush_step", use("job"), use("image"), builder.number(50)),
+                        kit.less(
+                            kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(50)),
                             builder.number(50),
                         ),
-                        kit.brk("paint"),
+                        kit.break_("paint"),
                     ),
                 ),
             ]
@@ -168,21 +171,21 @@ def module(builder):
             return [
                 builder.let(
                     "local",
-                    kit.lib(
+                    kit.library_call(
                         "tiles", "image_local_index", use("image"), builder.number(pixel_x), builder.number(pixel_y)
                     ),
                 ),
                 builder.let(
                     "rgb",
-                    kit.m(
+                    kit.call_method(
                         use("color"),
                         "rgb",
                         builder.tuple(
-                            kit.lib(
+                            kit.library_call(
                                 "tiles",
                                 "image_tile_data",
                                 use("image"),
-                                kit.lib(
+                                kit.library_call(
                                     "tiles",
                                     "image_tile_at",
                                     use("image"),
@@ -200,12 +203,12 @@ def module(builder):
             ]
 
         def png_byte(i):
-            return builder.module_builder.as_(kit.m(use("png"), "at", i), kit.lo("t_i32"))
+            return builder.module_builder.as_(kit.call_method(use("png"), "at", i), kit.lower_use("t_i32"))
 
         out = [
             builder.let(
                 "brush",
-                kit.lib(
+                kit.library_call(
                     "brush",
                     "brush_make",
                     builder.record(
@@ -230,10 +233,10 @@ def module(builder):
         yellow = (0.95, 0.85, 0.1)
         # Kubelka-Munk: blue, then yellow across it: green where they cross, each color alone elsewhere
         out += [
-            builder.let("color", kit.lib("color", "color_new", color_model_constant("km"))),
+            builder.let("color", kit.library_call("color", "color_new", color_model_constant("km"))),
             builder.let(
                 "image",
-                kit.lib(
+                kit.library_call(
                     "tiles",
                     "image_new",
                     builder.number(WIDTH),
@@ -247,32 +250,32 @@ def module(builder):
             *paint("km", "vertical", yellow),
             builder.sequence(
                 *rgb_at(32, 16),
-                kit.check(kit.gt(use("green"), use("red"))),
-                kit.check(kit.gt(use("green"), use("blue"))),
+                kit.check(kit.greater(use("green"), use("red"))),
+                kit.check(kit.greater(use("green"), use("blue"))),
             ),
             builder.sequence(
                 *rgb_at(10, 16),
-                kit.check(kit.gt(use("blue"), use("red"))),
-                kit.check(kit.gt(use("blue"), use("green"))),
+                kit.check(kit.greater(use("blue"), use("red"))),
+                kit.check(kit.greater(use("blue"), use("green"))),
             ),
             builder.sequence(
                 *rgb_at(32, 4),
-                kit.check(kit.gt(use("red"), use("blue"))),
-                kit.check(kit.gt(use("green"), use("blue"))),
+                kit.check(kit.greater(use("red"), use("blue"))),
+                kit.check(kit.greater(use("green"), use("blue"))),
             ),
             # bare paper is white
             builder.sequence(
                 *rgb_at(60, 30),
-                kit.check(kit.gt(use("red"), builder.number(0.9))),
-                kit.check(kit.gt(use("blue"), builder.number(0.9))),
+                kit.check(kit.greater(use("red"), builder.number(0.9))),
+                kit.check(kit.greater(use("blue"), builder.number(0.9))),
             ),
-            kit.check(kit.lib("tiles", "image_tile_dirty", use("image"), builder.number(0))),
+            kit.check(kit.library_call("tiles", "image_tile_dirty", use("image"), builder.number(0))),
             # the strokes touched the one tile of a small image; on a large image, few of its many
-            kit.check(kit.eq(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(1))),
+            kit.check(kit.equal(kit.library_call("tiles", "image_allocated_count", use("image")), builder.number(1))),
             builder.sequence(
                 builder.let(
                     "big",
-                    kit.lib(
+                    kit.library_call(
                         "tiles",
                         "image_new",
                         builder.number(4000),
@@ -282,14 +285,20 @@ def module(builder):
                         kit.f64(MILLIMETERS_PER_PIXEL),
                     ),
                 ),
-                kit.check(kit.eq(kit.lib("tiles", "image_allocated_count", use("big")), builder.number(0))),
-                builder.module_builder.set(use("image"), kit.m(use("big"), "move", builder.tuple())),
+                kit.check(kit.equal(kit.library_call("tiles", "image_allocated_count", use("big")), builder.number(0))),
+                builder.module_builder.set(use("image"), kit.call_method(use("big"), "move", builder.tuple())),
                 *paint("km", "horizontal", blue),
-                kit.check(kit.ge(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(1))),
-                kit.check(kit.lt(kit.lib("tiles", "image_allocated_count", use("image")), builder.number(16))),
+                kit.check(
+                    kit.greater_equal(
+                        kit.library_call("tiles", "image_allocated_count", use("image")), builder.number(1)
+                    )
+                ),
+                kit.check(
+                    kit.less(kit.library_call("tiles", "image_allocated_count", use("image")), builder.number(16))
+                ),
                 builder.module_builder.set(
                     use("image"),
-                    kit.lib(
+                    kit.library_call(
                         "tiles",
                         "image_new",
                         builder.number(WIDTH),
@@ -306,7 +315,7 @@ def module(builder):
                 builder.sequence(
                     builder.let(
                         "whole",
-                        kit.lib(
+                        kit.library_call(
                             "tiles",
                             "image_tile_rgba",
                             use("image"),
@@ -316,40 +325,42 @@ def module(builder):
                         ),
                     )
                 ),
-                kit.lib("tiles", "image_tile_clean", use("image"), builder.number(0)),
+                kit.library_call("tiles", "image_tile_clean", use("image"), builder.number(0)),
                 *paint("km", "horizontal", blue),
                 builder.let(
                     "dirty_rectangle",
-                    kit.lib(
+                    kit.library_call(
                         "tiles", "image_tile_rgba", use("image"), builder.number(0), use("color"), use("tile_buffer")
                     ),
                 ),
                 kit.check(
-                    kit.gt(
-                        kit.sub(
+                    kit.greater(
+                        kit.subtract(
                             builder.field(use("dirty_rectangle"), "x1"), builder.field(use("dirty_rectangle"), "x0")
                         ),
                         builder.number(20),
                     )
                 ),
                 kit.check(
-                    kit.lt(
-                        kit.sub(
+                    kit.less(
+                        kit.subtract(
                             builder.field(use("dirty_rectangle"), "y1"), builder.field(use("dirty_rectangle"), "y0")
                         ),
                         builder.number(HEIGHT - 1),
                     )
                 ),
                 # the stroke runs at y = 8 mm, 16 px
-                kit.check(kit.le(builder.field(use("dirty_rectangle"), "y0"), builder.number(16))),
-                kit.check(kit.ge(builder.field(use("dirty_rectangle"), "y1"), builder.number(16))),
+                kit.check(kit.less_equal(builder.field(use("dirty_rectangle"), "y0"), builder.number(16))),
+                kit.check(kit.greater_equal(builder.field(use("dirty_rectangle"), "y1"), builder.number(16))),
                 *paint("km", "vertical", yellow),
             ),
             # the PNG of it, row by row
             builder.let("png", kit.call("bytes_new", builder.tuple())),
             builder.let(
                 "png_writer",
-                kit.lib("png", "png_begin", use("png"), builder.number(WIDTH), builder.number(HEIGHT), kit.f64(300)),
+                kit.library_call(
+                    "png", "png_begin", use("png"), builder.number(WIDTH), builder.number(HEIGHT), kit.f64(300)
+                ),
             ),
             builder.let("row_buffer", kit.call("bytes_new", builder.tuple())),
             kit.for_(
@@ -357,24 +368,25 @@ def module(builder):
                 0,
                 builder.number(HEIGHT),
                 "rows",
-                kit.lib("tiles", "image_rgb8_row", use("image"), use("color"), use("y"), use("row_buffer")),
-                kit.check(kit.eq(builder.field(use("row_buffer"), "len"), builder.number(WIDTH * 3))),
-                kit.lib("png", "png_row", use("png_writer"), use("png"), kit.bytes_str(use("row_buffer"))),
+                kit.library_call("tiles", "image_rgb8_row", use("image"), use("color"), use("y"), use("row_buffer")),
+                kit.check(kit.equal(builder.field(use("row_buffer"), "len"), builder.number(WIDTH * 3))),
+                kit.library_call("png", "png_row", use("png_writer"), use("png"), kit.bytes_string(use("row_buffer"))),
             ),
-            kit.lib("png", "png_end", kit.m(use("png_writer"), "move", builder.tuple()), use("png")),
-            kit.check(kit.eq(builder.field(use("png"), "len"), builder.number(PNG_LENGTH))),
+            kit.library_call("png", "png_end", kit.call_method(use("png_writer"), "move", builder.tuple()), use("png")),
+            kit.check(kit.equal(builder.field(use("png"), "len"), builder.number(PNG_LENGTH))),
             *[
-                kit.check(kit.eq(png_byte(builder.number(i)), builder.number(byte)))
+                kit.check(kit.equal(png_byte(builder.number(i)), builder.number(byte)))
                 for i, byte in enumerate([137, 80, 78, 71])
             ],
             *[
-                kit.check(kit.eq(png_byte(builder.number(8 + 8 + 13 + i)), builder.number(byte)))
+                kit.check(kit.equal(png_byte(builder.number(8 + 8 + 13 + i)), builder.number(byte)))
                 for i, byte in enumerate(struct.pack(">I", IHDR_CRC))
             ],
             *[
                 kit.check(
-                    kit.eq(
-                        png_byte(kit.sub(builder.field(use("png"), "len"), builder.number(4 - i))), builder.number(byte)
+                    kit.equal(
+                        png_byte(kit.subtract(builder.field(use("png"), "len"), builder.number(4 - i))),
+                        builder.number(byte),
                     )
                 )
                 for i, byte in enumerate([0xAE, 0x42, 0x60, 0x82])
@@ -384,7 +396,7 @@ def module(builder):
         out += [
             builder.module_builder.set(
                 use("image"),
-                kit.lib(
+                kit.library_call(
                     "tiles",
                     "image_new",
                     builder.number(WIDTH),
@@ -394,13 +406,15 @@ def module(builder):
                     kit.f64(MILLIMETERS_PER_PIXEL),
                 ),
             ),
-            builder.module_builder.set(use("color"), kit.lib("color", "color_new", color_model_constant("rgb"))),
+            builder.module_builder.set(
+                use("color"), kit.library_call("color", "color_new", color_model_constant("rgb"))
+            ),
             *paint("rgb", "horizontal", blue),
             *paint("rgb", "vertical", yellow),
             builder.sequence(
                 *rgb_at(32, 16),
-                kit.check(kit.gt(use("red"), use("blue"))),
-                kit.check(kit.gt(use("green"), use("blue"))),
+                kit.check(kit.greater(use("red"), use("blue"))),
+                kit.check(kit.greater(use("green"), use("blue"))),
             ),
         ]
         return out

@@ -65,14 +65,16 @@ def module(builder):
     kit.text(top, "none_text", "none")
 
     def f64_text(value, out="out"):
-        return kit.lib("text", "f64_text", builder.module_builder.as_(use(out), kit.lo("bytes_mut")), value)
+        return kit.library_call(
+            "text", "f64_text", builder.module_builder.as_(use(out), kit.lower_use("bytes_mut")), value
+        )
 
     def fresh(name="out"):
         return builder.let(name, kit.call("bytes_new", builder.tuple()))
 
     def parsed_line(text):
         return builder.match_of(
-            kit.lib("text", "f64_parse", text),
+            kit.library_call("text", "f64_parse", text),
             "parsed",
             None,
             entry("some", line(builder, kit, f64_text(use("parsed")))),
@@ -83,7 +85,7 @@ def module(builder):
     # `show_fields(x)` prints a str made of the projections of two unbound call results (each into a buffer of its
     # own: the second's growth would move the first's text)
     extra = []
-    kit.dep(
+    kit.dependency(
         extra,
         "show",
         ["value"],
@@ -94,8 +96,8 @@ def module(builder):
         line(builder, kit, use("text")),
         parsed_line(use("text")),
     )
-    kit.dep(extra, "show_parse", ["text"], ["str_t"], "t_void", fresh(), parsed_line(use("text")))
-    kit.dep(
+    kit.dependency(extra, "show_parse", ["text"], ["str_t"], "t_void", fresh(), parsed_line(use("text")))
+    kit.dependency(
         extra,
         "show_fields",
         ["value"],
@@ -111,11 +113,11 @@ def module(builder):
                     builder.field(f64_text(use("value")), "data"),
                     builder.field(f64_text(use("value"), "out_second"), "len"),
                 ),
-                kit.lo("str_of"),
+                kit.lower_use("str_of"),
             ),
         ),
     )
-    body = [kit.call("show_fields", kit.num(4.35, "t_f64"))]
-    body += [kit.call("show", kit.num(value, "t_f64")) for value in FLOATS]
+    body = [kit.call("show_fields", kit.number(4.35, "t_f64"))]
+    body += [kit.call("show", kit.number(value, "t_f64")) for value in FLOATS]
     body += [kit.call("show_parse", string_constant(builder, kit, name)) for name, _ in FLOAT_PARSES]
     return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)

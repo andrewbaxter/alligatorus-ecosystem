@@ -18,7 +18,7 @@ A layer adds its own definitions: `definitions` (module-level statements, after 
 
 from .. import target_mb
 from ..eco_mb import entry
-from ..llvm.llvm_ir import render_t
+from ..llvm.llvm_ir import render_type
 from ..target_mb import argument, int_type, string_type, eval_type
 
 
@@ -180,7 +180,7 @@ def module(
     inner_statements.append(
         builder.function_implementation(
             builder.use("build_definition"),
-            render_t(builder, builder.field(builder.use("llvm"), "meta_t")),
+            render_type(builder, builder.field(builder.use("llvm"), "meta_t")),
             builder.option_type_some(builder.module_builder.builtin("types", "app")),
             builder.module_builder.option_none_type(),
             builder.stage(builder.sequence(*statements)),

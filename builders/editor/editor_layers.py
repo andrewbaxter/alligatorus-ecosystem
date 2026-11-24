@@ -145,16 +145,16 @@ def module(builder):
     f64 = kit.f64
 
     def json_call(function, *arguments):
-        return kit.lib("json", function, *arguments)
+        return kit.library_call("json", function, *arguments)
 
     def state_call(function, *arguments):
-        return kit.lib("state", function, *arguments)
+        return kit.library_call("state", function, *arguments)
 
     def ui_call(function, *arguments):
-        return kit.lib("ui", function, *arguments)
+        return kit.library_call("ui", function, *arguments)
 
     def text_string(name):
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     def layers_field(name):
         return builder.field(use("layers"), name)
@@ -169,7 +169,7 @@ def module(builder):
 
     def row_at(i, kind="ref"):
         """Statements binding `current_row` to a borrow (`kind`: ref or mut) of row `i`."""
-        return [builder.let("current_row", getattr(kit, kind)(kit.m(layers_field("rows"), "at", i), "row"))]
+        return [builder.let("current_row", getattr(kit, kind)(kit.call_method(layers_field("rows"), "at", i), "row"))]
 
     def with_row(id_, kind, *body_):
         """A statement running `body_` with `current_row` a borrow (`kind`: ref or mut) of layer `id_`'s row (a missing
@@ -185,8 +185,8 @@ def module(builder):
             layers_field("selected"),
             "__selected",
             None,
-            entry("some", kit.eq(id_, use("__selected"))),
-            entry("none", kit.b(False)),
+            entry("some", kit.equal(id_, use("__selected"))),
+            entry("none", kit.boolean(False)),
         )
 
     def found(id_, bind, *body_):
@@ -199,7 +199,7 @@ def module(builder):
             entry("none", trap(builder)),
         )
 
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_new",
         ["store", "key", "parent", "changed"],
@@ -226,8 +226,8 @@ def module(builder):
                         # the component is an owner of the shared store
                         ("store", state_call("store_share", use("store"))),
                         ("section", use("section")),
-                        ("list", kit.m(use("list"), "move", builder.tuple())),
-                        ("properties", kit.m(use("properties"), "move", builder.tuple())),
+                        ("list", kit.call_method(use("list"), "move", builder.tuple())),
+                        ("properties", kit.call_method(use("properties"), "move", builder.tuple())),
                         ("rows", kit.call("rows_new", builder.tuple())),
                         ("selected", kit.call("option_i32_none")),
                     ],
@@ -238,11 +238,11 @@ def module(builder):
                     "layers_component_make",
                     builder.record(
                         entry("listener_rows", kit.call("listener_rows_new", builder.tuple())),
-                        entry("state", kit.m(use("layers"), "move", builder.tuple())),
+                        entry("state", kit.call_method(use("layers"), "move", builder.tuple())),
                         entry(
                             "change",
                             component.shared_value(
-                                builder, kit, "change", kit.m(use("changed"), "move", builder.tuple())
+                                builder, kit, "change", kit.call_method(use("changed"), "move", builder.tuple())
                             ),
                         ),
                     ),
@@ -251,7 +251,7 @@ def module(builder):
         ),
     )
     # The position of layer `id`'s row, none for an unknown id.
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_find",
         ["layers", "id"],
@@ -260,17 +260,17 @@ def module(builder):
         builder.sequence(
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(layers_field("rows"), "len"),
                 "rows",
                 *row_at(use("i")),
-                kit.if_(kit.eq(row_field("id"), use("id")), kit.ret(kit.call("option_usize_some", use("i")))),
+                kit.if_(kit.equal(row_field("id"), use("id")), kit.return_(kit.call("option_usize_some", use("i")))),
             ),
             builder.return_(kit.call("option_usize_none")),
         ),
     )
     # The rows' look and the properties shown: the selected layer's.
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_show",
         ["layers"],
@@ -278,7 +278,7 @@ def module(builder):
         "t_void",
         kit.for_(
             "i",
-            kit.num(0, "t_usize"),
+            kit.number(0, "t_usize"),
             builder.field(layers_field("rows"), "len"),
             "rows",
             *row_at(use("i")),
@@ -292,7 +292,7 @@ def module(builder):
     )
 
     # Writes layer `id`'s entry from its row.
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_put",
         ["layers", "id"],
@@ -315,7 +315,7 @@ def module(builder):
     )
     # The rows' handlers: layer `id`'s row changed its visibility or opacity (written to the document), or was
     # clicked (selected).
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_on_visible",
         ["layers", "id"],
@@ -326,7 +326,7 @@ def module(builder):
             kit.call("layers_put", use("layers"), use("id")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_on_opacity",
         ["layers", "id"],
@@ -337,7 +337,7 @@ def module(builder):
             kit.call("layers_put", use("layers"), use("id")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_select",
         ["layers", "id"],
@@ -370,7 +370,7 @@ def module(builder):
                     kit,
                     "change",
                     builder.field(capture, "change"),
-                    kit.m(builder.use("arg"), "move", builder.tuple()),
+                    kit.call_method(builder.use("arg"), "move", builder.tuple()),
                 )
             )
         statements.append(
@@ -403,7 +403,7 @@ def module(builder):
         `layers_component`).
         """
         return builder.call(
-            kit.lo(name),
+            kit.lower_use(name),
             builder.record(
                 entry(
                     "layers", component.share(builder, kit, "layers", builder.field(use("layers_component"), "state"))
@@ -415,7 +415,7 @@ def module(builder):
             ),
         )
 
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_add",
         ["layers_component", "id", "name"],
@@ -430,7 +430,7 @@ def module(builder):
                     "__add",
                     over(
                         "mut",
-                        kit.if_(kit.eq(use("id"), builder.number(0)), trap(builder)),
+                        kit.if_(kit.equal(use("id"), builder.number(0)), trap(builder)),
                         builder.match_of(
                             kit.call("layers_find", use("layers"), use("id")),
                             "_",
@@ -445,7 +445,7 @@ def module(builder):
                             ),
                         ),
                         builder.let("select_listener", ui_call("listen_click", use("row"), row_closure("select_make"))),
-                        builder.let("check", ui_call("input_check", use("row"), kit.b(True))),
+                        builder.let("check", ui_call("input_check", use("row"), kit.boolean(True))),
                         builder.let(
                             "check_listener",
                             ui_call("listen_change", use("check"), row_closure("check_make")),
@@ -468,17 +468,17 @@ def module(builder):
                                 text_string("class_section"),
                             ),
                         ),
-                        kit.m(
+                        kit.call_method(
                             layers_field("rows"),
                             "push",
                             kit.call(
                                 "row_make",
                                 builder.record(
                                     *[
-                                        entry(name, kit.m(use(name), "move", builder.tuple()))
+                                        entry(name, kit.call_method(use(name), "move", builder.tuple()))
                                         for name in ["row", "check", "range", "properties"]
                                     ],
-                                    entry("visible", kit.b(True)),
+                                    entry("visible", kit.boolean(True)),
                                     entry("opacity", f64(1)),
                                     entry("id", use("id")),
                                 ),
@@ -498,7 +498,7 @@ def module(builder):
                                 "listener_row_make",
                                 builder.record(
                                     *[
-                                        entry(name, kit.m(use(name), "move", builder.tuple()))
+                                        entry(name, kit.call_method(use(name), "move", builder.tuple()))
                                         for name in ["select_listener", "check_listener", "range_listener"]
                                     ],
                                     entry("id", use("id")),
@@ -508,10 +508,10 @@ def module(builder):
                     ),
                 ),
             ),
-            kit.m(builder.field(use("layers_component"), "listener_rows"), "push", use("listener_row")),
+            kit.call_method(builder.field(use("layers_component"), "listener_rows"), "push", use("listener_row")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_remove",
         ["layers_component", "id"],
@@ -521,22 +521,26 @@ def module(builder):
             # the row's listeners, by the id (before the state's writer is taken: it borrows through `layers_component`)
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(builder.field(use("layers_component"), "listener_rows"), "len"),
                 "listener_rows",
                 kit.if_(
-                    kit.eq(
+                    kit.equal(
                         builder.field(
-                            kit.m(builder.field(use("layers_component"), "listener_rows"), "at", use("j")), "id"
+                            kit.call_method(builder.field(use("layers_component"), "listener_rows"), "at", use("j")),
+                            "id",
                         ),
                         use("id"),
                     ),
                     builder.sequence(
                         builder.let(
-                            "gone", kit.m(builder.field(use("layers_component"), "listener_rows"), "remove", use("j"))
+                            "gone",
+                            kit.call_method(
+                                builder.field(use("layers_component"), "listener_rows"), "remove", use("j")
+                            ),
                         )
                     ),
-                    kit.brk("listener_rows"),
+                    kit.break_("listener_rows"),
                 ),
             ),
             over(
@@ -549,18 +553,18 @@ def module(builder):
                         ui_call("remove", row_field("row")),
                         ui_call("remove", row_field("properties")),
                     ),
-                    builder.sequence(builder.let("gone", kit.m(layers_field("rows"), "remove", use("i")))),
+                    builder.sequence(builder.let("gone", kit.call_method(layers_field("rows"), "remove", use("i")))),
                 ),
                 state_call("store_delete", layers_field("store"), layers_field("section"), use("id")),
                 kit.if_(
                     is_selected(use("id")),
                     kit.if_else(
-                        kit.gt(builder.field(layers_field("rows"), "len"), builder.number(0)),
+                        kit.greater(builder.field(layers_field("rows"), "len"), builder.number(0)),
                         kit.set(
                             layers_field("selected"),
                             kit.call(
                                 "option_i32_some",
-                                builder.field(kit.m(layers_field("rows"), "at", builder.number(0)), "id"),
+                                builder.field(kit.call_method(layers_field("rows"), "at", builder.number(0)), "id"),
                             ),
                         ),
                         kit.set(layers_field("selected"), kit.call("option_i32_none")),
@@ -570,7 +574,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_move",
         ["layers_component", "id", "to"],
@@ -582,23 +586,25 @@ def module(builder):
                 use("id"),
                 "i",
                 kit.if_(
-                    kit.ge(use("to"), builder.field(layers_field("rows"), "len")),
+                    kit.greater_equal(use("to"), builder.field(layers_field("rows"), "len")),
                     trap(builder),
                 ),
-                builder.let("moved", kit.m(layers_field("rows"), "remove", use("i"))),
-                kit.m(
+                builder.let("moved", kit.call_method(layers_field("rows"), "remove", use("i"))),
+                kit.call_method(
                     layers_field("rows"),
                     "insert",
-                    builder.tuple(use("to"), kit.m(use("moved"), "move", builder.tuple())),
+                    builder.tuple(use("to"), kit.call_method(use("moved"), "move", builder.tuple())),
                 ),
                 *row_at(use("to")),
                 kit.if_else(
-                    kit.lt(kit.add(use("to"), builder.number(1)), builder.field(layers_field("rows"), "len")),
+                    kit.less(kit.add(use("to"), builder.number(1)), builder.field(layers_field("rows"), "len")),
                     ui_call(
                         "insert_before",
                         layers_field("list"),
                         row_field("row"),
-                        builder.field(kit.m(layers_field("rows"), "at", kit.add(use("to"), builder.number(1))), "row"),
+                        builder.field(
+                            kit.call_method(layers_field("rows"), "at", kit.add(use("to"), builder.number(1))), "row"
+                        ),
                     ),
                     ui_call("append", layers_field("list"), row_field("row")),
                 ),
@@ -607,7 +613,7 @@ def module(builder):
     )
     # The properties element of layer `id`, another owned handle of it, for a component to build its controls in (the
     # element goes with the layer; the handle is the caller's).
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_properties",
         ["layers_component", "id"],
@@ -618,39 +624,40 @@ def module(builder):
             found(
                 use("id"),
                 "row_index",
-                kit.ret(
+                kit.return_(
                     ui_call(
-                        "duplicate", builder.field(kit.m(layers_field("rows"), "at", use("row_index")), "properties")
+                        "duplicate",
+                        builder.field(kit.call_method(layers_field("rows"), "at", use("row_index")), "properties"),
                     )
                 ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_visible",
         ["layers_component", "id"],
         ["layers_component_ref", "t_i32"],
         "t_bool",
-        over("ref", with_row(use("id"), "ref", kit.ret(kit.val(row_field("visible"), "t_bool")))),
+        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("visible"), "t_bool")))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_opacity",
         ["layers_component", "id"],
         ["layers_component_ref", "t_i32"],
         "t_f64",
-        over("ref", with_row(use("id"), "ref", kit.ret(kit.val(row_field("opacity"), "t_f64")))),
+        over("ref", with_row(use("id"), "ref", kit.return_(kit.value_copy(row_field("opacity"), "t_f64")))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_selected",
         ["layers_component"],
         ["layers_component_ref"],
         "option_i32_type",
-        over("ref", builder.return_(kit.val(layers_field("selected"), "option_i32_type"))),
+        over("ref", builder.return_(kit.value_copy(layers_field("selected"), "option_i32_type"))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "layers_sync",
         ["layers_component"],
@@ -660,7 +667,7 @@ def module(builder):
             "mut",
             kit.for_(
                 "changed_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 state_call("store_changed_count", layers_field("store"), layers_field("section")),
                 "changed",
                 builder.let(
@@ -673,7 +680,7 @@ def module(builder):
                     kit.call("layers_find", use("layers"), use("id")),
                     "i",
                     None,
-                    entry("none", kit.cont("changed")),
+                    entry("none", kit.continue_("changed")),
                     entry(
                         "some",
                         builder.sequence(
@@ -726,7 +733,7 @@ def module(builder):
                                 entry(
                                     "none",
                                     builder.sequence(
-                                        kit.set(row_field("visible"), kit.b(True)),
+                                        kit.set(row_field("visible"), kit.boolean(True)),
                                         kit.set(row_field("opacity"), f64(1)),
                                     ),
                                 ),

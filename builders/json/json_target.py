@@ -54,7 +54,7 @@ from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
 from ..memory import lifetimes
-from ..llvm.app import lifetime_func_deps
+from ..llvm.app import lifetime_function_dependencies
 from ..target_mb import (
     library_function_dependency,
     TargetLlvm,
@@ -1414,7 +1414,7 @@ def _over_bytes(builder, statements):
     # the parser over a byte vec's shared borrow: the result holds the loan, so the vec outlives the parser and stays
     # unchanged while it reads
     statements.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             builder.use("lib"),
             builder.use("lifetimes"),

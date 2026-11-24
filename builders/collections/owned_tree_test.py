@@ -15,11 +15,11 @@ from . import record
 
 def module(builder):
     app = AppTest(builder)
-    library = app.lib_v()
+    library = app.target_use()
     app.setup.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(builder.let("record", builder.import_local("record", record.FILE)))
-    app.prim("void")
-    app.ptr("t_pointer_void", "t_void")
+    app.primitive("void")
+    app.pointer_type("t_pointer_void", "t_void")
     app.let(
         "null_pointer",
         builder.call(
@@ -29,7 +29,7 @@ def module(builder):
             ),
         ),
     )
-    app.ptr("t_pi32", "t_i32")
+    app.pointer_type("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
     app.block("count", "t_i32")
     app.let(
@@ -45,8 +45,8 @@ def module(builder):
         builder.let("node_over", builder.call(builder.field(builder.use("record"), "over"), builder.use("node_struct")))
     )
     app.let("node_raw", builder.field(builder.use("node_over"), "raw"))
-    app.fn_type("drop_function_type", ["node_raw"], "t_void")
-    check = app.lower()
+    app.function_type("drop_function_type", ["node_raw"], "t_void")
+    check = app.top_start()
     app.top.append(builder.let("record", builder.import_local("record", record.FILE)))
     app.top.append(
         builder.let(
@@ -86,7 +86,7 @@ def module(builder):
             ),
         )
     )
-    lower_use = app.lo
+    lower_use = app.lower_use
     counter = target_mb.pointer_at(
         builder,
         convert(builder, lower_use("ptr_cast"), builder.call(lower_use("count"), builder.tuple()), lower_use("t_pi32")),

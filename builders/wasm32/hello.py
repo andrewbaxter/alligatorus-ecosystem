@@ -16,10 +16,10 @@ def module(builder):
     kit = Kit(builder)
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("iovec_type", kit.struct_t("iovec", [("buf", "t_pu8"), ("buf_len", "t_usize")])))
+    top.append(builder.let("iovec_type", kit.struct_type("iovec", [("buf", "t_pu8"), ("buf_len", "t_usize")])))
     top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(builder.let("wasi", builder.import_local("wasi", wasi.FILE)))
-    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
     for name in ["fd_write", "proc_exit"]:
         top.append(
             builder.let(
@@ -34,24 +34,24 @@ def module(builder):
                 ),
             )
         )
-    kit.global_(top, "iovec", "iovec_type")
-    kit.global_(top, "nwritten", "t_u32")
+    kit.global_zeroed(top, "iovec", "iovec_type")
+    kit.global_zeroed(top, "nwritten", "t_u32")
     kit.text(top, "hello_text", MESSAGE)
     body = builder.sequence(
-        kit.set(kit.fld(kit.gptr("iovec"), "buf"), kit.cstr("hello_text")),
-        kit.set(kit.fld(kit.gptr("iovec"), "buf_len"), kit.num(len(MESSAGE.encode()), "t_usize")),
+        kit.set(kit.field(kit.global_pointer("iovec"), "buf"), kit.c_string("hello_text")),
+        kit.set(kit.field(kit.global_pointer("iovec"), "buf_len"), kit.number(len(MESSAGE.encode()), "t_usize")),
         builder.let(
             "errno",
             kit.call(
                 "fd_write",
-                kit.num(1, "t_i32"),
-                kit.cast(kit.gptr("iovec"), "t_pointer_void"),
-                kit.num(1, "t_u32"),
-                kit.gptr("nwritten"),
+                kit.number(1, "t_i32"),
+                kit.cast(kit.global_pointer("iovec"), "t_pointer_void"),
+                kit.number(1, "t_u32"),
+                kit.global_pointer("nwritten"),
             ),
         ),
         kit.call("proc_exit", kit.wrap(builder.use("errno"), "t_u32")),
-        builder.return_(kit.num(0, "t_i32")),
+        builder.return_(kit.number(0, "t_i32")),
     )
     top.append(platform_let(builder))
     top.append(

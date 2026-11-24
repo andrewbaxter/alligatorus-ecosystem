@@ -40,7 +40,7 @@ def module(builder, triple):
             Extern("pthread_mutex_unlock", ["pointer_void"], "i32", False),
         ],
     )
-    heap_check.global_(
+    heap_check.global_zeroed(
         "heap_lock",
         builder.call(
             heap_check.llvm("array"),
@@ -50,35 +50,35 @@ def module(builder, triple):
         ),
     )
     dependency_kit = heap_check.dependency_kit
-    live = dependency_kit.at(dependency_kit.gptr("heap_live"))
-    dependency_kit.dep(
+    live = dependency_kit.at(dependency_kit.global_pointer("heap_live"))
+    dependency_kit.dependency(
         heap_check.definitions,
         "heap_count",
         ["delta"],
         ["t_i64"],
         "t_void",
         dependency_kit.call(
-            "pthread_mutex_lock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pointer_void")
+            "pthread_mutex_lock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "t_pointer_void")
         ),
         dependency_kit.set(live, dependency_kit.add(live, builder.use("delta"))),
         dependency_kit.call(
-            "pthread_mutex_unlock", dependency_kit.cast(dependency_kit.gptr("heap_lock"), "t_pointer_void")
+            "pthread_mutex_unlock", dependency_kit.cast(dependency_kit.global_pointer("heap_lock"), "t_pointer_void")
         ),
     )
     heap_check.exit_handler([dependency_kit.call("__libc_freeres", builder.tuple())], builder.number(0), [])
     export_kit = heap_check.export_kit
-    heap_check.counting("heapcheck_", lambda delta: export_kit.call("heap_count", export_kit.num(delta, "t_i64")))
+    heap_check.counting("heapcheck_", lambda delta: export_kit.call("heap_count", export_kit.number(delta, "t_i64")))
     use = builder.use
     heap_check.export(
         "__wrap_main",
         ["argc", "argv", "envp"],
         "__real_main_function_type",
         builder.sequence(
-            export_kit.call("atexit", export_kit.fn_ptr("heap_at_exit")),
+            export_kit.call("atexit", export_kit.function_pointer("heap_at_exit")),
             builder.return_(export_kit.call("__real_main", use("argc"), use("argv"), use("envp"))),
         ),
     )
-    links = ["--wrap=main", *[f"--defsym={name}=heapcheck_{name}" for name in heapcheck.HEAP_FNS]]
+    links = ["--wrap=main", *[f"--defsym={name}=heapcheck_{name}" for name in heapcheck.HEAP_FUNCTIONS]]
     return heap_check.module(
         triple,
         linux.DATA_LAYOUT,

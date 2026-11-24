@@ -41,20 +41,22 @@ def module(builder):
     for name, libm_name in LIBM.items():
         top.append(builder.let(name, builder.field(builder.use("libc"), libm_name)))
     use = builder.use
-    kit.dep(
+    kit.dependency(
         top,
         "m_clamp",
         ["value", "low", "high"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        kit.ret(kit.lib("libc", "fmin", kit.lib("libc", "fmax", use("value"), use("low")), use("high"))),
+        kit.return_(
+            kit.library_call("libc", "fmin", kit.library_call("libc", "fmax", use("value"), use("low")), use("high"))
+        ),
     )
-    kit.dep(
+    kit.dependency(
         top,
         "m_lerp",
         ["start", "end", "fraction"],
         ["t_f64", "t_f64", "t_f64"],
         "t_f64",
-        kit.ret(kit.add(use("start"), kit.mul(kit.sub(use("end"), use("start")), use("fraction")))),
+        kit.return_(kit.add(use("start"), kit.multiply(kit.subtract(use("end"), use("start")), use("fraction")))),
     )
     return top + [builder.return_(builder.record(*[entry(name, use(name)) for name in EXPORTS]))]

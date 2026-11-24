@@ -124,23 +124,23 @@ EXPORTS = [
 def node_at(kit, builder, spline, i):
     """Builders: the place of node `i` of the spline `spline` (a reference to the record): a borrow of the node record,
     read and assigned through its fields."""
-    return kit.m(builder.field(spline, "nodes"), "at", i)
+    return kit.call_method(builder.field(spline, "nodes"), "at", i)
 
 
 def channel_at(kit, builder, spline, i, channel):
     """Builders: the place of channel `channel` of node `i` of the spline `spline` (a raw record)."""
-    return kit.m(builder.field(node_at(kit, builder, spline, i), "channels"), "at", channel)
+    return kit.call_method(builder.field(node_at(kit, builder, spline, i), "channels"), "at", channel)
 
 
 def interpolation_at(kit, builder, spline, i, channel):
     """Builders: the place of the interpolation of channel `channel` over the segment from node `i`."""
-    return kit.m(builder.field(node_at(kit, builder, spline, i), "interpolations"), "at", channel)
+    return kit.call_method(builder.field(node_at(kit, builder, spline, i), "interpolations"), "at", channel)
 
 
 def sample_channel_at(kit, builder, samples, j, channel):
     """Builders: the place of channel `channel` of sample `j` of the samples vec `samples` (and of editor-fit's
     track)."""
-    return kit.m(builder.field(kit.m(samples, "at", j), "channels"), "at", channel)
+    return kit.call_method(builder.field(kit.call_method(samples, "at", j), "channels"), "at", channel)
 
 
 def draw_segments(builder, kit, spline_call, canvas_call, canvas, segments):
@@ -151,22 +151,22 @@ def draw_segments(builder, kit, spline_call, canvas_call, canvas, segments):
     use = builder.use
     return kit.for_(
         "segment_index",
-        kit.num(0, "t_usize"),
+        kit.number(0, "t_usize"),
         builder.field(segments, "len"),
         "segments",
         kit.for_(
             "j",
-            kit.num(0, "t_usize"),
+            kit.number(0, "t_usize"),
             builder.number(17),
             "steps",
             builder.let(
                 "point",
                 spline_call(
-                    "spline_point", segments, use("segment_index"), kit.div(kit.to_f64(use("j")), builder.number(16))
+                    "spline_point", segments, use("segment_index"), kit.divide(kit.to_f64(use("j")), builder.number(16))
                 ),
             ),
             kit.if_else(
-                kit.and_(kit.eq(use("segment_index"), builder.number(0)), kit.eq(use("j"), builder.number(0))),
+                kit.and_(kit.equal(use("segment_index"), builder.number(0)), kit.equal(use("j"), builder.number(0))),
                 canvas_call("canvas_move", canvas, builder.field(use("point"), "x"), builder.field(use("point"), "y")),
                 canvas_call(
                     "canvas_line_to", canvas, builder.field(use("point"), "x"), builder.field(use("point"), "y")
@@ -261,10 +261,10 @@ def module(builder):
     f64 = kit.f64
 
     def math_call(function, *arguments):
-        return kit.lib("math", function, *arguments)
+        return kit.library_call("math", function, *arguments)
 
     def types_call(function, *arguments):
-        return kit.lib("types", function, *arguments)
+        return kit.library_call("types", function, *arguments)
 
     def assign(name, value):
         return builder.module_builder.set(use(name), value)
@@ -274,7 +274,7 @@ def module(builder):
 
     def element_field(elements, name, i):
         """The place of the field `name` of element `i` of the vec `elements` (segments, samples, track samples)."""
-        return builder.field(kit.m(elements, "at", i), name)
+        return builder.field(kit.call_method(elements, "at", i), name)
 
     def node_place(spline, i):
         return node_at(kit, builder, spline, i)
@@ -291,21 +291,21 @@ def module(builder):
 
     def geometry_constant(name):
         """The geometry constant `name`."""
-        return builder.call(kit.lo("geometry_" + name), builder.tuple())
+        return builder.call(kit.lower_use("geometry_" + name), builder.tuple())
 
     def interpolation_constant(name):
         """The interpolation constant `name`."""
-        return builder.call(kit.lo("interpolation_" + name), builder.tuple())
+        return builder.call(kit.lower_use("interpolation_" + name), builder.tuple())
 
     def length_entry(segments, i, j):
         """The arc length table entry `j` of segment `i`."""
-        return kit.m(element_field(segments, "lengths", i), "at", j)
+        return kit.call_method(element_field(segments, "lengths", i), "at", j)
 
     def zeros(name, count):
         """Statements binding `name` to a new owned `f64s` of `count` zeros (a solve's scratch)."""
-        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.m(use(name), "zeroed", count)]
+        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.call_method(use(name), "zeroed", count)]
 
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_new",
         ["channel_count"],
@@ -320,14 +320,14 @@ def module(builder):
             )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_count",
         ["spline"],
         ["spline_ref"],
         "t_usize",
         builder.return_(
-            builder.module_builder.as_(builder.field(field_of(use("spline"), "nodes"), "len"), kit.lo("t_usize"))
+            builder.module_builder.as_(builder.field(field_of(use("spline"), "nodes"), "len"), kit.lower_use("t_usize"))
         ),
     )
     # The geometries and interpolations by name (a document's), and back; an unknown name traps.
@@ -337,7 +337,7 @@ def module(builder):
     ]:
         for variant in variants:
             kit.text(statements, "name_%s_%s" % (name, variant), variant)
-        kit.dep(
+        kit.dependency(
             statements,
             "spline_%s_name" % name,
             ["value"],
@@ -348,11 +348,11 @@ def module(builder):
                     use("value"),
                     "_",
                     None,
-                    *[entry(variant, kit.sconst("name_%s_%s" % (name, variant))) for variant in variants],
+                    *[entry(variant, kit.string_constant("name_%s_%s" % (name, variant))) for variant in variants],
                 )
             ),
         )
-        kit.dep(
+        kit.dependency(
             statements,
             "spline_%s_of_name" % name,
             ["name"],
@@ -361,24 +361,26 @@ def module(builder):
             builder.sequence(
                 *[
                     kit.if_(
-                        kit.lib("types", "string_equal", use("name"), kit.sconst("name_%s_%s" % (name, variant))),
-                        kit.ret(constant(variant)),
+                        kit.library_call(
+                            "types", "string_equal", use("name"), kit.string_constant("name_%s_%s" % (name, variant))
+                        ),
+                        kit.return_(constant(variant)),
                     )
                     for variant in variants
                 ],
                 trap(builder),
             ),
         )
-        kit.dep(
+        kit.dependency(
             statements,
             "spline_%s_index" % name,
             ["value"],
             [name + "_type"],
             "t_i32",
-            builder.return_(builder.module_builder.as_(use("value"), kit.lo("t_i32"))),
+            builder.return_(builder.module_builder.as_(use("value"), kit.lower_use("t_i32"))),
         )
     # A zeroed node of the spline's channel count (owned).
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_node_new",
         ["spline"],
@@ -389,11 +391,11 @@ def module(builder):
             builder.let("interpolation_values", kit.call("interpolations_new", builder.tuple())),
             kit.for_(
                 "__channel",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channels",
-                kit.m(use("channel_values"), "push", f64(0)),
-                kit.m(use("interpolation_values"), "push", interpolation_constant("step")),
+                kit.call_method(use("channel_values"), "push", f64(0)),
+                kit.call_method(use("interpolation_values"), "push", interpolation_constant("step")),
             ),
             builder.return_(
                 kit.call(
@@ -401,14 +403,14 @@ def module(builder):
                     builder.record(
                         *[entry(column, f64(0)) for column in NODE_COLUMNS],
                         entry("geometry", geometry_constant("line")),
-                        entry("channels", kit.m(use("channel_values"), "move", builder.tuple())),
-                        entry("interpolations", kit.m(use("interpolation_values"), "move", builder.tuple())),
+                        entry("channels", kit.call_method(use("channel_values"), "move", builder.tuple())),
+                        entry("interpolations", kit.call_method(use("interpolation_values"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_push",
         ["spline"],
@@ -416,40 +418,40 @@ def module(builder):
         "t_usize",
         builder.sequence(
             builder.let("i", kit.call("spline_count", use("spline"))),
-            kit.m(field_of(use("spline"), "nodes"), "push", kit.call("spline_node_new", use("spline"))),
+            kit.call_method(field_of(use("spline"), "nodes"), "push", kit.call("spline_node_new", use("spline"))),
             builder.return_(use("i")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_insert",
         ["spline", "i"],
         ["spline_mut", "t_usize"],
         "t_void",
-        kit.m(
+        kit.call_method(
             field_of(use("spline"), "nodes"),
             "insert",
             builder.tuple(use("i"), kit.call("spline_node_new", use("spline"))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_remove",
         ["spline", "i"],
         ["spline_mut", "t_usize"],
         "t_void",
         # the removed node, bound so it drops (an owned temporary cannot be dropped in place)
-        builder.sequence(builder.let("gone", kit.m(field_of(use("spline"), "nodes"), "remove", use("i")))),
+        builder.sequence(builder.let("gone", kit.call_method(field_of(use("spline"), "nodes"), "remove", use("i")))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_clear",
         ["spline"],
         ["spline_mut"],
         "t_void",
-        kit.m(field_of(use("spline"), "nodes"), "clear", builder.tuple()),
+        kit.call_method(field_of(use("spline"), "nodes"), "clear", builder.tuple()),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_copy",
         ["destination", "source"],
@@ -460,7 +462,7 @@ def module(builder):
             kit.set(field_of(use("destination"), "channel_count"), field_of(use("source"), "channel_count")),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 kit.call("spline_count", use("source")),
                 "nodes",
                 builder.let("j", kit.call("spline_push", use("destination"))),
@@ -472,7 +474,7 @@ def module(builder):
                 ],
                 kit.for_(
                     "channel",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     field_of(use("source"), "channel_count"),
                     "channels",
                     kit.set(
@@ -488,7 +490,7 @@ def module(builder):
         ),
     )
     for name in ["segments", "samples"]:
-        kit.dep(
+        kit.dependency(
             statements,
             name + "_new",
             [],
@@ -497,7 +499,7 @@ def module(builder):
             builder.return_(kit.call(name + "_vec_new", builder.tuple())),
         )
     # A zeroed segment (owned): its arc length table has its SUBDIVISIONS + 1 entries.
-    kit.dep(
+    kit.dependency(
         statements,
         "segment_zero",
         [],
@@ -510,27 +512,27 @@ def module(builder):
                     "segment_make",
                     builder.record(
                         *[entry(column, f64(0)) for column in CONTROL_COLUMNS],
-                        entry("lengths", kit.m(use("lengths"), "move", builder.tuple())),
+                        entry("lengths", kit.call_method(use("lengths"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
     # The segments vec resized to `count` zeroed segments.
-    kit.dep(
+    kit.dependency(
         statements,
         "segments_resize",
         ["segments", "count"],
         ["segments_mut", "t_usize"],
         "t_void",
         builder.sequence(
-            kit.m(use("segments"), "clear", builder.tuple()),
+            kit.call_method(use("segments"), "clear", builder.tuple()),
             kit.for_(
                 "__zero",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("count"),
                 "zeros",
-                kit.m(use("segments"), "push", kit.call("segment_zero")),
+                kit.call_method(use("segments"), "push", kit.call("segment_zero")),
             ),
         ),
     )
@@ -552,7 +554,7 @@ def module(builder):
 
     # The centripetal Catmull-Rom segment `i` from node b to node c, with a before and d after (at the ends, the
     # reflections `spline_prepare` makes).
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_catmull",
         [point + axis for point in "abcd" for axis in "xy"] + ["segments", "i"],
@@ -563,38 +565,44 @@ def module(builder):
             builder.let(
                 "interval_0",
                 kit.fmax(
-                    kit.sqrt(math_call("m_hypot", kit.sub(use("bx"), use("ax")), kit.sub(use("by"), use("ay")))),
+                    kit.sqrt(
+                        math_call("m_hypot", kit.subtract(use("bx"), use("ax")), kit.subtract(use("by"), use("ay")))
+                    ),
                     builder.number(1e-6),
                 ),
             ),
             builder.let(
                 "interval_1",
                 kit.fmax(
-                    kit.sqrt(math_call("m_hypot", kit.sub(use("cx"), use("bx")), kit.sub(use("cy"), use("by")))),
+                    kit.sqrt(
+                        math_call("m_hypot", kit.subtract(use("cx"), use("bx")), kit.subtract(use("cy"), use("by")))
+                    ),
                     builder.number(1e-6),
                 ),
             ),
             builder.let(
                 "interval_2",
                 kit.fmax(
-                    kit.sqrt(math_call("m_hypot", kit.sub(use("dx"), use("cx")), kit.sub(use("dy"), use("cy")))),
+                    kit.sqrt(
+                        math_call("m_hypot", kit.subtract(use("dx"), use("cx")), kit.subtract(use("dy"), use("cy")))
+                    ),
                     builder.number(1e-6),
                 ),
             ),
             *[
                 builder.let(
                     "tangent_start_" + axis,
-                    kit.mul(
+                    kit.multiply(
                         use("interval_1"),
                         kit.add(
-                            kit.sub(
-                                kit.div(kit.sub(use("b" + axis), use("a" + axis)), use("interval_0")),
-                                kit.div(
-                                    kit.sub(use("c" + axis), use("a" + axis)),
+                            kit.subtract(
+                                kit.divide(kit.subtract(use("b" + axis), use("a" + axis)), use("interval_0")),
+                                kit.divide(
+                                    kit.subtract(use("c" + axis), use("a" + axis)),
                                     kit.add(use("interval_0"), use("interval_1")),
                                 ),
                             ),
-                            kit.div(kit.sub(use("c" + axis), use("b" + axis)), use("interval_1")),
+                            kit.divide(kit.subtract(use("c" + axis), use("b" + axis)), use("interval_1")),
                         ),
                     ),
                 )
@@ -603,17 +611,17 @@ def module(builder):
             *[
                 builder.let(
                     "tangent_end_" + axis,
-                    kit.mul(
+                    kit.multiply(
                         use("interval_1"),
                         kit.add(
-                            kit.sub(
-                                kit.div(kit.sub(use("c" + axis), use("b" + axis)), use("interval_1")),
-                                kit.div(
-                                    kit.sub(use("d" + axis), use("b" + axis)),
+                            kit.subtract(
+                                kit.divide(kit.subtract(use("c" + axis), use("b" + axis)), use("interval_1")),
+                                kit.divide(
+                                    kit.subtract(use("d" + axis), use("b" + axis)),
                                     kit.add(use("interval_1"), use("interval_2")),
                                 ),
                             ),
-                            kit.div(kit.sub(use("d" + axis), use("c" + axis)), use("interval_2")),
+                            kit.divide(kit.subtract(use("d" + axis), use("c" + axis)), use("interval_2")),
                         ),
                     ),
                 )
@@ -624,14 +632,14 @@ def module(builder):
                 use("i"),
                 [
                     use("bx"),
-                    kit.add(use("bx"), kit.div(use("tangent_start_x"), builder.number(3))),
-                    kit.sub(use("cx"), kit.div(use("tangent_end_x"), builder.number(3))),
+                    kit.add(use("bx"), kit.divide(use("tangent_start_x"), builder.number(3))),
+                    kit.subtract(use("cx"), kit.divide(use("tangent_end_x"), builder.number(3))),
                     use("cx"),
                 ],
                 [
                     use("by"),
-                    kit.add(use("by"), kit.div(use("tangent_start_y"), builder.number(3))),
-                    kit.sub(use("cy"), kit.div(use("tangent_end_y"), builder.number(3))),
+                    kit.add(use("by"), kit.divide(use("tangent_start_y"), builder.number(3))),
+                    kit.subtract(use("cy"), kit.divide(use("tangent_end_y"), builder.number(3))),
                     use("cy"),
                 ],
             ),
@@ -639,41 +647,59 @@ def module(builder):
     )
 
     def bezier(control_0, control_1, control_2, control_3, parameter):
-        complement = kit.sub(builder.number(1), parameter)
+        complement = kit.subtract(builder.number(1), parameter)
         return kit.add(
             kit.add(
-                kit.mul(kit.mul(kit.mul(complement, complement), complement), control_0),
-                kit.mul(kit.mul(kit.mul(builder.number(3), kit.mul(complement, complement)), parameter), control_1),
+                kit.multiply(kit.multiply(kit.multiply(complement, complement), complement), control_0),
+                kit.multiply(
+                    kit.multiply(kit.multiply(builder.number(3), kit.multiply(complement, complement)), parameter),
+                    control_1,
+                ),
             ),
             kit.add(
-                kit.mul(kit.mul(kit.mul(builder.number(3), complement), kit.mul(parameter, parameter)), control_2),
-                kit.mul(kit.mul(kit.mul(parameter, parameter), parameter), control_3),
+                kit.multiply(
+                    kit.multiply(kit.multiply(builder.number(3), complement), kit.multiply(parameter, parameter)),
+                    control_2,
+                ),
+                kit.multiply(kit.multiply(kit.multiply(parameter, parameter), parameter), control_3),
             ),
         )
 
     def bezier_second_derivative(control_0, control_1, control_2, control_3, parameter):
         """The second derivative: 6 ((1 - u) (c2 - 2 c1 + c0) + u (c3 - 2 c2 + c1))."""
-        complement = kit.sub(builder.number(1), parameter)
-        return kit.mul(
+        complement = kit.subtract(builder.number(1), parameter)
+        return kit.multiply(
             builder.number(6),
             kit.add(
-                kit.mul(complement, kit.add(kit.sub(control_2, kit.mul(builder.number(2), control_1)), control_0)),
-                kit.mul(parameter, kit.add(kit.sub(control_3, kit.mul(builder.number(2), control_2)), control_1)),
+                kit.multiply(
+                    complement, kit.add(kit.subtract(control_2, kit.multiply(builder.number(2), control_1)), control_0)
+                ),
+                kit.multiply(
+                    parameter, kit.add(kit.subtract(control_3, kit.multiply(builder.number(2), control_2)), control_1)
+                ),
             ),
         )
 
     def bezier_derivative(control_0, control_1, control_2, control_3, parameter):
-        complement = kit.sub(builder.number(1), parameter)
+        complement = kit.subtract(builder.number(1), parameter)
         return kit.add(
             kit.add(
-                kit.mul(kit.mul(builder.number(3), kit.mul(complement, complement)), kit.sub(control_1, control_0)),
-                kit.mul(kit.mul(kit.mul(builder.number(6), complement), parameter), kit.sub(control_2, control_1)),
+                kit.multiply(
+                    kit.multiply(builder.number(3), kit.multiply(complement, complement)),
+                    kit.subtract(control_1, control_0),
+                ),
+                kit.multiply(
+                    kit.multiply(kit.multiply(builder.number(6), complement), parameter),
+                    kit.subtract(control_2, control_1),
+                ),
             ),
-            kit.mul(kit.mul(builder.number(3), kit.mul(parameter, parameter)), kit.sub(control_3, control_2)),
+            kit.multiply(
+                kit.multiply(builder.number(3), kit.multiply(parameter, parameter)), kit.subtract(control_3, control_2)
+            ),
         )
 
     # The position and unit tangent at parameter u of the prepared segment `i`.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_point",
         ["segments", "i", "u"],
@@ -689,21 +715,21 @@ def module(builder):
             builder.let("derivative_length", math_call("m_hypot", use("derivative_x"), use("derivative_y"))),
             builder.let(
                 "tangent_divisor",
-                kit.if_else(kit.gt(use("derivative_length"), builder.number(0)), use("derivative_length"), f64(1)),
+                kit.if_else(kit.greater(use("derivative_length"), builder.number(0)), use("derivative_length"), f64(1)),
             ),
             builder.return_(
                 kit.make(
                     "point_type",
                     x=use("position_x"),
                     y=use("position_y"),
-                    tangent_x=kit.div(use("derivative_x"), use("tangent_divisor")),
-                    tangent_y=kit.div(use("derivative_y"), use("tangent_divisor")),
+                    tangent_x=kit.divide(use("derivative_x"), use("tangent_divisor")),
+                    tangent_y=kit.divide(use("derivative_y"), use("tangent_divisor")),
                 )
             ),
         ),
     )
     # The arc length table of the prepared segment `i`.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_measure",
         ["segments", "i"],
@@ -716,7 +742,7 @@ def module(builder):
             kit.set(length_entry(use("segments"), use("i"), builder.number(0)), f64(0)),
             kit.for_(
                 "j",
-                kit.num(1, "t_usize"),
+                kit.number(1, "t_usize"),
                 builder.number(SUBDIVISIONS + 1),
                 "steps",
                 builder.let(
@@ -725,7 +751,7 @@ def module(builder):
                         "spline_point",
                         use("segments"),
                         use("i"),
-                        kit.div(kit.to_f64(use("j")), builder.number(SUBDIVISIONS)),
+                        kit.divide(kit.to_f64(use("j")), builder.number(SUBDIVISIONS)),
                     ),
                 ),
                 builder.let("next_x", builder.field(use("point"), "x")),
@@ -736,8 +762,8 @@ def module(builder):
                         use("accumulated"),
                         math_call(
                             "m_hypot",
-                            kit.sub(use("next_x"), use("previous_x")),
-                            kit.sub(use("next_y"), use("previous_y")),
+                            kit.subtract(use("next_x"), use("previous_x")),
+                            kit.subtract(use("next_y"), use("previous_y")),
                         ),
                     ),
                 ),
@@ -750,18 +776,18 @@ def module(builder):
 
     def scratch(name, j):
         """The solve's scratch column `name` at `j`."""
-        return kit.m(use(name), "at", j)
+        return kit.call_method(use(name), "at", j)
 
     # The natural spline through the nodes from..to (a run of natural segments): second derivatives by the Thomas
     # algorithm over chord-length knots, then each segment's Bézier.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_natural",
         ["spline", "segments", "from", "to"],
         ["spline_ref", "segments_mut", "t_usize", "t_usize"],
         "t_void",
         builder.sequence(
-            builder.let("segment_count", kit.sub(use("to"), use("from"))),
+            builder.let("segment_count", kit.subtract(use("to"), use("from"))),
             # per node j: chord (chord to the next), second_x, second_y (second derivatives), c' and dx', dy' of the
             # elimination
             *[
@@ -771,7 +797,7 @@ def module(builder):
             ],
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "chords",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
@@ -781,8 +807,12 @@ def module(builder):
                     kit.fmax(
                         math_call(
                             "m_hypot",
-                            kit.sub(node_x(use("spline"), use("end_index")), node_x(use("spline"), use("start_index"))),
-                            kit.sub(node_y(use("spline"), use("end_index")), node_y(use("spline"), use("start_index"))),
+                            kit.subtract(
+                                node_x(use("spline"), use("end_index")), node_x(use("spline"), use("start_index"))
+                            ),
+                            kit.subtract(
+                                node_y(use("spline"), use("end_index")), node_y(use("spline"), use("start_index"))
+                            ),
                         ),
                         builder.number(1e-6),
                     ),
@@ -791,46 +821,48 @@ def module(builder):
             # forward elimination over the interior nodes 1..n-1 (the ends' second derivatives are 0)
             kit.for_(
                 "j",
-                kit.num(1, "t_usize"),
+                kit.number(1, "t_usize"),
                 use("segment_count"),
                 "forward",
-                builder.let("previous_chord", scratch("chord", kit.sub(use("j"), builder.number(1)))),
+                builder.let("previous_chord", scratch("chord", kit.subtract(use("j"), builder.number(1)))),
                 builder.let("next_chord", scratch("chord", use("j"))),
-                builder.let("previous_index", kit.sub(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("previous_index", kit.subtract(kit.add(use("from"), use("j")), builder.number(1))),
                 builder.let("current_index", kit.add(use("from"), use("j"))),
                 builder.let("next_index", kit.add(kit.add(use("from"), use("j")), builder.number(1))),
-                builder.let("diagonal", kit.mul(builder.number(2), kit.add(use("previous_chord"), use("next_chord")))),
+                builder.let(
+                    "diagonal", kit.multiply(builder.number(2), kit.add(use("previous_chord"), use("next_chord")))
+                ),
                 builder.let(
                     "previous_modified_upper",
                     kit.if_else(
-                        kit.gt(use("j"), builder.number(1)),
+                        kit.greater(use("j"), builder.number(1)),
                         builder.module_builder.as_(
-                            scratch("modified_upper", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                            scratch("modified_upper", kit.subtract(use("j"), builder.number(1))), kit.lower_use("t_f64")
                         ),
                         f64(0),
                     ),
                 ),
                 builder.let(
                     "denominator",
-                    kit.sub(use("diagonal"), kit.mul(use("previous_chord"), use("previous_modified_upper"))),
+                    kit.subtract(use("diagonal"), kit.multiply(use("previous_chord"), use("previous_modified_upper"))),
                 ),
-                kit.set(scratch("modified_upper", use("j")), kit.div(use("next_chord"), use("denominator"))),
+                kit.set(scratch("modified_upper", use("j")), kit.divide(use("next_chord"), use("denominator"))),
                 *[
                     builder.sequence(
                         builder.let(
                             "right_side_" + axis,
-                            kit.mul(
+                            kit.multiply(
                                 builder.number(6),
-                                kit.sub(
-                                    kit.div(
-                                        kit.sub(
+                                kit.subtract(
+                                    kit.divide(
+                                        kit.subtract(
                                             node_field(use("spline"), axis, use("next_index")),
                                             node_field(use("spline"), axis, use("current_index")),
                                         ),
                                         use("next_chord"),
                                     ),
-                                    kit.div(
-                                        kit.sub(
+                                    kit.divide(
+                                        kit.subtract(
                                             node_field(use("spline"), axis, use("current_index")),
                                             node_field(use("spline"), axis, use("previous_index")),
                                         ),
@@ -842,20 +874,20 @@ def module(builder):
                         builder.let(
                             "previous_modified_right_" + axis,
                             kit.if_else(
-                                kit.gt(use("j"), builder.number(1)),
+                                kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
-                                    scratch("modified_right_" + axis, kit.sub(use("j"), builder.number(1))),
-                                    kit.lo("t_f64"),
+                                    scratch("modified_right_" + axis, kit.subtract(use("j"), builder.number(1))),
+                                    kit.lower_use("t_f64"),
                                 ),
                                 f64(0),
                             ),
                         ),
                         kit.set(
                             scratch("modified_right_" + axis, use("j")),
-                            kit.div(
-                                kit.sub(
+                            kit.divide(
+                                kit.subtract(
                                     use("right_side_" + axis),
-                                    kit.mul(use("previous_chord"), use("previous_modified_right_" + axis)),
+                                    kit.multiply(use("previous_chord"), use("previous_modified_right_" + axis)),
                                 ),
                                 use("denominator"),
                             ),
@@ -865,16 +897,16 @@ def module(builder):
                 ],
             ),
             # back substitution
-            builder.let("back_index", kit.sub(use("segment_count"), builder.number(1))),
+            builder.let("back_index", kit.subtract(use("segment_count"), builder.number(1))),
             kit.loop(
                 "back",
-                kit.if_(kit.lt(use("back_index"), builder.number(1)), kit.brk("back")),
+                kit.if_(kit.less(use("back_index"), builder.number(1)), kit.break_("back")),
                 *[
                     kit.set(
                         scratch("second_" + axis, use("back_index")),
-                        kit.sub(
+                        kit.subtract(
                             scratch("modified_right_" + axis, use("back_index")),
-                            kit.mul(
+                            kit.multiply(
                                 scratch("modified_upper", use("back_index")),
                                 scratch("second_" + axis, kit.add(use("back_index"), builder.number(1))),
                             ),
@@ -882,12 +914,12 @@ def module(builder):
                     )
                     for axis in "xy"
                 ],
-                assign("back_index", kit.sub(use("back_index"), builder.number(1))),
+                assign("back_index", kit.subtract(use("back_index"), builder.number(1))),
             ),
             # each segment's Bézier: the end derivatives of its cubic
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("chord", scratch("chord", use("j"))),
@@ -903,8 +935,8 @@ def module(builder):
                         ),
                         builder.let(
                             "slope_" + axis,
-                            kit.div(
-                                kit.sub(
+                            kit.divide(
+                                kit.subtract(
                                     node_field(use("spline"), axis, use("end_index")),
                                     node_field(use("spline"), axis, use("start_index")),
                                 ),
@@ -913,13 +945,13 @@ def module(builder):
                         ),
                         builder.let(
                             "derivative_start_" + axis,
-                            kit.sub(
+                            kit.subtract(
                                 use("slope_" + axis),
-                                kit.div(
-                                    kit.mul(
+                                kit.divide(
+                                    kit.multiply(
                                         use("chord"),
                                         kit.add(
-                                            kit.mul(builder.number(2), use("second_start_" + axis)),
+                                            kit.multiply(builder.number(2), use("second_start_" + axis)),
                                             use("second_end_" + axis),
                                         ),
                                     ),
@@ -931,12 +963,12 @@ def module(builder):
                             "derivative_end_" + axis,
                             kit.add(
                                 use("slope_" + axis),
-                                kit.div(
-                                    kit.mul(
+                                kit.divide(
+                                    kit.multiply(
                                         use("chord"),
                                         kit.add(
                                             use("second_start_" + axis),
-                                            kit.mul(builder.number(2), use("second_end_" + axis)),
+                                            kit.multiply(builder.number(2), use("second_end_" + axis)),
                                         ),
                                     ),
                                     builder.number(6),
@@ -952,11 +984,11 @@ def module(builder):
                         node_x(use("spline"), use("start_index")),
                         kit.add(
                             node_x(use("spline"), use("start_index")),
-                            kit.div(kit.mul(use("derivative_start_x"), use("chord")), builder.number(3)),
+                            kit.divide(kit.multiply(use("derivative_start_x"), use("chord")), builder.number(3)),
                         ),
-                        kit.sub(
+                        kit.subtract(
                             node_x(use("spline"), use("end_index")),
-                            kit.div(kit.mul(use("derivative_end_x"), use("chord")), builder.number(3)),
+                            kit.divide(kit.multiply(use("derivative_end_x"), use("chord")), builder.number(3)),
                         ),
                         node_x(use("spline"), use("end_index")),
                     ],
@@ -964,11 +996,11 @@ def module(builder):
                         node_y(use("spline"), use("start_index")),
                         kit.add(
                             node_y(use("spline"), use("start_index")),
-                            kit.div(kit.mul(use("derivative_start_y"), use("chord")), builder.number(3)),
+                            kit.divide(kit.multiply(use("derivative_start_y"), use("chord")), builder.number(3)),
                         ),
-                        kit.sub(
+                        kit.subtract(
                             node_y(use("spline"), use("end_index")),
-                            kit.div(kit.mul(use("derivative_end_y"), use("chord")), builder.number(3)),
+                            kit.divide(kit.multiply(use("derivative_end_y"), use("chord")), builder.number(3)),
                         ),
                         node_y(use("spline"), use("end_index")),
                     ],
@@ -979,7 +1011,7 @@ def module(builder):
 
     # Hobby's velocity function (tension 1): the handle length over a third of the chord, for departure angle th and
     # arrival angle ph.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_hobby_velocity",
         ["departure", "arrival"],
@@ -991,25 +1023,30 @@ def module(builder):
             builder.let("cosine_departure", math_call("m_cos", use("departure"))),
             builder.let("cosine_arrival", math_call("m_cos", use("arrival"))),
             builder.return_(
-                kit.div(
+                kit.divide(
                     kit.add(
                         builder.number(2),
-                        kit.mul(
-                            kit.mul(
-                                kit.mul(
+                        kit.multiply(
+                            kit.multiply(
+                                kit.multiply(
                                     builder.number(SQUARE_ROOT_TWO),
-                                    kit.sub(use("sine_departure"), kit.div(use("sine_arrival"), builder.number(16))),
+                                    kit.subtract(
+                                        use("sine_departure"), kit.divide(use("sine_arrival"), builder.number(16))
+                                    ),
                                 ),
-                                kit.sub(use("sine_arrival"), kit.div(use("sine_departure"), builder.number(16))),
+                                kit.subtract(
+                                    use("sine_arrival"), kit.divide(use("sine_departure"), builder.number(16))
+                                ),
                             ),
-                            kit.sub(use("cosine_departure"), use("cosine_arrival")),
+                            kit.subtract(use("cosine_departure"), use("cosine_arrival")),
                         ),
                     ),
                     kit.add(
                         kit.add(
-                            builder.number(1), kit.mul(builder.number(HOBBY_DEPARTURE_WEIGHT), use("cosine_departure"))
+                            builder.number(1),
+                            kit.multiply(builder.number(HOBBY_DEPARTURE_WEIGHT), use("cosine_departure")),
                         ),
-                        kit.mul(builder.number(HOBBY_ARRIVAL_WEIGHT), use("cosine_arrival")),
+                        kit.multiply(builder.number(HOBBY_ARRIVAL_WEIGHT), use("cosine_arrival")),
                     ),
                 )
             ),
@@ -1026,14 +1063,14 @@ def module(builder):
     # into the first and last rows, leaving a diagonally dominant tridiagonal system (Thomas algorithm); the arrival
     # angles are ph_j+1 = -psi_j+1 - th_j+1, and the control points come from Hobby's velocity function. A run of one
     # segment is straight.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_hobby",
         ["spline", "segments", "from", "to"],
         ["spline_ref", "segments_mut", "t_usize", "t_usize"],
         "t_void",
         builder.sequence(
-            builder.let("segment_count", kit.sub(use("to"), use("from"))),
+            builder.let("segment_count", kit.subtract(use("to"), use("from"))),
             # per node j: chord_length and chord_angle (the chord to the next node: length and angle), turning, the row
             # (lower, diagonal, upper, right_side) and the elimination's c', then departure
             *[
@@ -1053,18 +1090,18 @@ def module(builder):
             ],
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "chords",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
                 builder.let("end_index", kit.add(use("start_index"), builder.number(1))),
                 builder.let(
                     "chord_x",
-                    kit.sub(node_x(use("spline"), use("end_index")), node_x(use("spline"), use("start_index"))),
+                    kit.subtract(node_x(use("spline"), use("end_index")), node_x(use("spline"), use("start_index"))),
                 ),
                 builder.let(
                     "chord_y",
-                    kit.sub(node_y(use("spline"), use("end_index")), node_y(use("spline"), use("start_index"))),
+                    kit.subtract(node_y(use("spline"), use("end_index")), node_y(use("spline"), use("start_index"))),
                 ),
                 kit.set(
                     hobby_value("chord_length", use("j")),
@@ -1077,43 +1114,49 @@ def module(builder):
             kit.set(hobby_value("turning", use("segment_count")), f64(0)),
             kit.for_(
                 "j",
-                kit.num(1, "t_usize"),
+                kit.number(1, "t_usize"),
                 use("segment_count"),
                 "turns",
-                builder.let("previous_index", kit.sub(kit.add(use("from"), use("j")), builder.number(1))),
+                builder.let("previous_index", kit.subtract(kit.add(use("from"), use("j")), builder.number(1))),
                 builder.let("current_index", kit.add(use("from"), use("j"))),
                 builder.let("next_index", kit.add(kit.add(use("from"), use("j")), builder.number(1))),
                 builder.let(
                     "incoming_x",
-                    kit.sub(node_x(use("spline"), use("current_index")), node_x(use("spline"), use("previous_index"))),
+                    kit.subtract(
+                        node_x(use("spline"), use("current_index")), node_x(use("spline"), use("previous_index"))
+                    ),
                 ),
                 builder.let(
                     "incoming_y",
-                    kit.sub(node_y(use("spline"), use("current_index")), node_y(use("spline"), use("previous_index"))),
+                    kit.subtract(
+                        node_y(use("spline"), use("current_index")), node_y(use("spline"), use("previous_index"))
+                    ),
                 ),
                 builder.let(
                     "outgoing_x",
-                    kit.sub(node_x(use("spline"), use("next_index")), node_x(use("spline"), use("current_index"))),
+                    kit.subtract(node_x(use("spline"), use("next_index")), node_x(use("spline"), use("current_index"))),
                 ),
                 builder.let(
                     "outgoing_y",
-                    kit.sub(node_y(use("spline"), use("next_index")), node_y(use("spline"), use("current_index"))),
+                    kit.subtract(node_y(use("spline"), use("next_index")), node_y(use("spline"), use("current_index"))),
                 ),
                 kit.set(
                     hobby_value("turning", use("j")),
                     math_call(
                         "m_atan2",
-                        kit.sub(
-                            kit.mul(use("incoming_x"), use("outgoing_y")), kit.mul(use("incoming_y"), use("outgoing_x"))
+                        kit.subtract(
+                            kit.multiply(use("incoming_x"), use("outgoing_y")),
+                            kit.multiply(use("incoming_y"), use("outgoing_x")),
                         ),
                         kit.add(
-                            kit.mul(use("incoming_x"), use("outgoing_x")), kit.mul(use("incoming_y"), use("outgoing_y"))
+                            kit.multiply(use("incoming_x"), use("outgoing_x")),
+                            kit.multiply(use("incoming_y"), use("outgoing_y")),
                         ),
                     ),
                 ),
             ),
             kit.if_else(
-                kit.eq(use("segment_count"), builder.number(1)),
+                kit.equal(use("segment_count"), builder.number(1)),
                 builder.sequence(
                     kit.set(hobby_value("departure", builder.number(0)), f64(0)),
                     kit.set(hobby_value("departure", builder.number(1)), f64(0)),
@@ -1122,30 +1165,30 @@ def module(builder):
                     # the rows of th_1..th_n-1
                     kit.for_(
                         "j",
-                        kit.num(1, "t_usize"),
+                        kit.number(1, "t_usize"),
                         use("segment_count"),
                         "rows",
                         builder.let(
-                            "previous_length", hobby_value("chord_length", kit.sub(use("j"), builder.number(1)))
+                            "previous_length", hobby_value("chord_length", kit.subtract(use("j"), builder.number(1)))
                         ),
                         builder.let("next_length", hobby_value("chord_length", use("j"))),
-                        kit.set(hobby_value("lower", use("j")), kit.div(builder.number(1), use("previous_length"))),
+                        kit.set(hobby_value("lower", use("j")), kit.divide(builder.number(1), use("previous_length"))),
                         kit.set(
                             hobby_value("diagonal", use("j")),
                             kit.add(
-                                kit.div(builder.number(2), use("previous_length")),
-                                kit.div(builder.number(2), use("next_length")),
+                                kit.divide(builder.number(2), use("previous_length")),
+                                kit.divide(builder.number(2), use("next_length")),
                             ),
                         ),
-                        kit.set(hobby_value("upper", use("j")), kit.div(builder.number(1), use("next_length"))),
+                        kit.set(hobby_value("upper", use("j")), kit.divide(builder.number(1), use("next_length"))),
                         kit.set(
                             hobby_value("right_side", use("j")),
-                            kit.sub(
-                                kit.div(
-                                    kit.mul(builder.number(-2), hobby_value("turning", use("j"))),
+                            kit.subtract(
+                                kit.divide(
+                                    kit.multiply(builder.number(-2), hobby_value("turning", use("j"))),
                                     use("previous_length"),
                                 ),
-                                kit.div(
+                                kit.divide(
                                     hobby_value("turning", kit.add(use("j"), builder.number(1))), use("next_length")
                                 ),
                             ),
@@ -1154,34 +1197,39 @@ def module(builder):
                     # the curl ends: th_0 = -psi_1 - th_1 into row 1, th_n = -th_n-1 into row n-1
                     kit.set(
                         hobby_value("diagonal", builder.number(1)),
-                        kit.sub(hobby_value("diagonal", builder.number(1)), hobby_value("lower", builder.number(1))),
+                        kit.subtract(
+                            hobby_value("diagonal", builder.number(1)), hobby_value("lower", builder.number(1))
+                        ),
                     ),
                     kit.set(
                         hobby_value("right_side", builder.number(1)),
                         kit.add(
                             hobby_value("right_side", builder.number(1)),
-                            kit.mul(hobby_value("lower", builder.number(1)), hobby_value("turning", builder.number(1))),
+                            kit.multiply(
+                                hobby_value("lower", builder.number(1)), hobby_value("turning", builder.number(1))
+                            ),
                         ),
                     ),
                     kit.set(hobby_value("lower", builder.number(1)), f64(0)),
-                    builder.let("last", kit.sub(use("segment_count"), builder.number(1))),
+                    builder.let("last", kit.subtract(use("segment_count"), builder.number(1))),
                     kit.set(
                         hobby_value("diagonal", use("last")),
-                        kit.sub(hobby_value("diagonal", use("last")), hobby_value("upper", use("last"))),
+                        kit.subtract(hobby_value("diagonal", use("last")), hobby_value("upper", use("last"))),
                     ),
                     kit.set(hobby_value("upper", use("last")), f64(0)),
                     # forward elimination
                     kit.for_(
                         "j",
-                        kit.num(1, "t_usize"),
+                        kit.number(1, "t_usize"),
                         use("segment_count"),
                         "forward",
                         builder.let(
                             "previous_modified_upper",
                             kit.if_else(
-                                kit.gt(use("j"), builder.number(1)),
+                                kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
-                                    hobby_value("modified_upper", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                                    hobby_value("modified_upper", kit.subtract(use("j"), builder.number(1))),
+                                    kit.lower_use("t_f64"),
                                 ),
                                 f64(0),
                             ),
@@ -1189,69 +1237,70 @@ def module(builder):
                         builder.let(
                             "previous_modified_right",
                             kit.if_else(
-                                kit.gt(use("j"), builder.number(1)),
+                                kit.greater(use("j"), builder.number(1)),
                                 builder.module_builder.as_(
-                                    hobby_value("departure", kit.sub(use("j"), builder.number(1))), kit.lo("t_f64")
+                                    hobby_value("departure", kit.subtract(use("j"), builder.number(1))),
+                                    kit.lower_use("t_f64"),
                                 ),
                                 f64(0),
                             ),
                         ),
                         builder.let(
                             "denominator",
-                            kit.sub(
+                            kit.subtract(
                                 hobby_value("diagonal", use("j")),
-                                kit.mul(hobby_value("lower", use("j")), use("previous_modified_upper")),
+                                kit.multiply(hobby_value("lower", use("j")), use("previous_modified_upper")),
                             ),
                         ),
                         kit.set(
                             hobby_value("modified_upper", use("j")),
-                            kit.div(hobby_value("upper", use("j")), use("denominator")),
+                            kit.divide(hobby_value("upper", use("j")), use("denominator")),
                         ),
                         kit.set(
                             hobby_value("departure", use("j")),
-                            kit.div(
-                                kit.sub(
+                            kit.divide(
+                                kit.subtract(
                                     hobby_value("right_side", use("j")),
-                                    kit.mul(hobby_value("lower", use("j")), use("previous_modified_right")),
+                                    kit.multiply(hobby_value("lower", use("j")), use("previous_modified_right")),
                                 ),
                                 use("denominator"),
                             ),
                         ),
                     ),
                     # back substitution (departure holds r' until replaced)
-                    builder.let("back_index", kit.sub(use("segment_count"), builder.number(2))),
+                    builder.let("back_index", kit.subtract(use("segment_count"), builder.number(2))),
                     kit.loop(
                         "back",
-                        kit.if_(kit.lt(use("back_index"), builder.number(1)), kit.brk("back")),
+                        kit.if_(kit.less(use("back_index"), builder.number(1)), kit.break_("back")),
                         kit.set(
                             hobby_value("departure", use("back_index")),
-                            kit.sub(
+                            kit.subtract(
                                 hobby_value("departure", use("back_index")),
-                                kit.mul(
+                                kit.multiply(
                                     hobby_value("modified_upper", use("back_index")),
                                     hobby_value("departure", kit.add(use("back_index"), builder.number(1))),
                                 ),
                             ),
                         ),
-                        assign("back_index", kit.sub(use("back_index"), builder.number(1))),
+                        assign("back_index", kit.subtract(use("back_index"), builder.number(1))),
                     ),
                     kit.set(
                         hobby_value("departure", builder.number(0)),
-                        kit.sub(
-                            kit.sub(f64(0), hobby_value("turning", builder.number(1))),
+                        kit.subtract(
+                            kit.subtract(f64(0), hobby_value("turning", builder.number(1))),
                             hobby_value("departure", builder.number(1)),
                         ),
                     ),
                     kit.set(
                         hobby_value("departure", use("segment_count")),
-                        kit.sub(f64(0), hobby_value("departure", use("last"))),
+                        kit.subtract(f64(0), hobby_value("departure", use("last"))),
                     ),
                 ),
             ),
             # each segment's Bézier
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("start_index", kit.add(use("from"), use("j"))),
@@ -1260,29 +1309,29 @@ def module(builder):
                 builder.let("departure_angle", hobby_value("departure", use("j"))),
                 builder.let(
                     "arrival_angle",
-                    kit.sub(
-                        kit.sub(f64(0), hobby_value("turning", kit.add(use("j"), builder.number(1)))),
+                    kit.subtract(
+                        kit.subtract(f64(0), hobby_value("turning", kit.add(use("j"), builder.number(1)))),
                         hobby_value("departure", kit.add(use("j"), builder.number(1))),
                     ),
                 ),
-                builder.let("third_chord", kit.div(hobby_value("chord_length", use("j")), builder.number(3))),
+                builder.let("third_chord", kit.divide(hobby_value("chord_length", use("j")), builder.number(3))),
                 builder.let("segment_angle", hobby_value("chord_angle", use("j"))),
                 builder.let(
                     "start_handle_length",
-                    kit.mul(
+                    kit.multiply(
                         use("third_chord"),
                         kit.call("spline_hobby_velocity", use("departure_angle"), use("arrival_angle")),
                     ),
                 ),
                 builder.let(
                     "end_handle_length",
-                    kit.mul(
+                    kit.multiply(
                         use("third_chord"),
                         kit.call("spline_hobby_velocity", use("arrival_angle"), use("departure_angle")),
                     ),
                 ),
                 builder.let("start_direction", kit.add(use("segment_angle"), use("departure_angle"))),
-                builder.let("end_direction", kit.sub(use("segment_angle"), use("arrival_angle"))),
+                builder.let("end_direction", kit.subtract(use("segment_angle"), use("arrival_angle"))),
                 *set_controls(
                     use("segments"),
                     use("start_index"),
@@ -1290,11 +1339,11 @@ def module(builder):
                         node_x(use("spline"), use("start_index")),
                         kit.add(
                             node_x(use("spline"), use("start_index")),
-                            kit.mul(use("start_handle_length"), math_call("m_cos", use("start_direction"))),
+                            kit.multiply(use("start_handle_length"), math_call("m_cos", use("start_direction"))),
                         ),
-                        kit.sub(
+                        kit.subtract(
                             node_x(use("spline"), use("end_index")),
-                            kit.mul(use("end_handle_length"), math_call("m_cos", use("end_direction"))),
+                            kit.multiply(use("end_handle_length"), math_call("m_cos", use("end_direction"))),
                         ),
                         node_x(use("spline"), use("end_index")),
                     ],
@@ -1302,11 +1351,11 @@ def module(builder):
                         node_y(use("spline"), use("start_index")),
                         kit.add(
                             node_y(use("spline"), use("start_index")),
-                            kit.mul(use("start_handle_length"), math_call("m_sin", use("start_direction"))),
+                            kit.multiply(use("start_handle_length"), math_call("m_sin", use("start_direction"))),
                         ),
-                        kit.sub(
+                        kit.subtract(
                             node_y(use("spline"), use("end_index")),
-                            kit.mul(use("end_handle_length"), math_call("m_sin", use("end_direction"))),
+                            kit.multiply(use("end_handle_length"), math_call("m_sin", use("end_direction"))),
                         ),
                         node_y(use("spline"), use("end_index")),
                     ],
@@ -1315,7 +1364,7 @@ def module(builder):
         ),
     )
 
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_prepare",
         ["spline", "segments"],
@@ -1326,15 +1375,15 @@ def module(builder):
             builder.let(
                 "segment_count",
                 kit.if_else(
-                    kit.gt(use("node_count"), builder.number(0)),
-                    kit.sub(use("node_count"), builder.number(1)),
-                    kit.num(0, "t_usize"),
+                    kit.greater(use("node_count"), builder.number(0)),
+                    kit.subtract(use("node_count"), builder.number(1)),
+                    kit.number(0, "t_usize"),
                 ),
             ),
             kit.call("segments_resize", use("segments"), use("segment_count")),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("b", use("i")),
@@ -1350,9 +1399,9 @@ def module(builder):
                     builder.let(
                         "a" + axis,
                         kit.if_else(
-                            kit.eq(use("i"), builder.number(0)),
-                            kit.sub(kit.mul(builder.number(2), use("b" + axis)), use("c" + axis)),
-                            node_field(use("spline"), axis, kit.sub(use("i"), builder.number(1))),
+                            kit.equal(use("i"), builder.number(0)),
+                            kit.subtract(kit.multiply(builder.number(2), use("b" + axis)), use("c" + axis)),
+                            node_field(use("spline"), axis, kit.subtract(use("i"), builder.number(1))),
                         ),
                     )
                     for axis in "xy"
@@ -1361,8 +1410,8 @@ def module(builder):
                     builder.let(
                         "d" + axis,
                         kit.if_else(
-                            kit.ge(kit.add(use("i"), builder.number(2)), use("node_count")),
-                            kit.sub(kit.mul(builder.number(2), use("c" + axis)), use("b" + axis)),
+                            kit.greater_equal(kit.add(use("i"), builder.number(2)), use("node_count")),
+                            kit.subtract(kit.multiply(builder.number(2), use("c" + axis)), use("b" + axis)),
                             node_field(use("spline"), axis, kit.add(use("i"), builder.number(2))),
                         ),
                     )
@@ -1380,14 +1429,22 @@ def module(builder):
                                 use("i"),
                                 [
                                     use("bx"),
-                                    kit.add(use("bx"), kit.div(kit.sub(use("cx"), use("bx")), builder.number(3))),
-                                    kit.sub(use("cx"), kit.div(kit.sub(use("cx"), use("bx")), builder.number(3))),
+                                    kit.add(
+                                        use("bx"), kit.divide(kit.subtract(use("cx"), use("bx")), builder.number(3))
+                                    ),
+                                    kit.subtract(
+                                        use("cx"), kit.divide(kit.subtract(use("cx"), use("bx")), builder.number(3))
+                                    ),
                                     use("cx"),
                                 ],
                                 [
                                     use("by"),
-                                    kit.add(use("by"), kit.div(kit.sub(use("cy"), use("by")), builder.number(3))),
-                                    kit.sub(use("cy"), kit.div(kit.sub(use("cy"), use("by")), builder.number(3))),
+                                    kit.add(
+                                        use("by"), kit.divide(kit.subtract(use("cy"), use("by")), builder.number(3))
+                                    ),
+                                    kit.subtract(
+                                        use("cy"), kit.divide(kit.subtract(use("cy"), use("by")), builder.number(3))
+                                    ),
                                     use("cy"),
                                 ],
                             ),
@@ -1431,29 +1488,29 @@ def module(builder):
                                 use("i"),
                                 *[
                                     [
-                                        kit.div(
+                                        kit.divide(
                                             kit.add(
                                                 kit.add(
                                                     use("a" + axis),
-                                                    kit.mul(builder.number(4), use("b" + axis)),
+                                                    kit.multiply(builder.number(4), use("b" + axis)),
                                                 ),
                                                 use("c" + axis),
                                             ),
                                             builder.number(6),
                                         ),
-                                        kit.div(
-                                            kit.add(kit.mul(builder.number(2), use("b" + axis)), use("c" + axis)),
+                                        kit.divide(
+                                            kit.add(kit.multiply(builder.number(2), use("b" + axis)), use("c" + axis)),
                                             builder.number(3),
                                         ),
-                                        kit.div(
-                                            kit.add(use("b" + axis), kit.mul(builder.number(2), use("c" + axis))),
+                                        kit.divide(
+                                            kit.add(use("b" + axis), kit.multiply(builder.number(2), use("c" + axis))),
                                             builder.number(3),
                                         ),
-                                        kit.div(
+                                        kit.divide(
                                             kit.add(
                                                 kit.add(
                                                     use("b" + axis),
-                                                    kit.mul(builder.number(4), use("c" + axis)),
+                                                    kit.multiply(builder.number(4), use("c" + axis)),
                                                 ),
                                                 use("d" + axis),
                                             ),
@@ -1476,14 +1533,14 @@ def module(builder):
                     builder.let("run", kit.call("option_usize_none")),
                     kit.for_(
                         "i",
-                        kit.num(0, "t_usize"),
+                        kit.number(0, "t_usize"),
                         kit.add(use("segment_count"), builder.number(1)),
                         "runs",
                         builder.let(
                             "in_run",
                             kit.and_(
-                                kit.lt(use("i"), use("segment_count")),
-                                kit.eq(node_field(use("spline"), "geometry", use("i")), geometry_constant(kind)),
+                                kit.less(use("i"), use("segment_count")),
+                                kit.equal(node_field(use("spline"), "geometry", use("i")), geometry_constant(kind)),
                             ),
                         ),
                         kit.if_(
@@ -1518,14 +1575,14 @@ def module(builder):
             ],
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "measure",
                 kit.call("spline_measure", use("segments"), use("i")),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_length",
         ["segments"],
@@ -1535,7 +1592,7 @@ def module(builder):
             builder.let("accumulated", f64(0)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(use("segments"), "len"),
                 "sum",
                 assign(
@@ -1548,7 +1605,7 @@ def module(builder):
     )
 
     # --- channels ---
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_channel",
         ["spline", "i", "u", "channel"],
@@ -1557,7 +1614,10 @@ def module(builder):
         builder.sequence(
             builder.let("node_count", kit.call("spline_count", use("spline"))),
             builder.let("value_start", channel_place(use("spline"), use("i"), use("channel"))),
-            kit.if_(kit.ge(kit.add(use("i"), builder.number(1)), use("node_count")), kit.ret(use("value_start"))),
+            kit.if_(
+                kit.greater_equal(kit.add(use("i"), builder.number(1)), use("node_count")),
+                kit.return_(use("value_start")),
+            ),
             builder.let(
                 "value_end", channel_place(use("spline"), kit.add(use("i"), builder.number(1)), use("channel"))
             ),
@@ -1565,18 +1625,18 @@ def module(builder):
                 interpolation_place(use("spline"), use("i"), use("channel")),
                 "_",
                 None,
-                entry("step", kit.ret(use("value_start"))),
-                entry("linear", kit.ret(math_call("m_lerp", use("value_start"), use("value_end"), use("u")))),
+                entry("step", kit.return_(use("value_start"))),
+                entry("linear", kit.return_(math_call("m_lerp", use("value_start"), use("value_end"), use("u")))),
                 entry(
                     "smooth",
-                    kit.ret(
+                    kit.return_(
                         math_call(
                             "m_lerp",
                             use("value_start"),
                             use("value_end"),
-                            kit.mul(
-                                kit.mul(use("u"), use("u")),
-                                kit.sub(builder.number(3), kit.mul(builder.number(2), use("u"))),
+                            kit.multiply(
+                                kit.multiply(use("u"), use("u")),
+                                kit.subtract(builder.number(3), kit.multiply(builder.number(2), use("u"))),
                             ),
                         )
                     ),
@@ -1587,44 +1647,46 @@ def module(builder):
             builder.let(
                 "value_before",
                 kit.if_else(
-                    kit.eq(use("i"), builder.number(0)),
-                    kit.sub(kit.mul(builder.number(2), use("value_start")), use("value_end")),
-                    channel_place(use("spline"), kit.sub(use("i"), builder.number(1)), use("channel")),
+                    kit.equal(use("i"), builder.number(0)),
+                    kit.subtract(kit.multiply(builder.number(2), use("value_start")), use("value_end")),
+                    channel_place(use("spline"), kit.subtract(use("i"), builder.number(1)), use("channel")),
                 ),
             ),
             builder.let(
                 "value_after",
                 kit.if_else(
-                    kit.ge(kit.add(use("i"), builder.number(2)), use("node_count")),
-                    kit.sub(kit.mul(builder.number(2), use("value_end")), use("value_start")),
+                    kit.greater_equal(kit.add(use("i"), builder.number(2)), use("node_count")),
+                    kit.subtract(kit.multiply(builder.number(2), use("value_end")), use("value_start")),
                     channel_place(use("spline"), kit.add(use("i"), builder.number(2)), use("channel")),
                 ),
             ),
-            builder.let("u_squared", kit.mul(use("u"), use("u"))),
-            builder.let("u_cubed", kit.mul(use("u_squared"), use("u"))),
+            builder.let("u_squared", kit.multiply(use("u"), use("u"))),
+            builder.let("u_cubed", kit.multiply(use("u_squared"), use("u"))),
             builder.return_(
-                kit.mul(
+                kit.multiply(
                     builder.number(0.5),
                     kit.add(
                         kit.add(
-                            kit.mul(builder.number(2), use("value_start")),
-                            kit.mul(kit.sub(use("value_end"), use("value_before")), use("u")),
+                            kit.multiply(builder.number(2), use("value_start")),
+                            kit.multiply(kit.subtract(use("value_end"), use("value_before")), use("u")),
                         ),
                         kit.add(
-                            kit.mul(
+                            kit.multiply(
                                 kit.add(
-                                    kit.sub(
-                                        kit.mul(builder.number(2), use("value_before")),
-                                        kit.mul(builder.number(5), use("value_start")),
+                                    kit.subtract(
+                                        kit.multiply(builder.number(2), use("value_before")),
+                                        kit.multiply(builder.number(5), use("value_start")),
                                     ),
-                                    kit.sub(kit.mul(builder.number(4), use("value_end")), use("value_after")),
+                                    kit.subtract(kit.multiply(builder.number(4), use("value_end")), use("value_after")),
                                 ),
                                 use("u_squared"),
                             ),
-                            kit.mul(
+                            kit.multiply(
                                 kit.add(
-                                    kit.sub(kit.mul(builder.number(3), use("value_start")), use("value_before")),
-                                    kit.sub(use("value_after"), kit.mul(builder.number(3), use("value_end"))),
+                                    kit.subtract(
+                                        kit.multiply(builder.number(3), use("value_start")), use("value_before")
+                                    ),
+                                    kit.subtract(use("value_after"), kit.multiply(builder.number(3), use("value_end"))),
                                 ),
                                 use("u_cubed"),
                             ),
@@ -1637,7 +1699,7 @@ def module(builder):
 
     # --- sampling by arc length ---
     # The parameter of segment `i` at arc length `length` into it (from its table, linear between entries).
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_parameter",
         ["segments", "i", "length"],
@@ -1646,29 +1708,30 @@ def module(builder):
         builder.sequence(
             kit.for_(
                 "j",
-                kit.num(1, "t_usize"),
+                kit.number(1, "t_usize"),
                 builder.number(SUBDIVISIONS + 1),
                 "find",
                 builder.let("length_at", length_entry(use("segments"), use("i"), use("j"))),
                 kit.if_(
-                    kit.ge(use("length_at"), use("length")),
+                    kit.greater_equal(use("length_at"), use("length")),
                     builder.let(
-                        "length_before", length_entry(use("segments"), use("i"), kit.sub(use("j"), builder.number(1)))
+                        "length_before",
+                        length_entry(use("segments"), use("i"), kit.subtract(use("j"), builder.number(1))),
                     ),
                     builder.let(
                         "fraction",
                         kit.if_else(
-                            kit.gt(kit.sub(use("length_at"), use("length_before")), builder.number(1e-12)),
-                            kit.div(
-                                kit.sub(use("length"), use("length_before")),
-                                kit.sub(use("length_at"), use("length_before")),
+                            kit.greater(kit.subtract(use("length_at"), use("length_before")), builder.number(1e-12)),
+                            kit.divide(
+                                kit.subtract(use("length"), use("length_before")),
+                                kit.subtract(use("length_at"), use("length_before")),
                             ),
                             f64(0),
                         ),
                     ),
-                    kit.ret(
-                        kit.div(
-                            kit.add(kit.to_f64(kit.sub(use("j"), builder.number(1))), use("fraction")),
+                    kit.return_(
+                        kit.divide(
+                            kit.add(kit.to_f64(kit.subtract(use("j"), builder.number(1))), use("fraction")),
                             builder.number(SUBDIVISIONS),
                         )
                     ),
@@ -1678,7 +1741,7 @@ def module(builder):
         ),
     )
     # A sample appended to `out`: segment `i` at `u`, at arc length `s`.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_fill",
         ["spline", "segments", "i", "u", "s", "out"],
@@ -1689,16 +1752,16 @@ def module(builder):
             builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
             kit.for_(
                 "channel",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channels",
-                kit.m(
+                kit.call_method(
                     use("channel_values"),
                     "push",
                     kit.call("spline_channel", use("spline"), use("i"), use("u"), use("channel")),
                 ),
             ),
-            kit.m(
+            kit.call_method(
                 use("out"),
                 "push",
                 kit.call(
@@ -1717,38 +1780,42 @@ def module(builder):
                                 use("u"),
                             ),
                         ),
-                        entry("channels", kit.m(use("channel_values"), "move", builder.tuple())),
+                        entry("channels", kit.call_method(use("channel_values"), "move", builder.tuple())),
                     ),
                 ),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_sample",
         ["spline", "segments", "spacing", "out"],
         ["spline_ref", "segments_ref", "t_f64", "samples_mut"],
         "t_void",
         builder.sequence(
-            kit.m(use("out"), "clear", builder.tuple()),
+            kit.call_method(use("out"), "clear", builder.tuple()),
             builder.let(
-                "segment_count", builder.module_builder.as_(builder.field(use("segments"), "len"), kit.lo("t_usize"))
+                "segment_count",
+                builder.module_builder.as_(builder.field(use("segments"), "len"), kit.lower_use("t_usize")),
             ),
-            kit.if_(kit.eq(use("segment_count"), builder.number(0)), kit.ret()),
+            kit.if_(kit.equal(use("segment_count"), builder.number(0)), kit.return_()),
             builder.let("base", f64(0)),
             builder.let("next", f64(0)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 use("segment_count"),
                 "segments",
                 builder.let("segment_length", length_entry(use("segments"), use("i"), builder.number(SUBDIVISIONS))),
                 kit.loop(
                     "inside",
-                    kit.if_(kit.ge(kit.sub(use("next"), use("base")), use("segment_length")), kit.brk("inside")),
+                    kit.if_(
+                        kit.greater_equal(kit.subtract(use("next"), use("base")), use("segment_length")),
+                        kit.break_("inside"),
+                    ),
                     builder.let(
                         "u",
-                        kit.call("spline_parameter", use("segments"), use("i"), kit.sub(use("next"), use("base"))),
+                        kit.call("spline_parameter", use("segments"), use("i"), kit.subtract(use("next"), use("base"))),
                     ),
                     kit.call(
                         "spline_fill",
@@ -1768,7 +1835,7 @@ def module(builder):
                 "spline_fill",
                 use("spline"),
                 use("segments"),
-                kit.sub(use("segment_count"), builder.number(1)),
+                kit.subtract(use("segment_count"), builder.number(1)),
                 f64(1),
                 use("base"),
                 use("out"),
@@ -1777,7 +1844,7 @@ def module(builder):
     )
 
     # --- editing ---
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_nearest_node",
         ["spline", "x", "y"],
@@ -1785,26 +1852,26 @@ def module(builder):
         "option_usize_type",
         builder.sequence(
             builder.let("best", f64(1e300)),
-            builder.let("found", kit.b(False)),
-            builder.let("best_index", kit.num(0, "t_usize")),
+            builder.let("found", kit.boolean(False)),
+            builder.let("best_index", kit.number(0, "t_usize")),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 kit.call("spline_count", use("spline")),
                 "nodes",
                 builder.let(
                     "distance",
                     math_call(
                         "m_hypot",
-                        kit.sub(node_x(use("spline"), use("i")), use("x")),
-                        kit.sub(node_y(use("spline"), use("i")), use("y")),
+                        kit.subtract(node_x(use("spline"), use("i")), use("x")),
+                        kit.subtract(node_y(use("spline"), use("i")), use("y")),
                     ),
                 ),
                 kit.if_(
-                    kit.lt(use("distance"), use("best")),
+                    kit.less(use("distance"), use("best")),
                     assign("best", use("distance")),
                     assign("best_index", use("i")),
-                    assign("found", kit.b(True)),
+                    assign("found", kit.boolean(True)),
                 ),
             ),
             builder.return_(
@@ -1814,7 +1881,7 @@ def module(builder):
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_nearest_segment",
         ["segments", "x", "y"],
@@ -1822,39 +1889,39 @@ def module(builder):
         "nearest_option_type",
         builder.sequence(
             builder.let("best", f64(1e300)),
-            builder.let("found", kit.b(False)),
-            builder.let("best_index", kit.num(0, "t_usize")),
+            builder.let("found", kit.boolean(False)),
+            builder.let("best_index", kit.number(0, "t_usize")),
             builder.let("best_parameter", f64(0)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(use("segments"), "len"),
                 "segments",
                 kit.for_(
                     "j",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     builder.number(SUBDIVISIONS + 1),
                     "steps",
-                    builder.let("u", kit.div(kit.to_f64(use("j")), builder.number(SUBDIVISIONS))),
+                    builder.let("u", kit.divide(kit.to_f64(use("j")), builder.number(SUBDIVISIONS))),
                     builder.let("point", kit.call("spline_point", use("segments"), use("i"), use("u"))),
                     builder.let(
                         "distance",
                         math_call(
                             "m_hypot",
-                            kit.sub(builder.field(use("point"), "x"), use("x")),
-                            kit.sub(builder.field(use("point"), "y"), use("y")),
+                            kit.subtract(builder.field(use("point"), "x"), use("x")),
+                            kit.subtract(builder.field(use("point"), "y"), use("y")),
                         ),
                     ),
                     kit.if_(
-                        kit.lt(use("distance"), use("best")),
+                        kit.less(use("distance"), use("best")),
                         assign("best", use("distance")),
                         assign("best_index", use("i")),
                         assign("best_parameter", use("u")),
-                        assign("found", kit.b(True)),
+                        assign("found", kit.boolean(True)),
                     ),
                 ),
             ),
-            kit.if_(kit.not_(use("found")), kit.ret(kit.call("nearest_option_none"))),
+            kit.if_(kit.not_(use("found")), kit.return_(kit.call("nearest_option_none"))),
             # the scan's best sample is within a step of the nearest point: Newton's method on the derivative of the
             # squared distance, g(u) = (P - X) . P', from there (kept within that step; the distance itself is flat
             # to second order at the minimum, so minimising it cannot resolve past the square root of the precision)
@@ -1865,15 +1932,15 @@ def module(builder):
             builder.let(
                 "low",
                 kit.if_else(
-                    kit.gt(use("best_parameter"), f64(1 / SUBDIVISIONS)),
-                    kit.sub(use("best_parameter"), f64(1 / SUBDIVISIONS)),
+                    kit.greater(use("best_parameter"), f64(1 / SUBDIVISIONS)),
+                    kit.subtract(use("best_parameter"), f64(1 / SUBDIVISIONS)),
                     f64(0),
                 ),
             ),
             builder.let(
                 "high",
                 kit.if_else(
-                    kit.lt(use("best_parameter"), f64(1 - 1 / SUBDIVISIONS)),
+                    kit.less(use("best_parameter"), f64(1 - 1 / SUBDIVISIONS)),
                     kit.add(use("best_parameter"), f64(1 / SUBDIVISIONS)),
                     f64(1),
                 ),
@@ -1885,11 +1952,11 @@ def module(builder):
                 "newton",
                 builder.let(
                     "offset_x",
-                    kit.sub(bezier(use("x0"), use("x1"), use("x2"), use("x3"), use("best_parameter")), use("x")),
+                    kit.subtract(bezier(use("x0"), use("x1"), use("x2"), use("x3"), use("best_parameter")), use("x")),
                 ),
                 builder.let(
                     "offset_y",
-                    kit.sub(bezier(use("y0"), use("y1"), use("y2"), use("y3"), use("best_parameter")), use("y")),
+                    kit.subtract(bezier(use("y0"), use("y1"), use("y2"), use("y3"), use("best_parameter")), use("y")),
                 ),
                 builder.let(
                     "derivative_x", bezier_derivative(use("x0"), use("x1"), use("x2"), use("x3"), use("best_parameter"))
@@ -1908,28 +1975,29 @@ def module(builder):
                 builder.let(
                     "gradient",
                     kit.add(
-                        kit.mul(use("offset_x"), use("derivative_x")), kit.mul(use("offset_y"), use("derivative_y"))
+                        kit.multiply(use("offset_x"), use("derivative_x")),
+                        kit.multiply(use("offset_y"), use("derivative_y")),
                     ),
                 ),
                 builder.let(
                     "gradient_slope",
                     kit.add(
                         kit.add(
-                            kit.mul(use("derivative_x"), use("derivative_x")),
-                            kit.mul(use("derivative_y"), use("derivative_y")),
+                            kit.multiply(use("derivative_x"), use("derivative_x")),
+                            kit.multiply(use("derivative_y"), use("derivative_y")),
                         ),
                         kit.add(
-                            kit.mul(use("offset_x"), use("second_derivative_x")),
-                            kit.mul(use("offset_y"), use("second_derivative_y")),
+                            kit.multiply(use("offset_x"), use("second_derivative_x")),
+                            kit.multiply(use("offset_y"), use("second_derivative_y")),
                         ),
                     ),
                 ),
-                kit.if_(kit.not_(kit.gt(use("gradient_slope"), f64(0))), kit.brk("newton")),
+                kit.if_(kit.not_(kit.greater(use("gradient_slope"), f64(0))), kit.break_("newton")),
                 assign(
                     "best_parameter",
                     math_call(
                         "m_clamp",
-                        kit.sub(use("best_parameter"), kit.div(use("gradient"), use("gradient_slope"))),
+                        kit.subtract(use("best_parameter"), kit.divide(use("gradient"), use("gradient_slope"))),
                         use("low"),
                         use("high"),
                     ),
@@ -1946,7 +2014,7 @@ def module(builder):
     # channel values, the time interpolated, the geometry and interpolations of node `segment_index`; a Bézier segment
     # keeps its curve (the two pieces are de Casteljau's halves, so the handles of both ends change), any other gets
     # tangent handles a sixth of the segment long (used when it is made a Bézier). The caller prepares again.
-    kit.dep(
+    kit.dependency(
         statements,
         "spline_split",
         ["spline", "segments", "segment_index", "u"],
@@ -1973,7 +2041,7 @@ def module(builder):
             ),
             builder.let("inserted_geometry", node_field(use("spline"), "geometry", use("segment_index"))),
             builder.let(
-                "is_bezier", kit.eq(use("inserted_geometry"), component.constant(builder, kit, "geometry", "bezier"))
+                "is_bezier", kit.equal(use("inserted_geometry"), component.constant(builder, kit, "geometry", "bezier"))
             ),
             # the Bézier control points and de Casteljau's points at u (read before the insertion shifts the nodes)
             *[builder.let("control_0_" + axis, node_field(use("spline"), axis, use("segment_index"))) for axis in "xy"],
@@ -2036,10 +2104,10 @@ def module(builder):
             builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
             kit.for_(
                 "channel",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channel_values",
-                kit.m(
+                kit.call_method(
                     use("channel_values"),
                     "push",
                     kit.call("spline_channel", use("spline"), use("segment_index"), use("u"), use("channel")),
@@ -2052,12 +2120,12 @@ def module(builder):
             kit.set(node_field(use("spline"), "geometry", use("inserted_index")), use("inserted_geometry")),
             kit.for_(
                 "channel",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 field_of(use("spline"), "channel_count"),
                 "channel_set",
                 kit.set(
                     channel_place(use("spline"), use("inserted_index"), use("channel")),
-                    kit.m(use("channel_values"), "at", use("channel")),
+                    kit.call_method(use("channel_values"), "at", use("channel")),
                 ),
                 kit.set(
                     interpolation_place(use("spline"), use("inserted_index"), use("channel")),
@@ -2069,21 +2137,21 @@ def module(builder):
                 *[
                     kit.set(
                         node_field(use("spline"), "handle_out_" + axis, use("segment_index")),
-                        kit.sub(use("left_handle_" + axis), use("control_0_" + axis)),
+                        kit.subtract(use("left_handle_" + axis), use("control_0_" + axis)),
                     )
                     for axis in "xy"
                 ],
                 *[
                     kit.set(
                         node_field(use("spline"), "handle_in_" + axis, use("inserted_index")),
-                        kit.sub(use("left_inner_" + axis), use("split_" + axis)),
+                        kit.subtract(use("left_inner_" + axis), use("split_" + axis)),
                     )
                     for axis in "xy"
                 ],
                 *[
                     kit.set(
                         node_field(use("spline"), "handle_out_" + axis, use("inserted_index")),
-                        kit.sub(use("right_inner_" + axis), use("split_" + axis)),
+                        kit.subtract(use("right_inner_" + axis), use("split_" + axis)),
                     )
                     for axis in "xy"
                 ],
@@ -2092,7 +2160,7 @@ def module(builder):
                         node_field(
                             use("spline"), "handle_in_" + axis, kit.add(use("inserted_index"), builder.number(1))
                         ),
-                        kit.sub(use("right_handle_" + axis), use("control_3_" + axis)),
+                        kit.subtract(use("right_handle_" + axis), use("control_3_" + axis)),
                     )
                     for axis in "xy"
                 ],
@@ -2101,19 +2169,19 @@ def module(builder):
                 kit.not_(use("is_bezier")),
                 kit.set(
                     node_field(use("spline"), "handle_in_x", use("inserted_index")),
-                    kit.mul(use("tangent_x"), kit.div(use("segment_length"), builder.number(-6))),
+                    kit.multiply(use("tangent_x"), kit.divide(use("segment_length"), builder.number(-6))),
                 ),
                 kit.set(
                     node_field(use("spline"), "handle_in_y", use("inserted_index")),
-                    kit.mul(use("tangent_y"), kit.div(use("segment_length"), builder.number(-6))),
+                    kit.multiply(use("tangent_y"), kit.divide(use("segment_length"), builder.number(-6))),
                 ),
                 kit.set(
                     node_field(use("spline"), "handle_out_x", use("inserted_index")),
-                    kit.mul(use("tangent_x"), kit.div(use("segment_length"), builder.number(6))),
+                    kit.multiply(use("tangent_x"), kit.divide(use("segment_length"), builder.number(6))),
                 ),
                 kit.set(
                     node_field(use("spline"), "handle_out_y", use("inserted_index")),
-                    kit.mul(use("tangent_y"), kit.div(use("segment_length"), builder.number(6))),
+                    kit.multiply(use("tangent_y"), kit.divide(use("segment_length"), builder.number(6))),
                 ),
             ),
         ),

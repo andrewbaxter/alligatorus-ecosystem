@@ -241,7 +241,7 @@ META_EXPORTS = ["meta_t", "meta_other", "meta_new"]
 FUNCTION_KEY_EXPORTS = ["fn_key", "dep_key", "key_fn", "fnptr_dep_keys", "fnkey_t"]
 
 
-def render_t(builder, metadata_type, *extra):
+def render_type(builder, metadata_type, *extra):
     """A render's type (`ir`, `libs`, `meta` of `meta_t`, `frames`), with the fields `extra` after them."""
     return builder.record(
         builder.entry("ir", string_type(builder)),
@@ -5462,11 +5462,14 @@ def _llvm_module_render(builder, statements):
         "llvm_module",
         "render",
         builder.tuple(),
-        builder.call(builder.module_builder.types_eresult(), render_t(builder, object_type(builder, "metadata"))),
+        builder.call(builder.module_builder.types_eresult(), render_type(builder, object_type(builder, "metadata"))),
         body(
             builder,
             *target_mb.render_gather(
-                builder, "unit_needs", "compiled_function", render_t(builder, lowered_object_type(builder, "metadata"))
+                builder,
+                "unit_needs",
+                "compiled_function",
+                render_type(builder, lowered_object_type(builder, "metadata")),
             ),
             # the other builders' items, merged into this module's: structs through `use_struct` (declaring the
             # nested ones first), globals and constants by symbol, externs and libs by key
@@ -5776,7 +5779,7 @@ def _llvm_module_render(builder, statements):
             builder.foreach(builder.use("out"), "line", push(builder, builder.use("all"), builder.use("line"))),
             builder.return_(
                 builder.eresult_ok(
-                    render_t(builder, lowered_object_type(builder, "metadata")),
+                    render_type(builder, lowered_object_type(builder, "metadata")),
                     builder.record(
                         builder.entry(
                             "ir", builder.concatenate(builder.join(builder.use("all"), "\n"), builder.string("\n"))
@@ -16708,7 +16711,8 @@ def module(builder):
             # (`target_mb.module_must`)
             builder.option_type_some(
                 builder.call(
-                    builder.module_builder.types_eresult(), render_t(builder, builder.field(builder.use("k"), "meta_t"))
+                    builder.module_builder.types_eresult(),
+                    render_type(builder, builder.field(builder.use("k"), "meta_t")),
                 )
             ),
             builder.module_builder.option_none_type(),

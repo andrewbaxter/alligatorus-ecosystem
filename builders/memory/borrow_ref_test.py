@@ -17,7 +17,7 @@ number of the first check that failed:
 
 from .. import target_mb
 
-from ..llvm.app import typed_func_dep
+from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
 
 
@@ -61,7 +61,7 @@ def module(builder):
         )
 
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             library,
             "destroy",
@@ -164,7 +164,7 @@ def module(builder):
         )
 
     def function_dependency(name, parameters, types, result_type, body_):
-        top.append(typed_func_dep(builder, library, name, parameters, types, result_type, body_))
+        top.append(typed_function_dependency(builder, library, name, parameters, types, result_type, body_))
 
     function_dependency(
         "set_value",

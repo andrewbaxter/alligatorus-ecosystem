@@ -17,7 +17,7 @@ The expected output comes from a C reference using `long double` and the same in
 
 from ..core import values
 from ..root_mode import APP, root_mode_finish
-from .app import llvm_setup, main_func
+from .app import llvm_setup, main_function
 from .. import target_mb
 from . import llvm_x86_64
 
@@ -482,7 +482,7 @@ def module(builder, mode=APP):
     )
     show("i64+f80", call("integer_mix", big, f80(builder.number(0.5))))
     body.append(builder.return_(builder.number(0)))
-    top.append(main_func(builder, "llvm_module", "main_fn_t", builder.sequence(*body)))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", builder.sequence(*body)))
     top.append(
         root_mode_finish(
             APP if mode == ERROR_CORE else mode, builder, builder.use("platform"), builder.use("llvm_module")

@@ -8,25 +8,25 @@ of failed checks (9).
 """
 
 from .. import target_mb
-from ..llvm.app import AppTest, typed_func_dep
+from ..llvm.app import AppTest, typed_function_dependency
 
 
 def module(builder):
     app = AppTest(builder)
-    app.prim("void")
-    app.ptr("t_pointer_void", "t_void")
-    app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
+    app.primitive("void")
+    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("t_pi32", "t_i32")
+    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
     app.block("count", "t_i32")
-    check = app.lower()
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
-    library = builder.use(app.lib)
+    lower_use = app.lower_use
+    library = builder.use(app.target)
     top.append(builder.let("iface", builder.import_local("iface", "iface-tagged-llvm.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
 
     def function_dependency(name, parameters, parameter_types, result, body):
-        return typed_func_dep(builder, library, name, parameters, parameter_types, result, body)
+        return typed_function_dependency(builder, library, name, parameters, parameter_types, result, body)
 
     def cell():
         return target_mb.pointer_at(

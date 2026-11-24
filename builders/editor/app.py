@@ -109,7 +109,7 @@ class App:
         )
         statements.append(builder.let("editor", builder.import_local("editor", EDITOR_FILE)))
         for name, (parameters, result) in FUNCTION_TYPES.items():
-            statements.append(builder.let(name, kit.fn_t(parameters, result)))
+            statements.append(builder.let(name, kit.function_type(parameters, result)))
         for name in HOST:
             statements.append(
                 builder.let(name + "_type", builder.field(builder.field(builder.use("editor"), "function_types"), name))
@@ -127,7 +127,7 @@ class App:
         # the file protocol's status (`on_fs`)
         component.enum(builder, statements, "file_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
-        statements.append(builder.let("function_start_type", kit.fn_t(["element_type"], "t_void")))
+        statements.append(builder.let("function_start_type", kit.function_type(["element_type"], "t_void")))
         self.statements = statements
         self.text("app_document_name", doc_name)
         self.text("app_document_key", doc_key)
@@ -256,13 +256,13 @@ class App:
         what `fs_write` was given)."""
         builder = self.builder
         kit = self.kit
-        known = kit.b(False)
+        known = kit.boolean(False)
         for _, request_tag in self.file_requests:
-            known = kit.or_(known, kit.eq(tag, builder.number(request_tag)))
+            known = kit.or_(known, kit.equal(tag, builder.number(request_tag)))
         out = component.constant(builder, kit, "file_request", self.file_requests[-1][0])
         for name, request_tag in reversed(self.file_requests[:-1]):
             out = kit.if_else(
-                kit.eq(tag, builder.number(request_tag)), component.constant(builder, kit, "file_request", name), out
+                kit.equal(tag, builder.number(request_tag)), component.constant(builder, kit, "file_request", name), out
             )
         return [kit.if_(kit.not_(known), component.trap(builder)), builder.let("request", out)]
 
@@ -274,7 +274,7 @@ class App:
         builder = self.builder
         use = builder.use
         for method, param, param_type, body_ in methods:
-            self.kit.dep(
+            self.kit.dependency(
                 self.module_statements,
                 name + "_" + method,
                 ["self", param],
@@ -308,7 +308,7 @@ class App:
 
     def export(self, name, parameters, function_type, body_):
         """An export `name` of the editor's own (parameter names, the binding name of its function type); its body is
-        labeled `fn` (kit.ret). Defined by `finish`, after the protocol's."""
+        labeled `fn` (kit.return_). Defined by `finish`, after the protocol's."""
         self.exports.append((name, parameters, function_type, body_))
 
     def _export(self, name, parameters, function_type, body_):
@@ -342,15 +342,15 @@ class App:
         return [
             entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
             entry("ty", builder.use(function_type)),
-            entry("body", builder.stage(self.kit.fn_body([body_]))),
+            entry("body", builder.stage(self.kit.function_body([body_]))),
         ]
 
     def closure(self, name, callable_type, param, body_, owned):
         """A closure `name` without captures of the signature `callable_type`, its body seeing the argument as
-        `param` (moved into it when `owned`; labeled `fn`: kit.ret); `closure(name)` is its callable.
+        `param` (moved into it when `owned`; labeled `fn`: kit.return_); `closure(name)` is its callable.
         """
         builder = self.builder
-        argument = self.kit.m(builder.use("arg"), "move", builder.tuple()) if owned else builder.use("arg")
+        argument = self.kit.call_method(builder.use("arg"), "move", builder.tuple()) if owned else builder.use("arg")
         self.module_statements.append(
             builder.let(
                 name + "_closure",
@@ -365,7 +365,7 @@ class App:
                                 builder.stage(
                                     builder.sequence(
                                         builder.let(param, argument),
-                                        self.with_app(self.kit.fn_body([body_])),
+                                        self.with_app(self.kit.function_body([body_])),
                                     )
                                 ),
                             ),
@@ -387,7 +387,7 @@ class App:
     def handler(self, name):
         """A fresh owned closure of the handler `name` (`event`), for a control or a component."""
         builder = self.builder
-        return builder.call(self.kit.lo(name + "_closure"), builder.record())
+        return builder.call(self.kit.lower_use(name + "_closure"), builder.record())
 
     def frame(self, body_):
         """The handler `frame(time)` run on each animation frame editor-ui.atz was asked for (`invalidate`: every
@@ -413,18 +413,18 @@ class App:
         fin = self._module()
         self.top_level = fin
         own_values = [
-            entry("store", kit.m(use("store"), "move", builder.tuple())),
-            entry("root", kit.m(use("root"), "move", builder.tuple())),
+            entry("store", kit.call_method(use("store"), "move", builder.tuple())),
+            entry("root", kit.call_method(use("root"), "move", builder.tuple())),
             entry("document_copy", kit.call("bytes_new", builder.tuple())),
         ]
         self.entry(
             ["root_handle"],
             "function_start_type",
             builder.sequence(
-                builder.let("root", kit.m(use("root_handle"), "move", builder.tuple())),
+                builder.let("root", kit.call_method(use("root_handle"), "move", builder.tuple())),
                 self.ui_call("init", use("root")),
-                builder.let("store", kit.lib("state", "store_new")),
-                builder.let("frame_closure_value", builder.call(kit.lo("frame_closure"), builder.record())),
+                builder.let("store", kit.library_call("state", "store_new")),
+                builder.let("frame_closure_value", builder.call(kit.lower_use("frame_closure"), builder.record())),
                 # the editor's statements, in this scope: their bindings are the record's field values
                 *(start["variant"]["seq"] if "seq" in start["variant"] else [start]),
                 builder.let(
@@ -437,12 +437,15 @@ class App:
                         ),
                     ),
                 ),
-                kit.set(self.cell(), kit.call("app_option_some", kit.m(use("app_record"), "move", builder.tuple()))),
+                kit.set(
+                    self.cell(),
+                    kit.call("app_option_some", kit.call_method(use("app_record"), "move", builder.tuple())),
+                ),
                 kit.call(
                     "doc_open", *self.text_arguments("app_document_name"), *self.text_arguments("app_document_key")
                 ),
                 # the frame handler, owned by editor-ui's frame state until `stop`
-                self.ui_call("frame_set", kit.m(use("frame_closure_value"), "move", builder.tuple())),
+                self.ui_call("frame_set", kit.call_method(use("frame_closure_value"), "move", builder.tuple())),
                 self.ui_call("invalidate"),
             ),
         )
@@ -461,22 +464,24 @@ class App:
             "alloc",
             ["size"],
             "function_allocate_type",
-            builder.return_(kit.lib("memory", "memory_allocate", use("size"))),
+            builder.return_(kit.library_call("memory", "memory_allocate", use("size"))),
         )
         self._export(
             "doc_ptr",
             [],
             "function_return_pointer_type",
             self.with_app(
-                kit.set(self.field("document_copy"), kit.lib("state", "store_document", self.store())),
-                kit.ret(kit.val(builder.field(kit.bytes_str(self.field("document_copy")), "data"), "t_pu8")),
+                kit.set(self.field("document_copy"), kit.library_call("state", "store_document", self.store())),
+                kit.return_(
+                    kit.value_copy(builder.field(kit.bytes_string(self.field("document_copy")), "data"), "t_pu8")
+                ),
             ),
         )
         self._export(
             "doc_len",
             [],
             "function_return_length_type",
-            self.with_app(kit.ret(kit.val(builder.field(self.field("document_copy"), "len"), "t_usize"))),
+            self.with_app(kit.return_(kit.value_copy(builder.field(self.field("document_copy"), "len"), "t_usize"))),
         )
         self._export(
             "on_doc",
@@ -484,7 +489,7 @@ class App:
             "function_document_type",
             self.with_app(
                 *self.host_text("text"),
-                kit.lib(
+                kit.library_call(
                     "state",
                     "store_load",
                     self.store(),
@@ -500,12 +505,12 @@ class App:
             "function_level_type",
             self.with_app(
                 *self.host_text("text"),
-                kit.lib(
+                kit.library_call(
                     "state",
                     "store_level",
                     self.store(),
                     use("text"),
-                    kit.ne(use("redo"), builder.number(0)),
+                    kit.not_equal(use("redo"), builder.number(0)),
                 ),
                 sync,
                 self.ui_call("invalidate"),
@@ -519,7 +524,9 @@ class App:
                 *self.file_status_of(use("status_integer")),
                 *(self.file_request_of(use("request_tag")) if self.file_requests else []),
                 file_reply,
-                kit.if_(kit.not_(kit.is_null(use("pointer"))), kit.lib("memory", "memory_free", use("pointer"))),
+                kit.if_(
+                    kit.not_(kit.is_null(use("pointer"))), kit.library_call("memory", "memory_free", use("pointer"))
+                ),
                 self.ui_call("invalidate"),
             ),
         )
@@ -545,8 +552,8 @@ class App:
         builder, kit = self.builder, self.kit
         return [
             builder.let(name, kit.call("bytes_new", builder.tuple())),
-            kit.m(builder.use(name), "extend", kit.str_of(builder.use("pointer"), builder.use("length"))),
-            kit.lib("memory", "memory_free", builder.use("pointer")),
+            kit.call_method(builder.use(name), "extend", kit.string_of(builder.use("pointer"), builder.use("length"))),
+            kit.library_call("memory", "memory_free", builder.use("pointer")),
         ]
 
     def file_status_of(self, status_integer):
@@ -560,13 +567,13 @@ class App:
 
         return [
             kit.if_(
-                kit.or_(kit.lt(status_integer, builder.number(0)), kit.gt(status_integer, builder.number(1))),
+                kit.or_(kit.less(status_integer, builder.number(0)), kit.greater(status_integer, builder.number(1))),
                 component.trap(builder),
             ),
             builder.let(
                 "status",
                 kit.if_else(
-                    kit.eq(status_integer, builder.number(0)), status_constant("ok"), status_constant("failed")
+                    kit.equal(status_integer, builder.number(0)), status_constant("ok"), status_constant("failed")
                 ),
             ),
         ]
@@ -574,7 +581,9 @@ class App:
     def cell(self):
         """The global cell's place: the option of the owned app record."""
         kit = self.kit
-        return self.builder.field(self.builder.module_builder.as_(kit.gptr("app_cell"), kit.lo("cell_raw")), "app")
+        return self.builder.field(
+            self.builder.module_builder.as_(kit.global_pointer("app_cell"), kit.lower_use("cell_raw")), "app"
+        )
 
     def with_app(self, *body):
         """A statement running `body` with the app record borrowed mutably as `__app` (`field`): a handler's or an
@@ -600,19 +609,19 @@ class App:
         component taking it (the upcast's result, owned)."""
         kit = self.kit
         assert self.implementations.count(name) == 1, name
-        return kit.call(name + "_upcast", kit.cast(kit.gptr("app_cell"), "t_pointer_void"))
+        return kit.call(name + "_upcast", kit.cast(kit.global_pointer("app_cell"), "t_pointer_void"))
 
     def string(self, name):
         """The text `name` as a `str` value."""
         kit = self.kit
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     def text_arguments(self, name):
         """The text `name` as (ptr(u8), usize) host-import arguments."""
-        return [self.kit.cstr(name), self.kit.clen(name)]
+        return [self.kit.c_string(name), self.kit.c_string_length(name)]
 
     def ui_call(self, function, *arguments):
-        return self.kit.lib("ui", function, *arguments)
+        return self.kit.library_call("ui", function, *arguments)
 
     def commit(self):
         """Commits the store's changes: an undo level for merman when anything changed."""
@@ -620,7 +629,7 @@ class App:
         kit = self.kit
         use = builder.use
         return kit.if_(
-            kit.lib("state", "store_commit", self.store()),
-            builder.let("level", kit.lib("state", "store_level_text", self.store())),
-            kit.call("doc_edit", *kit.sargs(kit.bytes_str(use("level")))),
+            kit.library_call("state", "store_commit", self.store()),
+            builder.let("level", kit.library_call("state", "store_level_text", self.store())),
+            kit.call("doc_edit", *kit.string_arguments(kit.bytes_string(use("level")))),
         )

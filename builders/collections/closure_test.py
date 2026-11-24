@@ -24,18 +24,18 @@ ERROR_STEPS = ["callback_binding", "callback_ref"]
 def module(builder, mode=APP):
     error_step = mode.removeprefix("error_") if mode.startswith("error_") else None
     app = AppTest(builder)
-    library = app.lib_v()
-    app.prim("void")
-    app.ptr("t_pointer_void", "t_void")
-    app.ptr("t_pi32", "t_i32")
+    library = app.target_use()
+    app.primitive("void")
+    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
-    app.fn_type("unary_function_type", ["t_pointer_void"], "t_void")
-    app.fn_type("double_function_type", ["t_pointer_void", "t_i32"], "t_i32")
+    app.function_type("unary_function_type", ["t_pointer_void"], "t_void")
+    app.function_type("double_function_type", ["t_pointer_void", "t_i32"], "t_i32")
     for name in CELLS:
         app.block(name, "t_i32")
-    check = app.lower()
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
+    lower_use = app.lower_use
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("closure", builder.import_local("closure", closure.FILE)))
 
@@ -51,7 +51,7 @@ def module(builder, mode=APP):
 
     def dependency(name, parameters, type_name, body):
         library_function_dependency(
-            builder, top, app.lib, name, parameters, builder.use(type_name), builder.sequence(*body)
+            builder, top, app.target, name, parameters, builder.use(type_name), builder.sequence(*body)
         )
 
     counter = cell(block("counter_cell"))

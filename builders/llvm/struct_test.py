@@ -16,7 +16,7 @@ BLOCKS = [
 
 def _types(builder, app):
     """The record types and the pointer types."""
-    lib = app.lib_v()
+    lib = app.target_use()
     app.let("ptr_cast", builder.field(lib, "ptr_cast"))
     app.let(
         "scalars_t",
@@ -50,7 +50,7 @@ def _types(builder, app):
         ),
     )
     for name in ["scalars_t", "nested_t", "tuple_field_t", "f64", "u8"]:
-        app.ptr("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
+        app.pointer_type("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
 
 
 def _checks(builder, lower_use, check):
@@ -157,10 +157,10 @@ def _checks(builder, lower_use, check):
 def module(builder):
     app = AppTest(builder)
     for primitive in ["i1", "f64", "u8"]:
-        app.prim(primitive)
-    app.ptr("t_pi32", "t_i32")
+        app.primitive(primitive)
+    app.pointer_type("t_pi32", "t_i32")
     _types(builder, app)
     for name, type_name in BLOCKS:
         app.block(name, type_name)
-    check = app.lower()
-    return app.finish(_checks(builder, app.lo, check))
+    check = app.top_start()
+    return app.finish(_checks(builder, app.lower_use, check))

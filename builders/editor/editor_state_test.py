@@ -12,10 +12,10 @@ def module(builder):
         use = builder.use
 
         def state_call(function, *arguments):
-            return kit.lib("state", function, *arguments)
+            return kit.library_call("state", function, *arguments)
 
         def json_call(function, *arguments):
-            return kit.lib("json", function, *arguments)
+            return kit.library_call("json", function, *arguments)
 
         def text(content):
             return kit.str_const(content)
@@ -27,8 +27,10 @@ def module(builder):
                 "buffer",
                 builder.sequence(
                     builder.let("__bytes", kit.call("bytes_new", builder.tuple())),
-                    kit.m(use("__bytes"), "extend", text(content)),
-                    builder.module_builder.return_to("buffer", kit.m(use("__bytes"), "move", builder.tuple())),
+                    kit.call_method(use("__bytes"), "extend", text(content)),
+                    builder.module_builder.return_to(
+                        "buffer", kit.call_method(use("__bytes"), "move", builder.tuple())
+                    ),
                 ),
             )
 
@@ -70,20 +72,22 @@ def module(builder):
             kit.check(state_call("store_commit", use("store"))),
             *document_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
             *level_is('[["a",3,null,[2]],["a",1,null,{"x":1}],["bb",2,null,"s"]]'),
-            kit.check(kit.eq(state_call("store_changed_count", use("store"), use("section_a")), builder.number(2))),
+            kit.check(kit.equal(state_call("store_changed_count", use("store"), use("section_a")), builder.number(2))),
             # changed ids are sorted
             kit.check(
-                kit.eq(
+                kit.equal(
                     state_call("store_changed_at", use("store"), use("section_a"), builder.number(0)), builder.number(1)
                 )
             ),
             state_call("store_changed_clear", use("store"), use("section_a")),
-            kit.check(kit.eq(state_call("store_changed_count", use("store"), use("section_a")), builder.number(0))),
-            kit.check(kit.eq(state_call("store_count", use("store"), use("section_a")), builder.number(2))),
+            kit.check(kit.equal(state_call("store_changed_count", use("store"), use("section_a")), builder.number(0))),
+            kit.check(kit.equal(state_call("store_count", use("store"), use("section_a")), builder.number(2))),
             kit.check(
-                kit.eq(state_call("store_id_at", use("store"), use("section_a"), builder.number(1)), builder.number(3))
+                kit.equal(
+                    state_call("store_id_at", use("store"), use("section_a"), builder.number(1)), builder.number(3)
+                )
             ),
-            kit.check(kit.eq(state_call("store_next_id", use("store"), use("section_a")), builder.number(4))),
+            kit.check(kit.equal(state_call("store_next_id", use("store"), use("section_a")), builder.number(4))),
             # Two changes of one entry are one change; a delete records its text before.
             put("section_a", 1, '{"x":5}'),
             put("section_a", 1, '{"x":2}'),
@@ -93,18 +97,18 @@ def module(builder):
             *level_is('[["a",1,{"x":1},{"x":2}],["a",3,[2],null]]'),
             builder.let("second_level", state_call("store_level_text", use("store"))),
             state_call("store_changed_clear", use("store"), use("section_a")),
-            state_call("store_level", use("store"), use("second_level"), kit.b(False)),
+            state_call("store_level", use("store"), use("second_level"), kit.boolean(False)),
             *document_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
-            kit.check(kit.eq(state_call("store_changed_count", use("store"), use("section_a")), builder.number(2))),
-            state_call("store_level", use("store"), use("second_level"), kit.b(True)),
+            kit.check(kit.equal(state_call("store_changed_count", use("store"), use("section_a")), builder.number(2))),
+            state_call("store_level", use("store"), use("second_level"), kit.boolean(True)),
             *document_is('{"a":{"1":{"x":2}},"bb":{"2":"s"}}'),
             kit.check(kit.not_(state_call("store_commit", use("store")))),
             # a level discards the edits pending since the last commit
             put("section_a", 1, '{"x":9}'),
-            state_call("store_level", use("store"), use("second_level"), kit.b(False)),
+            state_call("store_level", use("store"), use("second_level"), kit.boolean(False)),
             *document_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
             kit.check(kit.not_(state_call("store_commit", use("store")))),
-            state_call("store_level", use("store"), use("second_level"), kit.b(True)),
+            state_call("store_level", use("store"), use("second_level"), kit.boolean(True)),
             # A loaded document replaces everything (its values re-emitted compactly); a section nobody registered
             # stays as it is.
             builder.sequence(
@@ -113,16 +117,16 @@ def module(builder):
             ),
             *document_is('{"a":{"2":[1],"5":5},"bb":{},"zz":{"9":true}}'),
             kit.check(
-                kit.eq(
+                kit.equal(
                     has(state_call("store_get", use("store"), use("section_b"), builder.number(2))), builder.number(0)
                 )
             ),
             kit.check(
-                kit.eq(
+                kit.equal(
                     has(state_call("store_get", use("store"), use("section_a"), builder.number(5))), builder.number(1)
                 )
             ),
-            kit.check(kit.eq(state_call("store_changed_count", use("store"), use("section_b")), builder.number(1))),
+            kit.check(kit.equal(state_call("store_changed_count", use("store"), use("section_b")), builder.number(1))),
             builder.sequence(
                 builder.let("__loaded", buffer_of("")), state_call("store_load", use("store"), use("__loaded"))
             ),

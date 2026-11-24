@@ -52,12 +52,12 @@ def _bump_body(builder, cell):
 
 def module(builder):
     app = AppTest(builder)
-    app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
+    app.pointer_type("t_pi32", "t_i32")
+    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
     app.block("count", "t_i32")
-    app.fn_type("bump_function_type", [], "t_i32")
-    check = app.lower()
-    lower_use = app.lo
+    app.function_type("bump_function_type", [], "t_i32")
+    check = app.top_start()
+    lower_use = app.lower_use
     cell = target_mb.pointer_at(
         builder,
         target_mb.convert(
@@ -65,5 +65,5 @@ def module(builder):
         ),
         builder.number(0),
     )
-    app.func("bump", [], "bump_function_type", _bump_body(builder, cell))
+    app.function("bump", [], "bump_function_type", _bump_body(builder, cell))
     return app.finish(_checks(builder, lower_use, check, lower_use("bump")))

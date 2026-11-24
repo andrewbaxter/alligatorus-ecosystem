@@ -5,7 +5,7 @@ unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the st
 of failed checks (37)."""
 
 from .. import target_mb
-from ..llvm.app import AppTest, opt_ptr_value, typed_func_dep
+from ..llvm.app import AppTest, option_pointer_value, typed_function_dependency
 from ..memory.counted import adopt_block, malloc_block
 
 COUNT = 200
@@ -13,17 +13,17 @@ COUNT = 200
 
 def module(builder):
     app = AppTest(builder)
-    app.prim("void")
-    app.ptr("t_pointer_void", "t_void")
-    app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
+    app.primitive("void")
+    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("t_pi32", "t_i32")
+    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
     app.block("count", "t_i32")
-    check = app.lower()
+    check = app.top_start()
     app.sibling("map")
     app.sibling("set")
     top = app.top
-    lower_use = app.lo
-    library = builder.use(app.lib)
+    lower_use = app.lower_use
+    library = builder.use(app.target)
     top.append(builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")))
     top.append(
         builder.let(
@@ -50,7 +50,7 @@ def module(builder):
     # the owned block: its destroy counts into the cell (the block itself is a test's identity key, owned by several
     # keys in turn: the test frees it at the end)
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             library,
             "destroy",
@@ -111,7 +111,7 @@ def module(builder):
         return builder.module_builder.as_(builder.use(pointer), lower_use("block_ref_raw"))
 
     def got(map_binding, key):
-        return opt_ptr_value(builder, lower_use, method(map_binding, "get", key))
+        return option_pointer_value(builder, lower_use, method(map_binding, "get", key))
 
     owned = [
         builder.module_builder.set(cell(), builder.number(0)),

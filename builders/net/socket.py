@@ -160,7 +160,7 @@ def _functions(builder):
         ["bytes", "t_i32"],
         "socket",
         builder.let("host_bytes", builder.use("host")),
-        *scratch.cstr_copy(builder, "c_host", "host_bytes"),
+        *scratch.c_string_copy(builder, "c_host", "host_bytes"),
         builder.if_only(
             builder.not_(builder.use("c_host_whole")), _throw(builder, _raw_constant(builder, "eai_noname"))
         ),
@@ -262,7 +262,7 @@ def _functions(builder):
             ),
             _throw(builder, _raw_constant(builder, "enametoolong")),
         ),
-        *scratch.cstr_copy(builder, "c_path", "path_bytes"),
+        *scratch.c_string_copy(builder, "c_path", "path_bytes"),
         builder.if_only(
             builder.not_(builder.use("c_path_whole")), _throw(builder, _raw_constant(builder, "enametoolong"))
         ),

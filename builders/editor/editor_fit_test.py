@@ -26,22 +26,22 @@ def module(builder):
         use = builder.use
 
         def spline_call(function, *arguments):
-            return kit.lib("spline", function, *arguments)
+            return kit.library_call("spline", function, *arguments)
 
         def fit_call(function, *arguments):
-            return kit.lib("fit", function, *arguments)
+            return kit.library_call("fit", function, *arguments)
 
         def near(actual, expected, tolerance):
-            return kit.le(kit.fabs(kit.sub(actual, expected)), builder.number(tolerance))
+            return kit.less_equal(kit.fabs(kit.subtract(actual, expected)), builder.number(tolerance))
 
         def field_of(elements, name, i):
             """The field `name` of element `i` of the vec `elements` (samples)."""
-            return builder.field(kit.m(elements, "at", i), name)
+            return builder.field(kit.call_method(elements, "at", i), name)
 
         def node_field(spline, name, i):
             return builder.field(
                 builder.module_builder.as_(
-                    kit.m(builder.field(spline, "nodes"), "at", i),
+                    kit.call_method(builder.field(spline, "nodes"), "at", i),
                     builder.lower(builder.field(builder.use("spline"), "node_mut")),
                 ),
                 name,
@@ -64,8 +64,8 @@ def module(builder):
                 speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - time)
             out += [
                 builder.let("channel_values", kit.call("f64s_new", builder.tuple())),
-                *[kit.m(use("channel_values"), "push", kit.f64(value)) for value in [pressure, speed]],
-                kit.m(
+                *[kit.call_method(use("channel_values"), "push", kit.f64(value)) for value in [pressure, speed]],
+                kit.call_method(
                     use("track"),
                     "push",
                     builder.call(
@@ -74,7 +74,7 @@ def module(builder):
                             builder.entry("t", kit.f64(time)),
                             builder.entry("x", kit.f64(x)),
                             builder.entry("y", kit.f64(y)),
-                            builder.entry("channels", kit.m(use("channel_values"), "move", builder.tuple())),
+                            builder.entry("channels", kit.call_method(use("channel_values"), "move", builder.tuple())),
                         ),
                     ),
                 ),
@@ -82,8 +82,8 @@ def module(builder):
         out += [
             builder.let("fitted", spline_call("spline_new", builder.number(2))),
             fit_call("fit_spline", use("track"), builder.number(2), kit.f64(0.5), use("fitted")),
-            kit.check(kit.ge(spline_call("spline_count", use("fitted")), builder.number(3))),
-            kit.check(kit.le(spline_call("spline_count", use("fitted")), builder.number(20))),
+            kit.check(kit.greater_equal(spline_call("spline_count", use("fitted")), builder.number(3))),
+            kit.check(kit.less_equal(spline_call("spline_count", use("fitted")), builder.number(20))),
             kit.check(near(node_field(use("fitted"), "x", builder.number(0)), builder.number(50), 1.0)),
             kit.check(near(node_field(use("fitted"), "y", builder.number(0)), builder.number(0), 1.0)),
             spline_call("spline_prepare", use("fitted"), use("segments")),
@@ -92,14 +92,14 @@ def module(builder):
             builder.let("worst", kit.f64(0)),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 count(use("samples")),
                 "circle",
                 builder.let(
                     "offset",
                     kit.fabs(
-                        kit.sub(
-                            kit.lib(
+                        kit.subtract(
+                            kit.library_call(
                                 "math",
                                 "m_hypot",
                                 field_of(use("samples"), "x", use("i")),
@@ -109,10 +109,12 @@ def module(builder):
                         )
                     ),
                 ),
-                kit.if_(kit.gt(use("offset"), use("worst")), builder.module_builder.set(use("worst"), use("offset"))),
+                kit.if_(
+                    kit.greater(use("offset"), use("worst")), builder.module_builder.set(use("worst"), use("offset"))
+                ),
             ),
-            kit.check(kit.lt(use("worst"), builder.number(0.3))),
-            builder.let("mid", kit.div(count(use("samples")), builder.number(2))),
+            kit.check(kit.less(use("worst"), builder.number(0.3))),
+            builder.let("mid", kit.divide(count(use("samples")), builder.number(2))),
             kit.check(
                 near(
                     sample_channel_at(kit, builder, use("samples"), use("mid"), builder.number(0)),

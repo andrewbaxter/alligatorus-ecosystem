@@ -192,17 +192,17 @@ def module(builder):
     binding = builder.use
 
     def json_call(function, *arguments):
-        return kit.lib("json", function, *arguments)
+        return kit.library_call("json", function, *arguments)
 
     def types_call(function, *arguments):
-        return kit.lib("types", function, *arguments)
+        return kit.library_call("types", function, *arguments)
 
     def store_field(name):
         return builder.field(binding("store"), name)
 
     def section_at(i):
         """Section `i` (an index) of the store (a borrow of the record)."""
-        return kit.m(store_field("sections"), "at", i)
+        return kit.call_method(store_field("sections"), "at", i)
 
     def section_of_handle(handle):
         """The section of the handle `handle`."""
@@ -219,17 +219,17 @@ def module(builder):
 
     def bytes_copy(name, text):
         """Statements binding `name` to a new owned buffer holding the bytes of the `str` `text`."""
-        return [builder.let(name, new_bytes()), kit.m(binding(name), "extend", text)]
+        return [builder.let(name, new_bytes()), kit.call_method(binding(name), "extend", text)]
 
     def with_text(entry_map, id_, run):
         """A statement running `run(text)` with `text` the text of entry `id_` in the map `entry_map` as a `str` (an
         entry the order lists is in the map: a missing one traps). The arms are statements: a handle value merged
         through a match comes out as its representation."""
         return builder.match_of(
-            kit.m(entry_map, "get", id_),
+            kit.call_method(entry_map, "get", id_),
             "payload",
             None,
-            entry("some", run(kit.bytes_str(kit.at(binding("payload"), 0)))),
+            entry("some", run(kit.bytes_string(kit.at(binding("payload"), 0)))),
             entry("none", trap(builder)),
         )
 
@@ -237,7 +237,7 @@ def module(builder):
         """A statement running `run(entry_bytes)` with `entry_bytes` the `bytes` of entry `id_` in the map `entry_map`
         (its place there; a missing entry traps)."""
         return builder.match_of(
-            kit.m(entry_map, "get", id_),
+            kit.call_method(entry_map, "get", id_),
             "payload",
             None,
             entry("some", run(kit.at(binding("payload"), 0))),
@@ -247,7 +247,7 @@ def module(builder):
     def section_count():
         return builder.field(store_field("sections"), "len")
 
-    kit.dep(
+    kit.dependency(
         statements,
         "store_new",
         [],
@@ -265,22 +265,22 @@ def module(builder):
                     kit,
                     "store",
                     [
-                        (field_name, kit.m(binding(field_name), "move", builder.tuple()))
+                        (field_name, kit.call_method(binding(field_name), "move", builder.tuple()))
                         for field_name, _ in STORE_FIELDS
                     ],
                 )
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_share",
         ["store"],
         ["store_shared_ref"],
         "store_type",
-        builder.return_(builder.call(kit.lo("store_clone"), binding("store"))),
+        builder.return_(builder.call(kit.lower_use("store_clone"), binding("store"))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_section",
         ["store", "key"],
@@ -293,17 +293,17 @@ def module(builder):
             builder.let("pending", kit.call("pending_new", builder.tuple())),
             # the section keeps its own copy of the key: the caller's text may not outlive the store
             builder.let("key_bytes", kit.call("bytes_new", builder.tuple())),
-            kit.m(binding("key_bytes"), "extend", binding("key")),
-            kit.m(
+            kit.call_method(binding("key_bytes"), "extend", binding("key")),
+            kit.call_method(
                 store_field("sections"),
                 "push",
                 kit.call(
                     "section_record_make",
                     builder.record(
-                        entry("key", kit.m(binding("key_bytes"), "move", builder.tuple())),
-                        entry("entries", kit.m(binding("entries"), "move", builder.tuple())),
-                        entry("changed", kit.m(binding("changed"), "move", builder.tuple())),
-                        entry("pending", kit.m(binding("pending"), "move", builder.tuple())),
+                        entry("key", kit.call_method(binding("key_bytes"), "move", builder.tuple())),
+                        entry("entries", kit.call_method(binding("entries"), "move", builder.tuple())),
+                        entry("changed", kit.call_method(binding("changed"), "move", builder.tuple())),
+                        entry("pending", kit.call_method(binding("pending"), "move", builder.tuple())),
                     ),
                 ),
             ),
@@ -312,20 +312,21 @@ def module(builder):
     )
 
     def key_of(section_view):
-        return kit.bytes_str(builder.field(section_view, "key"))
+        return kit.bytes_string(builder.field(section_view, "key"))
 
     # The index of entry `id` in the section's order (ids ascending), none when missing.
-    kit.dep(
+    kit.dependency(
         statements,
         "store_find",
         ["store", "section", "id"],
         ["store_ref", "section_type", "t_i32"],
         "option_usize_type",
         builder.sequence(
-            *entries_of(binding("section")), builder.return_(kit.m(binding("entry_map"), "index_of", binding("id")))
+            *entries_of(binding("section")),
+            builder.return_(kit.call_method(binding("entry_map"), "index_of", binding("id"))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_mark",
         ["store", "section", "id"],
@@ -339,7 +340,7 @@ def module(builder):
         ),
     )
     # Sets entry `id` to `text` (a buffer the store takes); marks it changed.
-    kit.dep(
+    kit.dependency(
         statements,
         "store_set_raw",
         ["store", "section", "id", "text"],
@@ -348,15 +349,15 @@ def module(builder):
         builder.sequence(
             kit.call("store_mark", binding("store"), binding("section"), binding("id")),
             *entries_of(binding("section"), "mut"),
-            kit.m(
+            kit.call_method(
                 binding("entry_map"),
                 "put",
-                builder.tuple(binding("id"), kit.m(binding("text"), "move", builder.tuple())),
+                builder.tuple(binding("id"), kit.call_method(binding("text"), "move", builder.tuple())),
             ),
         ),
     )
     # Removes entry `id` (nothing for a missing one); marks it changed.
-    kit.dep(
+    kit.dependency(
         statements,
         "store_remove_raw",
         ["store", "section", "id"],
@@ -365,10 +366,10 @@ def module(builder):
         builder.sequence(
             kit.call("store_mark", binding("store"), binding("section"), binding("id")),
             *entries_of(binding("section"), "mut"),
-            builder.sequence(builder.let("gone", kit.m(binding("entry_map"), "remove", binding("id")))),
+            builder.sequence(builder.let("gone", kit.call_method(binding("entry_map"), "remove", binding("id")))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_get_inner",
         ["store", "section", "id"],
@@ -377,18 +378,18 @@ def module(builder):
         builder.sequence(
             *entries_of(binding("section")),
             builder.match_of(
-                kit.m(binding("entry_map"), "get", binding("id")),
+                kit.call_method(binding("entry_map"), "get", binding("id")),
                 "payload",
                 None,
                 entry(
                     "some",
-                    kit.ret(kit.call("option_string_some", kit.bytes_str(kit.at(binding("payload"), 0)))),
+                    kit.return_(kit.call("option_string_some", kit.bytes_string(kit.at(binding("payload"), 0)))),
                 ),
-                entry("none", kit.ret(kit.call("option_string_none", builder.tuple()))),
+                entry("none", kit.return_(kit.call("option_string_none", builder.tuple()))),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_changes_clear",
         ["store"],
@@ -397,12 +398,14 @@ def module(builder):
         builder.sequence(
             kit.for_(
                 "section_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 section_count(),
                 "section_loop",
-                kit.m(builder.field(section_at(binding("section_index")), "pending"), "clear", builder.tuple()),
+                kit.call_method(
+                    builder.field(section_at(binding("section_index")), "pending"), "clear", builder.tuple()
+                ),
             ),
-            kit.m(store_field("changes"), "clear", builder.tuple()),
+            kit.call_method(store_field("changes"), "clear", builder.tuple()),
         ),
     )
 
@@ -417,7 +420,7 @@ def module(builder):
                     "pending", kit.ref(builder.field(section_of_handle(binding("section")), "pending"), "pending")
                 ),
                 builder.match_of(
-                    kit.m(binding("pending"), "get", binding("id")),
+                    kit.call_method(binding("pending"), "get", binding("id")),
                     "payload",
                     None,
                     entry(
@@ -430,7 +433,7 @@ def module(builder):
                     entry("none", builder.sequence()),
                 ),
             ),
-            builder.let("at", kit.num(0, "t_usize")),
+            builder.let("at", kit.number(0, "t_usize")),
             builder.match_of(
                 binding("found"),
                 "found_index",
@@ -454,7 +457,7 @@ def module(builder):
                                         binding("old"),
                                         kit.call(
                                             "option_bytes_some",
-                                            kit.m(binding("before_bytes"), "move", builder.tuple()),
+                                            kit.call_method(binding("before_bytes"), "move", builder.tuple()),
                                         ),
                                     ),
                                 ),
@@ -463,7 +466,7 @@ def module(builder):
                         ),
                         builder.sequence(
                             builder.let("change_list", kit.mut(store_field("changes"), "changes")),
-                            kit.m(
+                            kit.call_method(
                                 binding("change_list"),
                                 "push",
                                 kit.call(
@@ -477,7 +480,8 @@ def module(builder):
                                 ),
                             ),
                             builder.module_builder.set(
-                                binding("at"), kit.sub(builder.field(binding("change_list"), "len"), builder.number(1))
+                                binding("at"),
+                                kit.subtract(builder.field(binding("change_list"), "len"), builder.number(1)),
                             ),
                         ),
                         builder.sequence(
@@ -485,20 +489,24 @@ def module(builder):
                                 "pending",
                                 kit.mut(builder.field(section_of_handle(binding("section")), "pending"), "pending"),
                             ),
-                            kit.m(binding("pending"), "put", builder.tuple(binding("id"), binding("at"))),
+                            kit.call_method(binding("pending"), "put", builder.tuple(binding("id"), binding("at"))),
                         ),
                     ),
                 ),
             ),
             builder.sequence(
                 builder.let("change_list", kit.mut(store_field("changes"), "changes")),
-                builder.let("current_change", kit.mut(kit.m(binding("change_list"), "at", binding("at")), "change")),
+                builder.let(
+                    "current_change", kit.mut(kit.call_method(binding("change_list"), "at", binding("at")), "change")
+                ),
                 *(
                     [
                         *bytes_copy("after_bytes", after_text),
                         kit.set(
                             builder.field(binding("current_change"), "after"),
-                            kit.call("option_bytes_some", kit.m(binding("after_bytes"), "move", builder.tuple())),
+                            kit.call(
+                                "option_bytes_some", kit.call_method(binding("after_bytes"), "move", builder.tuple())
+                            ),
                         ),
                     ]
                     if after_text is not None
@@ -509,7 +517,7 @@ def module(builder):
         ]
 
     # Records a change of entry `id`, then sets it to `text` (taken).
-    kit.dep(
+    kit.dependency(
         statements,
         "store_change",
         ["store", "section", "id", "text"],
@@ -517,19 +525,19 @@ def module(builder):
         "t_void",
         builder.sequence(
             *change_recorded(
-                kit.bytes_str(binding("text")),
+                kit.bytes_string(binding("text")),
                 kit.call(
                     "store_set_raw",
                     binding("store"),
                     binding("section"),
                     binding("id"),
-                    kit.m(binding("text"), "move", builder.tuple()),
+                    kit.call_method(binding("text"), "move", builder.tuple()),
                 ),
             )
         ),
     )
     # Records a change of entry `id`, then removes it.
-    kit.dep(
+    kit.dependency(
         statements,
         "store_change_delete",
         ["store", "section", "id"],
@@ -539,24 +547,24 @@ def module(builder):
             *change_recorded(None, kit.call("store_remove_raw", binding("store"), binding("section"), binding("id")))
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_put",
         ["store", "section", "id", "text"],
         ["store_mut", "section_type", "t_i32", "bytes_ref"],
         "t_void",
         builder.sequence(
-            *bytes_copy("copy", kit.bytes_str(binding("text"))),
+            *bytes_copy("copy", kit.bytes_string(binding("text"))),
             kit.call(
                 "store_change",
                 binding("store"),
                 binding("section"),
                 binding("id"),
-                kit.m(binding("copy"), "move", builder.tuple()),
+                kit.call_method(binding("copy"), "move", builder.tuple()),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_delete",
         ["store", "section", "id"],
@@ -567,31 +575,35 @@ def module(builder):
                 kit.call("store_find", binding("store"), binding("section"), binding("id")),
                 "_",
                 None,
-                entry("none", kit.ret()),
+                entry("none", kit.return_()),
                 entry("some", builder.sequence()),
             ),
             kit.call("store_change_delete", binding("store"), binding("section"), binding("id")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_count",
         ["store", "section"],
         ["store_ref", "section_type"],
         "t_usize",
         builder.return_(
-            kit.val(builder.field(builder.field(section_of_handle(binding("section")), "entries"), "len"), "t_usize")
+            kit.value_copy(
+                builder.field(builder.field(section_of_handle(binding("section")), "entries"), "len"), "t_usize"
+            )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_id_at",
         ["store", "section", "i"],
         ["store_ref", "section_type", "t_usize"],
         "t_i32",
-        builder.return_(kit.m(builder.field(section_of_handle(binding("section")), "entries"), "id_at", binding("i"))),
+        builder.return_(
+            kit.call_method(builder.field(section_of_handle(binding("section")), "entries"), "id_at", binding("i"))
+        ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_text_at_inner",
         ["store", "section", "i"],
@@ -600,11 +612,13 @@ def module(builder):
         builder.sequence(
             *entries_of(binding("section")),
             with_text(
-                binding("entry_map"), kit.m(binding("entry_map"), "id_at", binding("i")), lambda text: kit.ret(text)
+                binding("entry_map"),
+                kit.call_method(binding("entry_map"), "id_at", binding("i")),
+                lambda text: kit.return_(text),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_next_id",
         ["store", "section"],
@@ -613,10 +627,10 @@ def module(builder):
         builder.sequence(
             *entries_of(binding("section")),
             builder.let("count", builder.field(binding("entry_map"), "len")),
-            kit.if_(kit.eq(binding("count"), builder.number(0)), kit.ret(kit.i32(1))),
+            kit.if_(kit.equal(binding("count"), builder.number(0)), kit.return_(kit.i32(1))),
             builder.return_(
                 kit.add(
-                    kit.m(binding("entry_map"), "id_at", kit.sub(binding("count"), builder.number(1))),
+                    kit.call_method(binding("entry_map"), "id_at", kit.subtract(binding("count"), builder.number(1))),
                     builder.number(1),
                 )
             ),
@@ -626,7 +640,7 @@ def module(builder):
     def write_piece(piece, *arguments):
         return json_call("json_writer_" + piece, binding("writer"), *arguments)
 
-    kit.dep(
+    kit.dependency(
         statements,
         "store_serialize",
         ["store"],
@@ -637,7 +651,7 @@ def module(builder):
             write_piece("object_begin"),
             kit.for_(
                 "section_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 section_count(),
                 "section_loop",
                 builder.let("current_section", kit.ref(section_at(binding("section_index")), "section_record")),
@@ -646,10 +660,10 @@ def module(builder):
                 builder.let("entry_map", kit.ref(builder.field(binding("current_section"), "entries"), "entries")),
                 kit.for_(
                     "i",
-                    kit.num(0, "t_usize"),
+                    kit.number(0, "t_usize"),
                     builder.field(binding("entry_map"), "len"),
                     "entry_map",
-                    builder.let("id", kit.m(binding("entry_map"), "id_at", binding("i"))),
+                    builder.let("id", kit.call_method(binding("entry_map"), "id_at", binding("i"))),
                     json_call("json_writer_key_int", binding("writer"), binding("id")),
                     with_entry(
                         binding("entry_map"),
@@ -661,25 +675,30 @@ def module(builder):
             ),
             kit.for_(
                 "j",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(store_field("extra"), "len"),
                 "extra",
-                builder.let("extra_section", kit.ref(kit.m(store_field("extra"), "at", binding("j")), "extra")),
-                write_piece("key", kit.bytes_str(builder.field(binding("extra_section"), "key"))),
+                builder.let(
+                    "extra_section", kit.ref(kit.call_method(store_field("extra"), "at", binding("j")), "extra")
+                ),
+                write_piece("key", kit.bytes_string(builder.field(binding("extra_section"), "key"))),
                 json_call("json_writer_text", binding("writer"), builder.field(binding("extra_section"), "value")),
             ),
             write_piece("object_end"),
             kit.set(store_field("document"), json_call("json_writer_into", binding("writer"))),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_commit",
         ["store"],
         ["store_mut"],
         "t_bool",
         builder.sequence(
-            kit.if_(kit.eq(builder.field(store_field("changes"), "len"), builder.number(0)), kit.ret(kit.b(False))),
+            kit.if_(
+                kit.equal(builder.field(store_field("changes"), "len"), builder.number(0)),
+                kit.return_(kit.boolean(False)),
+            ),
             # the borrows end with this block (the level's text its value), before the store is cleared and serialized
             builder.let(
                 "level_text",
@@ -691,11 +710,12 @@ def module(builder):
                         write_piece("array_begin"),
                         kit.for_(
                             "i",
-                            kit.num(0, "t_usize"),
+                            kit.number(0, "t_usize"),
                             builder.field(binding("change_list"), "len"),
                             "change_list",
                             builder.let(
-                                "recorded_change", kit.ref(kit.m(binding("change_list"), "at", binding("i")), "change")
+                                "recorded_change",
+                                kit.ref(kit.call_method(binding("change_list"), "at", binding("i")), "change"),
                             ),
                             builder.let(
                                 "current_section",
@@ -728,14 +748,14 @@ def module(builder):
                     ),
                 ),
             ),
-            kit.set(store_field("level"), kit.m(binding("level_text"), "move", builder.tuple())),
+            kit.set(store_field("level"), kit.call_method(binding("level_text"), "move", builder.tuple())),
             kit.call("store_changes_clear", binding("store")),
             kit.call("store_serialize", binding("store")),
-            builder.return_(kit.b(True)),
+            builder.return_(kit.boolean(True)),
         ),
     )
     # The index of the registered section whose key is `key`, none for an unknown key.
-    kit.dep(
+    kit.dependency(
         statements,
         "store_section_of",
         ["store", "key"],
@@ -744,12 +764,12 @@ def module(builder):
         builder.sequence(
             kit.for_(
                 "section_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 section_count(),
                 "section_loop",
                 kit.if_(
                     types_call("string_equal", binding("key"), key_of(section_at(binding("section_index")))),
-                    kit.ret(kit.call("option_section_some", kit.call("section_of", binding("section_index")))),
+                    kit.return_(kit.call("option_section_some", kit.call("section_of", binding("section_index")))),
                 ),
             ),
             builder.return_(kit.call("option_section_none")),
@@ -763,7 +783,7 @@ def module(builder):
         """The parser's next event must be `kind` (anything else: a malformed text, a trap); `then` follows."""
         return builder.match_of(next_parser_event(), "event", trap(builder), entry(kind, builder.sequence(*then)))
 
-    kit.dep(
+    kit.dependency(
         statements,
         "store_level",
         ["store", "text", "redo"],
@@ -780,7 +800,7 @@ def module(builder):
                     next_parser_event(),
                     "event",
                     trap(builder),
-                    entry("array_end", kit.brk("change_list")),
+                    entry("array_end", kit.break_("change_list")),
                     entry(
                         "array_begin",
                         builder.sequence(
@@ -817,7 +837,8 @@ def module(builder):
                                 ),
                             ),
                             builder.let(
-                                "has_value", kit.gt(builder.field(binding("entry_value"), "len"), builder.number(0))
+                                "has_value",
+                                kit.greater(builder.field(binding("entry_value"), "len"), builder.number(0)),
                             ),
                             expect("array_end"),
                             # a change of a section nobody registered is not applied
@@ -834,7 +855,7 @@ def module(builder):
                                             binding("store"),
                                             binding("registered_section"),
                                             binding("id"),
-                                            kit.m(binding("entry_value"), "move", builder.tuple()),
+                                            kit.call_method(binding("entry_value"), "move", builder.tuple()),
                                         ),
                                         builder.sequence(
                                             kit.call(
@@ -843,11 +864,11 @@ def module(builder):
                                                 binding("registered_section"),
                                                 binding("id"),
                                             ),
-                                            kit.m(binding("entry_value"), "drop", builder.tuple()),
+                                            kit.call_method(binding("entry_value"), "drop", builder.tuple()),
                                         ),
                                     ),
                                 ),
-                                entry("none", kit.m(binding("entry_value"), "drop", builder.tuple())),
+                                entry("none", kit.call_method(binding("entry_value"), "drop", builder.tuple())),
                             ),
                         ),
                     ),
@@ -856,7 +877,7 @@ def module(builder):
             kit.call("store_serialize", binding("store")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_load",
         ["store", "text"],
@@ -866,14 +887,14 @@ def module(builder):
             # Every entry there was is changed (it may be gone).
             kit.for_(
                 "section_index",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 section_count(),
                 "clear",
                 builder.let("section_handle", kit.call("section_of", binding("section_index"))),
                 kit.loop(
                     "drop",
                     builder.let("count", kit.call("store_count", binding("store"), binding("section_handle"))),
-                    kit.if_(kit.eq(binding("count"), builder.number(0)), kit.brk("drop")),
+                    kit.if_(kit.equal(binding("count"), builder.number(0)), kit.break_("drop")),
                     kit.call(
                         "store_remove_raw",
                         binding("store"),
@@ -882,18 +903,18 @@ def module(builder):
                             "store_id_at",
                             binding("store"),
                             binding("section_handle"),
-                            kit.sub(binding("count"), builder.number(1)),
+                            kit.subtract(binding("count"), builder.number(1)),
                         ),
                     ),
                 ),
             ),
-            kit.m(store_field("extra"), "clear", builder.tuple()),
+            kit.call_method(store_field("extra"), "clear", builder.tuple()),
             kit.call("store_changes_clear", binding("store")),
             # an empty text is the empty document
             kit.if_(
-                kit.eq(builder.field(binding("text"), "len"), builder.number(0)),
+                kit.equal(builder.field(binding("text"), "len"), builder.number(0)),
                 kit.call("store_serialize", binding("store")),
-                kit.ret(),
+                kit.return_(),
             ),
             builder.let("parser", json_call("json_parser_new", binding("text"))),
             expect("object_begin"),
@@ -903,7 +924,7 @@ def module(builder):
                     next_parser_event(),
                     "event",
                     trap(builder),
-                    entry("object_end", kit.brk("section_loop")),
+                    entry("object_end", kit.break_("section_loop")),
                     entry(
                         "key",
                         builder.sequence(
@@ -917,7 +938,7 @@ def module(builder):
                                     builder.sequence(
                                         *bytes_copy("extra_key", binding("event")),
                                         builder.let("extra_value", json_call("json_parser_value", binding("parser"))),
-                                        kit.m(
+                                        kit.call_method(
                                             store_field("extra"),
                                             "push",
                                             kit.call(
@@ -925,11 +946,13 @@ def module(builder):
                                                 builder.record(
                                                     entry(
                                                         "key",
-                                                        kit.m(binding("extra_key"), "move", builder.tuple()),
+                                                        kit.call_method(binding("extra_key"), "move", builder.tuple()),
                                                     ),
                                                     entry(
                                                         "value",
-                                                        kit.m(binding("extra_value"), "move", builder.tuple()),
+                                                        kit.call_method(
+                                                            binding("extra_value"), "move", builder.tuple()
+                                                        ),
                                                     ),
                                                 ),
                                             ),
@@ -946,7 +969,7 @@ def module(builder):
                                                 next_parser_event(),
                                                 "event",
                                                 trap(builder),
-                                                entry("object_end", kit.brk("entry_map")),
+                                                entry("object_end", kit.break_("entry_map")),
                                                 entry(
                                                     "key",
                                                     builder.sequence(
@@ -960,7 +983,7 @@ def module(builder):
                                                             binding("store"),
                                                             binding("section"),
                                                             binding("id"),
-                                                            kit.m(
+                                                            kit.call_method(
                                                                 binding("loaded_text"),
                                                                 "move",
                                                                 builder.tuple(),
@@ -980,49 +1003,54 @@ def module(builder):
             kit.call("store_serialize", binding("store")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_document_inner",
         ["store"],
         ["store_ref"],
         "string_type",
-        builder.return_(kit.bytes_str(store_field("document"))),
+        builder.return_(kit.bytes_string(store_field("document"))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_level_text_inner",
         ["store"],
         ["store_ref"],
         "string_type",
-        builder.return_(kit.bytes_str(store_field("level"))),
+        builder.return_(kit.bytes_string(store_field("level"))),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_changed_count",
         ["store", "section"],
         ["store_ref", "section_type"],
         "t_usize",
         builder.return_(
-            kit.val(builder.field(builder.field(section_of_handle(binding("section")), "changed"), "len"), "t_usize")
+            kit.value_copy(
+                builder.field(builder.field(section_of_handle(binding("section")), "changed"), "len"), "t_usize"
+            )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_changed_at",
         ["store", "section", "i"],
         ["store_ref", "section_type", "t_usize"],
         "t_i32",
         builder.return_(
-            kit.val(kit.m(builder.field(section_of_handle(binding("section")), "changed"), "at", binding("i")), "t_i32")
+            kit.value_copy(
+                kit.call_method(builder.field(section_of_handle(binding("section")), "changed"), "at", binding("i")),
+                "t_i32",
+            )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "store_changed_clear",
         ["store", "section"],
         ["store_mut", "section_type"],
         "t_void",
-        kit.m(builder.field(section_of_handle(binding("section")), "changed"), "clear", builder.tuple()),
+        kit.call_method(builder.field(section_of_handle(binding("section")), "changed"), "clear", builder.tuple()),
     )
     # The exported operations over a borrow of an owner, each holding the store's guard for the call (StateKit).
     kit.finish(statements)
@@ -1030,7 +1058,7 @@ def module(builder):
     # The texts leave the store as owned copies (a view into it would outlive the guard and dangle once the entry
     # changes).
     def copied(name, parameters, types, return_type, value):
-        kit.dep(
+        kit.dependency(
             statements,
             name,
             [parameters[0] + "_owner"] + parameters[1:],
@@ -1056,7 +1084,9 @@ def module(builder):
                         *bytes_copy("text_copy", binding("entry_text")),
                         builder.module_builder.return_to(
                             "__entry_copy",
-                            kit.call("option_bytes_some", kit.m(binding("text_copy"), "move", builder.tuple())),
+                            kit.call(
+                                "option_bytes_some", kit.call_method(binding("text_copy"), "move", builder.tuple())
+                            ),
                         ),
                     ),
                 ),
@@ -1082,7 +1112,7 @@ def module(builder):
                         kit.call(name + "_inner", *[binding(parameter_name) for parameter_name in parameters]),
                     ),
                     builder.module_builder.return_to(
-                        "__text_copy", kit.m(binding("text_copy"), "move", builder.tuple())
+                        "__text_copy", kit.call_method(binding("text_copy"), "move", builder.tuple())
                     ),
                 ),
             ),

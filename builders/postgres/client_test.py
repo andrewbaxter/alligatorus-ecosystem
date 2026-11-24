@@ -34,7 +34,7 @@ def module(builder):
     module_builder = builder.module_builder
     app = AppTest(builder)
     for prim in ["u8", "i1"]:
-        app.prim(prim)
+        app.primitive(prim)
     for name, text in TEXTS:
         app.let(
             name,
@@ -43,9 +43,9 @@ def module(builder):
                 builder.record(entry("name", builder.string(name)), entry("text", builder.string(text))),
             ),
         )
-    check = app.lower()
+    check = app.top_start()
     top = app.top
-    lowered = app.lo
+    lowered = app.lower_use
     top.append(builder.let("postgres_library", builder.import_local("postgres", client.FILE)))
     top.append(
         builder.let(

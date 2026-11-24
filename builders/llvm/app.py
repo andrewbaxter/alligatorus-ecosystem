@@ -12,7 +12,7 @@ from .. import target_mb
 from ..root_mode import APP, platform_let, root_mode_finish
 
 
-def func(builder, target, module_name, name, parameters, function_type, body, kind="func_fn"):
+def module_function(builder, target, module_name, name, parameters, function_type, body, kind="func_fn"):
     """A function `name` of the module binding `module_name` (`func_fn`, or `export_fn` for an export) over the target
     binding `target`: its parameters' names, its type binding `function_type` and its staged body.
     """
@@ -23,7 +23,9 @@ def func(builder, target, module_name, name, parameters, function_type, body, ki
             builder.record(
                 builder.entry("mod", builder.use(module_name)),
                 builder.entry("name", builder.string(name)),
-                builder.entry("params", builder.tuple(*[builder.string(pn) for pn in parameters])),
+                builder.entry(
+                    "params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                ),
                 builder.entry("ty", builder.use(function_type)),
                 builder.entry("body", builder.stage(body)),
             ),
@@ -31,7 +33,7 @@ def func(builder, target, module_name, name, parameters, function_type, body, ki
     )
 
 
-def main_func(builder, module_name, function_type, body):
+def main_function(builder, module_name, function_type, body):
     """The app's C entry point `main` of the module binding `module_name` (its platform's `main_fn` over the level's
     `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `function_type` and its staged
     body.
@@ -74,7 +76,7 @@ def counted_loop(builder, loop_expr, integer_type, label, limit, body):
     )
 
 
-def fn_types(builder, setup, target, specs):
+def function_types(builder, setup, target, specs):
     """The function type bindings `specs` ((name, parameter type bindings, result type binding) triples)."""
     for name, parameters, result in specs:
         setup.append(
@@ -83,7 +85,9 @@ def fn_types(builder, setup, target, specs):
                 builder.call(
                     builder.field(builder.use(target), "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in parameters])),
+                        builder.entry(
+                            "params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
+                        ),
                         builder.entry("ret", builder.use(result)),
                     ),
                 ),
@@ -91,7 +95,7 @@ def fn_types(builder, setup, target, specs):
         )
 
 
-def frame_dep(builder, coroutine):
+def frame_dependency(builder, coroutine):
     """The frame of the coroutine binding `coroutine` as an allocation dependency `<coroutine>_frame`
     (`llvm.alloc_dep`)."""
     return builder.let(
@@ -108,8 +112,8 @@ def frame_dep(builder, coroutine):
 
 def fails_check(builder):
     """A check adding one to `fails` when its condition fails."""
-    return lambda cond: builder.if_only(
-        builder.not_(cond),
+    return lambda condition: builder.if_only(
+        builder.not_(condition),
         builder.module_builder.set(
             builder.use("fails"), builder.module_builder.operator_add(builder.use("fails"), builder.number(1))
         ),
@@ -126,7 +130,7 @@ def llvm_setup(builder, setup):
     setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
 
 
-def llvm_top(builder, top, setup):
+def llvm_top_start(builder, top, setup):
     """The top level's start: the setup and the failure text; returns the `printf` expression."""
     top.extend(setup)
     return llvm_fail_text(builder, top)
@@ -188,7 +192,7 @@ def llvm_fails_body(builder, checks, lowered):
 
 def llvm_entry(builder, top, body):
     """The app's entry point (its platform's `main_fn`) running `body`, then the app."""
-    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
 
 
@@ -236,7 +240,7 @@ def coverage_app(builder, imports, instances):
     return top
 
 
-def typed_func_dep(builder, target, name, parameters, parameter_types, result, body):
+def typed_function_dependency(builder, target, name, parameters, parameter_types, result, body):
     """A function dependency `name` of the target `target` (an expression) over the parameter names `parameters`, the
     parameter type bindings `parameter_types` and the result type binding `result`, with the staged body `body`."""
     return builder.let(
@@ -245,13 +249,17 @@ def typed_func_dep(builder, target, name, parameters, parameter_types, result, b
             builder.field(target, "func_dep"),
             builder.record(
                 builder.entry("name", builder.string(name)),
-                builder.entry("params", builder.tuple(*[builder.string(pn) for pn in parameters])),
+                builder.entry(
+                    "params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                ),
                 builder.entry(
                     "ty",
                     builder.call(
                         builder.field(target, "fn"),
                         builder.record(
-                            builder.entry("params", builder.tuple(*[builder.use(t_) for t_ in parameter_types])),
+                            builder.entry(
+                                "params", builder.tuple(*[builder.use(type_name) for type_name in parameter_types])
+                            ),
                             builder.entry("ret", builder.use(result)),
                         ),
                     ),
@@ -262,7 +270,7 @@ def typed_func_dep(builder, target, name, parameters, parameter_types, result, b
     )
 
 
-def opt_ptr_value(builder, lowered, option):
+def option_pointer_value(builder, lowered, option):
     """In a test body: the value a container's `get` result `option` points at (`some` of a pointer handle: its
     `at(0)`), or -1 as `t_i32` for `none`."""
     return builder.match_of(
@@ -274,7 +282,7 @@ def opt_ptr_value(builder, lowered, option):
     )
 
 
-def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_types, result, body):
+def lifetime_function_dependencies(builder, target, lifetimes, name, parameters, parameter_types, result, body):
     """Statements declaring the lifetime function `name` (lifetimes.atz, imported as the expression `lifetimes`)
     over the target `target` (an expression): each parameter type binding in `parameter_types` becomes an input at its
     own level (`<name>_p<i>`), the result type binding `result` the output at the level after them (`<name>_ret`), the
@@ -291,9 +299,14 @@ def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_t
         )
 
     leveled_types = ["%s_p%d" % (name, i) for i in range(len(parameter_types))]
-    out = [builder.let(pt, leveled("input", i, t_)) for i, (pt, t_) in enumerate(zip(leveled_types, parameter_types))]
+    out = [
+        builder.let(leveled_type, leveled("input", i, type_name))
+        for i, (leveled_type, type_name) in enumerate(zip(leveled_types, parameter_types))
+    ]
     out.append(builder.let(name + "_ret", leveled("output", len(parameter_types), result)))
-    out.append(typed_func_dep(builder, target, name + "_dep", parameters, leveled_types, name + "_ret", body))
+    out.append(
+        typed_function_dependency(builder, target, name + "_dep", parameters, leveled_types, name + "_ret", body)
+    )
     out.append(
         builder.let(
             name,
@@ -301,7 +314,7 @@ def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_t
                 builder.field(lifetimes, "call_of"),
                 builder.record(
                     builder.entry("dep", builder.use(name + "_dep")),
-                    builder.entry("params", builder.tuple(*[builder.use(t_) for t_ in leveled_types])),
+                    builder.entry("params", builder.tuple(*[builder.use(type_name) for type_name in leveled_types])),
                     builder.entry("ret", builder.use(name + "_ret")),
                 ),
             ),
@@ -312,35 +325,36 @@ def lifetime_func_deps(builder, target, lifetimes, name, parameters, parameter_t
 
 class AppTest:
     """An llvm test app, two-level: `setup` binds the target (`llvm`), its module (`llvm_module`), the types and the
-    static blocks (`let`, `fn_type`, `block` export their names to `top`); `lower` lowers it into `top`, where the
-    dependencies, the functions and the entry go, and yields the check (counting failed checks, printed as `fail N`)."""
+    static blocks (`let`, `function_type`, `block` export their names to `top`); `top_start` continues it in `top`,
+    where the dependencies, the functions and the entry go, and yields the check (counting failed checks, printed as
+    `fail N`)."""
 
     def __init__(self, builder):
         self.builder = builder
-        self.lib = "llvm"
-        self.mod = "llvm_module"
+        self.target = "llvm"
+        self.module_name = "llvm_module"
         self.setup = []
         self.top = []
         llvm_setup(builder, self.setup)
-        self.fn_type("main_fn_t", [], "t_i32")
+        self.function_type("main_fn_t", [], "t_i32")
 
-    def lib_v(self):
-        return self.builder.use(self.lib)
+    def target_use(self):
+        return self.builder.use(self.target)
 
     def let(self, name, value):
         """A setup binding `top` sees."""
         self.setup.append(self.builder.let(name, value))
 
-    def prim(self, name):
+    def primitive(self, name):
         """The target's primitive type `name` as `t_<name>`."""
-        self.let("t_" + name, self.builder.field(self.lib_v(), name))
+        self.let("t_" + name, self.builder.field(self.target_use(), name))
 
-    def ptr(self, name, to):
+    def pointer_type(self, name, to):
         """The pointer type `name` to the type binding `to`."""
-        self.let(name, self.builder.call(self.builder.field(self.lib_v(), "ptr"), self.builder.use(to)))
+        self.let(name, self.builder.call(self.builder.field(self.target_use(), "ptr"), self.builder.use(to)))
 
-    def fn_type(self, name, parameters, result):
-        fn_types(self.builder, self.setup, self.lib, [(name, parameters, result)])
+    def function_type(self, name, parameters, result):
+        function_types(self.builder, self.setup, self.target, [(name, parameters, result)])
 
     def block(self, name, type_name):
         """A static block `name` of the type `type_name`."""
@@ -348,7 +362,7 @@ class AppTest:
         self.let(
             name,
             builder.call(
-                builder.field(self.lib_v(), "alloc_dep"),
+                builder.field(self.target_use(), "alloc_dep"),
                 builder.record(
                     builder.entry("name", builder.string(name)), builder.entry("ty", builder.use(type_name))
                 ),
@@ -359,16 +373,18 @@ class AppTest:
         """The llvm library `name` (`<name>-llvm.atz`), imported in `top`."""
         self.top.append(self.builder.let(name, self.builder.import_local(name, name + "-llvm.atz")))
 
-    def lower(self):
-        """Lowers the setup into `top`; the check."""
-        printf = llvm_top(self.builder, self.top, self.setup)
-        return llvm_check(self.builder, printf, self.lo)
+    def top_start(self):
+        """Continues the setup in `top`; the check."""
+        printf = llvm_top_start(self.builder, self.top, self.setup)
+        return llvm_check(self.builder, printf, self.lower_use)
 
-    def lo(self, name):
+    def lower_use(self, name):
         return self.builder.lower(self.builder.use(name))
 
-    def func(self, name, parameters, function_type, body):
-        self.top.append(func(self.builder, self.lib, self.mod, name, parameters, function_type, body))
+    def function(self, name, parameters, function_type, body):
+        self.top.append(
+            module_function(self.builder, self.target, self.module_name, name, parameters, function_type, body)
+        )
 
     def entry(self, body):
         """The entry running `body`; the module's statements."""
@@ -389,4 +405,4 @@ class AppTest:
         return self.builder.lower(self.builder.field(self.builder.use("llvm"), "loop"))
 
     def counted_loop(self, label, limit, body):
-        return counted_loop(self.builder, self.loop(), self.lo("t_i32"), label, limit, body)
+        return counted_loop(self.builder, self.loop(), self.lower_use("t_i32"), label, limit, body)

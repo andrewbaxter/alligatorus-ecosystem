@@ -28,7 +28,7 @@ argument borrows coexist (each is held for the call, as every target's call hold
 """
 
 from .. import target_mb
-from ..llvm.app import lifetime_func_deps, typed_func_dep
+from ..llvm.app import lifetime_function_dependencies, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERROR_STEPS = [
@@ -120,7 +120,7 @@ def module(builder, mode=APP):
         )
 
     def function_dependency(name, parameters, parameter_types, result_type, body_):
-        return typed_func_dep(builder, library, name, parameters, parameter_types, result_type, body_)
+        return typed_function_dependency(builder, library, name, parameters, parameter_types, result_type, body_)
 
     top.append(
         function_dependency(
@@ -215,7 +215,7 @@ def module(builder, mode=APP):
         )
 
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -227,7 +227,7 @@ def module(builder, mode=APP):
         )
     )
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -239,7 +239,7 @@ def module(builder, mode=APP):
         )
     )
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -253,7 +253,7 @@ def module(builder, mode=APP):
     # two borrowed parameters: a mutable one and a shared one, and two mutable ones (the call's holds of its
     # argument borrows coexist, so both over one block are refused)
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -265,7 +265,7 @@ def module(builder, mode=APP):
         )
     )
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -312,7 +312,7 @@ def module(builder, mode=APP):
         )
     )
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -324,7 +324,7 @@ def module(builder, mode=APP):
         )
     )
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),
@@ -347,7 +347,7 @@ def module(builder, mode=APP):
     for name, field in [("block_option_some", "some"), ("block_option_none", "none"), ("block_option_mutable", "mut")]:
         top.append(builder.let(name, builder.field(builder.use("block_option"), field)))
     top.extend(
-        lifetime_func_deps(
+        lifetime_function_dependencies(
             builder,
             library,
             builder.use("lifetimes"),

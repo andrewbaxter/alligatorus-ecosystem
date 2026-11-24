@@ -42,7 +42,7 @@ def module(builder):
         app.text(name, text)
 
     def layers_operation(function, *arguments):
-        return kit.lib("layers", function, app.field("layers_component"), *arguments)
+        return kit.library_call("layers", function, app.field("layers_component"), *arguments)
 
     app.let(
         "host_handle_count",
@@ -68,7 +68,7 @@ def module(builder):
         ),
         builder.let(
             "layers_component",
-            kit.lib(
+            kit.library_call(
                 "layers",
                 "layers_new",
                 use("store"),
@@ -78,12 +78,14 @@ def module(builder):
             ),
         ),
         *[
-            kit.lib("layers", "layers_add", use("layers_component"), builder.number(layer_id), app.string(name))
+            kit.library_call(
+                "layers", "layers_add", use("layers_component"), builder.number(layer_id), app.string(name)
+            )
             for layer_id, name in LAYERS
         ],
     )
     fields = {
-        name: kit.m(use(name), "move", builder.tuple())
+        name: kit.call_method(use(name), "move", builder.tuple())
         for name in ["move_button", "remove_button", "churn_button", "layers_component"]
     }
     app.event("on_layer", app.commit())
@@ -104,18 +106,20 @@ def module(builder):
             ),
             builder.let("after", kit.call("host_handle_count")),
             builder.sequence(
-                builder.let("writer", kit.lib("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))),
-                kit.lib(
+                builder.let(
+                    "writer", kit.library_call("json", "json_writer_new", kit.call("bytes_new", builder.tuple()))
+                ),
+                kit.library_call(
                     "json",
                     "json_writer_int",
                     use("writer"),
-                    kit.sub(
-                        kit.m(use("after"), "wrap", kit.lo("t_i32")),
-                        kit.m(use("before"), "wrap", kit.lo("t_i32")),
+                    kit.subtract(
+                        kit.call_method(use("after"), "wrap", kit.lower_use("t_i32")),
+                        kit.call_method(use("before"), "wrap", kit.lower_use("t_i32")),
                     ),
                 ),
                 builder.let("buffer", written(builder, use("writer"))),
-                kit.call("log", *kit.sargs(kit.bytes_str(use("buffer")))),
+                kit.call("log", *kit.string_arguments(kit.bytes_string(use("buffer")))),
             ),
         ),
     )

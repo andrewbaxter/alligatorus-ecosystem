@@ -18,8 +18,8 @@ def module(builder):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libs(builder, kit, top)
     top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
-    top.append(builder.let("event_function_type", kit.fn_t(["t_event"], "t_void")))
-    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    top.append(builder.let("event_function_type", kit.function_type(["t_event"], "t_void")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
     top.append(
         builder.let(
             "fails",
@@ -34,14 +34,14 @@ def module(builder):
     io = tasks.Io(builder, kit)
 
     def fails():
-        return kit.at(kit.gptr("fails"))
+        return kit.at(kit.global_pointer("fails"))
 
     def count(condition):
         return kit.if_(builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))))
 
     def holding(name, *statements):
         """A body: a buffer of 16 bytes bound as `name`, then `statements`."""
-        return builder.sequence(let(name, io.ex("buf_new", kit.num(16, "t_usize"))), *statements)
+        return builder.sequence(let(name, io.ex("buf_new", kit.number(16, "t_usize"))), *statements)
 
     tasks.coro(
         builder,
@@ -53,9 +53,9 @@ def module(builder):
         holding("inner_buffer", io.event_wait(use("event"))),
         spawned=False,
     )
-    middle = holding("middle_buffer", builder.call(kit.lof("inner", "call"), use("event")))
+    middle = holding("middle_buffer", builder.call(kit.lower_field("inner", "call"), use("event")))
     tasks.coro(builder, kit, top, "middle", ["event"], "event_function_type", middle, spawned=False)
-    outer = holding("outer_buffer", builder.call(kit.lof("middle", "call"), use("event")))
+    outer = holding("outer_buffer", builder.call(kit.lower_field("middle", "call"), use("event")))
     tasks.coro(builder, kit, top, "outer", ["event"], "event_function_type", outer)
     tasks.coro(
         builder,
@@ -70,14 +70,14 @@ def module(builder):
     body = tasks.main_body(
         builder,
         kit,
-        kit.set(fails(), kit.num(0, "t_i32")),
+        kit.set(fails(), kit.number(0, "t_i32")),
         let("event", io.ex("event_new", builder.tuple())),
         tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event"))),
-        count(kit.eq(io.ex("run", builder.tuple()), builder.number(1))),
+        count(kit.equal(io.ex("run", builder.tuple()), builder.number(1))),
         let("event_again", io.ex("event_new", builder.tuple())),
         tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event_again"))),
         tasks.spawn(builder, kit, "setter", io.ex("event_clone", use("event_again"))),
-        count(kit.eq(io.ex("run", builder.tuple()), builder.number(0))),
+        count(kit.equal(io.ex("run", builder.tuple()), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )
     top.append(platform_let(builder))

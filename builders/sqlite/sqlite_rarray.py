@@ -40,10 +40,10 @@ from `sqlite3_malloc64` (a failed allocation is `result_nomem` to SQLite); the a
 shared block), where a failed allocation traps.
 """
 
-from ..llvm.app import func as func_fn
+from ..llvm.app import module_function as func_fn
 from ..collections import vec
 from ..eco_mb import entry
-from ..llvm.extern import bind_types, llvm_top
+from ..llvm.extern import bind_types, llvm_field_accessor
 from ..memory import box, destructor
 from ..target_mb import (
     TargetLlvm,
@@ -892,7 +892,7 @@ def module(builder):
     statements.append(builder.let("raw", builder.import_local("sqlite", sqlite_raw.FILE)))
     statements.append(builder.let("sqlite", builder.import_local("sqlite", sqlite.FILE)))
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     statements.append(builder.let("llvm", builder.use("lib")))
     bind_types(builder, statements, llvm)
     # TargetLlvm's helpers read these names

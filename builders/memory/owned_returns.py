@@ -18,10 +18,10 @@ def module(builder):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    kit.global_(top, "destroys", "t_i32")
+    kit.global_zeroed(top, "destroys", "t_i32")
 
     def destroys():
-        return kit.at(kit.gptr("destroys"))
+        return kit.at(kit.global_pointer("destroys"))
 
     top.append(
         builder.let(
@@ -34,7 +34,7 @@ def module(builder):
                         "destroy",
                         builder.stage(
                             builder.sequence(
-                                kit.lib("c", "free", use("self")),
+                                kit.library_call("c", "free", use("self")),
                                 kit.set(destroys(), kit.add(destroys(), builder.number(1))),
                             )
                         ),
@@ -45,26 +45,28 @@ def module(builder):
     )
     top.append(builder.let("block_type", builder.field(use("block_parts"), "type")))
     top.append(builder.let("owned_block", builder.field(use("block_parts"), "own")))
-    top.append(builder.let("main_function_type", kit.fn_t([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
 
     def fresh():
-        return builder.module_builder.as_(kit.lib("c", "malloc", kit.num(8, "t_usize")), kit.lo("owned_block"))
+        return builder.module_builder.as_(
+            kit.library_call("c", "malloc", kit.number(8, "t_usize")), kit.lower_use("owned_block")
+        )
 
-    kit.dep(
+    kit.dependency(
         top,
         "two",
         ["selector"],
         ["t_i32"],
         "block_type",
-        kit.if_(builder.equal(use("selector"), builder.number(0)), kit.ret(fresh())),
-        kit.ret(fresh()),
+        kit.if_(builder.equal(use("selector"), builder.number(0)), kit.return_(fresh())),
+        kit.return_(fresh()),
     )
     body = builder.sequence(
         builder.sequence(
-            builder.let("first", kit.call("two", kit.num(0, "t_i32"))),
-            builder.let("second", kit.call("two", kit.num(1, "t_i32"))),
+            builder.let("first", kit.call("two", kit.number(0, "t_i32"))),
+            builder.let("second", kit.call("two", kit.number(1, "t_i32"))),
         ),
-        builder.return_(kit.sub(destroys(), builder.number(EXPECTED_DESTROYS))),
+        builder.return_(kit.subtract(destroys(), builder.number(EXPECTED_DESTROYS))),
     )
     top.append(platform_let(builder))
     top.append(

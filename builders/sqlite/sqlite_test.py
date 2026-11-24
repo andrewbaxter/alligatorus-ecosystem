@@ -12,7 +12,7 @@ before the first `step`, `done` after `step` yields false, `index` past the row'
 past the statement's last.
 """
 
-from ..llvm.app import fails_check, llvm_setup, main_func
+from ..llvm.app import fails_check, llvm_setup, main_function
 from ..root_mode import APP, root_mode_finish
 from .sqlite import FILE
 
@@ -137,7 +137,7 @@ def module(builder, mode=APP):
         ),
         builder.return_(builder.use("fails")),
     )
-    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
     top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 

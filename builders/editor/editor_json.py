@@ -56,7 +56,7 @@ EXPORTS = [
 
 def next_event(kit, builder, parser):
     """Builders: the next event of the parser `parser` (a `json_parser_type` value or borrow), for a `match`."""
-    return kit.lib("json", "json_parser_next", parser)
+    return kit.library_call("json", "json_parser_next", parser)
 
 
 def written(builder, writer):
@@ -84,7 +84,7 @@ def read_object(kit, builder, json_call, parser, cases):
             return json_call("json_parser_skip", parser)
         key, statements = remaining[0]
         return kit.if_else(
-            kit.lib("types", "string_equal", builder.use("event"), key),
+            kit.library_call("types", "string_equal", builder.use("event"), key),
             builder.sequence(*statements),
             dispatch(remaining[1:]),
         )
@@ -97,7 +97,7 @@ def read_object(kit, builder, json_call, parser, cases):
                 next_event(kit, builder, parser),
                 "event",
                 component.trap(builder),
-                entry("object_end", kit.brk("fields")),
+                entry("object_end", kit.break_("fields")),
                 entry("key", dispatch(list(cases))),
             ),
         ),
@@ -118,7 +118,7 @@ def read_array(kit, builder, parser, label, kind, *per_element):
                 next_event(kit, builder, parser),
                 "event",
                 component.trap(builder),
-                entry("array_end", kit.brk(label)),
+                entry("array_end", kit.break_(label)),
                 entry(kind, builder.sequence(*per_element)),
             ),
         ),
@@ -156,7 +156,7 @@ def module(builder):
     def write_piece(piece, *arguments):
         return kit.call("json_writer_" + piece, use("writer"), *arguments)
 
-    kit.dep(
+    kit.dependency(
         statements,
         "json_writer_f64",
         ["writer", "number_value"],
@@ -164,12 +164,14 @@ def module(builder):
         "t_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
-            write_piece("number", kit.lib("text", "f64_text", kit.mut(use("buffer"), "bytes"), use("number_value"))),
+            write_piece(
+                "number", kit.library_call("text", "f64_text", kit.mut(use("buffer"), "bytes"), use("number_value"))
+            ),
         ),
     )
 
     # An integer as a key: text-llvm.atz's digits.
-    kit.dep(
+    kit.dependency(
         statements,
         "json_writer_key_int",
         ["writer", "integer"],
@@ -177,7 +179,7 @@ def module(builder):
         "t_void",
         builder.sequence(
             builder.let("buffer", kit.call("bytes_new", builder.tuple())),
-            write_piece("key", kit.lib("text", "int_text", kit.mut(use("buffer"), "bytes"), use("integer"))),
+            write_piece("key", kit.library_call("text", "int_text", kit.mut(use("buffer"), "bytes"), use("integer"))),
         ),
     )
 
@@ -214,7 +216,7 @@ def module(builder):
                         "object_end",
                         builder.sequence(
                             write_piece("object_end"),
-                            builder.module_builder.set(use("depth"), kit.sub(use("depth"), builder.number(1))),
+                            builder.module_builder.set(use("depth"), kit.subtract(use("depth"), builder.number(1))),
                         ),
                     ),
                     entry(
@@ -228,15 +230,15 @@ def module(builder):
                         "array_end",
                         builder.sequence(
                             write_piece("array_end"),
-                            builder.module_builder.set(use("depth"), kit.sub(use("depth"), builder.number(1))),
+                            builder.module_builder.set(use("depth"), kit.subtract(use("depth"), builder.number(1))),
                         ),
                     ),
                 ),
-                kit.if_(kit.le(use("depth"), builder.number(0)), kit.brk(label)),
+                kit.if_(kit.less_equal(use("depth"), builder.number(0)), kit.break_(label)),
             ),
         ]
 
-    kit.dep(
+    kit.dependency(
         statements,
         "json_writer_text",
         ["writer", "json_text"],
@@ -244,7 +246,7 @@ def module(builder):
         "t_void",
         builder.sequence(builder.let("parser", kit.call("json_parser_new", use("json_text"))), *replay("value")),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "json_read_f64",
         ["number_text"],
@@ -253,7 +255,7 @@ def module(builder):
         builder.sequence(
             builder.let("result", kit.f64(0.0)),
             builder.match_of(
-                kit.lib("text", "f64_parse", use("number_text")),
+                kit.library_call("text", "f64_parse", use("number_text")),
                 "parsed",
                 None,
                 entry("some", builder.module_builder.set(use("result"), use("parsed"))),
@@ -264,7 +266,7 @@ def module(builder):
     )
     # An integer's text (a sign and decimal digits) read here (text-llvm.atz): the editor's ids and counts need no
     # browser; other text is malformed input and traps.
-    kit.dep(
+    kit.dependency(
         statements,
         "json_read_int",
         ["number_text"],
@@ -273,7 +275,7 @@ def module(builder):
         builder.sequence(
             builder.let("result", kit.i32(0)),
             builder.match_of(
-                kit.lib("text", "int_parse", use("number_text")),
+                kit.library_call("text", "int_parse", use("number_text")),
                 "parsed",
                 None,
                 entry("some", builder.module_builder.set(use("result"), use("parsed"))),
@@ -282,7 +284,7 @@ def module(builder):
             builder.return_(use("result")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "json_read_bool",
         ["json_text"],
@@ -290,14 +292,14 @@ def module(builder):
         "t_bool",
         builder.sequence(
             builder.let("parser", kit.call("json_parser_new", use("json_text"))),
-            builder.let("result", kit.b(False)),
+            builder.let("result", kit.boolean(False)),
             builder.match_of(
                 parser_next(), "event", trap(builder), entry("bool", kit.set(use("result"), use("event")))
             ),
             builder.return_(use("result")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "json_parser_skip",
         ["parser"],
@@ -323,21 +325,23 @@ def module(builder):
                         builder.module_builder.set(use("depth"), kit.add(use("depth"), builder.number(1))),
                     ),
                     entry(
-                        "object_end", builder.module_builder.set(use("depth"), kit.sub(use("depth"), builder.number(1)))
+                        "object_end",
+                        builder.module_builder.set(use("depth"), kit.subtract(use("depth"), builder.number(1))),
                     ),
                     entry(
                         "array_begin",
                         builder.module_builder.set(use("depth"), kit.add(use("depth"), builder.number(1))),
                     ),
                     entry(
-                        "array_end", builder.module_builder.set(use("depth"), kit.sub(use("depth"), builder.number(1)))
+                        "array_end",
+                        builder.module_builder.set(use("depth"), kit.subtract(use("depth"), builder.number(1))),
                     ),
                 ),
-                kit.if_(kit.le(use("depth"), builder.number(0)), kit.brk("skip")),
+                kit.if_(kit.less_equal(use("depth"), builder.number(0)), kit.break_("skip")),
             ),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "json_parser_value",
         ["parser"],
@@ -351,7 +355,7 @@ def module(builder):
     )
     # The value's first event decides: `null` is absent (nothing written); anything else is written after its first
     # piece.
-    kit.dep(
+    kit.dependency(
         statements,
         "json_parser_value_or_null",
         ["parser"],
@@ -386,7 +390,7 @@ def module(builder):
                 ),
                 entry("array_end", trap(builder)),
             ),
-            kit.if_(kit.gt(use("depth"), builder.number(0)), *replay_rest("rest")),
+            kit.if_(kit.greater(use("depth"), builder.number(0)), *replay_rest("rest")),
             builder.return_(kit.call("json_writer_into", use("writer"))),
         ),
     )

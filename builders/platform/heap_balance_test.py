@@ -24,33 +24,35 @@ def module(builder, variant):
     use = builder.use
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
 
     def size(byte_count):
-        return kit.num(byte_count, "t_usize")
+        return kit.number(byte_count, "t_usize")
 
     if variant in [LEAK, EXIT_LEAK]:
-        body = [kit.lib("c", "malloc", size(8))]
+        body = [kit.library_call("c", "malloc", size(8))]
     else:
         kit.text(top, "dot_text", ".")
         body = [
-            builder.let("malloc_block", kit.lib("c", "malloc", size(8))),
-            kit.lib("c", "free", use("malloc_block")),
-            builder.let("calloc_block", kit.lib("c", "calloc", size(4), size(8))),
-            kit.lib("c", "free", use("calloc_block")),
-            builder.let("realloc_block", kit.lib("c", "realloc", kit.null(), size(8))),
-            kit.set(use("realloc_block"), kit.lib("c", "realloc", use("realloc_block"), size(4096))),
+            builder.let("malloc_block", kit.library_call("c", "malloc", size(8))),
+            kit.library_call("c", "free", use("malloc_block")),
+            builder.let("calloc_block", kit.library_call("c", "calloc", size(4), size(8))),
+            kit.library_call("c", "free", use("calloc_block")),
+            builder.let("realloc_block", kit.library_call("c", "realloc", kit.null(), size(8))),
+            kit.set(use("realloc_block"), kit.library_call("c", "realloc", use("realloc_block"), size(4096))),
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
-            kit.lib("c", "free", kit.lib("c", "realloc", use("realloc_block"), size(0))),
-            kit.lib("c", "free", kit.null()),
-            kit.lib(
+            kit.library_call("c", "free", kit.library_call("c", "realloc", use("realloc_block"), size(0))),
+            kit.library_call("c", "free", kit.null()),
+            kit.library_call(
                 "c",
                 "free",
-                kit.cast(kit.lib("c", "realpath", kit.cstr("dot_text"), kit.null("t_pu8")), "t_pointer_void"),
+                kit.cast(
+                    kit.library_call("c", "realpath", kit.c_string("dot_text"), kit.null("t_pu8")), "t_pointer_void"
+                ),
             ),
         ]
     if variant in [EXIT, EXIT_LEAK]:
-        body.append(kit.lib("c", "exit", kit.i32(3)))
+        body.append(kit.library_call("c", "exit", kit.i32(3)))
     body.append(builder.return_(kit.i32(0)))
     top.append(platform_let(builder))
     top.append(

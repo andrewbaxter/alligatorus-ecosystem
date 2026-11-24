@@ -7,7 +7,7 @@ recv-test-err-borrow.atz (mode `error_borrow`) must fail to build: `first.make()
 yields a new owned cell by value (not a place of the receiver: lifetimes.atz `h_wrap` reports it, instead of
 panicking)."""
 
-from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start
 from ..root_mode import APP, root_mode_finish
 
 ERROR = "error"
@@ -31,7 +31,7 @@ def module(builder, mode):
         )
     )
     top = []
-    printf = llvm_top(builder, top, setup)
+    printf = llvm_top_start(builder, top, setup)
     top.append(builder.let("recv", builder.import_local("recv", "recv-test-lib-llvm.atz")))
     top.append(builder.let("cell_parts", builder.call(builder.field(builder.use("recv"), "cell"), builder.tuple())))
     for field in ["new", "ref"]:

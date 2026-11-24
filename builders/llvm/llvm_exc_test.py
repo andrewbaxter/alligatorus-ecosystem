@@ -12,7 +12,7 @@ failed checks.
 """
 
 from .. import target_mb
-from .app import fails_check, func, llvm_setup
+from .app import fails_check, module_function, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 
@@ -71,7 +71,7 @@ def module(builder, mode=APP):
     value = builder.use("value")
     # check(value): value, or throws value when value is over 2.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -270,7 +270,7 @@ def module(builder, mode=APP):
     # read), throws value when value is over 2. The record (its vec, the payloads and the block) drops once on either
     # path.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -382,7 +382,7 @@ def module(builder, mode=APP):
     # take_vector(vector, value): the same over the vec itself taken (its elements matched through a borrow of their
     # place).
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -434,7 +434,7 @@ def module(builder, mode=APP):
     # take_token(token, value): takes the token (dropped once, as it returns or throws); throws value when value is over
     # 2, else value.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -450,7 +450,7 @@ def module(builder, mode=APP):
     # held(value): a token bound before a try whose body moves it into take_token(token, value); the catch rethrows (the
     # token is take_token's on the exception edge too: no drop here).
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -473,7 +473,7 @@ def module(builder, mode=APP):
     # middle(value): holds a token while calling check(value) (no catch: the token drops as the exception unwinds);
     # check(value) + 1.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -490,7 +490,7 @@ def module(builder, mode=APP):
     )
     # wide(value): check(value) as i64; check's i32 exception converts to wide's i64 one on its way up.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -504,7 +504,7 @@ def module(builder, mode=APP):
     )
     # void_check(value): throws value when value is over 2, else nothing.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -516,7 +516,7 @@ def module(builder, mode=APP):
     )
     # rethrow(value): void_check(value) then 0, or its exception plus one, thrown again from the catch.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -539,7 +539,7 @@ def module(builder, mode=APP):
     )
     # owned_throw(value): value, or throws a fresh owned block when value is over 2.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -561,7 +561,7 @@ def module(builder, mode=APP):
     )
     # owned_pass(value): owned_throw(value) + 1 (the owned exception passes through unconverted).
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -579,7 +579,7 @@ def module(builder, mode=APP):
     )
     # owned_rethrow(value): owned_throw(value), its exception caught and thrown again (moved out of the catch binding).
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -603,7 +603,7 @@ def module(builder, mode=APP):
     # union_throw(value): value, or throws `Part` of a byte vec holding value (which the throwing path moves into the
     # exception, the normal path drops) when value is over 2.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -626,7 +626,7 @@ def module(builder, mode=APP):
     )
     # union_pass(value): union_throw(value) + 1.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -645,7 +645,7 @@ def module(builder, mode=APP):
     # union_finally(value): holds a token while union_throw(value) runs in a try with only a finally (counting into
     # `finally_runs`): the exception passes through the finally and the token's drop on its way up.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -670,7 +670,7 @@ def module(builder, mode=APP):
     )
     # union_rethrow(value): union_throw(value), its exception caught and thrown again.
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",

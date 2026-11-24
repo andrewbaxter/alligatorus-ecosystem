@@ -3,7 +3,7 @@
 format tests (crate_tests/src/formats.rs) over the schemas of inarybay_formats.py on the llvm target: the dynamic
 target's case scripts (inarybay_formats_test.scripts, the same vectors, values and assertions) over llvm cases
 (iby_llvm_check.Case mirrors iby_check.Case), each case an llvm app silent when it passes (iby_llvm_check). The
-custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFns: the crate's `quote!`
+custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFunctions: the crate's `quote!`
 closures as llvm snippets).
 
 Error cases check the error's kind, node id and offset (a write error's offset is `none`); where the crate asserts only
@@ -18,7 +18,7 @@ from ..eco_mb import entry
 from . import inarybay_formats, inarybay_formats_test
 from .iby_llvm_cases import FORMATS
 from .iby_llvm_check import Suite, check_labels, setup_module
-from .iby_llvm_fns import CHECK, COMPUTE, DERIVE, READ, WRITE, LlvmFns
+from .iby_llvm_fns import CHECK, COMPUTE, DERIVE, READ, WRITE, LlvmFunctions
 
 QUALIFIER = "inarybay_llvm_formats_test"
 SETUP_FILE = FORMATS.setup_file
@@ -30,7 +30,7 @@ def crc32(node_functions, bytes_expr):
     crc_value, index, crc_bytes = builder.use("__crc_value"), builder.use("__crc_index"), builder.use("__crc_bytes")
 
     def u32(value):
-        return node_functions.n(value, "u32")
+        return node_functions.number(value, "u32")
 
     step = builder.module_builder.set(
         crc_value,
@@ -46,7 +46,7 @@ def crc32(node_functions, bytes_expr):
         "__crc",
         builder.let("__crc_bytes", bytes_expr),
         builder.let("__crc_value", u32(0xFFFFFFFF)),
-        builder.let("__crc_index", node_functions.n(0, "usize")),
+        builder.let("__crc_index", node_functions.number(0, "usize")),
         node_functions.while_(
             "__crc_loop",
             builder.module_builder.operator_lt(index, builder.field(crc_bytes, "len")),
@@ -57,28 +57,30 @@ def crc32(node_functions, bytes_expr):
                 ),
             ),
             *[step] * 8,
-            builder.module_builder.set(index, builder.module_builder.operator_add(index, node_functions.n(1, "usize"))),
+            builder.module_builder.set(
+                index, builder.module_builder.operator_add(index, node_functions.number(1, "usize"))
+            ),
         ),
         builder.module_builder.operator_xor(crc_value, u32(0xFFFFFFFF)),
     )
 
 
 def functions(builder):
-    node_functions = LlvmFns(builder, QUALIFIER)
+    node_functions = LlvmFunctions(builder, QUALIFIER)
     inputs, written_value, context = (
-        node_functions.arg("inputs"),
-        node_functions.arg("value"),
-        node_functions.arg("context"),
+        node_functions.argument("inputs"),
+        node_functions.argument("value"),
+        node_functions.argument("context"),
     )
 
     def u8(value):
-        return node_functions.n(value, "u8")
+        return node_functions.number(value, "u8")
 
     def u64(value):
-        return node_functions.n(value, "u64")
+        return node_functions.number(value, "u64")
 
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
-    node_functions.func(
+    node_functions.function(
         "tcp_options_length_read",
         READ,
         node_functions.valued(
@@ -93,7 +95,7 @@ def functions(builder):
             ),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "tcp_options_length_write",
         WRITE,
         node_functions.valued(
@@ -114,8 +116,8 @@ def functions(builder):
         ),
     )
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
-    node_functions.func("websocket_u16_widen_read", READ, node_functions.wrap(inputs, "u64"))
-    node_functions.func(
+    node_functions.function("websocket_u16_widen_read", READ, node_functions.wrap(inputs, "u64"))
+    node_functions.function(
         "websocket_u16_widen_write",
         WRITE,
         node_functions.valued(
@@ -128,8 +130,8 @@ def functions(builder):
             node_functions.wrap(builder.use("__written"), "u16"),
         ),
     )
-    node_functions.func("websocket_small_widen_read", READ, node_functions.wrap(inputs, "u64"))
-    node_functions.func(
+    node_functions.function("websocket_small_widen_read", READ, node_functions.wrap(inputs, "u64"))
+    node_functions.function(
         "websocket_small_widen_write",
         WRITE,
         node_functions.valued(
@@ -143,16 +145,16 @@ def functions(builder):
         ),
     )
     # png_crc: the crate's crc32, checked when reading, computed when writing
-    node_functions.func(
+    node_functions.function(
         "png_crc_check",
         CHECK,
         builder.if_only(
             builder.not_(builder.equal(inputs, crc32(node_functions, context))), node_functions.throw("crc mismatch")
         ),
     )
-    node_functions.func("png_crc_compute", COMPUTE, crc32(node_functions, context))
+    node_functions.function("png_crc_compute", COMPUTE, crc32(node_functions, context))
     # labels: the array ends with the End label
-    node_functions.func(
+    node_functions.function(
         "labels_is_end",
         DERIVE,
         builder.match_of(context, "__label", node_functions.false(), entry("End", node_functions.true())),
@@ -163,7 +165,7 @@ def functions(builder):
         ("trailer_section_distance", 3),
         ("sized_at_first_position", 0),
     ]:
-        node_functions.func(name, DERIVE, u64(value))
+        node_functions.function(name, DERIVE, u64(value))
     return node_functions
 
 

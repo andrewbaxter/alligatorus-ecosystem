@@ -7,13 +7,14 @@ from ..eco_mb import entry
 PRIMITIVES = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
 
 
-def llvm_top(builder):
+def llvm_field_accessor(builder):
     """Field accessor over the module-level `llvm` binding."""
     return lambda name: builder.field(builder.use("llvm"), name)
 
 
 def bind_types(builder, out, llvm):
-    """Binds `PRIMITIVES` and the two pointer types into `out` over the target accessor `llvm` (`llvm_top`)."""
+    """Binds `PRIMITIVES` and the two pointer types into `out` over the target accessor `llvm`
+    (`llvm_field_accessor`)."""
     for primitive in PRIMITIVES:
         out.append(builder.let("t_" + primitive, llvm(primitive)))
     out.append(builder.let("t_pointer_void", builder.call(llvm("ptr"), builder.use("t_void"))))
@@ -21,25 +22,25 @@ def bind_types(builder, out, llvm):
 
 
 class Extern:
-    def __init__(self, name, params, ret, varargs):
+    def __init__(self, name, parameters, result, variadic):
         self.name = name
-        self.params = params
-        self.ret = ret
-        self.varargs = varargs
+        self.parameters = parameters
+        self.result = result
+        self.variadic = variadic
 
-    def fn_type(self, builder, llvm):
+    def function_type(self, builder, llvm):
         parameter_types = []
-        for param in self.params:
-            parameter_types.append(builder.use("t_" + param))
+        for parameter in self.parameters:
+            parameter_types.append(builder.use("t_" + parameter))
         return builder.call(
-            llvm("fn_varargs" if self.varargs else "fn"),
+            llvm("fn_varargs" if self.variadic else "fn"),
             builder.record(
-                entry("params", builder.tuple(*parameter_types)), entry("ret", builder.use("t_" + self.ret))
+                entry("params", builder.tuple(*parameter_types)), entry("ret", builder.use("t_" + self.result))
             ),
         )
 
     def declare(self, builder, extern_function, function_type, *libraries):
-        library_expressions = [builder.string(lib) for lib in libraries]
+        library_expressions = [builder.string(library) for library in libraries]
         return builder.call(
             extern_function,
             builder.record(

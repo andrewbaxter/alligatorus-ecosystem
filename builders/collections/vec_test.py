@@ -20,7 +20,7 @@ push in the value block mutates the vec while it stands (the push could move the
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm import app
-from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start, typed_function_dependency
 
 ERROR_CAST = "error_cast"
 ERROR_SET = "error_set"
@@ -52,7 +52,7 @@ def module(builder, mode):
     )
 
     top = []
-    printf = llvm_top(builder, top, setup)
+    printf = llvm_top_start(builder, top, setup)
     puts = builder.lower(builder.field(builder.use("c"), "puts"))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     for vector_name, element in [("ints", "t_i32"), ("bytes", "t_u8"), ("bits", "t_i1")]:
@@ -76,7 +76,7 @@ def module(builder, mode):
     # pushed(v): through a mutable borrow parameter, the length read, three elements pushed, the first of them
     # assigned (each use of the parameter ends with its statement)
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use("llvm"),
             "pushed",
@@ -105,7 +105,7 @@ def module(builder, mode):
     # under a length check), then its length read and cast, then a push: every reservation of the argument use ends
     # with the call that consumed it, none stands when the receiver is promoted
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use("llvm"),
             "pushed_via",

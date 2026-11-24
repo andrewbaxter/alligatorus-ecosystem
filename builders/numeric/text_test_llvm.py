@@ -34,7 +34,7 @@ def app_main(builder, kit, top, imports, body, extra=()):
         for name in names:
             top.append(builder.let(name, builder.field(builder.use(binding), name)))
     top.extend(extra)
-    top.append(builder.let("main_fn_t", kit.fn_t([], "t_i32")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "t_i32")))
     top.append(platform_let(builder))
     top.append(
         builder.let(
@@ -50,7 +50,9 @@ def app_main(builder, kit, top, imports, body, extra=()):
                         builder.stage(
                             builder.module_builder.labeled(
                                 "main",
-                                builder.sequence(*body, builder.module_builder.return_to("main", kit.num(0, "t_i32"))),
+                                builder.sequence(
+                                    *body, builder.module_builder.return_to("main", kit.number(0, "t_i32"))
+                                ),
                             )
                         ),
                     ),
@@ -68,10 +70,10 @@ def print_string(builder, kit, text):
         builder.let("ps", text),
         builder.let(
             "pw",
-            kit.lib(
+            kit.library_call(
                 "libc",
                 "write",
-                kit.num(1, "t_i32"),
+                kit.number(1, "t_i32"),
                 kit.cast(builder.field(builder.use("ps"), "data"), "t_pointer_void"),
                 builder.field(builder.use("ps"), "len"),
             ),
@@ -81,7 +83,7 @@ def print_string(builder, kit, text):
 
 def string_constant(builder, kit, name):
     """The text dependency `name` as a `str`."""
-    return builder.module_builder.as_(builder.call(kit.lo(name), builder.tuple()), kit.lo("str_of"))
+    return builder.module_builder.as_(builder.call(kit.lower_use(name), builder.tuple()), kit.lower_use("str_of"))
 
 
 def line(builder, kit, text):
@@ -102,15 +104,17 @@ def module(builder):
     use = builder.use
 
     def int_text(value):
-        return kit.lib("text", "int_text", builder.module_builder.as_(use("out"), kit.lo("bytes_mut")), value)
+        return kit.library_call(
+            "text", "int_text", builder.module_builder.as_(use("out"), kit.lower_use("bytes_mut")), value
+        )
 
     body = [builder.let("out", kit.call("bytes_new", builder.tuple()))] + [
-        line(builder, kit, int_text(kit.num(value, "t_i32"))) for value in INTEGERS
+        line(builder, kit, int_text(kit.number(value, "t_i32"))) for value in INTEGERS
     ]
     for name, _ in PARSES:
         body.append(
             builder.match_of(
-                kit.lib("text", "int_parse", string_constant(builder, kit, name)),
+                kit.library_call("text", "int_parse", string_constant(builder, kit, name)),
                 "parsed",
                 None,
                 entry("some", line(builder, kit, int_text(use("parsed")))),

@@ -17,23 +17,23 @@ def module(builder):
     use = builder.use
 
     def f64_value(value):
-        return kit.num(value, "t_f64")
+        return kit.number(value, "t_f64")
 
     def math_call(function, *arguments):
-        return kit.lib("math", function, *arguments)
+        return kit.library_call("math", function, *arguments)
 
     checks = [
-        kit.eq(math_call("m_clamp", f64_value(5), f64_value(0), f64_value(2)), builder.number(2)),
-        kit.eq(math_call("m_clamp", f64_value(-1), f64_value(0), f64_value(2)), builder.number(0)),
-        kit.eq(math_call("m_clamp", f64_value(1.5), f64_value(0), f64_value(2)), builder.number(1.5)),
-        kit.eq(math_call("m_lerp", f64_value(2), f64_value(4), f64_value(0.25)), builder.number(2.5)),
-        kit.eq(math_call("m_hypot", f64_value(3), f64_value(4)), builder.number(5)),
+        kit.equal(math_call("m_clamp", f64_value(5), f64_value(0), f64_value(2)), builder.number(2)),
+        kit.equal(math_call("m_clamp", f64_value(-1), f64_value(0), f64_value(2)), builder.number(0)),
+        kit.equal(math_call("m_clamp", f64_value(1.5), f64_value(0), f64_value(2)), builder.number(1.5)),
+        kit.equal(math_call("m_lerp", f64_value(2), f64_value(4), f64_value(0.25)), builder.number(2.5)),
+        kit.equal(math_call("m_hypot", f64_value(3), f64_value(4)), builder.number(5)),
         *[
-            kit.le(
-                kit.lib(
+            kit.less_equal(
+                kit.library_call(
                     "libc",
                     "fabs",
-                    kit.sub(
+                    kit.subtract(
                         math_call(function, *[f64_value(argument) for argument in arguments]), builder.number(want)
                     ),
                 ),
@@ -50,14 +50,14 @@ def module(builder):
                 line(
                     builder,
                     kit,
-                    kit.lib(
+                    kit.library_call(
                         "text",
                         "int_text",
-                        builder.module_builder.as_(use("out"), kit.lo("bytes_mut")),
-                        kit.num(i, "t_i32"),
+                        builder.module_builder.as_(use("out"), kit.lower_use("bytes_mut")),
+                        kit.number(i, "t_i32"),
                     ),
                 ),
-                builder.module_builder.return_to("main", kit.num(1, "t_i32")),
+                builder.module_builder.return_to("main", kit.number(1, "t_i32")),
             )
         )
     body.append(line(builder, kit, string_constant(builder, kit, "ok_text")))

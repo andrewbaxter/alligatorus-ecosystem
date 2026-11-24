@@ -17,19 +17,19 @@ CELLS = ["counter_cell", "adder_cell", "multiplier_cell"]
 
 def module(builder):
     app = AppTest(builder)
-    library = app.lib_v()
-    app.prim("void")
-    app.ptr("t_pointer_void", "t_void")
-    app.ptr("t_pi32", "t_i32")
+    library = app.target_use()
+    app.primitive("void")
+    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
-    app.fn_type("unary_function_type", ["t_pointer_void"], "t_void")
-    app.fn_type("binary_function_type", ["t_pointer_void", "t_i32"], "t_void")
-    app.fn_type("getter_function_type", ["t_pointer_void"], "t_i32")
+    app.function_type("unary_function_type", ["t_pointer_void"], "t_void")
+    app.function_type("binary_function_type", ["t_pointer_void", "t_i32"], "t_void")
+    app.function_type("getter_function_type", ["t_pointer_void"], "t_i32")
     for name in CELLS:
         app.block(name, "t_i32")
-    check = app.lower()
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
+    lower_use = app.lower_use
 
     # The dependencies' bodies lower the top's values.
     def cell(pointer):
@@ -44,7 +44,7 @@ def module(builder):
 
     def dependency(name, parameters, type_name, body):
         library_function_dependency(
-            builder, top, app.lib, name, parameters, builder.use(type_name), builder.sequence(*body)
+            builder, top, app.target, name, parameters, builder.use(type_name), builder.sequence(*body)
         )
 
     counter = cell(block("counter_cell"))

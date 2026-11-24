@@ -30,20 +30,22 @@ def module(builder, mode=LOOP):
                 builder.field(use("destructor"), "type"),
                 builder.record(
                     entry("under", use("t_pointer_void")),
-                    entry("destroy", builder.stage(kit.lib("c", "free", use("self")))),
+                    entry("destroy", builder.stage(kit.library_call("c", "free", use("self")))),
                 ),
             ),
         )
     )
     top.append(builder.let("owned_block", builder.field(use("block_parts"), "own")))
     top.append(builder.let("block_reference", builder.field(use("block_parts"), "ref")))
-    top.append(builder.let("main_function_type", kit.fn_t([], "t_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
 
     def block():
-        return builder.module_builder.as_(kit.lib("c", "malloc", kit.num(8, "t_usize")), kit.lo("owned_block"))
+        return builder.module_builder.as_(
+            kit.library_call("c", "malloc", kit.number(8, "t_usize")), kit.lower_use("owned_block")
+        )
 
-    kit.dep(top, "peek", ["block"], ["block_reference"], "t_void", kit.ret())
-    kit.dep(
+    kit.dependency(top, "peek", ["block"], ["block_reference"], "t_void", kit.return_())
+    kit.dependency(
         top,
         "make_blocks",
         ["number"],
@@ -51,39 +53,43 @@ def module(builder, mode=LOOP):
         "t_i32",
         builder.let("first_block", block()),
         kit.if_(
-            kit.gt(use("number"), builder.number(1)),
+            kit.greater(use("number"), builder.number(1)),
             builder.let("second_block", block()),
             kit.call("peek", use("second_block")),
         ),
         kit.call("peek", use("first_block")),
-        kit.ret(use("number")),
+        kit.return_(use("number")),
     )
     if mode == ERROR_BORROW:
         body = builder.sequence(
             builder.let("outer_block", block()),
-            builder.let("result", kit.call("make_blocks", kit.num(2, "t_i32"))),
-            builder.let("outer_reference", builder.module_builder.as_(use("outer_block"), kit.lo("block_reference"))),
+            builder.let("result", kit.call("make_blocks", kit.number(2, "t_i32"))),
+            builder.let(
+                "outer_reference", builder.module_builder.as_(use("outer_block"), kit.lower_use("block_reference"))
+            ),
             builder.let("stolen", builder.call(builder.field(use("outer_block"), "move"), builder.tuple())),
             kit.call("peek", use("outer_reference")),
-            builder.return_(kit.num(0, "t_i32")),
+            builder.return_(kit.number(0, "t_i32")),
         )
     else:
         body = None
     body = body or builder.sequence(
         builder.let("outer_block", block()),
-        builder.let("i", kit.num(0, "t_i32")),
+        builder.let("i", kit.number(0, "t_i32")),
         kit.loop(
             "rounds",
             builder.let("block", block()),
-            builder.let("outer_reference", builder.module_builder.as_(use("outer_block"), kit.lo("block_reference"))),
+            builder.let(
+                "outer_reference", builder.module_builder.as_(use("outer_block"), kit.lower_use("block_reference"))
+            ),
             builder.let("result", kit.call("make_blocks", use("i"))),
             builder.let("other_block", block()),
-            kit.if_(kit.ge(use("result"), builder.number(3)), kit.brk("rounds")),
+            kit.if_(kit.greater_equal(use("result"), builder.number(3)), kit.break_("rounds")),
             kit.call("peek", use("other_block")),
             kit.call("peek", use("block")),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
-        builder.return_(kit.num(0, "t_i32")),
+        builder.return_(kit.number(0, "t_i32")),
     )
     top.append(platform_let(builder))
     top.append(

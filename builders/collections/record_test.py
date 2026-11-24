@@ -31,11 +31,11 @@ def _keys(builder, staged):
 
 def module(builder, error_step=None):
     app = AppTest(builder)
-    library = app.lib_v()
+    library = app.target_use()
     for name in ["void", "f64"]:
-        app.prim(name)
-    app.ptr("t_pointer_void", "t_void")
-    app.ptr("t_pi32", "t_i32")
+        app.primitive(name)
+    app.pointer_type("t_pointer_void", "t_void")
+    app.pointer_type("t_pi32", "t_i32")
     app.let("ptr_cast", builder.field(library, "ptr_cast"))
     app.let(
         "pair_type",
@@ -45,12 +45,12 @@ def module(builder, error_step=None):
         "mixed_type",
         builder.call(builder.field(library, "tuple"), builder.tuple(builder.use("t_f64"), builder.use("t_i32"))),
     )
-    app.fn_type("unary_function_type", ["t_pointer_void"], "t_void")
+    app.function_type("unary_function_type", ["t_pointer_void"], "t_void")
     for name in ["counter_cell", "block_cell"]:
         app.block(name, "t_i32")
-    check = app.lower()
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
+    lower_use = app.lower_use
 
     def cell(pointer):
         return target_mb.pointer_at(

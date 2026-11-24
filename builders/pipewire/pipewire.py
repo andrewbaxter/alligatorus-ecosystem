@@ -15,7 +15,7 @@ from collections import namedtuple
 from .. import target_mb
 from ..memory import destructor
 from . import spa_pod
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
 LIBRARY = "pipewire-0.3"
 
@@ -296,7 +296,7 @@ def module(builder):
     expressions.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     expressions.append(builder.let("spa", builder.import_local("spa", "spa-pod-1.6.atz")))
     expressions.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     bind_types(builder, expressions, llvm)
     for struct in _STRUCTS:
         fields = []
@@ -360,7 +360,7 @@ def module(builder):
     )
     members = []
     for extern in _EXTERNS:
-        expressions.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
+        expressions.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
         if extern.name not in _INTERNAL:
             members.append(extern.name)
             expressions.append(builder.let(extern.name + "_type", builder.module_builder.eval_value()))

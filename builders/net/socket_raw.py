@@ -5,7 +5,7 @@ layer (socket.atz) uses. Nothing here is checked: calls return -1 and set errno 
 `addrinfo` on 64-bit Linux: `ai_flags` at 0, `ai_family` 4, `ai_socktype` 8, `ai_protocol` 12, `ai_addrlen` 16,
 `ai_addr` 24, `ai_canonname` 32, `ai_next` 40, 48 bytes)."""
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
 FILE = "socket-raw.atz"
 
@@ -43,11 +43,11 @@ CONSTS = [
 def module(builder):
     statements = []
     statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
     fields = []
     for extern in EXTERNS:
-        statements.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
+        statements.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
         fields.append(
             builder.entry(
                 extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"))

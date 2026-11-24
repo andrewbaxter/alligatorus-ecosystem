@@ -13,13 +13,13 @@ from ..memory.counted import owned_block
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import (
-    func,
-    typed_func_dep,
+    module_function,
+    typed_function_dependency,
     llvm_check,
     llvm_fail_text,
     llvm_fails_body,
     llvm_setup,
-    main_func,
+    main_function,
 )
 
 CHECKS = 36
@@ -376,7 +376,7 @@ def eat_lets(builder, top, library, owned_type):
     type binding `owned_type` (destroyed at their end); both return 0."""
     for name, parameter_type in [("eat_block", "block_type"), ("eat_own", owned_type)]:
         top.append(
-            typed_func_dep(
+            typed_function_dependency(
                 builder,
                 builder.use(library),
                 name,
@@ -482,7 +482,9 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
 
     check = llvm_check(builder, printf, lower_use)
     top.append(
-        func(builder, "llvm", "llvm_module", name, [parameter], name + "_function_type", body_of(builder, lower_use))
+        module_function(
+            builder, "llvm", "llvm_module", name, [parameter], name + "_function_type", body_of(builder, lower_use)
+        )
     )
 
     body = llvm_fails_body(
@@ -493,7 +495,7 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
         ],
         lower_use,
     )
-    top.append(main_func(builder, "llvm_module", "main_fn_t", body))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 

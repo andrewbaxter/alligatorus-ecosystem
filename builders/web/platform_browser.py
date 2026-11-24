@@ -40,7 +40,7 @@ section, in the build step itself.
 from .. import target_mb
 from ..platform import driver
 from ..core import srcmap_wasm
-from ..llvm.llvm_ir import render_t
+from ..llvm.llvm_ir import render_type
 from . import crt_browser, webidl_hooks
 from .webidl_js import host_members, js_constant_call
 from ..target_mb import argument, errors_type, module_must, parameter_field, string_type, eval_type
@@ -505,7 +505,7 @@ def _ready(builder, name, parameters, parameter_types, before, start_argument):
 
 def _argument_type(builder, *extra):
     """What `build` takes: the llvm module's render (and the fields `extra`)."""
-    return render_t(builder, builder.field(builder.use("target"), "meta_t"), *extra)
+    return render_type(builder, builder.field(builder.use("target"), "meta_t"), *extra)
 
 
 def layer(builder, triple, crt_file, app_compile):

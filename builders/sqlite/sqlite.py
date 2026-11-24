@@ -205,7 +205,7 @@ def _functions(builder):
         "db",
         True,
         builder.let("path_bytes", builder.use("path")),
-        *scratch.cstr_copy(builder, "c_path", "path_bytes"),
+        *scratch.c_string_copy(builder, "c_path", "path_bytes"),
         builder.if_only(
             builder.not_(builder.use("c_path_whole")),
             _throw(
@@ -470,7 +470,7 @@ def _functions(builder):
         "t_i32",
         False,
         builder.let("name_bytes", builder.use("name")),
-        *scratch.cstr_copy(builder, "c_name", "name_bytes"),
+        *scratch.c_string_copy(builder, "c_name", "name_bytes"),
         # a name holding a NUL byte names no parameter
         builder.if_only(
             builder.not_(builder.use("c_name_whole")),

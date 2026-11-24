@@ -2,7 +2,7 @@
 iby_check.py: each case (one of the crate's test functions) is its own llvm app (llvm.app.AppTest) printing nothing
 when every check holds, `fail N` (N the check's index in the case, from 0) per failed check or `error` when the
 case throws, and exiting with the number of failures; the modules are the setup module (`setup_module`: a constant
-function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFns) and one
+function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFunctions) and one
 app per case (`Suite`, binding what the setup yields and running the case: `finish_case`).
 
 Values on llvm move (a `let` of a binding moves it; inarybay-llvm.atz's `write` lends the value it writes). So a
@@ -147,8 +147,8 @@ def error_lets(builder, out):
 
 def setup_module(builder, qualifier, cases, node_functions):
     """The setup module: the constant function `setup(())` making the cases' models, schemas, graphs and codecs in its
-    body with the node functions `node_functions` (an iby_llvm_fns.LlvmFns, filled) and yielding the graphs, codecs,
-    type handles and variant handles (constants), as inarybay_llvm_test.setup_module."""
+    body with the node functions `node_functions` (an iby_llvm_fns.LlvmFunctions, filled) and yielding the graphs,
+    codecs, type handles and variant handles (constants), as inarybay_llvm_test.setup_module."""
     top = [
         builder.let("tm", builder.import_local("tm", themodel.FILE)),
         builder.let("ib", builder.import_local("ib", inarybay.FILE)),
@@ -168,7 +168,7 @@ def setup_module(builder, qualifier, cases, node_functions):
             "setup_definition",
             builder.call_method(builder.use("definer"), "const_func", builder.string(qualifier + ".setup")),
         ),
-        *node_functions.decls,
+        *node_functions.declarations,
     ]
     block = [builder.let("tm", builder.lower(builder.use("tm"))), builder.let("ib", builder.lower(builder.use("ib")))]
     xx_loc = [entry("xx", xx(builder)), entry("loc", loc(builder))]
@@ -270,7 +270,7 @@ class Suite:
         self.builder = builder
         self.app = AppTest(builder)
         for primitive in PRIMITIVES:
-            self.app.prim(primitive)
+            self.app.primitive(primitive)
         self.app.top.extend(self.app.setup)
         self.top = self.app.top
         self.ids = itertools.count()

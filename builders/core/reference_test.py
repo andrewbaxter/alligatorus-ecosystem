@@ -242,9 +242,9 @@ def module(builder, kind):
     assert kind == APP, kind
     app = AppTest(builder)
     app.let("lib", builder.import_local("lib", "reference-test-lib.atz"))
-    app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", builder.field(app.lib_v(), "ptr_cast"))
+    app.pointer_type("t_pi32", "t_i32")
+    app.let("ptr_cast", builder.field(app.target_use(), "ptr_cast"))
     # A memory block to point into: the module's SipHash key block (an alloc dependency of its own).
-    app.let("key", builder.call_method(builder.use(app.mod), "siphash_key", builder.tuple()))
-    check = app.lower()
+    app.let("key", builder.call_method(builder.use(app.module_name), "siphash_key", builder.tuple()))
+    check = app.top_start()
     return app.finish(_checks(builder, check))

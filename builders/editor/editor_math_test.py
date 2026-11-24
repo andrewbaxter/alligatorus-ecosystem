@@ -37,25 +37,25 @@ def module(builder):
         math_binding = "math"
 
         def math_call(function, *arguments):
-            return kit.lib(math_binding, function, *arguments)
+            return kit.library_call(math_binding, function, *arguments)
 
         use = builder.use
         return [
             # an allocation is zeroed, usable and freed
-            builder.let("allocation", kit.lib("memory", "memory_allocate", builder.number(64))),
+            builder.let("allocation", kit.library_call("memory", "memory_allocate", builder.number(64))),
             kit.check(kit.not_(kit.is_null(use("allocation")))),
-            kit.check(kit.eq(kit.at(use("allocation"), 15), builder.number(0))),
+            kit.check(kit.equal(kit.at(use("allocation"), 15), builder.number(0))),
             kit.set(kit.at(use("allocation"), 15), builder.number(7)),
-            kit.check(kit.eq(kit.at(use("allocation"), 15), builder.number(7))),
-            kit.lib("memory", "memory_free", use("allocation")),
-            kit.check(kit.eq(math_call("m_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
-            kit.check(kit.eq(math_call("m_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
-            kit.check(kit.eq(math_call("m_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
+            kit.check(kit.equal(kit.at(use("allocation"), 15), builder.number(7))),
+            kit.library_call("memory", "memory_free", use("allocation")),
+            kit.check(kit.equal(math_call("m_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
+            kit.check(kit.equal(math_call("m_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
+            kit.check(kit.equal(math_call("m_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
             *[
                 kit.check(
-                    kit.le(
+                    kit.less_equal(
                         kit.fabs(
-                            kit.sub(
+                            kit.subtract(
                                 math_call(function, *[kit.f64(argument) for argument in arguments]),
                                 builder.number(want),
                             )

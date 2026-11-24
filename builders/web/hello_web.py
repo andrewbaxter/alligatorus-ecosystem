@@ -92,7 +92,7 @@ def module(builder):
                                         builder.lower(builder.use("hook_create")),
                                         builder.tuple(
                                             builder.use("document"),
-                                            kit.cstr("tag"),
+                                            kit.c_string("tag"),
                                             _length(builder, TAG),
                                             _none(builder, "option_bytes"),
                                         ),
@@ -105,7 +105,7 @@ def module(builder):
                                         _some(
                                             builder,
                                             "option_bytes",
-                                            builder.tuple(kit.cstr("text"), _length(builder, MESSAGE)),
+                                            builder.tuple(kit.c_string("text"), _length(builder, MESSAGE)),
                                         ),
                                     ),
                                 ),

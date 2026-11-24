@@ -21,10 +21,10 @@ def module(builder):
     module_builder = builder.module_builder
     app = AppTest(builder)
     for primitive in ["f64", "u8", "i1", "i32", "i64", "usize"]:
-        app.prim(primitive)
-    check = app.lower()
+        app.primitive(primitive)
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
+    lower_use = app.lower_use
     # the model, built one level up (its host objects are constants here)
     block = [builder.let("themodel", builder.import_local("themodel", themodel.FILE))]
     fixture.shapes(builder, block, "themodel", string_keys=False)

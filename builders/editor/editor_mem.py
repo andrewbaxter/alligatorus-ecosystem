@@ -22,31 +22,31 @@ def module(builder):
     statements = []
     kit.bind(statements)
     statements.append(builder.let("libc", builder.import_local("libc", "libc-core.atz")))
-    kit.dep(
+    kit.dependency(
         statements,
         "memory_allocate",
         ["size"],
         ["t_usize"],
         "t_pu8",
-        kit.ret(
+        kit.return_(
             kit.cast(
                 target_mb.allocate_or_trap(
                     builder,
-                    kit.lib("libc", "calloc", builder.use("size"), kit.num(1, "t_usize")),
-                    kit.lof("llvm", "ptr_to_int"),
-                    kit.lo("t_isize"),
+                    kit.library_call("libc", "calloc", builder.use("size"), kit.number(1, "t_usize")),
+                    kit.lower_field("llvm", "ptr_to_int"),
+                    kit.lower_use("t_isize"),
                     kit.trap(),
                 ),
                 "t_pu8",
             )
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "memory_free",
         ["pointer"],
         ["t_pu8"],
         "t_void",
-        kit.lib("libc", "free", kit.cast(builder.use("pointer"), "t_pointer_void")),
+        kit.library_call("libc", "free", kit.cast(builder.use("pointer"), "t_pointer_void")),
     )
     return library(builder, statements, [], EXPORTS)

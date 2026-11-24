@@ -363,7 +363,7 @@ def module(builder):
     top.append(platform_let(builder))
     top.append(builder.let("uniforms", builder.import_local("uniforms", "webgl-uniforms.atz")))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
-    top.append(builder.let("start_function_type", kit.fn_t([], "t_void")))
+    top.append(builder.let("start_function_type", kit.function_type([], "t_void")))
     top.append(
         builder.let(
             "frame_callback_type",
@@ -485,11 +485,11 @@ def module(builder):
 
     def text(name):
         """The text dependency `name` as a hook's text argument: (ptr(u8), its byte count)."""
-        return [kit.cstr(name), builder.number(len(dict(TEXTS)[name].encode()))]
+        return [kit.c_string(name), builder.number(len(dict(TEXTS)[name].encode()))]
 
     def cell():
         """The global's place: the option of the state."""
-        return builder.field(builder.module_builder.as_(kit.gptr("cell"), kit.lo("cell_raw")), "state")
+        return builder.field(builder.module_builder.as_(kit.global_pointer("cell"), kit.lower_use("cell_raw")), "state")
 
     def must(option, name, *rest):
         """`rest` with `name` bound to the payload of the option `option` (a nullable result that is never null here;
@@ -499,13 +499,13 @@ def module(builder):
             name,
             None,
             builder.entry("some", builder.sequence(*rest)),
-            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
         )
 
     pixels = use("pixels")
     memory_block = builder.lower(use("memory_block"))
     start = builder.sequence(
-        builder.let("window", builder.call(kit.lof("webidl", "global"), builder.tuple())),
+        builder.let("window", builder.call(kit.lower_field("webidl", "global"), builder.tuple())),
         builder.let("document", kit.call("hook_document", use("window"))),
         must(
             kit.call("hook_body", use("document")),
@@ -522,9 +522,11 @@ def module(builder):
                 kit.call("hook_append", use("body"), use("canvas")),
                 builder.let("device_pixel_ratio", kit.call("hook_device_pixel_ratio", use("window"))),
                 builder.let("client_width", kit.call("hook_client_width", use("canvas"))),
-                builder.let("pixels", kit.trunc(kit.mul(kit.to_f64(use("client_width")), use("device_pixel_ratio")))),
-                kit.call("hook_width", use("canvas"), int_as(builder, pixels, kit.lo("t_u32"))),
-                kit.call("hook_height", use("canvas"), int_as(builder, pixels, kit.lo("t_u32"))),
+                builder.let(
+                    "pixels", kit.truncate(kit.multiply(kit.to_f64(use("client_width")), use("device_pixel_ratio")))
+                ),
+                kit.call("hook_width", use("canvas"), int_as(builder, pixels, kit.lower_use("t_u32"))),
+                kit.call("hook_height", use("canvas"), int_as(builder, pixels, kit.lower_use("t_u32"))),
                 must(
                     kit.call("hook_get_context", use("canvas"), *text("text_webgl2"), kit.none("any_handle")),
                     "context",
@@ -532,24 +534,24 @@ def module(builder):
                         kit.call("hook_as_gl", use("context")),
                         "gl",
                         must(
-                            kit.call("hook_create_shader", use("gl"), kit.lo("constant_vertex_shader")),
+                            kit.call("hook_create_shader", use("gl"), kit.lower_use("constant_vertex_shader")),
                             "vertex_shader_handle",
                             kit.call(
                                 "hook_shader_source",
                                 use("gl"),
                                 use("vertex_shader_handle"),
-                                kit.cstr("vertex_source"),
+                                kit.c_string("vertex_source"),
                                 builder.lower(use("vertex_length")),
                             ),
                             kit.call("hook_compile_shader", use("gl"), use("vertex_shader_handle")),
                             must(
-                                kit.call("hook_create_shader", use("gl"), kit.lo("constant_fragment_shader")),
+                                kit.call("hook_create_shader", use("gl"), kit.lower_use("constant_fragment_shader")),
                                 "fragment_shader_handle",
                                 kit.call(
                                     "hook_shader_source",
                                     use("gl"),
                                     use("fragment_shader_handle"),
-                                    kit.cstr("fragment_source"),
+                                    kit.c_string("fragment_source"),
                                     builder.lower(use("fragment_length")),
                                 ),
                                 kit.call("hook_compile_shader", use("gl"), use("fragment_shader_handle")),
@@ -562,13 +564,13 @@ def module(builder):
                                 kit.call(
                                     "hook_bind_buffer",
                                     use("gl"),
-                                    kit.lo("constant_uniform_buffer"),
+                                    kit.lower_use("constant_uniform_buffer"),
                                     kit.some("buffer_handle", use("buffer")),
                                 ),
                                 kit.call(
                                     "hook_bind_buffer_base",
                                     use("gl"),
-                                    kit.lo("constant_uniform_buffer"),
+                                    kit.lower_use("constant_uniform_buffer"),
                                     builder.number(0),
                                     kit.some("buffer_handle", use("buffer")),
                                 ),
@@ -589,19 +591,19 @@ def module(builder):
                                 builder.module_builder.set(
                                     builder.field(memory_block, "resolution"),
                                     builder.tuple(
-                                        builder.call(builder.field(pixels, "to_float"), kit.lo("t_f32")),
-                                        builder.call(builder.field(pixels, "to_float"), kit.lo("t_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("t_f32")),
+                                        builder.call(builder.field(pixels, "to_float"), kit.lower_use("t_f32")),
                                     ),
                                 ),
                                 # The frame closure moves into the callback's handle; the handle, the window and the
                                 # context outlive `_start`: they move into the state the global holds.
-                                builder.let("frame", builder.call(kit.lo("frame_make"), builder.record())),
+                                builder.let("frame", builder.call(kit.lower_use("frame_make"), builder.record())),
                                 builder.let(
                                     "callback",
                                     kit.call(
                                         "hook_frame_callback",
                                         builder.call(
-                                            kit.lof("closure", "callback_of"),
+                                            kit.lower_field("closure", "callback_of"),
                                             builder.call(builder.field(use("frame"), "move"), builder.tuple()),
                                         ),
                                     ),
@@ -610,7 +612,7 @@ def module(builder):
                                 builder.let(
                                     "state",
                                     builder.call(
-                                        kit.lo("state_new"),
+                                        kit.lower_use("state_new"),
                                         builder.record(
                                             *[
                                                 builder.entry(
@@ -625,7 +627,7 @@ def module(builder):
                                 kit.set(
                                     cell(),
                                     builder.call(
-                                        kit.lof("state_option", "some"),
+                                        kit.lower_field("state_option", "some"),
                                         builder.call(builder.field(use("state"), "move"), builder.tuple()),
                                     ),
                                 ),
@@ -639,7 +641,9 @@ def module(builder):
     frame = builder.sequence(
         builder.module_builder.set(
             builder.field(memory_block, "time"),
-            builder.call(builder.field(kit.mul(use("arg"), builder.number(0.001)), "to_float"), kit.lo("t_f32")),
+            builder.call(
+                builder.field(kit.multiply(use("arg"), builder.number(0.001)), "to_float"), kit.lower_use("t_f32")
+            ),
         ),
         # the state, borrowed from the global (set before the first frame runs)
         builder.match_of(
@@ -652,7 +656,7 @@ def module(builder):
                     kit.call(
                         "hook_buffer_data",
                         builder.field(use("state"), "gl"),
-                        kit.lo("constant_uniform_buffer"),
+                        kit.lower_use("constant_uniform_buffer"),
                         kit.some(
                             "option_bytes",
                             builder.tuple(
@@ -660,12 +664,12 @@ def module(builder):
                                 builder.field(memory_block, "size"),
                             ),
                         ),
-                        kit.lo("constant_dynamic_draw"),
+                        kit.lower_use("constant_dynamic_draw"),
                     ),
                     kit.call(
                         "hook_draw_arrays",
                         builder.field(use("state"), "gl"),
-                        kit.lo("constant_triangles"),
+                        kit.lower_use("constant_triangles"),
                         builder.number(0),
                         builder.number(3),
                     ),
@@ -676,7 +680,7 @@ def module(builder):
                     ),
                 ),
             ),
-            builder.entry("none", builder.call(kit.lof("llvm", "trap"), builder.tuple())),
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
         ),
     )
     # the frame: a closure without captures (the window and callback handles are in the global's state)

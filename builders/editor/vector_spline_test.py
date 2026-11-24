@@ -15,19 +15,19 @@ def module(builder):
         use = builder.use
 
         def spline_call(function, *arguments):
-            return kit.lib("spline", function, *arguments)
+            return kit.library_call("spline", function, *arguments)
 
         def near(actual, expected, tolerance):
-            return kit.le(kit.fabs(kit.sub(actual, expected)), builder.number(tolerance))
+            return kit.less_equal(kit.fabs(kit.subtract(actual, expected)), builder.number(tolerance))
 
         def field_of(elements, name, i):
             """The field `name` of element `i` of the vec `elements` (segments, samples)."""
-            return builder.field(kit.m(elements, "at", i), name)
+            return builder.field(kit.call_method(elements, "at", i), name)
 
         def node_raw(spline, i):
             """Node `i` of the spline `spline` (raw)."""
             return builder.module_builder.as_(
-                kit.m(builder.field(spline, "nodes"), "at", i),
+                kit.call_method(builder.field(spline, "nodes"), "at", i),
                 builder.lower(builder.field(builder.use("spline"), "node_mut")),
             )
 
@@ -35,10 +35,10 @@ def module(builder):
             return builder.field(node_raw(spline, i), name)
 
         def channel_place(spline, i, channel):
-            return kit.m(builder.field(node_raw(spline, i), "channels"), "at", channel)
+            return kit.call_method(builder.field(node_raw(spline, i), "channels"), "at", channel)
 
         def interpolation_place(spline, i, channel):
-            return kit.m(builder.field(node_raw(spline, i), "interpolations"), "at", channel)
+            return kit.call_method(builder.field(node_raw(spline, i), "interpolations"), "at", channel)
 
         def geometry_constant(name):
             return builder.call(
@@ -101,7 +101,7 @@ def module(builder):
             out += nodes("spline_" + geometry, points, geometry, [0, 1, 2, 3, 4])
             out += [
                 spline_call("spline_prepare", use("spline_" + geometry), use("segments")),
-                kit.check(kit.eq(count(use("segments")), builder.number(4))),
+                kit.check(kit.equal(count(use("segments")), builder.number(4))),
             ]
             for i in range(4):
                 out += [
@@ -162,7 +162,7 @@ def module(builder):
             spline_call("spline_prepare", use("spline_line"), use("segments")),
             builder.let("samples", spline_call("samples_new")),
             spline_call("spline_sample", use("spline_line"), use("segments"), kit.f64(1), use("samples")),
-            kit.check(kit.eq(count(use("samples")), builder.number(30 + int(math.hypot(5, 5)) + 2))),
+            kit.check(kit.equal(count(use("samples")), builder.number(30 + int(math.hypot(5, 5)) + 2))),
             kit.check(near(field_of(use("samples"), "x", builder.number(5)), builder.number(5), 1e-6)),
             kit.check(
                 near(
@@ -172,25 +172,25 @@ def module(builder):
                 )
             ),
             kit.check(near(field_of(use("samples"), "s", builder.number(5)), builder.number(5), 1e-9)),
-            kit.check(kit.eq(field_of(use("samples"), "segment", builder.number(5)), builder.number(0))),
+            kit.check(kit.equal(field_of(use("samples"), "segment", builder.number(5)), builder.number(0))),
         ]
         # inserting a node shifts the ones after it (and their channels); removing it restores them
         out += [
             spline_call("spline_insert", use("spline_line"), builder.number(1)),
-            kit.check(kit.eq(spline_call("spline_count", use("spline_line")), builder.number(6))),
+            kit.check(kit.equal(spline_call("spline_count", use("spline_line")), builder.number(6))),
             kit.check(near(node_field(use("spline_line"), "x", builder.number(1)), builder.number(0), 1e-9)),
             kit.check(near(node_field(use("spline_line"), "x", builder.number(2)), builder.number(10), 1e-9)),
             kit.check(
                 near(channel_place(use("spline_line"), builder.number(2), builder.number(0)), builder.number(1), 1e-9)
             ),
             kit.check(
-                kit.eq(
+                kit.equal(
                     interpolation_place(use("spline_line"), builder.number(2), builder.number(0)),
                     interpolation_constant("linear"),
                 )
             ),
             spline_call("spline_remove", use("spline_line"), builder.number(1)),
-            kit.check(kit.eq(spline_call("spline_count", use("spline_line")), builder.number(5))),
+            kit.check(kit.equal(spline_call("spline_count", use("spline_line")), builder.number(5))),
             kit.check(near(node_field(use("spline_line"), "x", builder.number(1)), builder.number(10), 1e-9)),
             kit.check(
                 near(channel_place(use("spline_line"), builder.number(1), builder.number(0)), builder.number(1), 1e-9)
@@ -200,8 +200,8 @@ def module(builder):
                     spline_call("spline_nearest_node", use("spline_line"), kit.f64(9), kit.f64(9)),
                     "node_index",
                     None,
-                    builder.entry("some", kit.eq(use("node_index"), builder.number(2))),
-                    builder.entry("none", kit.b(False)),
+                    builder.entry("some", kit.equal(use("node_index"), builder.number(2))),
+                    builder.entry("none", kit.boolean(False)),
                 )
             ),
             builder.match_of(
@@ -211,11 +211,11 @@ def module(builder):
                 builder.entry(
                     "some",
                     builder.sequence(
-                        kit.check(kit.eq(builder.field(use("nearest"), "segment"), builder.number(0))),
+                        kit.check(kit.equal(builder.field(use("nearest"), "segment"), builder.number(0))),
                         kit.check(near(builder.field(use("nearest"), "u"), builder.number(0.5), 1e-9)),
                     ),
                 ),
-                builder.entry("none", kit.check(kit.b(False))),
+                builder.entry("none", kit.check(kit.boolean(False))),
             ),
             # the nearest parameter is refined past the preparation's 1/SUBDIVISIONS steps
             builder.match_of(
@@ -225,11 +225,11 @@ def module(builder):
                 builder.entry(
                     "some",
                     builder.sequence(
-                        kit.check(kit.eq(builder.field(use("nearest"), "segment"), builder.number(0))),
+                        kit.check(kit.equal(builder.field(use("nearest"), "segment"), builder.number(0))),
                         kit.check(near(builder.field(use("nearest"), "u"), builder.number(0.53), 1e-6)),
                     ),
                 ),
-                builder.entry("none", kit.check(kit.b(False))),
+                builder.entry("none", kit.check(kit.boolean(False))),
             ),
         ]
         # a straight 10 mm stroke sampled every 1 mm: 11 samples, the end once
@@ -238,7 +238,7 @@ def module(builder):
             spline_call("spline_prepare", use("spline_ten"), use("segments")),
             builder.let("samples_ten", spline_call("samples_new")),
             spline_call("spline_sample", use("spline_ten"), use("segments"), kit.f64(1), use("samples_ten")),
-            kit.check(kit.eq(count(use("samples_ten")), builder.number(11))),
+            kit.check(kit.equal(count(use("samples_ten")), builder.number(11))),
             kit.check(near(field_of(use("samples_ten"), "s", builder.number(10)), builder.number(10), 1e-9)),
         ]
         # splitting a Bézier segment keeps its curve: the pieces are the curve reparametrised (a split at 0.3 puts
@@ -257,14 +257,14 @@ def module(builder):
             builder.let("early_x", point_field(0)),
             builder.let("early_y", point_field(1)),
             spline_call("spline_split", use("spline_bezier"), use("segments"), builder.number(0), kit.f64(0.3)),
-            kit.check(kit.eq(spline_call("spline_count", use("spline_bezier")), builder.number(3))),
+            kit.check(kit.equal(spline_call("spline_count", use("spline_bezier")), builder.number(3))),
             kit.check(
                 near(
                     channel_place(use("spline_bezier"), builder.number(1), builder.number(0)), builder.number(0.3), 1e-9
                 )
             ),
             spline_call("spline_prepare", use("spline_bezier"), use("segments")),
-            kit.check(kit.eq(count(use("segments")), builder.number(2))),
+            kit.check(kit.equal(count(use("segments")), builder.number(2))),
             *point_statements(1, 3 / 7),
             kit.check(near(point_field(0), use("late_x"), 1e-9)),
             kit.check(near(point_field(1), use("late_y"), 1e-9)),

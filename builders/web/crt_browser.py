@@ -238,7 +238,7 @@ class Crt:
         top = self.top = []
         kit.bind(top)
         top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm-wasm32.atz")))
-        top.append(builder.let("t_pi32", kit.ptr_t("t_i32")))
+        top.append(builder.let("t_pi32", kit.pointer_type("t_i32")))
         top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
         self.externs = []
         self.globals = []
@@ -262,20 +262,20 @@ class Crt:
                 self.extern(
                     f"intrinsic_{operation}_{float_type}", f"llvm.{operation}.{float_type}", [float_type], float_type
                 )
-        self.global_("errno", "t_i32")
+        self.global_zeroed("errno", "t_i32")
         self._own_functions()
 
     def extern(self, name, symbol, parameters, return_type):
         """The extern `symbol` (an intrinsic, or a function of the C objects) bound under `name`."""
         self.externs.append((name, symbol, parameters, return_type))
 
-    def global_(self, name, type_):
-        """A zeroed global of the type binding `type_`, bound under `name` (`Kit.gptr` its address)."""
+    def global_zeroed(self, name, type_):
+        """A zeroed global of the type binding `type_`, bound under `name` (`Kit.global_pointer` its address)."""
         self.globals.append((name, type_))
 
     def function(self, name, parameters, statements):
         """The exported function `name` of the libc-core.atz contract (`types`), its parameter names and its body's
-        statements (`Kit.ret` returns)."""
+        statements (`Kit.return_` returns)."""
         self.functions.append((name, parameters, statements))
 
     def host_function(self, name, type_, statements):
@@ -286,19 +286,22 @@ class Crt:
         builder = self.builder
         kit = self.kit
         use = builder.use
-        not_volatile = kit.b(False)
+        not_volatile = kit.boolean(False)
         i, size = use("i"), use("size")
 
         def byte_loop(label, *body):
             """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
             return [
-                builder.let("i", kit.num(0, "t_usize")),
+                builder.let("i", kit.number(0, "t_usize")),
                 kit.loop(label, *body, kit.set(i, kit.add(i, builder.number(1)))),
             ]
 
         def minus_one():
             return target_mb.convert(
-                builder, kit.lof("llvm", "int_to_ptr"), kit.num(-1, "t_isize"), kit.lo("t_pointer_void")
+                builder,
+                kit.lower_field("llvm", "int_to_ptr"),
+                kit.number(-1, "t_isize"),
+                kit.lower_use("t_pointer_void"),
             )
 
         self.function(
@@ -306,7 +309,7 @@ class Crt:
             ["destination", "source", "size"],
             [
                 kit.call("intrinsic_memcpy", use("destination"), use("source"), size, not_volatile),
-                kit.ret(use("destination")),
+                kit.return_(use("destination")),
             ],
         )
         self.function(
@@ -314,7 +317,7 @@ class Crt:
             ["destination", "source", "size"],
             [
                 kit.call("intrinsic_memmove", use("destination"), use("source"), size, not_volatile),
-                kit.ret(use("destination")),
+                kit.return_(use("destination")),
             ],
         )
         self.function(
@@ -322,7 +325,7 @@ class Crt:
             ["destination", "value", "size"],
             [
                 kit.call("intrinsic_memset", use("destination"), kit.wrap(use("value"), "t_i8"), size, not_volatile),
-                kit.ret(use("destination")),
+                kit.return_(use("destination")),
             ],
         )
         self.function(
@@ -333,60 +336,61 @@ class Crt:
                 builder.let("right_bytes", kit.cast(use("right"), "t_pu8")),
                 *byte_loop(
                     "each_byte",
-                    kit.if_(kit.ge(i, size), kit.brk("each_byte")),
-                    builder.let("left_byte", kit.numc(kit.at(use("left_bytes"), i), "t_i32")),
-                    builder.let("right_byte", kit.numc(kit.at(use("right_bytes"), i), "t_i32")),
+                    kit.if_(kit.greater_equal(i, size), kit.break_("each_byte")),
+                    builder.let("left_byte", kit.numeric_cast(kit.at(use("left_bytes"), i), "t_i32")),
+                    builder.let("right_byte", kit.numeric_cast(kit.at(use("right_bytes"), i), "t_i32")),
                     kit.if_(
-                        kit.ne(use("left_byte"), use("right_byte")),
-                        kit.ret(kit.sub(use("left_byte"), use("right_byte"))),
+                        kit.not_equal(use("left_byte"), use("right_byte")),
+                        kit.return_(kit.subtract(use("left_byte"), use("right_byte"))),
                     ),
                 ),
-                kit.ret(kit.i32(0)),
+                kit.return_(kit.i32(0)),
             ],
         )
         self.function(
             "strlen",
             ["string"],
-            byte_loop("each_byte", kit.if_(kit.eq(kit.at(use("string"), i), builder.number(0)), kit.ret(i))),
+            byte_loop("each_byte", kit.if_(kit.equal(kit.at(use("string"), i), builder.number(0)), kit.return_(i))),
         )
-        self.function("fmin", ["left", "right"], [kit.ret(kit.call("intrinsic_fmin", use("left"), use("right")))])
-        self.function("fmax", ["left", "right"], [kit.ret(kit.call("intrinsic_fmax", use("left"), use("right")))])
+        self.function("fmin", ["left", "right"], [kit.return_(kit.call("intrinsic_fmin", use("left"), use("right")))])
+        self.function("fmax", ["left", "right"], [kit.return_(kit.call("intrinsic_fmax", use("left"), use("right")))])
         for operation in ["sqrt", "floor", "ceil", "fabs"]:
             for float_type, suffix in [("f64", ""), ("f32", "f")]:
                 if any(extern.name == operation + suffix for extern in libc_core.EXTERNS):
                     self.function(
                         operation + suffix,
                         ["value"],
-                        [kit.ret(kit.call(f"intrinsic_{operation}_{float_type}", use("value")))],
+                        [kit.return_(kit.call(f"intrinsic_{operation}_{float_type}", use("value")))],
                     )
         self.function(
             "sbrk",
             ["size"],
             [
-                kit.if_(kit.lt(size, builder.number(0)), kit.ret(minus_one())),
-                kit.if_(kit.ne(kit.rem(size, builder.number(PAGE)), builder.number(0)), kit.trap()),
+                kit.if_(kit.less(size, builder.number(0)), kit.return_(minus_one())),
+                kit.if_(kit.not_equal(kit.remainder(size, builder.number(PAGE)), builder.number(0)), kit.trap()),
                 builder.let(
                     "previous_pages",
                     builder.call(
-                        kit.lof("wasm32", "memory_grow"), builder.tuple(kit.i32(0), kit.div(size, builder.number(PAGE)))
+                        kit.lower_field("wasm32", "memory_grow"),
+                        builder.tuple(kit.i32(0), kit.divide(size, builder.number(PAGE))),
                     ),
                 ),
                 kit.if_(
-                    kit.eq(use("previous_pages"), kit.num(-1, "t_isize")),
-                    kit.set(kit.at(kit.gptr("errno")), kit.i32(ENOMEM)),
-                    kit.ret(minus_one()),
+                    kit.equal(use("previous_pages"), kit.number(-1, "t_isize")),
+                    kit.set(kit.at(kit.global_pointer("errno")), kit.i32(ENOMEM)),
+                    kit.return_(minus_one()),
                 ),
-                kit.ret(
+                kit.return_(
                     target_mb.convert(
                         builder,
-                        kit.lof("llvm", "int_to_ptr"),
-                        kit.mul(use("previous_pages"), builder.number(PAGE)),
-                        kit.lo("t_pointer_void"),
+                        kit.lower_field("llvm", "int_to_ptr"),
+                        kit.multiply(use("previous_pages"), builder.number(PAGE)),
+                        kit.lower_use("t_pointer_void"),
                     )
                 ),
             ],
         )
-        self.function("___errno_location", [], [kit.ret(kit.gptr("errno"))])
+        self.function("___errno_location", [], [kit.return_(kit.global_pointer("errno"))])
 
     def finish(self):
         """The module's expressions: the llvm code (`ir`) and the files its objects are built from (`files`)."""
@@ -402,14 +406,17 @@ class Crt:
                         kit.llvm("extern_fn"),
                         builder.record(
                             entry("name", builder.string(symbol)),
-                            entry("ty", kit.fn_t(["t_" + type_name for type_name in parameters], "t_" + return_type)),
+                            entry(
+                                "ty",
+                                kit.function_type(["t_" + type_name for type_name in parameters], "t_" + return_type),
+                            ),
                             entry("libs", builder.tuple()),
                         ),
                     ),
                 )
             )
         for name, type_ in self.globals:
-            kit.global_(top, name, type_)
+            kit.global_zeroed(top, name, type_)
         for name, parameters, body in self.functions:
             extern = self.types[name]
             top.append(
@@ -427,8 +434,13 @@ class Crt:
                                     *[builder.string(parameter_name) for parameter_name in parameters],
                                 ),
                             ),
-                            entry("ty", kit.fn_t(["t_" + type_name for type_name in extern.params], "t_" + extern.ret)),
-                            entry("body", builder.stage(kit.fn_body(body))),
+                            entry(
+                                "ty",
+                                kit.function_type(
+                                    ["t_" + type_name for type_name in extern.parameters], "t_" + extern.result
+                                ),
+                            ),
+                            entry("body", builder.stage(kit.function_body(body))),
                             entry("attrs", builder.string('"no-builtins"')),
                         ),
                     ),
@@ -445,7 +457,7 @@ class Crt:
                             entry("name", builder.string(name)),
                             entry("params", builder.list_new(builder.module_builder.types_string())),
                             entry("ty", type_),
-                            entry("body", builder.stage(kit.fn_body(body))),
+                            entry("body", builder.stage(kit.function_body(body))),
                         ),
                     ),
                 )

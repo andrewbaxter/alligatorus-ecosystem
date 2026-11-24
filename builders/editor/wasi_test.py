@@ -24,18 +24,18 @@ def module(builder, imports, checks):
         count[0] += 1
         return kit.if_(
             kit.not_(condition),
-            kit.if_(kit.eq(use("fail"), builder.number(0)), kit.set(use("fail"), builder.number(count[0]))),
+            kit.if_(kit.equal(use("fail"), builder.number(0)), kit.set(use("fail"), builder.number(count[0]))),
         )
 
     def print_(value):
         return line(
             builder,
             kit,
-            kit.lib(
+            kit.library_call(
                 "text",
                 "int_text",
                 kit.mut(use("print_buffer"), "bytes"),
-                builder.module_builder.as_(value, kit.lo("t_i32")),
+                builder.module_builder.as_(value, kit.lower_use("t_i32")),
             ),
         )
 
@@ -44,7 +44,7 @@ def module(builder, imports, checks):
     def str_const(text):
         name = "text_%d" % len(texts)
         kit.text(texts, name, text)
-        return kit.sconst(name)
+        return kit.string_constant(name)
 
     kit.check = check
     kit.print = print_
@@ -54,7 +54,7 @@ def module(builder, imports, checks):
         builder.let("fail", kit.i32(0)),
         *checks(kit),
         kit.if_(
-            kit.ne(use("fail"), builder.number(0)),
+            kit.not_equal(use("fail"), builder.number(0)),
             print_(use("fail")),
             builder.module_builder.return_to("main", kit.i32(1)),
         ),

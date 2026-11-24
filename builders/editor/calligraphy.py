@@ -103,7 +103,7 @@ def module(builder):
     app.requests(FILE_REQUESTS)
 
     def library_call(name):
-        return lambda function, *arguments: kit.lib(name, function, *arguments)
+        return lambda function, *arguments: kit.library_call(name, function, *arguments)
 
     def library_constant(library, name, variant):
         """The enumeration constant `variant` of `name`, exported by the library `library`."""
@@ -175,8 +175,8 @@ def module(builder):
             layers_operation("layers_selected"),
             "__selected",
             None,
-            entry("some", kit.eq(use("__selected"), builder.number(layer))),
-            entry("none", kit.b(False)),
+            entry("some", kit.equal(use("__selected"), builder.number(layer))),
+            entry("none", kit.boolean(False)),
         )
 
     # the canvas's child: pointer events in the area the canvas did not take, to the selected layer's tool
@@ -263,9 +263,9 @@ def module(builder):
             ]
         ],
         # smoothing: the channels' recorded columns (the tilt's second slot from tilt_y)
-        builder.let("channel_selectors", kit.lib("smooth", "channel_selectors_new")),
+        builder.let("channel_selectors", kit.library_call("smooth", "channel_selectors_new")),
         *[
-            kit.m(use("channel_selectors"), "push", library_constant("smooth", "channel_selector", selector))
+            kit.call_method(use("channel_selectors"), "push", library_constant("smooth", "channel_selector", selector))
             for selector in [channel[4] for channel in CHANNELS] + [TILT_Y_SELECTOR]
         ],
         builder.let(
@@ -275,14 +275,14 @@ def module(builder):
                 use("store"),
                 app.string("key_smoothing"),
                 app.string("key_smoothing_layer"),
-                kit.m(use("channel_selectors"), "move", builder.tuple()),
+                kit.call_method(use("channel_selectors"), "move", builder.tuple()),
                 use("smoothing_properties"),
                 app.handler("on_smooth"),
             ),
         ),
-        builder.let("channel_descriptors", kit.lib("edit", "channel_descriptors_new")),
+        builder.let("channel_descriptors", kit.library_call("edit", "channel_descriptors_new")),
         *[
-            kit.m(
+            kit.call_method(
                 use("channel_descriptors"),
                 "push",
                 spline_editor_call(
@@ -301,7 +301,7 @@ def module(builder):
                 "spline_editor_new",
                 use("store"),
                 app.string("key_splines"),
-                kit.m(use("channel_descriptors"), "move", builder.tuple()),
+                kit.call_method(use("channel_descriptors"), "move", builder.tuple()),
                 use("splines_properties"),
                 builder.module_builder.as_(
                     builder.field(use("smooth_component"), "state"),
@@ -331,7 +331,7 @@ def module(builder):
         ),
     )
     fields = {
-        name: kit.m(use(name), "move", builder.tuple())
+        name: kit.call_method(use(name), "move", builder.tuple())
         for name in [
             "key_listener",
             "raster_component",
@@ -400,12 +400,14 @@ def module(builder):
                 kit.call(
                     "fs_write",
                     app.file_request_tag("png"),
-                    *kit.sargs(kit.bytes_str(use("path"))),
-                    *kit.sargs(kit.bytes_str(use("png"))),
+                    *kit.string_arguments(kit.bytes_string(use("path"))),
+                    *kit.string_arguments(kit.bytes_string(use("png"))),
                 ),
             ),
         )
     )
-    written = builder.match_of(use("status"), "_", None, entry("ok", kit.b(True)), entry("failed", kit.b(False)))
+    written = builder.match_of(
+        use("status"), "_", None, entry("ok", kit.boolean(True)), entry("failed", kit.boolean(False))
+    )
     file_reply = builder.match_of(use("request"), "_", None, entry("png", raster_operation("raster_written", written)))
     return app.finish(start, fields, refresh, file_reply, builder.sequence())

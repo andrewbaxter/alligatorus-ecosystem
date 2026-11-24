@@ -16,7 +16,7 @@ the struct's `block` field through the raw place of the struct (`pointer.at(0).b
 
 from .. import target_mb
 
-from ..llvm.app import typed_func_dep
+from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
 
 KINDS = ["own", "option", "record"]
@@ -64,7 +64,7 @@ def module(builder, error=None):
         return at_0("count", "type_pointer_i32")
 
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             library,
             "destroy",

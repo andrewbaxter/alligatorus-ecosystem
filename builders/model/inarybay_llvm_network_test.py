@@ -5,7 +5,7 @@ the schemas of inarybay_network.py on the llvm target: the dynamic target's case
 (inarybay_network_test.network_cases, real_cases: the same vectors, captures, values and assertions) over llvm cases
 (iby_llvm_check.Case and Checks mirror iby_check.Case and the dynamic test's Checks), each case an llvm app silent
 when it passes (iby_llvm_check). The custom nodes' code is the constant functions of the setup module
-(iby_llvm_fns.LlvmFns).
+(iby_llvm_fns.LlvmFunctions).
 
 A crate test comparing whole values (`read(write(v)) == v`) is ported as the dynamic test does: the value read back
 from the written bytes writes the same bytes again. The dynamic test's `dns_name` (a name followed through
@@ -26,7 +26,7 @@ from ..eco_mb import entry
 from . import inarybay_network, inarybay_network_test
 from .iby_llvm_cases import NETWORK
 from .iby_llvm_check import Checks, Suite, check_labels, setup_module
-from .iby_llvm_fns import DERIVE, READ, WRITE, LlvmFns
+from .iby_llvm_fns import DERIVE, READ, WRITE, LlvmFunctions
 
 QUALIFIER = "inarybay_llvm_network_test"
 SETUP_FILE = NETWORK.setup_file
@@ -36,24 +36,24 @@ CASES = {name: case for name, case in inarybay_network.CASES.items() if name not
 
 
 def functions(builder):
-    node_functions = LlvmFns(builder, QUALIFIER)
+    node_functions = LlvmFunctions(builder, QUALIFIER)
     inputs, written_value, context = (
-        node_functions.arg("inputs"),
-        node_functions.arg("value"),
-        node_functions.arg("context"),
+        node_functions.argument("inputs"),
+        node_functions.argument("value"),
+        node_functions.argument("context"),
     )
 
     def u8(value):
-        return node_functions.n(value, "u8")
+        return node_functions.number(value, "u8")
 
     def u16(value):
-        return node_functions.n(value, "u16")
+        return node_functions.number(value, "u16")
 
     def i32(value):
-        return node_functions.n(value, "i32")
+        return node_functions.number(value, "i32")
 
     # ethernet: the UDP payload length (the UDP length less its 8 byte header), and back
-    node_functions.func(
+    node_functions.function(
         "minus8_read",
         READ,
         node_functions.valued(
@@ -66,7 +66,7 @@ def functions(builder):
             builder.module_builder.operator_sub(builder.use("__input"), u16(8)),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "minus8_write",
         WRITE,
         node_functions.valued(
@@ -80,7 +80,7 @@ def functions(builder):
         ),
     )
     # ethernet: a header length in 32-bit words to the options' length after the 20 byte fixed header, and back
-    node_functions.func(
+    node_functions.function(
         "words_read",
         READ,
         node_functions.valued(
@@ -95,7 +95,7 @@ def functions(builder):
             ),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "words_write",
         WRITE,
         node_functions.valued(
@@ -116,7 +116,7 @@ def functions(builder):
         ),
     )
     # ethernet: the IPv4 payload length (the total length less the header length, the IHL in context), and back
-    node_functions.func(
+    node_functions.function(
         "ip4_payload_length_read",
         READ,
         node_functions.valued(
@@ -132,7 +132,7 @@ def functions(builder):
             builder.module_builder.operator_sub(builder.use("__input"), builder.use("__header_length")),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "ip4_payload_length_write",
         WRITE,
         node_functions.valued(
@@ -153,7 +153,7 @@ def functions(builder):
     )
     # dns: a compression pointer's 14-bit offset from its two parts (the inputs `hi`, `lo` in creation order), and
     # back
-    node_functions.func(
+    node_functions.function(
         "dns_pointer_read",
         READ,
         builder.module_builder.operator_add(
@@ -163,7 +163,7 @@ def functions(builder):
             node_functions.wrap(builder.module_builder.field(inputs, builder.number(1)), "u16"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "dns_pointer_write",
         WRITE,
         node_functions.valued(
@@ -180,7 +180,7 @@ def functions(builder):
         ),
     )
     # dhcp: the option list ends with the End option
-    node_functions.func(
+    node_functions.function(
         "dhcp_is_end",
         DERIVE,
         builder.match_of(context, "__option", node_functions.false(), entry("End", node_functions.true())),

@@ -12,7 +12,7 @@ read after a suspension; the exit status is the number of failed checks.
 
 from ..eco_mb import entry
 from ..memory import destructor
-from .app import fails_check, frame_dep, func, llvm_setup, main_func
+from .app import fails_check, frame_dependency, module_function, llvm_setup, main_function
 from ..target_mb import library_coroutine_dependency
 from ..root_mode import APP, root_mode_finish
 
@@ -281,7 +281,7 @@ def _app(builder):
     # outer(limit): count(limit) + count(limit + 1), each a `new` frame awaited in place.
     limit = builder.use("limit")
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -307,7 +307,7 @@ def _app(builder):
     )
     # pair_sum(pair): a record parameter's fields read after a suspension (their places are the resume's own)
     top.append(
-        func(
+        module_function(
             builder,
             "llvm",
             "llvm_module",
@@ -326,7 +326,7 @@ def _app(builder):
         )
     )
     for coroutine in ["count", "held", "thrower", "outer", "pair_sum"]:
-        top.append(frame_dep(builder, coroutine))
+        top.append(frame_dependency(builder, coroutine))
     check = fails_check(builder)
     checks = [
         builder.let("fails", i32(0)),
@@ -434,7 +434,7 @@ def _app(builder):
         ),
         builder.return_(builder.use("fails")),
     ]
-    top.append(main_func(builder, "llvm_module", "main_fn_t", builder.sequence(*checks)))
+    top.append(main_function(builder, "llvm_module", "main_fn_t", builder.sequence(*checks)))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 

@@ -8,7 +8,7 @@ derived from it is bound; ERROR_RETURN returns a level reference to a function-l
 must fail to compile (the ERROR modes log the rendered IR instead of building)."""
 
 from ..root_mode import APP, root_mode_finish
-from ..llvm.app import llvm_setup, typed_func_dep
+from ..llvm.app import llvm_setup, typed_function_dependency
 from .. import target_mb
 
 ERROR = "error"
@@ -130,7 +130,7 @@ def module(builder, mode):
     # A plain function returning its `level_1` parameter: the parameter reads as the declared level type (what it
     # references lives in the caller), so it may leave.
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             builder.use("llvm"),
             "pass_reference",

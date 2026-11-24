@@ -18,7 +18,7 @@ for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: the last argument
 constraints (`eq`, `gt`, ..., `function`).
 """
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
 FILE = "sqlite-raw-3.51.atz"
 
@@ -235,13 +235,13 @@ CONSTANTS = (
 def module(builder):
     statements = []
     statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     bind_types(builder, statements, llvm)
     statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pointer_void"))))
     statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     fields = []
     for extern in EXTERNS:
-        statements.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
+        statements.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
         fields.append(
             builder.entry(
                 extern.name,

@@ -18,23 +18,26 @@ def module(builder):
     top = []
     kit.bind(top)
     use = builder.use
-    kit.dep(
+    kit.dependency(
         top,
         "r_next",
         ["state"],
         ["t_i32"],
         "t_i32",
-        kit.ret(kit.add(kit.mul(use("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
+        kit.return_(kit.add(kit.multiply(use("state"), builder.number(MULTIPLIER)), builder.number(INCREMENT))),
     )
-    kit.dep(
+    kit.dependency(
         top,
         "r_unit",
         ["state"],
         ["t_i32"],
         "t_f64",
-        kit.ret(
-            kit.div(
-                kit.m(kit.ushr(use("state"), builder.number(8)), "to_float", kit.lo("t_f64")), builder.number(16777216)
+        kit.return_(
+            kit.divide(
+                kit.call_method(
+                    kit.shift_right_unsigned(use("state"), builder.number(8)), "to_float", kit.lower_use("t_f64")
+                ),
+                builder.number(16777216),
             )
         ),
     )

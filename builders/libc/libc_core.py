@@ -7,7 +7,7 @@ re-exports it. The externs name no library: which ones hold the core is the plat
 (its platform layer links them: glibc's libm is a library of its own). `size_t` is the llvm target's `usize`
 (the architecture's)."""
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
 EXTERNS = [
     Extern("sin", ["f64"], "f64", False),
@@ -55,10 +55,10 @@ def externs_module(builder, externs, reexport=()):
     the module bound as `core`."""
     top = []
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(builder)
+    llvm = llvm_field_accessor(builder)
     bind_types(builder, top, llvm)
     for extern, _ in externs:
-        top.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
+        top.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
     fields = []
     for extern, libraries in externs:
         fields.append(

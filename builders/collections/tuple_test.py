@@ -75,27 +75,29 @@ def _swap_body(builder, pair_type):
 
 def module(builder):
     app = AppTest(builder)
-    app.prim("f64")
+    app.primitive("f64")
     app.let(
         "pair_type",
-        builder.call(builder.field(app.lib_v(), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))),
+        builder.call(
+            builder.field(app.target_use(), "tuple"), builder.tuple(builder.use("t_i32"), builder.use("t_i32"))
+        ),
     )
     app.let(
         "trio_type",
         builder.call(
-            builder.field(app.lib_v(), "tuple"),
+            builder.field(app.target_use(), "tuple"),
             builder.tuple(builder.use("t_i32"), builder.use("t_f64"), builder.use("t_i32")),
         ),
     )
-    app.fn_type("swap_function_type", ["pair_type"], "pair_type")
-    check = app.lower()
+    app.function_type("swap_function_type", ["pair_type"], "pair_type")
+    check = app.top_start()
     _layouts(builder, app.top)
-    lower_use = app.lo
+    lower_use = app.lower_use
 
     def pair(first, second):
         return builder.module_builder.as_(
             builder.tuple(builder.number(first), builder.number(second)), lower_use("pair_type")
         )
 
-    app.func("swap", ["input"], "swap_function_type", _swap_body(builder, lower_use("pair_type")))
+    app.function("swap", ["input"], "swap_function_type", _swap_body(builder, lower_use("pair_type")))
     return app.finish(_checks(builder, lower_use, check, pair, lower_use("swap")))

@@ -8,10 +8,10 @@ from ..target_mb import library_function_implementation
 
 def module(builder):
     app = AppTest(builder)
-    app.fn_type("i32_function_type", ["t_i32"], "t_i32")
-    app.lower()
-    llvm = app.lib_v()
-    lower_use = app.lo
+    app.function_type("i32_function_type", ["t_i32"], "t_i32")
+    app.top_start()
+    llvm = app.target_use()
+    lower_use = app.lower_use
     for name in ["fact", "even", "odd"]:
         app.top.append(
             builder.let(

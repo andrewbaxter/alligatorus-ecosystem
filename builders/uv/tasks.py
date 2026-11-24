@@ -66,7 +66,7 @@ def spawn(builder, kit, name, *arguments):
     """Spawns the coroutine `name` on `arguments`: its frame by value (`new`), moved into a task."""
     return kit.call(
         name + "_spawn",
-        builder.call(kit.lof(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]),
+        builder.call(kit.lower_field(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]),
     )
 
 
@@ -76,7 +76,7 @@ def main_body(builder, kit, *statements):
     libuv holds released, which the heap check counts) and the status returned."""
     return builder.sequence(
         builder.let("main_status", builder.module_builder.labeled("main", builder.sequence(*statements))),
-        kit.lib("ex", "teardown", builder.tuple()),
+        kit.library_call("ex", "teardown", builder.tuple()),
         builder.return_(builder.use("main_status")),
     )
 
@@ -89,13 +89,15 @@ class Io:
         self.kit = kit
 
     def ex(self, name, *arguments):
-        return self.kit.lib("ex", name, *arguments)
+        return self.kit.library_call("ex", name, *arguments)
 
     def _await(self, ready, take, pending):
         builder = self.builder
         kit = self.kit
         return builder.call(
-            builder.call(kit.lof("llvm", "await_fn"), builder.record(entry("resume", ready), entry("result", take))),
+            builder.call(
+                kit.lower_field("llvm", "await_fn"), builder.record(entry("resume", ready), entry("result", take))
+            ),
             pending,
         )
 
@@ -103,23 +105,23 @@ class Io:
         """Awaits an owned operation (an `ex.op`: `sleep`, `write`, ...; a temporary, or a binding's `.move()`): its
         i64 result."""
         kit = self.kit
-        return self._await(kit.lof("ex", "op_ready"), kit.lof("ex", "op_take"), op)
+        return self._await(kit.lower_field("ex", "op_ready"), kit.lower_field("ex", "op_take"), op)
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
         `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
         kit = self.kit
-        return self._await(kit.lof("ex", name + "_ready"), kit.lof("ex", name + "_take"), pending)
+        return self._await(kit.lower_field("ex", name + "_ready"), kit.lower_field("ex", name + "_take"), pending)
 
     def span(self, pointer, length):
         """The `length` (usize) bytes at `pointer` (a `ptr(u8)`) as a byte slice (`ex.span`; the module binds
         `ex_str_of`, `bind_text`)."""
         builder = self.builder
-        return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lo("ex_str_of"))
+        return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lower_use("ex_str_of"))
 
     def append(self, buffer, pointer, length):
         """Statement: the `length` bytes at `pointer` pushed onto the byte vec `buffer`."""
-        return self.kit.m(buffer, "extend", self.span(pointer, length))
+        return self.kit.call_method(buffer, "extend", self.span(pointer, length))
 
     def bytes_of(self, pointer, length):
         """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `length` (usize) bytes at `pointer` (a
@@ -129,7 +131,7 @@ class Io:
         return builder.module_builder.labeled(
             "__tb",
             builder.sequence(
-                builder.let("__tb_b", self.ex("buf_new", kit.num(0, "t_usize"))),
+                builder.let("__tb_b", self.ex("buf_new", kit.number(0, "t_usize"))),
                 self.append(builder.use("__tb_b"), pointer, length),
                 builder.module_builder.return_to(
                     "__tb", builder.call(builder.field(builder.use("__tb_b"), "move"), builder.tuple())
@@ -140,7 +142,7 @@ class Io:
     def text_buf(self, text):
         """A new owned byte vec holding the bytes of the text dependency `text` (no NUL)."""
         kit = self.kit
-        return self.bytes_of(kit.cstr(text), kit.clen(text))
+        return self.bytes_of(kit.c_string(text), kit.c_string_length(text))
 
     def count(self, outcome):
         """The outcome (an i64) of a read or write that completed as a byte count, as a `usize` length
@@ -156,7 +158,9 @@ class Io:
         union, `file` the owned file or `err` the status."""
         kit = self.kit
         return self._await(
-            kit.lof("ex", "fs_open_ready"), kit.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
+            kit.lower_field("ex", "fs_open_ready"),
+            kit.lower_field("ex", "fs_open_take"),
+            self.ex("fs_open", path, flags, mode),
         )
 
     def resolve(self, host, port, milliseconds):
@@ -165,7 +169,9 @@ class Io:
         address list or `err` the status (`uv.e_timedout` past the deadline)."""
         kit = self.kit
         return self._await(
-            kit.lof("ex", "resolve_ready"), kit.lof("ex", "resolve_take"), self.ex("resolve", host, port, milliseconds)
+            kit.lower_field("ex", "resolve_ready"),
+            kit.lower_field("ex", "resolve_take"),
+            self.ex("resolve", host, port, milliseconds),
         )
 
     def tcp_connect(self, stream, addresses, i, milliseconds):
@@ -211,7 +217,9 @@ class Io:
         kit = self.kit
         return builder.sequence(
             builder.let("__printed", self.text_buf(text)),
-            self.stdout_write(builder.use("__printed"), kit.num(0, "t_usize"), kit.num(kit.clen(text), "t_usize")),
+            self.stdout_write(
+                builder.use("__printed"), kit.number(0, "t_usize"), kit.number(kit.c_string_length(text), "t_usize")
+            ),
         )
 
 
@@ -257,31 +265,31 @@ class Http:
         builder = self.builder
         kit = self.kit
         use = builder.use
-        kit.dep(
+        kit.dependency(
             top,
             "push_u64",
             ["destination", "number"],
             ["bytes_mut", "t_u64"],
             "t_void",
-            builder.let("divisor", kit.num(1, "t_u64")),
+            builder.let("divisor", kit.number(1, "t_u64")),
             kit.loop(
                 "widen",
-                kit.if_(kit.lt(kit.div(use("number"), use("divisor")), builder.number(10)), kit.brk("widen")),
-                kit.set(use("divisor"), kit.mul(use("divisor"), builder.number(10))),
+                kit.if_(kit.less(kit.divide(use("number"), use("divisor")), builder.number(10)), kit.break_("widen")),
+                kit.set(use("divisor"), kit.multiply(use("divisor"), builder.number(10))),
             ),
             kit.loop(
                 "digits",
                 self.push(
                     use("destination"),
                     kit.add(
-                        kit.wrap(kit.rem(kit.div(use("number"), use("divisor")), builder.number(10)), "t_u8"),
-                        kit.num(ord("0"), "t_u8"),
+                        kit.wrap(kit.remainder(kit.divide(use("number"), use("divisor")), builder.number(10)), "t_u8"),
+                        kit.number(ord("0"), "t_u8"),
                     ),
                 ),
-                kit.if_(kit.eq(use("divisor"), builder.number(1)), kit.brk("digits")),
-                kit.set(use("divisor"), kit.div(use("divisor"), builder.number(10))),
+                kit.if_(kit.equal(use("divisor"), builder.number(1)), kit.break_("digits")),
+                kit.set(use("divisor"), kit.divide(use("divisor"), builder.number(10))),
             ),
-            kit.ret(),
+            kit.return_(),
         )
 
     # --- the library's calls ---
@@ -289,32 +297,34 @@ class Http:
     def library_call(self, name, *arguments):
         """A call of the library dependency `name`."""
         builder = self.builder
-        return builder.call(self.kit.lo(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
+        return builder.call(
+            self.kit.lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def awaited(self, name, *arguments):
         """The library coroutine `name` awaited in place: its `call` (a borrow passed is lent for the await)."""
         builder = self.builder
         return builder.call(
-            self.kit.lof(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+            self.kit.lower_field(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
         )
 
     # --- byte vecs ---
 
     def byte_length(self, bytes_):
         """The length (usize) of the byte vec `bytes_`."""
-        return self.kit.num(self.builder.field(bytes_, "len"), "t_usize")
+        return self.kit.number(self.builder.field(bytes_, "len"), "t_usize")
 
     def byte_at(self, bytes_, i):
         """Byte `i` of the byte vec `bytes_`, in place (bounds-checked)."""
         return self.builder.call(self.builder.field(bytes_, "at"), i)
 
     def push(self, bytes_, byte):
-        return self.kit.m(bytes_, "push", byte)
+        return self.kit.call_method(bytes_, "push", byte)
 
     def push_text(self, bytes_, name):
         """Statement: the text dependency `name`'s bytes (no NUL) pushed onto the byte vec `bytes_`."""
         kit = self.kit
-        return self.io.append(bytes_, kit.cstr(name), kit.num(kit.clen(name), "t_usize"))
+        return self.io.append(bytes_, kit.c_string(name), kit.number(kit.c_string_length(name), "t_usize"))
 
     def push_u64(self, bytes_, number):
         """Statement: the decimal digits of `number` (a u64) pushed onto the byte vec `bytes_`."""
@@ -345,7 +355,7 @@ class Http:
             "__copy",
             builder.sequence(
                 builder.let("__copy_bytes", self.library_call("bytes_new", builder.tuple())),
-                self.kit.m(builder.use("__copy_bytes"), "extend", self.kit.m(bytes_, "slice")),
+                self.kit.call_method(builder.use("__copy_bytes"), "extend", self.kit.call_method(bytes_, "slice")),
                 builder.module_builder.return_to(
                     "__copy", builder.call_method_no_argument(builder.use("__copy_bytes"), "move")
                 ),
@@ -364,7 +374,7 @@ class Http:
         """Statement: the byte vec `bytes_name` (a binding's name) written whole to stdout (awaited)."""
         builder = self.builder
         return self.io.stdout_write(
-            builder.use(bytes_name), self.kit.num(0, "t_usize"), self.byte_length(builder.use(bytes_name))
+            builder.use(bytes_name), self.kit.number(0, "t_usize"), self.byte_length(builder.use(bytes_name))
         )
 
     # --- responses ---
@@ -372,7 +382,7 @@ class Http:
     def push_header(self, header_list, name, value):
         """Statement: the header `name` (a text dependency) saying `value` (an owned byte vec expression) pushed onto
         the header list `header_list`."""
-        return self.kit.m(header_list, "push", self.library_call("header", self.text(name), value))
+        return self.kit.call_method(header_list, "push", self.library_call("header", self.text(name), value))
 
     def headers(self, *pairs):
         """A new owned header list of the (name text, value text) `pairs`."""
@@ -395,11 +405,11 @@ class Http:
         return builder.module_builder.as_(
             builder.record(
                 entry("version", self.text("string_http11")),
-                entry("status", self.kit.num(status, "t_u16")),
+                entry("status", self.kit.number(status, "t_u16")),
                 entry("reason", self.text("string_reason_%d" % status)),
                 entry("headers", header_list),
             ),
-            self.kit.lo("t_Response"),
+            self.kit.lower_use("t_Response"),
         )
 
     def send(self, status, header_list, head_only):
@@ -428,10 +438,10 @@ class Http:
                 builder.sequence(
                     *statements, self.awaited("body_end", builder.use("connection"), builder.use("deadline"))
                 ),
-                ("__refusal_error", kit.lo("error"), builder.sequence()),
+                ("__refusal_error", kit.lower_use("error"), builder.sequence()),
                 None,
             ),
-            kit.brk("requests"),
+            kit.break_("requests"),
         ]
 
     def error_arm(self, answer):
@@ -446,7 +456,7 @@ class Http:
         return builder.match_of(
             use("request_error"),
             "__payload",
-            kit.brk("requests"),
+            kit.break_("requests"),
             entry(
                 "malformed",
                 builder.match_of(
@@ -457,9 +467,9 @@ class Http:
             entry(
                 "too_large",
                 builder.if_else(
-                    kit.eq(
+                    kit.equal(
                         builder.field(use("__payload"), "what"),
-                        builder.call(kit.lo("too_large_what_head"), builder.tuple()),
+                        builder.call(kit.lower_use("too_large_what_head"), builder.tuple()),
                     ),
                     answer(431),
                     answer(400),
@@ -473,11 +483,16 @@ class Http:
         """Statement: SIGPIPE ignored (glibc's `signal`, the handler address `SIG_IGN`): a write to a peer gone is a
         failed write, not the end of the process."""
         kit = self.kit
-        return kit.lib(
+        return kit.library_call(
             "c_linux",
             "signal",
-            kit.lof("uv", "sig_pipe"),
-            convert(self.builder, kit.lof("llvm", "int_to_ptr"), kit.num(SIG_IGN, "t_i64"), kit.lo("t_pointer_void")),
+            kit.lower_field("uv", "sig_pipe"),
+            convert(
+                self.builder,
+                kit.lower_field("llvm", "int_to_ptr"),
+                kit.number(SIG_IGN, "t_i64"),
+                kit.lower_use("t_pointer_void"),
+            ),
         )
 
     def environment_u64(self, name, default, low, high, message):
@@ -489,12 +504,13 @@ class Http:
         use = builder.use
         string_name = name + "_string"
         return [
-            builder.let(string_name, kit.lib("c", "getenv", kit.cstr("string_" + name + "_environment"))),
-            builder.let(name, kit.num(default, "t_u64")),
+            builder.let(string_name, kit.library_call("c", "getenv", kit.c_string("string_" + name + "_environment"))),
+            builder.let(name, kit.number(default, "t_u64")),
             kit.if_(
                 builder.not_(kit.is_null(use(string_name))),
                 builder.let(
-                    name + "_bytes", self.io.bytes_of(use(string_name), kit.lib("c", "strlen", use(string_name)))
+                    name + "_bytes",
+                    self.io.bytes_of(use(string_name), kit.library_call("c", "strlen", use(string_name))),
                 ),
                 builder.let(
                     name + "_valid",
@@ -512,21 +528,21 @@ class Http:
                                     builder.module_builder.return_to(
                                         "__within_range",
                                         kit.and_(
-                                            kit.ge(use("__number"), builder.number(low)),
-                                            kit.le(use("__number"), builder.number(high)),
+                                            kit.greater_equal(use("__number"), builder.number(low)),
+                                            kit.less_equal(use("__number"), builder.number(high)),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
-                        entry("none", kit.b(False)),
+                        entry("none", kit.boolean(False)),
                     ),
                 ),
                 kit.if_(
                     builder.not_(use(name + "_valid")),
                     # (printf is variadic: its arguments are always a tuple)
-                    builder.call(kit.lof("c", "printf"), builder.tuple(kit.cstr(message))),
-                    builder.module_builder.return_to("main", kit.num(1, "t_i32")),
+                    builder.call(kit.lower_field("c", "printf"), builder.tuple(kit.c_string(message))),
+                    builder.module_builder.return_to("main", kit.number(1, "t_i32")),
                 ),
             ),
         ]

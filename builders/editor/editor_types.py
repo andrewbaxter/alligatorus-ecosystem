@@ -2,10 +2,10 @@
 target).
 
 `str` (`string_type`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`str_of` makes one from
-the pair; `string_equal(left, b)` compares two; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_type`, `bytes_new`,
-`bytes_ref`, `bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned); `t_pu8` is
-`ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the Kit views a buffer's
-contents as a `str`.
+the pair; `string_equal(left, b)` compares two; `Kit.string_constant`/`Kit.string_of`); `bytes` (`bytes_type`,
+`bytes_new`, `bytes_ref`, `bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned);
+`t_pu8` is `ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the Kit views
+a buffer's contents as a `str`.
 
 `integers` (`integers_type`, `integers_new`, `integers_ref`, `integers_mut`) is `vec(i32)`, `usizes` (...) `vec(usize)`
 (positions), `f64s` (`f64s_type`, ...) `vec(f64)` and `f32s`
@@ -167,7 +167,7 @@ def module(builder):
                 )
             )
     use = builder.use
-    kit.dep(
+    kit.dependency(
         statements,
         "string_equal",
         ["left", "right"],
@@ -175,36 +175,39 @@ def module(builder):
         "t_bool",
         builder.sequence(
             kit.if_(
-                kit.ne(builder.field(use("left"), "len"), builder.field(use("right"), "len")), kit.ret(kit.b(False))
+                kit.not_equal(builder.field(use("left"), "len"), builder.field(use("right"), "len")),
+                kit.return_(kit.boolean(False)),
             ),
             kit.for_(
                 "i",
-                kit.num(0, "t_usize"),
+                kit.number(0, "t_usize"),
                 builder.field(use("left"), "len"),
                 "bytes",
                 kit.if_(
-                    kit.ne(kit.m(use("left"), "at", use("i")), kit.m(use("right"), "at", use("i"))),
-                    kit.ret(kit.b(False)),
+                    kit.not_equal(
+                        kit.call_method(use("left"), "at", use("i")), kit.call_method(use("right"), "at", use("i"))
+                    ),
+                    kit.return_(kit.boolean(False)),
                 ),
             ),
-            builder.return_(kit.b(True)),
+            builder.return_(kit.boolean(True)),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "integers_lower_bound",
         ["sorted", "value"],
         ["integers_ref", "t_i32"],
         "t_usize",
         builder.sequence(
-            builder.let("low", kit.num(0, "t_usize")),
-            builder.let("high", kit.num(builder.field(use("sorted"), "len"), "t_usize")),
+            builder.let("low", kit.number(0, "t_usize")),
+            builder.let("high", kit.number(builder.field(use("sorted"), "len"), "t_usize")),
             kit.loop(
                 "search",
-                kit.if_(kit.ge(use("low"), use("high")), kit.brk("search")),
-                builder.let("middle", kit.ushr(kit.add(use("low"), use("high")), builder.number(1))),
+                kit.if_(kit.greater_equal(use("low"), use("high")), kit.break_("search")),
+                builder.let("middle", kit.shift_right_unsigned(kit.add(use("low"), use("high")), builder.number(1))),
                 kit.if_else(
-                    kit.lt(kit.m(use("sorted"), "at", use("middle")), use("value")),
+                    kit.less(kit.call_method(use("sorted"), "at", use("middle")), use("value")),
                     builder.module_builder.set(use("low"), kit.add(use("middle"), builder.number(1))),
                     builder.module_builder.set(use("high"), use("middle")),
                 ),
@@ -212,7 +215,7 @@ def module(builder):
             builder.return_(use("low")),
         ),
     )
-    kit.dep(
+    kit.dependency(
         statements,
         "integers_add",
         ["sorted", "value"],
@@ -222,10 +225,10 @@ def module(builder):
             builder.let("low", kit.call("integers_lower_bound", use("sorted"), use("value"))),
             kit.if_(
                 kit.or_(
-                    kit.ge(use("low"), builder.field(use("sorted"), "len")),
-                    kit.ne(kit.m(use("sorted"), "at", use("low")), use("value")),
+                    kit.greater_equal(use("low"), builder.field(use("sorted"), "len")),
+                    kit.not_equal(kit.call_method(use("sorted"), "at", use("low")), use("value")),
                 ),
-                kit.m(use("sorted"), "insert", builder.tuple(use("low"), use("value"))),
+                kit.call_method(use("sorted"), "insert", builder.tuple(use("low"), use("value"))),
             ),
         ),
     )

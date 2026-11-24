@@ -19,7 +19,7 @@ reader while a writer lives (`write_read`), two writers (`write_write`).
 
 from .. import target_mb
 
-from ..llvm.app import typed_func_dep
+from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
 
 # modules that must fail to compile: a box of a borrow type (`borrow_element`: a stored reference carries a
@@ -70,7 +70,7 @@ def module(builder, error=None):
         )
 
     top.append(
-        typed_func_dep(
+        typed_function_dependency(
             builder,
             library,
             "destroy",

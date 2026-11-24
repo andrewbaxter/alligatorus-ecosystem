@@ -2,7 +2,8 @@
 same way: the counting heap functions, the exit handler's verdict and the layer's module over driver.py. Each layer
 decides where the real heap functions are, how its count is kept, and what its C runtime keeps for the process life.
 The browser's check (web/crt_browser_heapcheck.py, web/platform_browser_heapcheck.py) shares the counting functions
-(`counting_fns`) and the optimizer's arguments (`OPT_ARGS`) alone: its count is read by the host, not at an exit.
+(`counting_functions`) and the optimizer's arguments (`OPTIMIZER_ARGUMENTS`) alone: its count is read by the host, not
+at an exit.
 
 The count is `heap_live`, the process's live heap blocks: +1 for a non-null result of `malloc` or `calloc`, and of
 `realloc(NULL, n)`; -1 for `free(p)` of a non-null `p`, and for `realloc(p, 0)` of a non-null `p` returning NULL (the
@@ -21,16 +22,16 @@ disabled as a library function (`-disable-builtin`, which the compiler drivers d
 compiled by `llc -O2`; the compiler driver only links: every allocation the code makes is a call the count sees."""
 
 from ..eco_mb import entry
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 from ..llvm.kit import Kit
 from ..target_mb import argument, string_type
 from . import driver
 
 LEAK_STATUS = 86
 # The heap functions counted, and that the optimizer does not know as library functions.
-HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
+HEAP_FUNCTIONS = ["malloc", "calloc", "realloc", "free"]
 # `opt`'s arguments: the IR optimized with the heap functions disabled as library functions (the module's doc).
-OPT_ARGS = ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FNS]]
+OPTIMIZER_ARGUMENTS = ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FUNCTIONS]]
 # The C functions the exit handler reports through.
 EXTERNS = [
     Extern("dprintf", ["i32", "pu8"], "i32", True),
@@ -49,7 +50,7 @@ def _heap_externs(real):
     ]
 
 
-def counting_fns(builder, kit, real, count, return_statement):
+def counting_functions(builder, kit, real, count, return_statement):
     """The counting heap functions' (name, parameter names, statements): each forwards to the real one (the
     module-level callable `real(name)`, called through the kit `kit`) and keeps the count (the module's doc):
     `count(delta)` is the statement changing it by the int `delta`, `return_statement(value)` the statement returning
@@ -87,7 +88,7 @@ def counting_fns(builder, kit, real, count, return_statement):
                 kit.if_else(
                     kit.is_null(use("q")),
                     kit.if_(kit.not_(kit.is_null(use("r"))), count(1)),
-                    kit.if_(kit.and_(kit.is_null(use("r")), kit.eq(use("n"), builder.number(0))), count(-1)),
+                    kit.if_(kit.and_(kit.is_null(use("r")), kit.equal(use("n"), builder.number(0))), count(-1)),
                 ),
                 return_statement(use("r")),
             ],
@@ -103,18 +104,20 @@ class HeapCheck:
     def __init__(self, builder, real, externs):
         self.builder = builder
         self.real = real
-        self.llvm = llvm_top(builder)
+        self.llvm = llvm_field_accessor(builder)
         self.definitions = []
         bind_types(builder, self.definitions, self.llvm)
         for extern in [*EXTERNS, *_heap_externs(real), *externs]:
-            self.definitions.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, self.llvm)))
+            self.definitions.append(
+                builder.let(extern.name + "_function_type", extern.function_type(builder, self.llvm))
+            )
             self.definitions.append(
                 builder.let(
                     extern.name,
                     extern.declare(builder, self.llvm("extern_fn"), builder.use(extern.name + "_function_type")),
                 )
             )
-        self.global_("heap_live", "t_i64")
+        self.global_zeroed("heap_live", "t_i64")
         self.definitions.append(
             builder.let(
                 "heap_live_text",
@@ -133,7 +136,7 @@ class HeapCheck:
         self.export_kit = Kit(builder, depth=2)
         self.main_definitions = []
 
-    def global_(self, name, type_):
+    def global_zeroed(self, name, type_):
         """A zeroed global of the type `type_` (a binding name, or an expression), a dependency bound under `name`."""
         builder = self.builder
         type_expression = builder.use(type_) if isinstance(type_, str) else type_
@@ -152,8 +155,8 @@ class HeapCheck:
         `heap_live` other than `baseline` (an i64 expression at depth 1) runs the statements `on_leak`, reports and
         ends the process with 86."""
         dependency_kit = self.dependency_kit
-        live = dependency_kit.at(dependency_kit.gptr("heap_live"))
-        dependency_kit.dep(
+        live = dependency_kit.at(dependency_kit.global_pointer("heap_live"))
+        dependency_kit.dependency(
             self.definitions,
             "heap_at_exit",
             [],
@@ -161,13 +164,13 @@ class HeapCheck:
             "t_void",
             *before,
             dependency_kit.if_(
-                dependency_kit.ne(live, baseline),
+                dependency_kit.not_equal(live, baseline),
                 *on_leak,
                 dependency_kit.call(
                     "dprintf",
                     dependency_kit.i32(2),
-                    dependency_kit.cstr("heap_live_text"),
-                    dependency_kit.sub(live, baseline),
+                    dependency_kit.c_string("heap_live_text"),
+                    dependency_kit.subtract(live, baseline),
                 ),
                 dependency_kit.call("_exit", dependency_kit.i32(LEAK_STATUS)),
             ),
@@ -196,10 +199,12 @@ class HeapCheck:
         )
 
     def counting(self, prefix, count):
-        """The counting heap functions (`counting_fns`), exported as `prefix + name`; `count(delta)` is the statement
-        (at depth 2) changing the count by the int `delta`."""
+        """The counting heap functions (`counting_functions`), exported as `prefix + name`; `count(delta)` is the
+        statement (at depth 2) changing the count by the int `delta`."""
         builder = self.builder
-        for name, parameters, statements in counting_fns(builder, self.export_kit, self.real, count, builder.return_):
+        for name, parameters, statements in counting_functions(
+            builder, self.export_kit, self.real, count, builder.return_
+        ):
             self.export(prefix + name, parameters, self.real(name) + "_function_type", builder.sequence(*statements))
 
     def module(
@@ -208,7 +213,7 @@ class HeapCheck:
         """The layer's module over driver.py: the IR through `opt` (the heap functions disabled as library
         functions) and `llc` (`llc_arguments` besides `-O2` and an object output), then linked by `compiler`."""
         passes = [
-            ("opt", OPT_ARGS, "app.bc"),
+            ("opt", OPTIMIZER_ARGUMENTS, "app.bc"),
             ("llc", ["-O2", *llc_arguments, "-filetype=obj"], "app.o"),
         ]
         return driver.module(

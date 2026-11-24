@@ -1,9 +1,9 @@
 """platform-browser-heapcheck.atz: the test platform layer of a browser app (registry.py `PLATFORMS_TEST`, the
 platform of every wasm32-unknown-unknown app but the production ones): platform-browser.atz's layer
 (platform_browser.layer) linking crt-browser-heapcheck.atz, which counts the app's live heap blocks and exports
-`heap_live()` to the host, the app's IR compiled through `opt` (platform/heapcheck.py `OPT_ARGS`: the heap functions
-unknown to the optimizer, as platform-linux-heapcheck.atz has it: knowing them, it deletes an allocation nothing
-reads, and the leak with it; so every allocation the code makes is a call the count sees) and `llc` under the
+`heap_live()` to the host, the app's IR compiled through `opt` (platform/heapcheck.py `OPTIMIZER_ARGUMENTS`: the heap
+functions unknown to the optimizer, as platform-linux-heapcheck.atz has it: knowing them, it deletes an allocation
+nothing reads, and the leak with it; so every allocation the code makes is a call the count sees) and `llc` under the
 module's ABI. A test reads `heap_live()` at an end point of its own (the app back at rest with nothing left to own:
 zero).
 
@@ -15,7 +15,7 @@ from . import crt_browser_heapcheck, platform_browser
 
 # The app's IR compiled by `opt` and `llc` (platform_browser.LINK's `{app}`).
 APP_HEAPCHECK = (
-    "opt " + " ".join(heapcheck.OPT_ARGS) + " app.ll -o app.bc\n"
+    "opt " + " ".join(heapcheck.OPTIMIZER_ARGUMENTS) + " app.ll -o app.bc\n"
     f"llc -O2 -filetype=obj -target-abi={platform_browser.MULTIVALUE_ABI} app.bc -o app.o"
 )
 

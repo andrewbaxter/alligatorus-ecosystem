@@ -35,15 +35,15 @@ def module(builder, triple):
             Extern("fflush", ["pointer_void"], "i32", False),
         ],
     )
-    heap_check.global_("heap_base", "t_i64")
+    heap_check.global_zeroed("heap_base", "t_i64")
     dependency_kit = heap_check.dependency_kit
     heap_check.exit_handler(
         [dependency_kit.call("__wasilibc_reset_preopens", builder.tuple())],
-        dependency_kit.at(dependency_kit.gptr("heap_base")),
+        dependency_kit.at(dependency_kit.global_pointer("heap_base")),
         [dependency_kit.call("fflush", dependency_kit.null())],
     )
     export_kit = heap_check.export_kit
-    live = export_kit.at(export_kit.gptr("heap_live"))
+    live = export_kit.at(export_kit.global_pointer("heap_live"))
     heap_check.counting("__wrap_", lambda delta: export_kit.set(live, export_kit.add(live, builder.number(delta))))
     heap_check.export(
         "__wrap___main_void",
@@ -51,12 +51,12 @@ def module(builder, triple):
         "__real___main_void_function_type",
         builder.sequence(
             export_kit.call("__wasilibc_ensure_environ", builder.tuple()),
-            export_kit.set(export_kit.at(export_kit.gptr("heap_base")), live),
-            export_kit.call("atexit", export_kit.fn_ptr("heap_at_exit")),
+            export_kit.set(export_kit.at(export_kit.global_pointer("heap_base")), live),
+            export_kit.call("atexit", export_kit.function_pointer("heap_at_exit")),
             builder.return_(export_kit.call("__real___main_void", builder.tuple())),
         ),
     )
-    links = [f"--wrap={name}" for name in [*heapcheck.HEAP_FNS, "__main_void"]]
+    links = [f"--wrap={name}" for name in [*heapcheck.HEAP_FUNCTIONS, "__main_void"]]
     return heap_check.module(
         triple,
         wasi.DATA_LAYOUT,

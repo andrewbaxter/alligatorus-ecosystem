@@ -41,10 +41,10 @@ def module(builder):
         app.text(name, text)
 
     def state_call(function, *arguments):
-        return kit.lib("state", function, *arguments)
+        return kit.library_call("state", function, *arguments)
 
     def json_call(function, *arguments):
-        return kit.lib("json", function, *arguments)
+        return kit.library_call("json", function, *arguments)
 
     def put(entry_id, piece, value):
         """Writes the entry `entry_id` as the writer's `piece` of `value` and commits."""
@@ -67,7 +67,7 @@ def module(builder):
             state_call("store_get", app.store(), app.field("section"), builder.number(entry_id)),
             "text",
             None,
-            entry("some", some(kit.bytes_str(use("text")))),
+            entry("some", some(kit.bytes_string(use("text")))),
             entry("none", none),
         )
 
@@ -97,7 +97,7 @@ def module(builder):
         app.ui_call("option", builder.field(use("kind_select"), "element"), app.string("text_beta")),
         builder.let(
             "checkbox",
-            app.ui_call("check", use("side"), app.string("text_on"), kit.b(False), app.handler("on_on")),
+            app.ui_call("check", use("side"), app.string("text_on"), kit.boolean(False), app.handler("on_on")),
         ),
         builder.let(
             "name_textbox", app.ui_call("textbox", use("side"), app.string("text_name"), app.handler("on_name"))
@@ -106,7 +106,7 @@ def module(builder):
     fields = {
         "section": use("section"),
         **{
-            widget: kit.m(use(widget), "move", builder.tuple())
+            widget: kit.call_method(use(widget), "move", builder.tuple())
             for widget in ["bump_button", "size_range", "kind_select", "checkbox", "name_textbox"]
         },
     }
@@ -124,14 +124,14 @@ def module(builder):
         "on_name",
         builder.sequence(
             builder.let("raw", app.ui_call("textbox_get", widget_element("name_textbox"))),
-            put(5, "string", kit.bytes_str(use("raw"))),
+            put(5, "string", kit.bytes_string(use("raw"))),
         ),
     )
     app.frame(builder.sequence())
     sync = builder.sequence(
         kit.for_(
             "i",
-            kit.num(0, "t_usize"),
+            kit.number(0, "t_usize"),
             state_call("store_changed_count", app.store(), app.field("section")),
             "changed",
             builder.let("id", state_call("store_changed_at", app.store(), app.field("section"), use("i"))),
@@ -143,23 +143,23 @@ def module(builder):
                     "some",
                     builder.sequence(
                         kit.if_(
-                            kit.eq(use("id"), builder.number(2)),
+                            kit.equal(use("id"), builder.number(2)),
                             app.ui_call(
                                 "set_value",
                                 widget_element("size_range"),
-                                json_call("json_read_f64", kit.bytes_str(use("text"))),
+                                json_call("json_read_f64", kit.bytes_string(use("text"))),
                             ),
                         ),
                         kit.if_(
-                            kit.eq(use("id"), builder.number(3)),
+                            kit.equal(use("id"), builder.number(3)),
                             app.ui_call(
                                 "set_selected",
                                 widget_element("kind_select"),
-                                json_call("json_read_int", kit.bytes_str(use("text"))),
+                                json_call("json_read_int", kit.bytes_string(use("text"))),
                             ),
                         ),
                         kit.if_(
-                            kit.eq(use("id"), builder.number(4)),
+                            kit.equal(use("id"), builder.number(4)),
                             app.ui_call(
                                 "set_checked", widget_element("checkbox"), json_call("json_read_bool", use("text"))
                             ),

@@ -43,7 +43,7 @@ from ..model.inarybay_formats import uint
 from ..model.inarybay_network import header_lines
 from ..model.gen import cf_impl
 from ..model.iby_llvm_check import error_lets
-from ..model.iby_llvm_fns import DERIVE, READ, WRITE, LlvmFns
+from ..model.iby_llvm_fns import DERIVE, READ, WRITE, LlvmFunctions
 from ..model.iby_mirror import Mirror
 from ..target_mb import body, const_eval_in, loc, ok_code_value, return_method, unwrap_code_value_method, xx
 
@@ -128,21 +128,21 @@ def schema(mirror):
     _struct_object(mirror, scope, "chunk_object", "ChunkHead", [("size", size.output())])
 
 
-class NodeFunctions(LlvmFns):
+class NodeFunctions(LlvmFunctions):
     """The node functions' snippet helpers."""
 
     def i32(self, value):
-        return self.n(value, "i32")
+        return self.number(value, "i32")
 
     def u8(self, value):
-        return self.n(value, "u8")
+        return self.number(value, "u8")
 
     def usize(self, value):
-        return self.n(value, "usize")
+        return self.number(value, "usize")
 
     def length(self, vec):
         """A vec's length, a plain usize (the place is read-only)."""
-        return self.builder.module_builder.as_(self.builder.field(vec, "len"), self.T("usize"))
+        return self.builder.module_builder.as_(self.builder.field(vec, "len"), self.primitive_type("usize"))
 
     def at(self, vec, i):
         return self.builder.call(self.builder.field(vec, "at"), i)
@@ -271,12 +271,12 @@ def _checked_functions(node_functions, name, test, detail):
     string itself the field (reading, the raw bytes are the function's own: moved; writing, the value is lent:
     copied)."""
     builder = node_functions.builder
-    inputs, value = node_functions.arg("inputs"), node_functions.arg("value")
+    inputs, value = node_functions.argument("inputs"), node_functions.argument("value")
     for suffix, kind, source, output in [
         ("_read", READ, inputs, lambda: [builder.call_method_no_argument(inputs, "move")]),
         ("_write", WRITE, value, lambda: node_functions.copied("__copy_" + name, value, node_functions.usize(0))),
     ]:
-        node_functions.func(
+        node_functions.function(
             name + suffix,
             kind,
             node_functions.valued(
@@ -292,7 +292,11 @@ def _checked_functions(node_functions, name, test, detail):
 
 def functions(builder):
     node_functions = NodeFunctions(builder, QUALIFIER)
-    inputs, value, context = node_functions.arg("inputs"), node_functions.arg("value"), node_functions.arg("context")
+    inputs, value, context = (
+        node_functions.argument("inputs"),
+        node_functions.argument("value"),
+        node_functions.argument("context"),
+    )
     bad_name = "header names are tokens"
     bad_value = "header values hold no control bytes but tabs"
     _checked_functions(node_functions, "method", node_functions.is_tchar, "a method is a token")
@@ -313,7 +317,7 @@ def functions(builder):
         ("_read", READ, inputs, lambda: [builder.call_method_no_argument(inputs, "move")]),
         ("_write", WRITE, value, lambda: node_functions.copied("__copy_version", value, node_functions.usize(0))),
     ]:
-        node_functions.func(
+        node_functions.function(
             "version" + suffix,
             kind,
             node_functions.valued(
@@ -324,12 +328,12 @@ def functions(builder):
         )
     # a status: three digits, 100..999
     bad_status = "a status is three digits, 100 to 999"
-    node_functions.func(
+    node_functions.function(
         "status_read",
         READ,
         node_functions.valued(
             "__result",
-            builder.let("__status", node_functions.n(0, "u16")),
+            builder.let("__status", node_functions.number(0, "u16")),
             *[
                 builder.sequence(
                     builder.let(f"__sd{i}", builder.module_builder.field(inputs, builder.number(i))),
@@ -339,7 +343,9 @@ def functions(builder):
                     builder.module_builder.set(
                         builder.use("__status"),
                         builder.module_builder.operator_add(
-                            builder.module_builder.operator_mul(builder.use("__status"), node_functions.n(10, "u16")),
+                            builder.module_builder.operator_mul(
+                                builder.use("__status"), node_functions.number(10, "u16")
+                            ),
                             node_functions.wrap(
                                 builder.module_builder.operator_sub(
                                     builder.use(f"__sd{i}"), node_functions.u8(ord("0"))
@@ -352,21 +358,21 @@ def functions(builder):
                 for i in range(STATUS_DIGITS)
             ],
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__status"), node_functions.n(STATUS_MIN, "u16")),
+                builder.module_builder.operator_lt(builder.use("__status"), node_functions.number(STATUS_MIN, "u16")),
                 node_functions.throw(bad_status),
             ),
             builder.use("__status"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "status_write",
         WRITE,
         node_functions.valued(
             "__result",
             builder.if_only(
                 node_functions.or_(
-                    builder.module_builder.operator_lt(value, node_functions.n(STATUS_MIN, "u16")),
-                    builder.module_builder.operator_gt(value, node_functions.n(STATUS_MAX, "u16")),
+                    builder.module_builder.operator_lt(value, node_functions.number(STATUS_MIN, "u16")),
+                    builder.module_builder.operator_gt(value, node_functions.number(STATUS_MAX, "u16")),
                 ),
                 node_functions.throw(bad_status),
             ),
@@ -375,10 +381,10 @@ def functions(builder):
                     node_functions.wrap(
                         builder.module_builder.operator_add(
                             builder.module_builder.operator_mod(
-                                builder.module_builder.operator_div(value, node_functions.n(div, "u16")),
-                                node_functions.n(10, "u16"),
+                                builder.module_builder.operator_div(value, node_functions.number(div, "u16")),
+                                node_functions.number(10, "u16"),
                             ),
-                            node_functions.n(ord("0"), "u16"),
+                            node_functions.number(ord("0"), "u16"),
                         ),
                         "u8",
                     )
@@ -389,7 +395,7 @@ def functions(builder):
     )
     # a reason: nothing, or one space and the reason (written with the space whatever the reason: RFC 9112 4)
     bad_reason = "a reason follows a space and holds no control bytes"
-    node_functions.func(
+    node_functions.function(
         "reason_read",
         READ,
         node_functions.valued(
@@ -417,7 +423,7 @@ def functions(builder):
             builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "reason_write",
         WRITE,
         node_functions.valued(
@@ -435,7 +441,7 @@ def functions(builder):
     )
     # a header name: its first byte (the line's tag) put back before the rest; a token (RFC 9112 5.1: whitespace
     # before the colon is refused)
-    node_functions.func(
+    node_functions.function(
         "header_name_read",
         READ,
         node_functions.valued(
@@ -455,7 +461,7 @@ def functions(builder):
             builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "header_name_write",
         WRITE,
         node_functions.valued(
@@ -475,7 +481,7 @@ def functions(builder):
         ),
     )
     # a header value: the raw line after the colon with its surrounding whitespace dropped
-    node_functions.func(
+    node_functions.function(
         "header_value_read",
         READ,
         node_functions.valued(
@@ -513,7 +519,7 @@ def functions(builder):
             builder.call_method_no_argument(builder.use("__output"), "move"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "header_value_write",
         WRITE,
         node_functions.valued(
@@ -531,7 +537,7 @@ def functions(builder):
         ),
     )
     # the empty line ends the header lines
-    node_functions.func(
+    node_functions.function(
         f"{NAME}_line_is_end",
         DERIVE,
         builder.match_of(context, "__context_variant", node_functions.false(), entry("End", node_functions.true())),
@@ -539,7 +545,7 @@ def functions(builder):
     # the lines presented as the headers: reading, the lines are the function's own: each taken off the front, a
     # header moved into the headers, the end line dropped; writing, the headers (lent) copied into new lines, the end
     # line last
-    node_functions.func(
+    node_functions.function(
         f"{NAME}_headers_read",
         READ,
         node_functions.valued(
@@ -566,7 +572,7 @@ def functions(builder):
     def header_at(i):
         return node_functions.at(value, builder.use(i))
 
-    node_functions.func(
+    node_functions.function(
         f"{NAME}_headers_write",
         WRITE,
         node_functions.valued(
@@ -612,7 +618,8 @@ def functions(builder):
                 line_of(
                     "End",
                     builder.call(
-                        builder.field(node_functions.U("values"), "zero"), node_functions.model_type("EndOfHeaders")
+                        builder.field(node_functions.module_use("values"), "zero"),
+                        node_functions.model_type("EndOfHeaders"),
                     ),
                 ),
             ),
@@ -622,12 +629,12 @@ def functions(builder):
     # a chunk size line: hex digits, then optional whitespace before an extension (`;`, RFC 9112 7.1.1's BWS) or the
     # end; too many digits do not fit a u64
     bad_chunk = "a chunk size is hexadecimal digits, then nothing or an extension"
-    node_functions.func(
+    node_functions.function(
         "chunk_size_read",
         READ,
         node_functions.valued(
             "__result",
-            builder.let("__number", node_functions.n(0, "u64")),
+            builder.let("__number", node_functions.number(0, "u64")),
             builder.let("__digits", node_functions.i32(0)),
             builder.let("__index", node_functions.usize(0)),
             node_functions.while_(
@@ -645,7 +652,7 @@ def functions(builder):
                 builder.module_builder.set(
                     builder.use("__number"),
                     builder.module_builder.operator_add(
-                        builder.module_builder.operator_mul(builder.use("__number"), node_functions.n(16, "u64")),
+                        builder.module_builder.operator_mul(builder.use("__number"), node_functions.number(16, "u64")),
                         node_functions.wrap(builder.use("__digit"), "u64"),
                     ),
                 ),
@@ -682,37 +689,37 @@ def functions(builder):
             builder.use("__number"),
         ),
     )
-    node_functions.func(
+    node_functions.function(
         "chunk_size_write",
         WRITE,
         node_functions.valued(
             "__result",
             # the digits, most significant first: found by the largest power of 16 not above the value
             builder.let("__output", node_functions.new_bytes()),
-            builder.let("__divisor", node_functions.n(1, "u64")),
+            builder.let("__divisor", node_functions.number(1, "u64")),
             node_functions.while_(
                 "__divisor_grow",
                 node_functions.and_(
                     builder.module_builder.operator_ge(
                         builder.module_builder.operator_div(value, builder.use("__divisor")),
-                        node_functions.n(16, "u64"),
+                        node_functions.number(16, "u64"),
                     ),
-                    builder.module_builder.operator_lt(builder.use("__divisor"), node_functions.n(1 << 60, "u64")),
+                    builder.module_builder.operator_lt(builder.use("__divisor"), node_functions.number(1 << 60, "u64")),
                 ),
                 builder.module_builder.set(
                     builder.use("__divisor"),
-                    builder.module_builder.operator_mul(builder.use("__divisor"), node_functions.n(16, "u64")),
+                    builder.module_builder.operator_mul(builder.use("__divisor"), node_functions.number(16, "u64")),
                 ),
             ),
             node_functions.while_(
                 "__chunk_write",
-                builder.module_builder.operator_gt(builder.use("__divisor"), node_functions.n(0, "u64")),
+                builder.module_builder.operator_gt(builder.use("__divisor"), node_functions.number(0, "u64")),
                 builder.let(
                     "__digit",
                     node_functions.wrap(
                         builder.module_builder.operator_mod(
                             builder.module_builder.operator_div(value, builder.use("__divisor")),
-                            node_functions.n(16, "u64"),
+                            node_functions.number(16, "u64"),
                         ),
                         "u8",
                     ),
@@ -727,7 +734,7 @@ def functions(builder):
                 ),
                 builder.module_builder.set(
                     builder.use("__divisor"),
-                    builder.module_builder.operator_div(builder.use("__divisor"), node_functions.n(16, "u64")),
+                    builder.module_builder.operator_div(builder.use("__divisor"), node_functions.number(16, "u64")),
                 ),
             ),
             builder.call_method_no_argument(builder.use("__output"), "move"),
@@ -756,7 +763,7 @@ def module(builder):
             "setup_definition",
             builder.call_method(builder.use("definer"), "const_func", builder.string(QUALIFIER + ".setup")),
         ),
-        *node_functions.decls,
+        *node_functions.declarations,
     ]
     mirror = Mirror(builder, NAME, node_functions.names)
     statements = mirror.run(schema)

@@ -118,7 +118,7 @@ def shared_cell(builder, statements, name, value_type):
 
 def shared_value(builder, kit, name, value):
     """Staged expression: a new shared `name` cell (`shared_cell`), an owner, holding `value` (moved)."""
-    return builder.call(kit.lo(name + "_shared_new"), builder.call(kit.lo(name + "_cell_new"), value))
+    return builder.call(kit.lower_use(name + "_shared_new"), builder.call(kit.lower_use(name + "_cell_new"), value))
 
 
 def notify(builder, kit, name, owner, argument):
@@ -127,7 +127,9 @@ def notify(builder, kit, name, owner, argument):
     return builder.sequence(
         builder.let(
             "__callable",
-            builder.call(kit.lo(name + "_write_guard"), builder.call(builder.field(owner, "get"), builder.tuple())),
+            builder.call(
+                kit.lower_use(name + "_write_guard"), builder.call(builder.field(owner, "get"), builder.tuple())
+            ),
         ),
         builder.call(
             builder.field(builder.call(builder.field(builder.use("__callable"), "get"), builder.tuple()), "call"),
@@ -158,7 +160,7 @@ def made_under(builder, kit, name, owner, bind, out_type, names, *statements):
     `out_type` (`llvm.record` of those fields): the block ends the borrow and the guard, so the caller can move the
     owner afterwards (into its component record, say)."""
     out = builder.module_builder.as_(
-        builder.record(*[entry(name, builder.use(name)) for name in names]), kit.lo(out_type)
+        builder.record(*[entry(name, builder.use(name)) for name in names]), kit.lower_use(out_type)
     )
     return builder.module_builder.labeled(
         "__made",
@@ -185,14 +187,14 @@ def shared_new(builder, kit, name, fields):
     """Staged expression: a new shared `name` state (`shared_record`), an owner, holding `fields` ((field, value)
     pairs, owned values moved)."""
     record_ = builder.call(
-        kit.lo(name + "_record_make"), builder.record(*[entry(field, value) for field, value in fields])
+        kit.lower_use(name + "_record_make"), builder.record(*[entry(field, value) for field, value in fields])
     )
-    return builder.call(kit.lo(name + "_shared_new"), builder.call(kit.lo(name + "_cell_new"), record_))
+    return builder.call(kit.lower_use(name + "_shared_new"), builder.call(kit.lower_use(name + "_cell_new"), record_))
 
 
 def share(builder, kit, name, ref):
     """Staged expression: another owner of the shared `name` state `ref` (an owner, or a borrow of one)."""
-    return builder.call(kit.lo(name + "_clone"), ref)
+    return builder.call(kit.lower_use(name + "_clone"), ref)
 
 
 def guarded(builder, kit, name, owner, bind, kind="mut"):
@@ -203,13 +205,14 @@ def guarded(builder, kit, name, owner, bind, kind="mut"):
     guard = name + ("_write_guard" if kind == "mut" else "_read_guard")
     return [
         builder.let(
-            bind + "_guard", builder.call(kit.lo(guard), builder.call(builder.field(owner, "get"), builder.tuple()))
+            bind + "_guard",
+            builder.call(kit.lower_use(guard), builder.call(builder.field(owner, "get"), builder.tuple())),
         ),
         builder.let(
             bind,
             builder.module_builder.as_(
                 builder.call(builder.field(builder.use(bind + "_guard"), "get"), builder.tuple()),
-                kit.lo(name + "_" + kind),
+                kit.lower_use(name + "_" + kind),
             ),
         ),
     ]
@@ -228,15 +231,15 @@ class StateKit(Kit):
         self.ops = set(ops)
         self.defined = []
 
-    def dep(self, out, name, parameters, parameter_types, return_type, *statements):
+    def dependency(self, out, name, parameters, parameter_types, return_type, *statements):
         if name not in self.ops:
-            super().dep(out, name, parameters, parameter_types, return_type, *statements)
+            super().dependency(out, name, parameters, parameter_types, return_type, *statements)
             return
         kind = {self.state + "_ref": "ref", self.state + "_mut": "mut"}.get(parameter_types[0])
         if kind is None:
             raise ValueError(f"{name}: an operation over {self.state} takes it first (its _ref or _mut)")
         self.defined.append((name, parameters, parameter_types, return_type, kind))
-        super().dep(out, name + "_inner", parameters, parameter_types, return_type, *statements)
+        super().dependency(out, name + "_inner", parameters, parameter_types, return_type, *statements)
 
     def call(self, function, *arguments):
         return super().call(function + "_inner" if function in self.ops else function, *arguments)
@@ -253,7 +256,7 @@ class StateKit(Kit):
                 builder.use("__state"),
                 *[builder.use(parameter_name) for parameter_name in parameters[1:]],
             )
-            Kit.dep(
+            Kit.dependency(
                 self,
                 statements,
                 operation,
@@ -324,27 +327,27 @@ def enum(builder, statements, name, variants):
 def white(builder, kit, alpha):
     """White at `alpha` as an `rgba_type` (editor-types), in a staged body."""
     return builder.module_builder.as_(
-        builder.tuple(builder.number(1), builder.number(1), builder.number(1), alpha), kit.lo("rgba_type")
+        builder.tuple(builder.number(1), builder.number(1), builder.number(1), alpha), kit.lower_use("rgba_type")
     )
 
 
 def constant(builder, kit, name, variant):
     """The enumeration constant `variant` of `name`, in a staged body."""
-    return builder.call(kit.lo(name + "_" + variant), builder.tuple())
+    return builder.call(kit.lower_use(name + "_" + variant), builder.tuple())
 
 
 def closure(builder, kit, name, capture):
     """An owned closure (an owned temporary, for a control or a listener that takes it): the constructor `name` over
     the `capture` record (a component's state among its fields as another owner of it, `share`: the closure never
     reaches freed state, and it holds no bare pointer)."""
-    return builder.call(kit.lo(name), capture)
+    return builder.call(kit.lower_use(name), capture)
 
 
 def with_entry(builder, kit, map_, key, bind, kind, element, *body):
     """A statement running `body` with `bind` a borrow (`kind`: `ref` or `mut`) of the `element` value under `key` in
     the map `map_` (one the order lists is in the map: a missing key traps)."""
     return builder.match_of(
-        kit.m(map_, "get", key),
+        kit.call_method(map_, "get", key),
         "__payload",
         None,
         entry(
@@ -366,12 +369,12 @@ def check_utf8(kit, builder, value, text):
     """Test statements: the `str` or byte buffer `s` (fields `len`, method `at`) holds exactly the UTF-8 of `text`
     (one check per byte, plus the length)."""
     encoded = text.encode()
-    out = [kit.check(kit.eq(builder.field(value, "len"), builder.number(len(encoded))))]
+    out = [kit.check(kit.equal(builder.field(value, "len"), builder.number(len(encoded))))]
     for i, byte in enumerate(encoded):
         out.append(
             kit.check(
-                kit.eq(
-                    builder.module_builder.as_(kit.m(value, "at", builder.number(i)), kit.lo("t_i32")),
+                kit.equal(
+                    builder.module_builder.as_(kit.call_method(value, "at", builder.number(i)), kit.lower_use("t_i32")),
                     builder.number(byte),
                 )
             )

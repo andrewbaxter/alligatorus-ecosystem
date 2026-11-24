@@ -19,7 +19,7 @@ from collections import namedtuple
 from ..eco_mb import entry
 from ..collections import vec
 from ..core import values
-from ..llvm.app import typed_func_dep
+from ..llvm.app import typed_function_dependency
 from ..target_mb import convert, pointer_at
 from . import core, kit_native, spec
 
@@ -308,7 +308,9 @@ def _cache_clear(builder, statements, code):
             code.lower_field("values", "element_put"), builder.tuple(_cache_cell(code), code.none("system_cache"))
         ),
     )
-    statements.append(typed_func_dep(builder, builder.use("library"), "jiff_cache_clear", [], [], "type_void", body))
+    statements.append(
+        typed_function_dependency(builder, builder.use("library"), "jiff_cache_clear", [], [], "type_void", body)
+    )
 
 
 def c_string_path(code, name):

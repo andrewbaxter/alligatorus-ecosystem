@@ -10,7 +10,7 @@ from ..core import values
 from ..eco_mb import entry
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
 from .iby_llvm_check import setup_module
-from .iby_llvm_fns import LlvmFns
+from .iby_llvm_fns import LlvmFunctions
 from .iby_mirror import Record, Variant, data_of
 
 CASES = inarybay_cases.CASES
@@ -190,15 +190,15 @@ def module(builder, part="test"):
             builder,
             QUALIFIER,
             {name: case for name, case in CASES.items() if name in _cases()},
-            LlvmFns(builder, QUALIFIER),
+            LlvmFunctions(builder, QUALIFIER),
         )
     module_builder = builder.module_builder
     app = AppTest(builder)
     for primitive in PRIMITIVES:
-        app.prim(primitive)
-    check = app.lower()
+        app.primitive(primitive)
+    check = app.top_start()
     top = app.top
-    lower_use = app.lo
+    lower_use = app.lower_use
     cases = _cases()
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
