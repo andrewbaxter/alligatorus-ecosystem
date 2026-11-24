@@ -379,7 +379,8 @@ def module(builder):
     # the options of the hooks' optional arguments: a text, any handle
     top.append(
         builder.let(
-            "option_bytes", builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_t"))
+            "option_bytes",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_type")),
         )
     )
     top.append(builder.let("any_handle", builder.call(builder.field(use("webidl"), "handle_any"), builder.tuple())))

@@ -296,8 +296,8 @@ def module(builder):
     def next_random():
         """The next value of the layout's generator in [0, 1) (random-llvm.atz over the i32 `state`)."""
         return builder.sequence(
-            assign("state", kit.library_call("random", "r_next", use("state"))),
-            builder.return_(kit.library_call("random", "r_unit", use("state"))),
+            assign("state", kit.library_call("random", "random_next", use("state"))),
+            builder.return_(kit.library_call("random", "random_unit", use("state"))),
         )
 
     kit.dependency(
@@ -378,7 +378,7 @@ def module(builder):
             builder.let("width", builder.field(use("image"), "width")),
             builder.let("height", builder.field(use("image"), "height")),
             builder.let(
-                "clamped_pressure", math_call("m_clamp", builder.field(use("dab"), "pressure"), f64(0), f64(1))
+                "clamped_pressure", math_call("math_clamp", builder.field(use("dab"), "pressure"), f64(0), f64(1))
             ),
             builder.let("speed", builder.field(use("dab"), "speed")),
             builder.let("tilt_fraction_x", kit.divide(builder.field(use("dab"), "tilt_x"), builder.number(90))),
@@ -386,7 +386,7 @@ def module(builder):
             builder.let(
                 "dry",
                 math_call(
-                    "m_clamp",
+                    "math_clamp",
                     kit.divide(
                         kit.subtract(use("speed"), brush_field("dry_from")),
                         kit.fmax(kit.subtract(brush_field("dry_to"), brush_field("dry_from")), builder.number(1e-6)),
@@ -617,7 +617,7 @@ def module(builder):
                                 builder.let(
                                     "distance",
                                     math_call(
-                                        "m_hypot",
+                                        "math_hypot",
                                         kit.subtract(
                                             kit.add(kit.to_f64(use("pixel_x")), builder.number(0.5)), use("bristle_x")
                                         ),
@@ -629,7 +629,7 @@ def module(builder):
                                 builder.let(
                                     "coverage",
                                     math_call(
-                                        "m_clamp",
+                                        "math_clamp",
                                         kit.subtract(kit.add(use("tip_radius"), builder.number(0.5)), use("distance")),
                                         f64(0),
                                         f64(1),

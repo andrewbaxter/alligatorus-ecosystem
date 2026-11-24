@@ -96,7 +96,7 @@ def module(builder):
         line(builder, kit, use("text")),
         parsed_line(use("text")),
     )
-    kit.dependency(extra, "show_parse", ["text"], ["str_t"], "t_void", fresh(), parsed_line(use("text")))
+    kit.dependency(extra, "show_parse", ["text"], ["string_type"], "t_void", fresh(), parsed_line(use("text")))
     kit.dependency(
         extra,
         "show_fields",
@@ -113,7 +113,7 @@ def module(builder):
                     builder.field(f64_text(use("value")), "data"),
                     builder.field(f64_text(use("value"), "out_second"), "len"),
                 ),
-                kit.lower_use("str_of"),
+                kit.lower_use("string_of"),
             ),
         ),
     )

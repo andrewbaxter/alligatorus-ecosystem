@@ -57,7 +57,9 @@ def module(builder):
     top.append(
         builder.let(
             "option_bytes",
-            builder.call(builder.field(builder.use("option"), "type"), builder.field(builder.use("webidl"), "bytes_t")),
+            builder.call(
+                builder.field(builder.use("option"), "type"), builder.field(builder.use("webidl"), "bytes_type")
+            ),
         )
     )
     top.append(builder.let("hook_document", _hook(builder, "get", "Window", "document")))

@@ -16,9 +16,9 @@ after a count). `f64_parse(text)` reads an f64 from a JSON number's text (`-?dig
 NUL-terminated copy; `none` for any other text, and for a magnitude past the f64 range (a JSON number cannot be an
 infinity).
 
-The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_mut`, `bytes_new`,
-`opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's
-own `slice(u8)`, `vec(u8)` and options are equal to them (they compare by element type). Every function is a
+The `str`, buffer and option types are exported (`string_type`, `string_of`, `bytes_type`, `bytes_mut`, `bytes_new`,
+`option_i32_type`, `option_i32_some`, `option_i32_none`, `option_f64_type`, `option_f64_some`, `option_f64_none`); a
+library's own `slice(u8)`, `vec(u8)` and options are equal to them (they compare by element type). Every function is a
 dependency a module gets on first use.
 """
 
@@ -29,17 +29,17 @@ from .text_digits import LIMBS
 
 FILE = "text-llvm.atz"
 TYPE_EXPORTS = [
-    "str_t",
-    "str_of",
-    "bytes_t",
+    "string_type",
+    "string_of",
+    "bytes_type",
     "bytes_mut",
     "bytes_new",
-    "opt_i32_t",
-    "opt_i32_some",
-    "opt_i32_none",
-    "opt_f64_t",
-    "opt_f64_some",
-    "opt_f64_none",
+    "option_i32_type",
+    "option_i32_some",
+    "option_i32_none",
+    "option_f64_type",
+    "option_f64_some",
+    "option_f64_none",
 ]
 EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 
@@ -86,25 +86,25 @@ def module(builder):
     top.append(
         builder.let("string_types", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
     )
-    top.append(builder.let("str_t", builder.field(builder.use("string_types"), "type")))
-    top.append(builder.let("str_of", builder.field(builder.use("string_types"), "of")))
+    top.append(builder.let("string_type", builder.field(builder.use("string_types"), "type")))
+    top.append(builder.let("string_of", builder.field(builder.use("string_types"), "of")))
     top.append(builder.let("bytes_types", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8"))))
-    for suffix, field in [("t", "type"), ("mut", "mut"), ("new", "new")]:
+    for suffix, field in [("type", "type"), ("mut", "mut"), ("new", "new")]:
         top.append(builder.let("bytes_" + suffix, builder.field(builder.use("bytes_types"), field)))
     top.append(
         builder.let(
             "option_i32_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_i32"))
         )
     )
-    for suffix, field in [("t", "type"), ("some", "some"), ("none", "none")]:
-        top.append(builder.let("opt_i32_" + suffix, builder.field(builder.use("option_i32_types"), field)))
+    for suffix, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        top.append(builder.let("option_i32_" + suffix, builder.field(builder.use("option_i32_types"), field)))
     top.append(
         builder.let(
             "option_f64_types", builder.call(builder.field(builder.use("option"), "type"), builder.use("t_f64"))
         )
     )
-    for suffix, field in [("t", "type"), ("some", "some"), ("none", "none")]:
-        top.append(builder.let("opt_f64_" + suffix, builder.field(builder.use("option_f64_types"), field)))
+    for suffix, field in [("type", "type"), ("some", "some"), ("none", "none")]:
+        top.append(builder.let("option_f64_" + suffix, builder.field(builder.use("option_f64_types"), field)))
     top.append(builder.let("t_pu32", kit.pointer_type("t_u32")))
     top.append(builder.let("t_pi32", kit.pointer_type("t_i32")))
     top.append(builder.let("t_pi64", kit.pointer_type("t_i64")))
@@ -149,7 +149,7 @@ def _int_text(builder, kit, top):
         "int_text",
         ["out", "value"],
         ["bytes_mut", "t_i32"],
-        "str_t",
+        "string_type",
         builder.let("start", _out_length(builder, kit)),
         builder.let(
             "magnitude",
@@ -182,13 +182,13 @@ def _int_text(builder, kit, top):
 def _int_parse(builder, kit, top):
     """The digits accumulate negatively (the i32 range has one more negative value than positive)."""
     use = builder.use
-    none = kit.return_(kit.call("opt_i32_none", builder.tuple()))
+    none = kit.return_(kit.call("option_i32_none", builder.tuple()))
     kit.dependency(
         top,
         "int_parse",
         ["text"],
-        ["str_t"],
-        "opt_i32_t",
+        ["string_type"],
+        "option_i32_type",
         builder.let("length", builder.field(use("text"), "len")),
         builder.let("value", kit.number(0, "t_i32")),
         builder.let("i", kit.number(0, "t_usize")),
@@ -237,7 +237,7 @@ def _int_parse(builder, kit, top):
         ),
         kit.return_(
             kit.call(
-                "opt_i32_some",
+                "option_i32_some",
                 kit.if_else(kit.not_equal(use("negative"), builder.number(0)), use("value"), kit.negate(use("value"))),
             )
         ),
@@ -323,7 +323,7 @@ def _f64_parse(builder, kit, top):
     """`f64_parse`: the JSON number grammar checked, then libc's `strtod` over a NUL-terminated copy (an owned byte
     vec, freed when the function returns)."""
     use = builder.use
-    none = kit.return_(kit.call("opt_f64_none", builder.tuple()))
+    none = kit.return_(kit.call("option_f64_none", builder.tuple()))
 
     def character_at(i):
         return _character(builder, kit, use("text"), i)
@@ -356,8 +356,8 @@ def _f64_parse(builder, kit, top):
         top,
         "f64_parse",
         ["text"],
-        ["str_t"],
-        "opt_f64_t",
+        ["string_type"],
+        "option_f64_type",
         builder.let("length", builder.field(use("text"), "len")),
         builder.let("i", kit.number(0, "t_usize")),
         kit.if_(at_is("-"), builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1)))),
@@ -397,7 +397,7 @@ def _f64_parse(builder, kit, top):
             ),
             none,
         ),
-        kit.return_(kit.call("opt_f64_some", use("result"))),
+        kit.return_(kit.call("option_f64_some", use("result"))),
     )
 
 

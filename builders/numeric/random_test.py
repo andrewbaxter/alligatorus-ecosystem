@@ -1,6 +1,6 @@
 """random-test.atz: an llvm app (built for Linux and WASI, a file per triple) printing random-llvm.atz's first
-three states after the seed 1 (one per line, the text library's `int_text`) and `ok` when each state's `r_unit` lies
-in [0, 1)."""
+three states after the seed 1 (one per line, the text library's `int_text`) and `ok` when each state's `random_unit`
+lies in [0, 1)."""
 
 from ..llvm.kit import Kit
 from . import random, text_llvm, text_test_llvm
@@ -33,7 +33,7 @@ def module(builder):
         builder.let("good", i32(1)),
     ]
     for _ in range(STEPS):
-        body.append(builder.module_builder.set(use("state"), kit.library_call("random", "r_next", use("state"))))
+        body.append(builder.module_builder.set(use("state"), kit.library_call("random", "random_next", use("state"))))
         body.append(
             line(
                 kit.library_call(
@@ -41,7 +41,7 @@ def module(builder):
                 )
             )
         )
-        body.append(builder.let("unit", kit.library_call("random", "r_unit", use("state"))))
+        body.append(builder.let("unit", kit.library_call("random", "random_unit", use("state"))))
         body.append(
             kit.if_(
                 kit.or_(

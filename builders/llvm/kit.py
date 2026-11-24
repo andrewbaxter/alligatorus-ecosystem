@@ -211,10 +211,10 @@ class Kit:
         )
 
     def string_of(self, pointer, length):
-        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `str_of`) over `pointer` (a
+        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `string_of`) over `pointer` (a
         `pointer(u8)`) and `length` (usize)."""
         builder = self.builder
-        return builder.module_builder.as_(builder.tuple(pointer, length), self.lower_use("str_of"))
+        return builder.module_builder.as_(builder.tuple(pointer, length), self.lower_use("string_of"))
 
     def string_constant(self, name):
         """The text dependency `name` as a `str`."""

@@ -1,4 +1,4 @@
-"""meta.atz: the json-like `value_t` union carried in code metadata."""
+"""meta.atz: the json-like `value_type` union carried in code metadata."""
 
 FILE = "meta.atz"
 
@@ -40,10 +40,10 @@ def module(builder):
         )
     top.append(builder.finish(builder.use("definer")))
     definitions = []
-    definitions.append(builder.entry("value_t", _value_type(builder)))
+    definitions.append(builder.entry("value_type", _value_type(builder)))
     definitions.append(
         builder.entry(
-            "other_t",
+            "other_type",
             builder.record(
                 builder.entry("type", builder.module_builder.types_string()),
                 builder.entry("value", _value_type(builder)),

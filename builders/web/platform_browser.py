@@ -293,7 +293,7 @@ def _assemble(builder, body, triple, app_compile):
                         builder.entry("source", builder.string(FRAMES)),
                         builder.entry("url", builder.string(MAP)),
                     ),
-                    builder.lower(builder.field(srcmap_module, "input_t")),
+                    builder.lower(builder.field(srcmap_module, "input_type")),
                 ),
             ),
         )

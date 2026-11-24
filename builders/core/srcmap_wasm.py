@@ -90,21 +90,22 @@ def _read_leb128(library, signed):
             module_builder.loop(
                 builder.sequence(
                     library.if_(
-                        module_builder.operator_gt(library.cv("shift"), library.int_(28)),
+                        module_builder.operator_gt(library.cell_value("shift"), library.int_(28)),
                         library.panic("LEB128 over 32 bits"),
                     ),
                     *_read(library, "byte"),
-                    library.cset(
+                    library.cell_set(
                         "result",
                         module_builder.operator_or(
-                            library.cv("result"),
+                            library.cell_value("result"),
                             module_builder.operator_shl(
-                                module_builder.operator_and(builder.use("byte"), library.int_(127)), library.cv("shift")
+                                module_builder.operator_and(builder.use("byte"), library.int_(127)),
+                                library.cell_value("shift"),
                             ),
                         ),
                     ),
-                    library.cset("shift", library.add(library.cv("shift"), library.int_(7))),
-                    library.cset("last", builder.use("byte")),
+                    library.cell_set("shift", library.add(library.cell_value("shift"), library.int_(7))),
+                    library.cell_set("last", builder.use("byte")),
                     library.if_(library.lt(builder.use("byte"), library.int_(128)), module_builder.return_label(label)),
                 )
             ),
@@ -114,18 +115,21 @@ def _read_leb128(library, signed):
         out.append(
             library.if_(
                 library.and_(
-                    library.lt(library.cv("shift"), library.int_(32)),
-                    library.ne(module_builder.operator_and(library.cv("last"), library.int_(64)), library.int_(0)),
+                    library.lt(library.cell_value("shift"), library.int_(32)),
+                    library.ne(
+                        module_builder.operator_and(library.cell_value("last"), library.int_(64)), library.int_(0)
+                    ),
                 ),
-                library.cset(
+                library.cell_set(
                     "result",
                     module_builder.operator_or(
-                        library.cv("result"), module_builder.operator_shl(library.int_(-1), library.cv("shift"))
+                        library.cell_value("result"),
+                        module_builder.operator_shl(library.int_(-1), library.cell_value("shift")),
                     ),
                 ),
             )
         )
-    out.append(library.ret(library.cv("result")))
+    out.append(library.ret(library.cell_value("result")))
     return out
 
 
@@ -289,12 +293,14 @@ def _helpers(library):
                 "put",
                 module_builder.loop(
                     builder.sequence(
-                        builder.let("digit", module_builder.operator_and(library.cv("remaining"), library.int_(127))),
-                        library.cset(
-                            "remaining", module_builder.operator_ushr(library.cv("remaining"), library.int_(7))
+                        builder.let(
+                            "digit", module_builder.operator_and(library.cell_value("remaining"), library.int_(127))
+                        ),
+                        library.cell_set(
+                            "remaining", module_builder.operator_ushr(library.cell_value("remaining"), library.int_(7))
                         ),
                         library.ifel(
-                            library.eq(library.cv("remaining"), library.int_(0)),
+                            library.eq(library.cell_value("remaining"), library.int_(0)),
                             [
                                 library.push(library.a(0), library.call("byte", builder.use("digit"))),
                                 module_builder.return_label("put"),
@@ -368,14 +374,14 @@ def _sections(library):
                         library.cell("name", library.s("")),
                         library.if_(
                             library.eq(builder.use("id"), library.int_(0)),
-                            library.cset("name", library.call("name", builder.use("cursor"))),
+                            library.cell_set("name", library.call("name", builder.use("cursor"))),
                         ),
                         library.push(
                             builder.use("out"),
                             library.mk(
                                 "section",
                                 entry("id", builder.use("id")),
-                                entry("name", library.cv("name")),
+                                entry("name", library.cell_value("name")),
                                 entry("start", builder.use("start")),
                                 entry("payload", builder.use("payload")),
                                 entry("content", library.g(builder.use("cursor"), "position")),
@@ -522,7 +528,7 @@ def _forms(library):
                             library.get(builder.use("kinds"), builder.use("format_index")), library.int_(LNCT_PATH)
                         ),
                         [
-                            library.cset(
+                            library.cell_set(
                                 "path",
                                 library.some(
                                     "str",
@@ -539,7 +545,7 @@ def _forms(library):
                     ),
                 ),
                 library.push(
-                    builder.use("out"), library.unwrap(library.cv("path"), "a line table entry without a path")
+                    builder.use("out"), library.unwrap(library.cell_value("path"), "a line table entry without a path")
                 ),
             ),
             library.ret(builder.use("out")),
@@ -557,10 +563,10 @@ def _line_rows(library):
     def emit(end):
         return [
             library.if_(
-                library.not_(library.lt(library.cv("file"), library.len_(builder.use("files")))),
+                library.not_(library.lt(library.cell_value("file"), library.len_(builder.use("files")))),
                 library.panic(
                     "a row of file ",
-                    library.to_s(library.cv("file")),
+                    library.to_s(library.cell_value("file")),
                     " of ",
                     library.to_s(library.len_(builder.use("files"))),
                 ),
@@ -569,9 +575,9 @@ def _line_rows(library):
                 builder.use("rows"),
                 library.mk(
                     "row",
-                    entry("address", library.cv("address")),
-                    entry("file", library.get(builder.use("files"), library.cv("file"))),
-                    entry("line", library.cv("line")),
+                    entry("address", library.cell_value("address")),
+                    entry("file", library.get(builder.use("files"), library.cell_value("file"))),
+                    entry("line", library.cell_value("line")),
                     entry("end", library.true() if end else library.false()),
                 ),
             ),
@@ -579,9 +585,9 @@ def _line_rows(library):
 
     def reset():
         return [
-            library.cset("address", library.int_(0)),
-            library.cset("file", library.int_(1)),
-            library.cset("line", library.int_(1)),
+            library.cell_set("address", library.int_(0)),
+            library.cell_set("file", library.int_(1)),
+            library.cell_set("line", library.int_(1)),
         ]
 
     def opcode_is(opcode):
@@ -591,20 +597,20 @@ def _line_rows(library):
         """The opcodes of one unit's program, until its end."""
         special = [
             builder.let("adjusted", library.sub(builder.use("opcode"), builder.use("opcode_base"))),
-            library.cset(
+            library.cell_set(
                 "address",
                 library.add(
-                    library.cv("address"),
+                    library.cell_value("address"),
                     module_builder.operator_mul(
                         module_builder.operator_div(builder.use("adjusted"), builder.use("line_range")),
                         builder.use("minimum_instruction_length"),
                     ),
                 ),
             ),
-            library.cset(
+            library.cell_set(
                 "line",
                 library.add(
-                    library.cv("line"),
+                    library.cell_value("line"),
                     library.add(
                         builder.use("line_base"),
                         module_builder.operator_mod(builder.use("adjusted"), builder.use("line_range")),
@@ -625,7 +631,7 @@ def _line_rows(library):
             ),
             library.if_(
                 library.eq(builder.use("extended_opcode"), library.int_(LNE_SET_ADDRESS)),
-                library.cset("address", library.m(builder.use("cursor"), "u32")),
+                library.cell_set("address", library.m(builder.use("cursor"), "u32")),
             ),
             library.m(builder.use("cursor"), "seek", builder.use("extended_end")),
         ]
@@ -633,10 +639,10 @@ def _line_rows(library):
             library.if_(opcode_is(LNS_COPY), *emit(False), module_builder.return_label("opcode")),
             library.if_(
                 opcode_is(LNS_ADVANCE_PC),
-                library.cset(
+                library.cell_set(
                     "address",
                     library.add(
-                        library.cv("address"),
+                        library.cell_value("address"),
                         module_builder.operator_mul(
                             library.m(builder.use("cursor"), "uleb"), builder.use("minimum_instruction_length")
                         ),
@@ -646,20 +652,22 @@ def _line_rows(library):
             ),
             library.if_(
                 opcode_is(LNS_ADVANCE_LINE),
-                library.cset("line", library.add(library.cv("line"), library.m(builder.use("cursor"), "sleb"))),
+                library.cell_set(
+                    "line", library.add(library.cell_value("line"), library.m(builder.use("cursor"), "sleb"))
+                ),
                 module_builder.return_label("opcode"),
             ),
             library.if_(
                 opcode_is(LNS_SET_FILE),
-                library.cset("file", library.m(builder.use("cursor"), "uleb")),
+                library.cell_set("file", library.m(builder.use("cursor"), "uleb")),
                 module_builder.return_label("opcode"),
             ),
             library.if_(
                 opcode_is(LNS_CONST_ADD_PC),
-                library.cset(
+                library.cell_set(
                     "address",
                     library.add(
-                        library.cv("address"),
+                        library.cell_value("address"),
                         module_builder.operator_mul(
                             module_builder.operator_div(
                                 library.sub(library.int_(255), builder.use("opcode_base")), builder.use("line_range")
@@ -672,7 +680,9 @@ def _line_rows(library):
             ),
             library.if_(
                 opcode_is(LNS_FIXED_ADVANCE_PC),
-                library.cset("address", library.add(library.cv("address"), library.m(builder.use("cursor"), "u16"))),
+                library.cell_set(
+                    "address", library.add(library.cell_value("address"), library.m(builder.use("cursor"), "u16"))
+                ),
                 module_builder.return_label("opcode"),
             ),
             # any other standard opcode: its operands (ULEB128s) skipped
@@ -813,7 +823,7 @@ def _order(library):
     builder, module_builder = library.builder, library.module_builder
 
     def key(name):
-        return library.get(builder.use("arg"), library.get(library.cv("source"), library.cv(name)))
+        return library.get(builder.use("arg"), library.get(library.cell_value("source"), library.cell_value(name)))
 
     def minimum(left, right):
         return library.cond(library.lt(left, right), left, right)
@@ -825,14 +835,16 @@ def _order(library):
         lambda: [
             builder.let("count", library.len_(builder.use("arg"))),
             library.cell("source", library.new_list("int")),
-            library.range_(builder.use("count"), "index", library.push(library.cv("source"), builder.use("index"))),
+            library.range_(
+                builder.use("count"), "index", library.push(library.cell_value("source"), builder.use("index"))
+            ),
             library.cell("width", library.int_(1)),
             module_builder.labeled(
                 "widths",
                 module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.cv("width"), builder.use("count"))),
+                            library.not_(library.lt(library.cell_value("width"), builder.use("count"))),
                             module_builder.return_label("widths"),
                         ),
                         builder.let("destination", library.new_list("int")),
@@ -842,26 +854,29 @@ def _order(library):
                             module_builder.loop(
                                 builder.sequence(
                                     library.if_(
-                                        library.not_(library.lt(library.cv("low"), builder.use("count"))),
+                                        library.not_(library.lt(library.cell_value("low"), builder.use("count"))),
                                         module_builder.return_label("runs"),
                                     ),
                                     builder.let(
                                         "middle",
                                         minimum(
-                                            library.add(library.cv("low"), library.cv("width")), builder.use("count")
+                                            library.add(library.cell_value("low"), library.cell_value("width")),
+                                            builder.use("count"),
                                         ),
                                     ),
                                     builder.let(
                                         "high",
                                         minimum(
                                             library.add(
-                                                library.cv("low"),
-                                                module_builder.operator_mul(library.cv("width"), library.int_(2)),
+                                                library.cell_value("low"),
+                                                module_builder.operator_mul(
+                                                    library.cell_value("width"), library.int_(2)
+                                                ),
                                             ),
                                             builder.use("count"),
                                         ),
                                     ),
-                                    library.cell("i", library.cv("low")),
+                                    library.cell("i", library.cell_value("low")),
                                     library.cell("j", builder.use("middle")),
                                     module_builder.labeled(
                                         "merge",
@@ -870,18 +885,18 @@ def _order(library):
                                                 library.if_(
                                                     library.not_(
                                                         library.or_(
-                                                            library.lt(library.cv("i"), builder.use("middle")),
-                                                            library.lt(library.cv("j"), builder.use("high")),
+                                                            library.lt(library.cell_value("i"), builder.use("middle")),
+                                                            library.lt(library.cell_value("j"), builder.use("high")),
                                                         )
                                                     ),
                                                     module_builder.return_label("merge"),
                                                 ),
                                                 library.ifel(
                                                     library.and_(
-                                                        library.lt(library.cv("i"), builder.use("middle")),
+                                                        library.lt(library.cell_value("i"), builder.use("middle")),
                                                         library.or_(
                                                             library.not_(
-                                                                library.lt(library.cv("j"), builder.use("high"))
+                                                                library.lt(library.cell_value("j"), builder.use("high"))
                                                             ),
                                                             module_builder.operator_le(key("i"), key("j")),
                                                         ),
@@ -889,35 +904,41 @@ def _order(library):
                                                     [
                                                         library.push(
                                                             builder.use("destination"),
-                                                            library.get(library.cv("source"), library.cv("i")),
+                                                            library.get(
+                                                                library.cell_value("source"), library.cell_value("i")
+                                                            ),
                                                         ),
-                                                        library.cset(
-                                                            "i", library.add(library.cv("i"), library.int_(1))
+                                                        library.cell_set(
+                                                            "i", library.add(library.cell_value("i"), library.int_(1))
                                                         ),
                                                     ],
                                                     [
                                                         library.push(
                                                             builder.use("destination"),
-                                                            library.get(library.cv("source"), library.cv("j")),
+                                                            library.get(
+                                                                library.cell_value("source"), library.cell_value("j")
+                                                            ),
                                                         ),
-                                                        library.cset(
-                                                            "j", library.add(library.cv("j"), library.int_(1))
+                                                        library.cell_set(
+                                                            "j", library.add(library.cell_value("j"), library.int_(1))
                                                         ),
                                                     ],
                                                 ),
                                             )
                                         ),
                                     ),
-                                    library.cset("low", builder.use("high")),
+                                    library.cell_set("low", builder.use("high")),
                                 )
                             ),
                         ),
-                        library.cset("source", builder.use("destination")),
-                        library.cset("width", module_builder.operator_mul(library.cv("width"), library.int_(2))),
+                        library.cell_set("source", builder.use("destination")),
+                        library.cell_set(
+                            "width", module_builder.operator_mul(library.cell_value("width"), library.int_(2))
+                        ),
                     )
                 ),
             ),
-            library.ret(library.cv("source")),
+            library.ret(library.cell_value("source")),
         ],
     )
 
@@ -980,8 +1001,10 @@ def _mappings(library):
                         ),
                     ),
                     builder.let("value", library.get(builder.use("values"), builder.use("at"))),
-                    builder.let("column", vlq(library.sub(builder.use("address"), library.cv("previous_address")))),
-                    library.cset("previous_address", builder.use("address")),
+                    builder.let(
+                        "column", vlq(library.sub(builder.use("address"), library.cell_value("previous_address")))
+                    ),
+                    library.cell_set("previous_address", builder.use("address")),
                     library.ifel(
                         library.lt(builder.use("value"), library.int_(0)),
                         [library.push(builder.use("segments"), builder.use("column"))],
@@ -991,11 +1014,11 @@ def _mappings(library):
                                 library.cat(
                                     builder.use("column"),
                                     "A",
-                                    vlq(library.sub(builder.use("value"), library.cv("previous_line"))),
+                                    vlq(library.sub(builder.use("value"), library.cell_value("previous_line"))),
                                     "A",
                                 ),
                             ),
-                            library.cset("previous_line", builder.use("value")),
+                            library.cell_set("previous_line", builder.use("value")),
                         ],
                     ),
                 ),
@@ -1144,7 +1167,7 @@ def module(builder):
     top.append(
         builder.return_(
             builder.record(
-                entry("input_t", builder.field(builder.use("R_input"), "type")),
+                entry("input_type", builder.field(builder.use("R_input"), "type")),
                 *[entry(name, builder.field(builder.use("F_" + name), "func")) for name in EXPORTS],
             )
         )

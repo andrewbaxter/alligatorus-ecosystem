@@ -137,7 +137,7 @@ def module(builder):
         ("text", text_llvm.FILE),
     )
     import_names(
-        builder, statements, "types", ["string_type", "str_of", "bytes_type", "bytes_ref", "bytes_mut", "bytes_new"]
+        builder, statements, "types", ["string_type", "string_of", "bytes_type", "bytes_ref", "bytes_mut", "bytes_new"]
     )
     # the parser holding a shared loan on the bytes it reads, the writer owning the bytes it appends to
     for part in ["type", "mut", "new", "next"]:

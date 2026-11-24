@@ -18,8 +18,8 @@ the argument's provenance (lifetimes.atz: binding the payload borrows the argume
 handle), one JS test and no new table slot; bound, it borrows the argument's root for the binding's life (borrows.py's
 `payload_borrow_bind`), and it never leaves its function or a call past the argument's borrow. A string or buffer
 argument is two parameters, `(ptr(u8), usize)` (its pointer and byte length, the address-sized integer: an i32 on
-wasm32, what webidl-js.atz's glue reads as a number); `bytes_t` is that pair as one tuple type. An optional or
-nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option
+wasm32, what webidl-js.atz's glue reads as a number); `bytes_type` is that pair as one tuple type. An optional or
+nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_type` for a string or buffer; an option
 of an option when both), the import taking the option's pair: `handle(name)` yields `opt` (the option of the raw
 handle), `some` (a const function making one from an owned handle or a borrow of one: the handle as the plain value it
 is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or bytes' option is
@@ -2358,7 +2358,7 @@ def module(builder):
         exports.append(entry(kind, builder.field(builder.use(kind + "_definition"), "func")))
     exports.append(entry("handle", builder.field(builder.use("k"), "handle")))
     exports.append(entry("handle_any", builder.field(builder.use("k"), "handle_any")))
-    exports.append(entry("bytes_t", builder.field(builder.use("k"), "bytes_type")))
+    exports.append(entry("bytes_type", builder.field(builder.use("k"), "bytes_type")))
     # `global` is a set of its own: code that calls it (in a function body) reaches only it, not the hook kinds
     # (whose definitions reach the spec table).
     top.append(builder.let("definer_global", builder.define()))

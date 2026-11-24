@@ -4826,7 +4826,7 @@ def _rule_functions(builder, statements):
             entry("depth", int_type(builder)),
             entry("texts", builder.list_type(string_type(builder))),
             entry("frames", builder.list_type(_option_type(builder, int_type(builder)))),
-            entry("table", builder.field(builder.use("srcmap"), "table_t")),
+            entry("table", builder.field(builder.use("srcmap"), "table_type")),
         ),
         None,
         builder.sequence(

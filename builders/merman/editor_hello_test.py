@@ -46,7 +46,8 @@ def module(builder):
     # the option of a hook's optional text argument
     top.append(
         builder.let(
-            "option_bytes", builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_t"))
+            "option_bytes",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_type")),
         )
     )
     for name, interface in [("root_handle_definition", "HTMLElement"), ("paragraph_handle_definition", "Element")]:

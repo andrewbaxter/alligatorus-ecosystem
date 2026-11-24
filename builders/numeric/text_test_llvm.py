@@ -67,15 +67,15 @@ def app_main(builder, kit, top, imports, body, extra=()):
 def print_string(builder, kit, text):
     """A statement writing the `str` `text` to stdout (libc's `write`)."""
     return builder.sequence(
-        builder.let("ps", text),
+        builder.let("printed", text),
         builder.let(
-            "pw",
+            "written",
             kit.library_call(
                 "libc",
                 "write",
                 kit.number(1, "t_i32"),
-                kit.cast(builder.field(builder.use("ps"), "data"), "t_pointer_void"),
-                builder.field(builder.use("ps"), "len"),
+                kit.cast(builder.field(builder.use("printed"), "data"), "t_pointer_void"),
+                builder.field(builder.use("printed"), "len"),
             ),
         ),
     )
@@ -83,7 +83,7 @@ def print_string(builder, kit, text):
 
 def string_constant(builder, kit, name):
     """The text dependency `name` as a `str`."""
-    return builder.module_builder.as_(builder.call(kit.lower_use(name), builder.tuple()), kit.lower_use("str_of"))
+    return builder.module_builder.as_(builder.call(kit.lower_use(name), builder.tuple()), kit.lower_use("string_of"))
 
 
 def line(builder, kit, text):

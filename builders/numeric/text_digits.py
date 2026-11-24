@@ -520,7 +520,7 @@ def f64_text(text_kit, top):
         "f64_text",
         ["out", "value"],
         ["bytes_mut", "t_f64"],
-        "str_t",
+        "string_type",
         kit.set(text_kit.bits_f64(), use("value")),
         builder.let("bits", text_kit.bits_i64()),
         builder.let(

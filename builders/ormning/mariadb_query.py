@@ -328,8 +328,8 @@ def counted(library, name, list_, element_name, *statements):
         library.each(
             list_,
             element_name,
-            builder.let(name, library.cv(name + "_count")),
-            library.cset(name + "_count", library.add(library.cv(name + "_count"), library.int_(1))),
+            builder.let(name, library.cell_value(name + "_count")),
+            library.cell_set(name + "_count", library.add(library.cell_value(name + "_count"), library.int_(1))),
             *statements,
         ),
     )
@@ -488,14 +488,14 @@ def junctions_clause(library, out, context, path, junctions):
                 ),
             ),
         ),
-        library.cset(
+        library.cell_set(
             "out_type",
             library.call(
                 "check_general_same",
                 builder.tuple(
                     context,
                     builder.use("junction_path"),
-                    library.cv("out_type"),
+                    library.cell_value("out_type"),
                     builder.field(builder.use("junction_built"), "type"),
                 ),
             ),
@@ -1812,7 +1812,7 @@ def declare_select(library):
                         tokens_push(library, out, "("),
                         tokens_push(library, out, builder.field(builder.use("first_built"), "sql")),
                         tokens_push(library, out, ")"),
-                        library.cset("out_type", builder.field(builder.use("first_built"), "type")),
+                        library.cell_set("out_type", builder.field(builder.use("first_built"), "type")),
                     ),
                 ),
                 (
@@ -1843,7 +1843,7 @@ def declare_select(library):
                                 library, context, path, "Select must have at least one output, but outputs are empty"
                             ),
                         ),
-                        library.cset(
+                        library.cell_set(
                             "out_type",
                             library.call(
                                 "returning_values_build",
@@ -1857,7 +1857,7 @@ def declare_select(library):
                             tokens_push(library, out, builder.use("joins")),
                         ),
                         where_clause(library, out, context, path, getter("where_"), scope),
-                        *group_scope(library, scope, library.cv("out_type")),
+                        *group_scope(library, scope, library.cell_value("out_type")),
                         group_having(library, out, context, path, getter("group"), getter("having")),
                         library.if_(
                             library.lt(library.int_(0), library.len_(getter("windows"))),
@@ -1898,7 +1898,7 @@ def declare_select(library):
             ),
             builder.let("order_scope", library.call("scope_clone", scope)),
             library.each(
-                library.cv("out_type"),
+                library.cell_value("out_type"),
                 "output_binding",
                 library.if_(
                     library.not_(
@@ -1998,14 +1998,16 @@ def declare_select(library):
                 builder.use("with_text"),
                 "with_sql",
                 None,
-                ("none", library.ret(built(library, library.cv("out_type"), text(library, out)))),
+                ("none", library.ret(built(library, library.cell_value("out_type"), text(library, out)))),
                 (
                     "some",
                     builder.sequence(
                         builder.let("wrapped", new_tokens(library)),
                         tokens_push(library, builder.use("wrapped"), builder.use("with_sql")),
                         tokens_push(library, builder.use("wrapped"), text(library, out)),
-                        library.ret(built(library, library.cv("out_type"), text(library, builder.use("wrapped")))),
+                        library.ret(
+                            built(library, library.cell_value("out_type"), text(library, builder.use("wrapped")))
+                        ),
                     ),
                 ),
             ),
@@ -2082,7 +2084,7 @@ def declare_select(library):
             tokens_push(library, out, builder.field(builder.use("source_built"), "sql")),
             tokens_push(library, out, builder.use("joins")),
             where_clause(library, out, context, path, getter("where_"), scope),
-            *group_scope(library, scope, library.cv("out_type")),
+            *group_scope(library, scope, library.cell_value("out_type")),
             group_having(library, out, context, path, getter("group"), getter("having")),
             order_clause(library, out, context, path, getter("order"), scope),
             *limit_offset(query, context, path, out, scope, getter, False),
@@ -2108,7 +2110,7 @@ def declare_select(library):
                 ),
             ),
             junctions_clause(library, builder.use("out_wrapped"), context, path, getter("junctions")),
-            library.ret(built(library, library.cv("out_type"), text(library, builder.use("out_wrapped")))),
+            library.ret(built(library, library.cell_value("out_type"), text(library, builder.use("out_wrapped")))),
         ]
 
     library.func(
@@ -2338,7 +2340,7 @@ def declare_statements(library):
                                     "none",
                                     builder.sequence(
                                         unknown_field(builder.use("select_column")),
-                                        library.cset("good", library.false()),
+                                        library.cell_set("good", library.false()),
                                     ),
                                 ),
                                 (
@@ -2384,7 +2386,7 @@ def declare_statements(library):
                             ],
                             [
                                 library.if_(
-                                    library.cv("good"),
+                                    library.cell_value("good"),
                                     library.range_(
                                         library.len_(builder.field(builder.use("select_built"), "type")),
                                         "column_index",
@@ -3466,9 +3468,9 @@ def declare_generate(library):
                     library.eq(byte_to_int(builder.use("byte")), library.int_(1)),
                     [
                         library.ifel(
-                            library.cv("odd"),
+                            library.cell_value("odd"),
                             [
-                                builder.let("digits", library.cv("current")),
+                                builder.let("digits", library.cell_value("current")),
                                 builder.let(
                                     "start",
                                     library.cond(
@@ -3492,11 +3494,11 @@ def declare_generate(library):
                                     "digit_index",
                                     library.if_(
                                         library.not_(library.lt(builder.use("digit_index"), builder.use("start"))),
-                                        library.cset(
+                                        library.cell_set(
                                             "marker_index",
                                             library.add(
                                                 module_builder.operator_mul(
-                                                    library.cv("marker_index"), library.int_(10)
+                                                    library.cell_value("marker_index"), library.int_(10)
                                                 ),
                                                 library.sub(
                                                     byte_to_int(
@@ -3511,25 +3513,30 @@ def declare_generate(library):
                                 library.push(
                                     builder.use("parts"),
                                     library.variant(
-                                        "query_part", "arg", library.get(library.a(1), library.cv("marker_index"))
+                                        "query_part",
+                                        "arg",
+                                        library.get(library.a(1), library.cell_value("marker_index")),
                                     ),
                                 ),
                             ],
                             [
                                 library.push(
                                     builder.use("parts"),
-                                    library.variant("query_part", "text", library.call("utf8", library.cv("current"))),
+                                    library.variant(
+                                        "query_part", "text", library.call("utf8", library.cell_value("current"))
+                                    ),
                                 )
                             ],
                         ),
-                        library.cset("odd", library.not_(library.cv("odd"))),
-                        library.cset("current", builder.list_new(module_builder.types_byte())),
+                        library.cell_set("odd", library.not_(library.cell_value("odd"))),
+                        library.cell_set("current", builder.list_new(module_builder.types_byte())),
                     ],
-                    [library.push(library.cv("current"), builder.use("byte"))],
+                    [library.push(library.cell_value("current"), builder.use("byte"))],
                 ),
             ),
             library.push(
-                builder.use("parts"), library.variant("query_part", "text", library.call("utf8", library.cv("current")))
+                builder.use("parts"),
+                library.variant("query_part", "text", library.call("utf8", library.cell_value("current"))),
             ),
             library.ret(builder.use("parts")),
         ],

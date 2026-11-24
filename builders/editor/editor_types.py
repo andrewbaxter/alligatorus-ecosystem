@@ -1,8 +1,8 @@
 """editor-types.atz: the value types the editor modules share, and the operations on them they all need (llvm
 target).
 
-`str` (`string_type`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`str_of` makes one from
-the pair; `string_equal(left, b)` compares two; `Kit.string_constant`/`Kit.string_of`); `bytes` (`bytes_type`,
+`str` (`string_type`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), usize)` view of UTF-8 text (`string_of` makes one
+from the pair; `string_equal(left, b)` compares two; `Kit.string_constant`/`Kit.string_of`); `bytes` (`bytes_type`,
 `bytes_new`, `bytes_ref`, `bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned);
 `t_pu8` is `ptr(u8)`. A function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the Kit views
 a buffer's contents as a `str`.
@@ -33,7 +33,7 @@ RECTANGLE_FIELDS = ["x0", "y0", "x1", "y1"]
 EXPORTS = [
     "t_pu8",
     "string_type",
-    "str_of",
+    "string_of",
     "option_i32_type",
     "option_i32_some",
     "option_i32_none",
@@ -146,7 +146,7 @@ def module(builder):
         builder.let("string_definition", builder.call(builder.field(builder.use("slice"), "type"), builder.use("t_u8")))
     )
     statements.append(builder.let("string_type", builder.field(builder.use("string_definition"), "type")))
-    statements.append(builder.let("str_of", builder.field(builder.use("string_definition"), "of")))
+    statements.append(builder.let("string_of", builder.field(builder.use("string_definition"), "of")))
     for prefix, element in [
         ("bytes", "t_u8"),
         ("integers", "t_i32"),

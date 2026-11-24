@@ -349,14 +349,14 @@ class Lib:
         return self.builder.option_none(self.type_lowered(spec))
 
     def cell(self, name, initial):
-        """A mutable local: read `library.cv(name)`, write `library.cset(name, value)`."""
+        """A mutable local: read `library.cell_value(name)`, write `library.cell_set(name, value)`."""
         return self.builder.let(name, self.builder.record(entry("value", initial)))
 
-    def cv(self, name):
+    def cell_value(self, name):
         return self.builder.field(self.builder.use(name), "value")
 
-    def cset(self, name, value):
-        return self.module_builder.set(self.cv(name), value)
+    def cell_set(self, name, value):
+        return self.module_builder.set(self.cell_value(name), value)
 
     def len_(self, list_):
         return self.builder.field(list_, "len")
@@ -427,11 +427,11 @@ class Lib:
                 self.module_builder.loop(
                     builder.sequence(
                         self.if_(
-                            self.not_(self.lt(self.cv(name + "_c"), count)),
+                            self.not_(self.lt(self.cell_value(name + "_c"), count)),
                             self.module_builder.return_label(label),
                         ),
-                        builder.let(name, self.cv(name + "_c")),
-                        self.cset(name + "_c", self.add(self.cv(name + "_c"), self.int_(1))),
+                        builder.let(name, self.cell_value(name + "_c")),
+                        self.cell_set(name + "_c", self.add(self.cell_value(name + "_c"), self.int_(1))),
                         *statements,
                     )
                 ),
@@ -508,10 +508,10 @@ def string_functions(library):
                 builder.use("left_bytes"),
                 "left_byte",
                 library.if_(
-                    library.not_(library.lt(library.cv("i"), library.len_(builder.use("right_bytes")))),
+                    library.not_(library.lt(library.cell_value("i"), library.len_(builder.use("right_bytes")))),
                     library.ret(library.false()),
                 ),
-                builder.let("right_int", byte_to_int(library.get(builder.use("right_bytes"), library.cv("i")))),
+                builder.let("right_int", byte_to_int(library.get(builder.use("right_bytes"), library.cell_value("i")))),
                 builder.let("left_int", byte_to_int(builder.use("left_byte"))),
                 # bytes are signed: order them as unsigned
                 builder.let(
@@ -537,9 +537,9 @@ def string_functions(library):
                     library.lt(builder.use("right_unsigned"), builder.use("left_unsigned")),
                     library.ret(library.false()),
                 ),
-                library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
             ),
-            library.ret(library.lt(library.cv("i"), library.len_(builder.use("right_bytes")))),
+            library.ret(library.lt(library.cell_value("i"), library.len_(builder.use("right_bytes")))),
         ],
     )
     library.func(
@@ -631,15 +631,16 @@ def string_debug_function(library):
         lambda: [
             library.cell("escaped", builder.use("arg")),
             *[
-                library.cset(
+                library.cell_set(
                     "escaped",
                     library.call(
-                        "string_replace", builder.tuple(library.cv("escaped"), library.s(character), library.s(escape))
+                        "string_replace",
+                        builder.tuple(library.cell_value("escaped"), library.s(character), library.s(escape)),
                     ),
                 )
                 for character, escape in STRING_DEBUG_ESCAPES
             ],
-            library.ret(library.cat('"', library.cv("escaped"), '"')),
+            library.ret(library.cat('"', library.cell_value("escaped"), '"')),
         ],
     )
 
@@ -763,11 +764,11 @@ def sorted_put(library, list_, item, key_of):
             library.if_(
                 library.eq(key_of(library.get(list_, builder.use(prefix + "i"))), builder.use(prefix + "_key")),
                 library.list_set(list_, builder.use(prefix + "i"), builder.use(prefix + "_item")),
-                library.cset(prefix + "_found", library.true()),
+                library.cell_set(prefix + "_found", library.true()),
             ),
         ),
         library.if_(
-            library.not_(library.cv(prefix + "_found")),
+            library.not_(library.cell_value(prefix + "_found")),
             library.push(list_, builder.use(prefix + "_item")),
             library.cell(prefix + "j", library.sub(library.len_(list_), library.int_(1))),
             builder.module_builder.labeled(
@@ -775,12 +776,12 @@ def sorted_put(library, list_, item, key_of):
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.int_(0), library.cv(prefix + "j"))),
+                            library.not_(library.lt(library.int_(0), library.cell_value(prefix + "j"))),
                             builder.module_builder.return_label(prefix + "_loop"),
                         ),
                         builder.let(
                             prefix + "_previous",
-                            library.get(list_, library.sub(library.cv(prefix + "j"), library.int_(1))),
+                            library.get(list_, library.sub(library.cell_value(prefix + "j"), library.int_(1))),
                         ),
                         library.if_(
                             library.not_(
@@ -793,11 +794,13 @@ def sorted_put(library, list_, item, key_of):
                             ),
                             builder.module_builder.return_label(prefix + "_loop"),
                         ),
-                        library.list_set(list_, library.cv(prefix + "j"), builder.use(prefix + "_previous")),
+                        library.list_set(list_, library.cell_value(prefix + "j"), builder.use(prefix + "_previous")),
                         library.list_set(
-                            list_, library.sub(library.cv(prefix + "j"), library.int_(1)), builder.use(prefix + "_item")
+                            list_,
+                            library.sub(library.cell_value(prefix + "j"), library.int_(1)),
+                            builder.use(prefix + "_item"),
                         ),
-                        library.cset(prefix + "j", library.sub(library.cv(prefix + "j"), library.int_(1))),
+                        library.cell_set(prefix + "j", library.sub(library.cell_value(prefix + "j"), library.int_(1))),
                     )
                 ),
             ),

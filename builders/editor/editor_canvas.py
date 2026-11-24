@@ -288,7 +288,7 @@ UI_TYPES = [
     "wheel_ref",
     "button_type",
     "string_type",
-    "str_of",
+    "string_of",
     "event_callable_type",
     "mouse_callable_type",
     "pointer_event_callable_type",
@@ -1028,7 +1028,7 @@ def module(builder):
             buffer,
             kit.truncate(
                 kit.add(
-                    kit.multiply(math_call("m_clamp", channel, kit.f64(0), kit.f64(1)), builder.number(255)),
+                    kit.multiply(math_call("math_clamp", channel, kit.f64(0), kit.f64(1)), builder.number(255)),
                     builder.number(0.5),
                 )
             ),
@@ -1625,10 +1625,12 @@ def module(builder):
             builder.let("offset_y", kit.call("host_offset_y", use("event"))),
             builder.let("world_x", world_x_of(use("offset_x"))),
             builder.let("world_y", world_y_of(use("offset_y"))),
-            builder.let("factor", math_call("m_exp", kit.multiply(use("delta_y"), builder.number(-0.0015)))),
+            builder.let("factor", math_call("math_exp", kit.multiply(use("delta_y"), builder.number(-0.0015)))),
             kit.set(
                 state_field("scale"),
-                math_call("m_clamp", kit.multiply(state_field("scale"), use("factor")), kit.f64(0.01), kit.f64(10000)),
+                math_call(
+                    "math_clamp", kit.multiply(state_field("scale"), use("factor")), kit.f64(0.01), kit.f64(10000)
+                ),
             ),
             kit.set(
                 state_field("center_x"),
