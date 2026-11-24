@@ -30,15 +30,15 @@ def declare(library, ordering=False):
     library.record("diff_update", [("old", "node"), ("new", "node")])
     library.union("diff", [("create", "node"), ("update", "diff_update")])
     # an int stack: `items` holds `len` live elements
-    library.obj("int_stack", [("items", ("list", "int")), ("len", "int")], getters=["len"])
+    library.object("int_stack", [("items", ("list", "int")), ("len", "int")], getters=["len"])
     library.method(
         "int_stack",
         "push",
         "int",
         None,
         lambda: [
-            library.ifel(
-                library.lt(library.inner("len"), library.len_(library.inner("items"))),
+            library.if_else(
+                library.less(library.inner("len"), library.length(library.inner("items"))),
                 [library.list_set(library.inner("items"), library.inner("len"), builder.use("arg"))],
                 [library.push(library.inner("items"), builder.use("arg"))],
             ),
@@ -52,7 +52,7 @@ def declare(library, ordering=False):
         "int",
         lambda: [
             builder.module_builder.set(library.inner("len"), library.sub(library.inner("len"), library.int_(1))),
-            library.ret(library.get(library.inner("items"), library.inner("len"))),
+            library.return_value(library.get(library.inner("items"), library.inner("len"))),
         ],
     )
     library.method(
@@ -60,36 +60,42 @@ def declare(library, ordering=False):
         "top",
         "()",
         "int",
-        lambda: [library.ret(library.get(library.inner("items"), library.sub(library.inner("len"), library.int_(1))))],
+        lambda: [
+            library.return_value(
+                library.get(library.inner("items"), library.sub(library.inner("len"), library.int_(1)))
+            )
+        ],
     )
-    library.func(
+    library.function(
         "int_stack_new",
         "()",
         "int_stack",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.new("int_stack", entry("items", library.new_list("int")), entry("len", library.int_(0)))
             )
         ],
     )
 
     # The crate's TopoWalker: visits each node once every node pointing to it has been visited.
-    library.obj("walker", [("dep_counts", ("list", "int")), ("stack", "int_stack")], getters=False)
+    library.object("walker", [("dep_counts", ("list", "int")), ("stack", "int_stack")], getters=False)
     library.method(
         "walker",
         "has",
         "()",
         "bool",
-        lambda: [library.ret(library.lt(library.int_(0), library.g(library.inner("stack"), "len")))],
+        lambda: [library.return_value(library.less(library.int_(0), library.accessor(library.inner("stack"), "len")))],
     )
-    library.method("walker", "get", "()", "int", lambda: [library.ret(library.m(library.inner("stack"), "top"))])
+    library.method(
+        "walker", "get", "()", "int", lambda: [library.return_value(library.call_method(library.inner("stack"), "top"))]
+    )
     library.method(
         "walker",
         "enter",
         ("list", ("list", "int")),
         None,
         lambda: [
-            builder.let("source", library.m(library.inner("stack"), "pop")),
+            builder.let("source", library.call_method(library.inner("stack"), "pop")),
             library.each(
                 library.get(builder.use("arg"), builder.use("source")),
                 "destination",
@@ -99,8 +105,8 @@ def declare(library, ordering=False):
                 ),
                 library.list_set(library.inner("dep_counts"), builder.use("destination"), builder.use("count")),
                 library.if_(
-                    library.eq(builder.use("count"), library.int_(0)),
-                    library.m(library.inner("stack"), "push", builder.use("destination")),
+                    library.equal(builder.use("count"), library.int_(0)),
+                    library.call_method(library.inner("stack"), "push", builder.use("destination")),
                 ),
             ),
         ],
@@ -111,7 +117,7 @@ def declare(library, ordering=False):
         ("list", ("list", "int")),
         None,
         lambda: [
-            builder.let("source", library.m(library.inner("stack"), "pop")),
+            builder.let("source", library.call_method(library.inner("stack"), "pop")),
             library.each(
                 library.get(builder.use("arg"), builder.use("source")),
                 "destination",
@@ -130,12 +136,12 @@ def declare(library, ordering=False):
             library.range_(count, name + "_index", library.push(builder.use(name), library.int_(0))),
         ]
 
-    library.func(
+    library.function(
         "walker_whole",
         ("list", ("list", "int")),
         "walker",
         lambda: [
-            *zeros(library.len_(builder.use("arg")), "counts"),
+            *zeros(library.length(builder.use("arg")), "counts"),
             library.each(
                 builder.use("arg"),
                 "destinations",
@@ -151,44 +157,46 @@ def declare(library, ordering=False):
             ),
             builder.let("stack", library.call("int_stack_new")),
             library.range_(
-                library.len_(builder.use("arg")),
+                library.length(builder.use("arg")),
                 "node_index",
                 library.if_(
-                    library.eq(library.get(builder.use("counts"), builder.use("node_index")), library.int_(0)),
-                    library.m(builder.use("stack"), "push", builder.use("node_index")),
+                    library.equal(library.get(builder.use("counts"), builder.use("node_index")), library.int_(0)),
+                    library.call_method(builder.use("stack"), "push", builder.use("node_index")),
                 ),
             ),
-            library.ret(
+            library.return_value(
                 library.new("walker", entry("dep_counts", builder.use("counts")), entry("stack", builder.use("stack")))
             ),
         ],
     )
-    library.func(
+    library.function(
         "walker_rooted",
         ("tup", ("list", ("list", "int")), "int"),
         "walker",
         lambda: [
-            builder.let("edges", library.a(0)),
-            *zeros(library.len_(builder.use("edges")), "counts"),
-            *zeros(library.len_(builder.use("edges")), "seen"),
+            builder.let("edges", library.argument_element(0)),
+            *zeros(library.length(builder.use("edges")), "counts"),
+            *zeros(library.length(builder.use("edges")), "seen"),
             builder.let("depth_first_stack", library.call("int_stack_new")),
-            library.m(builder.use("depth_first_stack"), "push", library.a(1)),
+            library.call_method(builder.use("depth_first_stack"), "push", library.argument_element(1)),
             builder.module_builder.labeled(
                 "depth_first_search",
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.eq(library.g(builder.use("depth_first_stack"), "len"), library.int_(0)),
+                            library.equal(library.accessor(builder.use("depth_first_stack"), "len"), library.int_(0)),
                             builder.module_builder.return_label("depth_first_search"),
                         ),
-                        builder.let("source", library.m(builder.use("depth_first_stack"), "pop")),
+                        builder.let("source", library.call_method(builder.use("depth_first_stack"), "pop")),
                         library.if_(
-                            library.eq(library.get(builder.use("seen"), builder.use("source")), library.int_(0)),
+                            library.equal(library.get(builder.use("seen"), builder.use("source")), library.int_(0)),
                             library.list_set(builder.use("seen"), builder.use("source"), library.int_(1)),
                             library.each(
                                 library.get(builder.use("edges"), builder.use("source")),
                                 "destination",
-                                library.m(builder.use("depth_first_stack"), "push", builder.use("destination")),
+                                library.call_method(
+                                    builder.use("depth_first_stack"), "push", builder.use("destination")
+                                ),
                                 library.list_set(
                                     builder.use("counts"),
                                     builder.use("destination"),
@@ -202,8 +210,8 @@ def declare(library, ordering=False):
                 ),
             ),
             builder.let("stack", library.call("int_stack_new")),
-            library.m(builder.use("stack"), "push", library.a(1)),
-            library.ret(
+            library.call_method(builder.use("stack"), "push", library.argument_element(1)),
+            library.return_value(
                 library.new("walker", entry("dep_counts", builder.use("counts")), entry("stack", builder.use("stack")))
             ),
         ],
@@ -226,8 +234,8 @@ def declare(library, ordering=False):
         return builder.module_builder.as_(builder.call_method(map_, "get", key), builder.module_builder.types_int())
 
     def body():
-        previous = library.a(1)
-        version = library.a(2)
+        previous = library.argument_element(1)
+        version = library.argument_element(2)
         out = []
         # delete graph from the previous version
         out += [
@@ -252,7 +260,8 @@ def declare(library, ordering=False):
                                 builder.tuple(
                                     builder.field(builder.use("entry"), "key"),
                                     builder.module_builder.as_(
-                                        library.len_(builder.use("delete_graph_data")), library.type_lowered("int_box")
+                                        library.length(builder.use("delete_graph_data")),
+                                        library.type_lowered("int_box"),
                                     ),
                                 ),
                             ),
@@ -287,7 +296,7 @@ def declare(library, ordering=False):
                     ),
                 ),
             ),
-            builder.let("has_previous", library.lt(library.int_(0), library.len_(builder.use("previous_nodes")))),
+            builder.let("has_previous", library.less(library.int_(0), library.length(builder.use("previous_nodes")))),
         ]
         # create/update graph of the new version
         out += [
@@ -304,7 +313,7 @@ def declare(library, ordering=False):
                     builder.tuple(
                         builder.field(builder.use("entry"), "key"),
                         builder.module_builder.as_(
-                            library.len_(builder.use("create_graph_keys")), library.type_lowered("int_box")
+                            library.length(builder.use("create_graph_keys")), library.type_lowered("int_box")
                         ),
                     ),
                 ),
@@ -356,9 +365,9 @@ def declare(library, ordering=False):
         out += [
             builder.let("recreated_old", library.new_list("int")),
             builder.let("recreated_new", library.new_list("int")),
-            *zeros(library.len_(builder.use("create_graph_keys")), "updated_old"),
+            *zeros(library.length(builder.use("create_graph_keys")), "updated_old"),
             library.range_(
-                library.len_(builder.use("create_graph_keys")),
+                library.length(builder.use("create_graph_keys")),
                 "updated_index",
                 library.list_set(builder.use("updated_old"), builder.use("updated_index"), library.int_(-1)),
             ),
@@ -367,7 +376,7 @@ def declare(library, ordering=False):
             walk(
                 builder.use("compare_walker"),
                 [
-                    library.m(builder.use("compare_walker"), "enter", builder.use("create_graph_edges")),
+                    library.call_method(builder.use("compare_walker"), "enter", builder.use("create_graph_edges")),
                     builder.let("key", library.get(builder.use("create_graph_keys"), builder.use("current"))),
                     builder.let(
                         "node", builder.field(lookup(builder.use("version_by_key"), builder.use("key")), "body")
@@ -383,7 +392,7 @@ def declare(library, ordering=False):
                         ),
                     ),
                     library.cell("create_it", library.false()),
-                    library.ifel(
+                    library.if_else(
                         builder.call_method(builder.use("previous_by_key"), "has", builder.use("old_key")),
                         [
                             builder.let(
@@ -429,7 +438,7 @@ def declare(library, ordering=False):
                                                 library.variant(
                                                     "diff",
                                                     "update",
-                                                    library.mk(
+                                                    library.make_record(
                                                         "diff_update",
                                                         entry("old", builder.use("old_data")),
                                                         entry("new", library.call("node_clone", builder.use("node"))),
@@ -480,9 +489,9 @@ def declare(library, ordering=False):
         ]
         # coalesce deletes
         out += [
-            *zeros(library.len_(builder.use("delete_graph_data")), "delete_coalesced"),
+            *zeros(library.length(builder.use("delete_graph_data")), "delete_coalesced"),
             library.range_(
-                library.len_(builder.use("delete_graph_data")),
+                library.length(builder.use("delete_graph_data")),
                 "delete_index",
                 library.list_set(builder.use("delete_coalesced"), builder.use("delete_index"), library.int_(-1)),
             ),
@@ -490,7 +499,7 @@ def declare(library, ordering=False):
             walk(
                 builder.use("delete_walker"),
                 [
-                    library.m(builder.use("delete_walker"), "enter", builder.use("delete_graph_edges")),
+                    library.call_method(builder.use("delete_walker"), "enter", builder.use("delete_graph_edges")),
                     builder.let("root_index", builder.use("current")),
                     builder.match_of(
                         library.get(builder.use("delete_graph_data"), builder.use("root_index")),
@@ -511,7 +520,9 @@ def declare(library, ordering=False):
                                         builder.tuple(builder.use("delete_graph_edges"), builder.use("root_index")),
                                     ),
                                 ),
-                                library.m(builder.use("rooted_walker"), "enter", builder.use("delete_graph_edges")),
+                                library.call_method(
+                                    builder.use("rooted_walker"), "enter", builder.use("delete_graph_edges")
+                                ),
                                 _walk_named(
                                     library,
                                     builder.use("rooted_walker"),
@@ -523,7 +534,7 @@ def declare(library, ordering=False):
                                             None,
                                             (
                                                 "none",
-                                                library.m(
+                                                library.call_method(
                                                     builder.use("rooted_walker"),
                                                     "enter",
                                                     builder.use("delete_graph_edges"),
@@ -552,7 +563,7 @@ def declare(library, ordering=False):
                                                                     builder.use("other_index"),
                                                                     library.some("node", builder.use("back")),
                                                                 ),
-                                                                library.m(
+                                                                library.call_method(
                                                                     builder.use("rooted_walker"),
                                                                     "skip",
                                                                     builder.use("delete_graph_edges"),
@@ -567,7 +578,7 @@ def declare(library, ordering=False):
                                                                     builder.use("other_index"),
                                                                     builder.use("root_index"),
                                                                 ),
-                                                                library.m(
+                                                                library.call_method(
                                                                     builder.use("rooted_walker"),
                                                                     "enter",
                                                                     builder.use("delete_graph_edges"),
@@ -593,9 +604,9 @@ def declare(library, ordering=False):
         ]
         # coalesce creates
         out += [
-            *zeros(library.len_(builder.use("create_graph_keys")), "create_coalesced"),
+            *zeros(library.length(builder.use("create_graph_keys")), "create_coalesced"),
             library.range_(
-                library.len_(builder.use("create_graph_keys")),
+                library.length(builder.use("create_graph_keys")),
                 "create_index",
                 library.list_set(builder.use("create_coalesced"), builder.use("create_index"), library.int_(-1)),
             ),
@@ -603,7 +614,7 @@ def declare(library, ordering=False):
             walk(
                 builder.use("create_walker"),
                 [
-                    library.m(builder.use("create_walker"), "enter", builder.use("create_graph_edges")),
+                    library.call_method(builder.use("create_walker"), "enter", builder.use("create_graph_edges")),
                     builder.let("root_index", builder.use("current")),
                     builder.match_of(
                         library.get(builder.use("create_graph_data"), builder.use("root_index")),
@@ -629,7 +640,7 @@ def declare(library, ordering=False):
                                                 ),
                                             ),
                                         ),
-                                        library.m(
+                                        library.call_method(
                                             builder.use("rooted_walker"), "enter", builder.use("create_graph_edges")
                                         ),
                                         _walk_named(
@@ -645,7 +656,7 @@ def declare(library, ordering=False):
                                                     None,
                                                     (
                                                         "none",
-                                                        library.m(
+                                                        library.call_method(
                                                             builder.use("rooted_walker"),
                                                             "enter",
                                                             builder.use("create_graph_edges"),
@@ -659,7 +670,7 @@ def declare(library, ordering=False):
                                                             None,
                                                             (
                                                                 "update",
-                                                                library.m(
+                                                                library.call_method(
                                                                     builder.use("rooted_walker"),
                                                                     "skip",
                                                                     builder.use("create_graph_edges"),
@@ -691,7 +702,7 @@ def declare(library, ordering=False):
                                                                                     ),
                                                                                 ),
                                                                             ),
-                                                                            library.m(
+                                                                            library.call_method(
                                                                                 builder.use("rooted_walker"),
                                                                                 "skip",
                                                                                 builder.use("create_graph_edges"),
@@ -711,7 +722,7 @@ def declare(library, ordering=False):
                                                                                 builder.use("other_index"),
                                                                                 builder.use("root_index"),
                                                                             ),
-                                                                            library.m(
+                                                                            library.call_method(
                                                                                 builder.use("rooted_walker"),
                                                                                 "enter",
                                                                                 builder.use("create_graph_edges"),
@@ -737,21 +748,21 @@ def declare(library, ordering=False):
         out += [
             builder.let("operation_old", library.new_list("int")),
             builder.let("operation_new", library.new_list("int")),
-            *zeros(library.len_(builder.use("delete_graph_data")), "old_operation"),
+            *zeros(library.length(builder.use("delete_graph_data")), "old_operation"),
             library.range_(
-                library.len_(builder.use("delete_graph_data")),
+                library.length(builder.use("delete_graph_data")),
                 "old_index",
                 library.list_set(builder.use("old_operation"), builder.use("old_index"), library.int_(-1)),
             ),
-            *zeros(library.len_(builder.use("create_graph_keys")), "new_operation"),
+            *zeros(library.length(builder.use("create_graph_keys")), "new_operation"),
             library.range_(
-                library.len_(builder.use("create_graph_keys")),
+                library.length(builder.use("create_graph_keys")),
                 "new_index",
                 library.list_set(builder.use("new_operation"), builder.use("new_index"), library.int_(-1)),
             ),
             builder.let("delete_walk_edges", library.new_list(("list", "int"))),
             library.range_(
-                library.len_(builder.use("delete_graph_data")),
+                library.length(builder.use("delete_graph_data")),
                 "delete_index",
                 library.push(builder.use("delete_walk_edges"), library.new_list("int")),
             ),
@@ -775,13 +786,13 @@ def declare(library, ordering=False):
             walk(
                 builder.use("delete_order_walker"),
                 [
-                    library.m(builder.use("delete_order_walker"), "enter", builder.use("delete_walk_edges")),
+                    library.call_method(builder.use("delete_order_walker"), "enter", builder.use("delete_walk_edges")),
                     library.if_(
                         library.is_some(library.get(builder.use("delete_graph_data"), builder.use("current"))),
                         library.list_set(
                             builder.use("old_operation"),
                             builder.use("current"),
-                            library.len_(builder.use("operation_old")),
+                            library.length(builder.use("operation_old")),
                         ),
                         library.push(builder.use("operation_old"), builder.use("current")),
                         library.push(builder.use("operation_new"), library.int_(-1)),
@@ -792,7 +803,7 @@ def declare(library, ordering=False):
             walk(
                 builder.use("create_order_walker"),
                 [
-                    library.m(builder.use("create_order_walker"), "enter", builder.use("create_graph_edges")),
+                    library.call_method(builder.use("create_order_walker"), "enter", builder.use("create_graph_edges")),
                     builder.match_of(
                         library.get(builder.use("create_graph_data"), builder.use("current")),
                         "diff",
@@ -810,7 +821,7 @@ def declare(library, ordering=False):
                                         library.list_set(
                                             builder.use("new_operation"),
                                             builder.use("current"),
-                                            library.len_(builder.use("operation_old")),
+                                            library.length(builder.use("operation_old")),
                                         ),
                                         library.push(builder.use("operation_old"), library.int_(-1)),
                                         library.push(builder.use("operation_new"), builder.use("current")),
@@ -825,12 +836,12 @@ def declare(library, ordering=False):
                                         library.list_set(
                                             builder.use("old_operation"),
                                             builder.use("old_index"),
-                                            library.len_(builder.use("operation_old")),
+                                            library.length(builder.use("operation_old")),
                                         ),
                                         library.list_set(
                                             builder.use("new_operation"),
                                             builder.use("current"),
-                                            library.len_(builder.use("operation_old")),
+                                            library.length(builder.use("operation_old")),
                                         ),
                                         library.push(builder.use("operation_old"), builder.use("old_index")),
                                         library.push(builder.use("operation_new"), builder.use("current")),
@@ -843,11 +854,11 @@ def declare(library, ordering=False):
             ),
             # absorbed nodes act through their roots' ops (BTreeMap order of the absorbed key)
             library.range_(
-                library.len_(builder.use("delete_graph_data")),
+                library.length(builder.use("delete_graph_data")),
                 "delete_index",
                 library.if_(
                     library.not_(
-                        library.eq(
+                        library.equal(
                             library.get(builder.use("delete_coalesced"), builder.use("delete_index")), library.int_(-1)
                         )
                     ),
@@ -862,11 +873,11 @@ def declare(library, ordering=False):
                 ),
             ),
             library.range_(
-                library.len_(builder.use("create_graph_keys")),
+                library.length(builder.use("create_graph_keys")),
                 "create_index",
                 library.if_(
                     library.not_(
-                        library.eq(
+                        library.equal(
                             library.get(builder.use("create_coalesced"), builder.use("create_index")), library.int_(-1)
                         )
                     ),
@@ -882,12 +893,12 @@ def declare(library, ordering=False):
             ),
             builder.let("operations", library.new_list("op")),
             library.range_(
-                library.len_(builder.use("operation_old")),
+                library.length(builder.use("operation_old")),
                 "operation_index",
                 builder.let("old_index", library.get(builder.use("operation_old"), builder.use("operation_index"))),
                 builder.let("new_index", library.get(builder.use("operation_new"), builder.use("operation_index"))),
-                library.ifel(
-                    library.eq(builder.use("new_index"), library.int_(-1)),
+                library.if_else(
+                    library.equal(builder.use("new_index"), library.int_(-1)),
                     [
                         library.push(
                             builder.use("operations"),
@@ -922,7 +933,7 @@ def declare(library, ordering=False):
                                     library.variant(
                                         "op",
                                         "update",
-                                        library.mk(
+                                        library.make_record(
                                             "op_update",
                                             entry("new", builder.field(builder.use("diff"), "new")),
                                             entry("old", builder.field(builder.use("diff"), "old")),
@@ -934,26 +945,26 @@ def declare(library, ordering=False):
                     ],
                 ),
             ),
-            builder.let("operation_count", library.len_(builder.use("operations"))),
+            builder.let("operation_count", library.length(builder.use("operations"))),
         ]
         # ordering edges between ops
         out += [
             builder.let("edges_from", library.new_list("int")),
             builder.let("edges_to", library.new_list("int")),
             library.range_(
-                library.len_(builder.use("previous_nodes")),
+                library.length(builder.use("previous_nodes")),
                 "previous_index",
                 builder.let(
                     "old_node_operation", library.get(builder.use("old_operation"), builder.use("previous_index"))
                 ),
                 library.if_(
                     library.and_(
-                        library.not_(library.eq(builder.use("old_node_operation"), library.int_(-1))),
-                        library.eq(
+                        library.not_(library.equal(builder.use("old_node_operation"), library.int_(-1))),
+                        library.equal(
                             library.get(
                                 builder.use("operation_new"),
-                                library.cond(
-                                    library.eq(builder.use("old_node_operation"), library.int_(-1)),
+                                library.if_value(
+                                    library.equal(builder.use("old_node_operation"), library.int_(-1)),
                                     library.int_(0),
                                     builder.use("old_node_operation"),
                                 ),
@@ -974,7 +985,7 @@ def declare(library, ordering=False):
                             ),
                         ),
                         library.if_(
-                            library.not_(library.eq(builder.use("dependency_operation"), library.int_(-1))),
+                            library.not_(library.equal(builder.use("dependency_operation"), library.int_(-1))),
                             library.push(builder.use("edges_from"), builder.use("old_node_operation")),
                             library.push(builder.use("edges_to"), builder.use("dependency_operation")),
                         ),
@@ -992,7 +1003,7 @@ def declare(library, ordering=False):
                     "new_node_operation", library.get(builder.use("new_operation"), builder.use("entry_index"))
                 ),
                 library.if_(
-                    library.not_(library.eq(builder.use("new_node_operation"), library.int_(-1))),
+                    library.not_(library.equal(builder.use("new_node_operation"), library.int_(-1))),
                     library.each(
                         builder.field(builder.use("entry"), "deps"),
                         "dependency",
@@ -1004,7 +1015,7 @@ def declare(library, ordering=False):
                             ),
                         ),
                         library.if_(
-                            library.not_(library.eq(builder.use("dependency_operation"), library.int_(-1))),
+                            library.not_(library.equal(builder.use("dependency_operation"), library.int_(-1))),
                             library.push(builder.use("edges_from"), builder.use("dependency_operation")),
                             library.push(builder.use("edges_to"), builder.use("new_node_operation")),
                         ),
@@ -1012,7 +1023,7 @@ def declare(library, ordering=False):
                 ),
             ),
             library.range_(
-                library.len_(builder.use("recreated_old")),
+                library.length(builder.use("recreated_old")),
                 "recreated_index",
                 library.push(
                     builder.use("edges_from"),
@@ -1049,12 +1060,14 @@ def declare(library, ordering=False):
 
         def names_of(list_, index, old):
             return builder.match_of(
-                library.cond(
-                    library.eq(index, library.int_(-1)),
+                library.if_value(
+                    library.equal(index, library.int_(-1)),
                     library.none("graph_entry"),
                     library.some(
                         "graph_entry",
-                        library.get(list_, library.cond(library.eq(index, library.int_(-1)), library.int_(0), index)),
+                        library.get(
+                            list_, library.if_value(library.equal(index, library.int_(-1)), library.int_(0), index)
+                        ),
                     ),
                 ),
                 "named_entry",
@@ -1077,7 +1090,7 @@ def declare(library, ordering=False):
 
         out += [
             library.range_(
-                library.len_(builder.use("operation_old")),
+                library.length(builder.use("operation_old")),
                 "operation_index",
                 builder.let(
                     "old_names",
@@ -1114,11 +1127,11 @@ def declare(library, ordering=False):
                 ),
             ),
             library.range_(
-                library.len_(builder.use("delete_graph_data")),
+                library.length(builder.use("delete_graph_data")),
                 "delete_index",
                 builder.let("root", library.get(builder.use("delete_coalesced"), builder.use("delete_index"))),
                 library.if_(
-                    library.not_(library.eq(builder.use("root"), library.int_(-1))),
+                    library.not_(library.equal(builder.use("root"), library.int_(-1))),
                     builder.let("root_operation", library.get(builder.use("old_operation"), builder.use("root"))),
                     library.each(
                         library.call(
@@ -1141,11 +1154,11 @@ def declare(library, ordering=False):
                 ),
             ),
             library.range_(
-                library.len_(builder.use("create_graph_keys")),
+                library.length(builder.use("create_graph_keys")),
                 "create_index",
                 builder.let("root", library.get(builder.use("create_coalesced"), builder.use("create_index"))),
                 library.if_(
-                    library.not_(library.eq(builder.use("root"), library.int_(-1))),
+                    library.not_(library.equal(builder.use("root"), library.int_(-1))),
                     builder.let("root_operation", library.get(builder.use("new_operation"), builder.use("root"))),
                     library.each(
                         library.call(
@@ -1214,11 +1227,11 @@ def declare(library, ordering=False):
                 library.push(builder.use("adjacency"), library.new_list("int")),
             ),
             library.range_(
-                library.len_(builder.use("edges_from")),
+                library.length(builder.use("edges_from")),
                 "edge_index",
                 library.if_(
                     library.not_(
-                        library.eq(
+                        library.equal(
                             library.get(builder.use("edges_from"), builder.use("edge_index")),
                             library.get(builder.use("edges_to"), builder.use("edge_index")),
                         )
@@ -1240,16 +1253,16 @@ def declare(library, ordering=False):
                     builder.use("operation_count"), "seen_index", library.push(builder.use("seen"), library.false())
                 ),
                 builder.let("stack", library.call("int_stack_new")),
-                library.m(builder.use("stack"), "push", builder.use("start")),
+                library.call_method(builder.use("stack"), "push", builder.use("start")),
                 builder.module_builder.labeled(
                     "reach_search",
                     builder.module_builder.loop(
                         builder.sequence(
                             library.if_(
-                                library.eq(library.g(builder.use("stack"), "len"), library.int_(0)),
+                                library.equal(library.accessor(builder.use("stack"), "len"), library.int_(0)),
                                 builder.module_builder.return_label("reach_search"),
                             ),
-                            builder.let("operation", library.m(builder.use("stack"), "pop")),
+                            builder.let("operation", library.call_method(builder.use("stack"), "pop")),
                             library.each(
                                 library.get(builder.use("adjacency"), builder.use("operation")),
                                 "next_operation",
@@ -1258,7 +1271,7 @@ def declare(library, ordering=False):
                                     library.list_set(
                                         builder.use("seen"), builder.use("next_operation"), library.true()
                                     ),
-                                    library.m(builder.use("stack"), "push", builder.use("next_operation")),
+                                    library.call_method(builder.use("stack"), "push", builder.use("next_operation")),
                                 ),
                             ),
                         )
@@ -1277,16 +1290,16 @@ def declare(library, ordering=False):
                 builder.use("operation_count"),
                 "operation",
                 library.if_(
-                    library.eq(library.get(builder.use("group_of"), builder.use("operation")), library.int_(-1)),
+                    library.equal(library.get(builder.use("group_of"), builder.use("operation")), library.int_(-1)),
                     builder.let("members", library.new_list("int")),
                     library.range_(
                         builder.use("operation_count"),
                         "other",
                         library.if_(
                             library.and_(
-                                library.not_(library.lt(builder.use("other"), builder.use("operation"))),
+                                library.not_(library.less(builder.use("other"), builder.use("operation"))),
                                 library.or_(
-                                    library.eq(builder.use("other"), builder.use("operation")),
+                                    library.equal(builder.use("other"), builder.use("operation")),
                                     library.and_(
                                         library.get(
                                             library.get(builder.use("reach"), builder.use("operation")),
@@ -1306,13 +1319,13 @@ def declare(library, ordering=False):
                         builder.use("members"),
                         "member",
                         library.list_set(
-                            builder.use("group_of"), builder.use("member"), library.len_(builder.use("groups"))
+                            builder.use("group_of"), builder.use("member"), library.length(builder.use("groups"))
                         ),
                     ),
                     library.push(builder.use("groups"), builder.use("members")),
                 ),
             ),
-            builder.let("group_count", library.len_(builder.use("groups"))),
+            builder.let("group_count", library.length(builder.use("groups"))),
             builder.let("group_edges", library.new_list(("list", "int"))),
             library.range_(
                 builder.use("group_count"),
@@ -1321,7 +1334,7 @@ def declare(library, ordering=False):
             ),
             *zeros(builder.use("group_count"), "group_dependencies"),
             library.range_(
-                library.len_(builder.use("edges_from")),
+                library.length(builder.use("edges_from")),
                 "edge_index",
                 builder.let(
                     "group_from",
@@ -1338,12 +1351,12 @@ def declare(library, ordering=False):
                 library.if_(
                     library.and_(
                         library.not_(
-                            library.eq(
+                            library.equal(
                                 library.get(builder.use("edges_from"), builder.use("edge_index")),
                                 library.get(builder.use("edges_to"), builder.use("edge_index")),
                             )
                         ),
-                        library.not_(library.eq(builder.use("group_from"), builder.use("group_to"))),
+                        library.not_(library.equal(builder.use("group_from"), builder.use("group_to"))),
                         library.not_(
                             _contains_string(
                                 library,
@@ -1370,7 +1383,7 @@ def declare(library, ordering=False):
                 "group_index",
                 library.push(
                     builder.use("ready"),
-                    library.eq(
+                    library.equal(
                         library.get(builder.use("group_dependencies"), builder.use("group_index")), library.int_(0)
                     ),
                 ),
@@ -1387,8 +1400,8 @@ def declare(library, ordering=False):
                                 library.and_(
                                     library.get(builder.use("ready"), builder.use("candidate")),
                                     library.or_(
-                                        library.eq(library.cv("best"), library.int_(-1)),
-                                        library.lt(
+                                        library.equal(library.cell_value("best"), library.int_(-1)),
+                                        library.less(
                                             library.get(
                                                 library.get(builder.use("groups"), builder.use("candidate")),
                                                 library.int_(0),
@@ -1396,10 +1409,10 @@ def declare(library, ordering=False):
                                             library.get(
                                                 library.get(
                                                     builder.use("groups"),
-                                                    library.cond(
-                                                        library.eq(library.cv("best"), library.int_(-1)),
+                                                    library.if_value(
+                                                        library.equal(library.cell_value("best"), library.int_(-1)),
                                                         library.int_(0),
-                                                        library.cv("best"),
+                                                        library.cell_value("best"),
                                                     ),
                                                 ),
                                                 library.int_(0),
@@ -1407,14 +1420,14 @@ def declare(library, ordering=False):
                                         ),
                                     ),
                                 ),
-                                library.cset("best", builder.use("candidate")),
+                                library.cell_set("best", builder.use("candidate")),
                             ),
                         ),
                         library.if_(
-                            library.eq(library.cv("best"), library.int_(-1)),
+                            library.equal(library.cell_value("best"), library.int_(-1)),
                             builder.module_builder.return_label("apply"),
                         ),
-                        builder.let("group", library.cv("best")),
+                        builder.let("group", library.cell_value("best")),
                         library.list_set(builder.use("ready"), builder.use("group"), library.false()),
                         builder.let("group_operations", library.new_list("op")),
                         library.each(
@@ -1425,7 +1438,9 @@ def declare(library, ordering=False):
                                 library.get(builder.use("operations"), builder.use("group_operation")),
                             ),
                         ),
-                        library.call("node_apply", builder.tuple(library.a(0), builder.use("group_operations"))),
+                        library.call(
+                            "node_apply", builder.tuple(library.argument_element(0), builder.use("group_operations"))
+                        ),
                         library.each(
                             library.get(builder.use("group_edges"), builder.use("group")),
                             "next_group",
@@ -1440,7 +1455,7 @@ def declare(library, ordering=False):
                                 builder.use("group_dependencies"), builder.use("next_group"), builder.use("count")
                             ),
                             library.if_(
-                                library.eq(builder.use("count"), library.int_(0)),
+                                library.equal(builder.use("count"), library.int_(0)),
                                 library.list_set(builder.use("ready"), builder.use("next_group"), library.true()),
                             ),
                         ),
@@ -1450,7 +1465,7 @@ def declare(library, ordering=False):
         ]
         return out
 
-    library.func(
+    library.function(
         "migrate_graph",
         ("tup", "migrate_context", ("opt", ("list", "graph_entry")), ("list", "graph_entry")),
         None,
@@ -1465,8 +1480,10 @@ def _walk_named(library, walker, name, body_statements):
         label,
         builder.module_builder.loop(
             builder.sequence(
-                library.if_(library.not_(library.m(walker, "has")), builder.module_builder.return_label(label)),
-                builder.let(name, library.m(walker, "get")),
+                library.if_(
+                    library.not_(library.call_method(walker, "has")), builder.module_builder.return_label(label)
+                ),
+                builder.let(name, library.call_method(walker, "get")),
                 *body_statements,
             )
         ),

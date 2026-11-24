@@ -28,7 +28,7 @@ plain code over a byte cursor rather than an inarybay layout (inarybay describes
 """
 
 from ..eco_mb import entry
-from ..ormning.common import Lib
+from ..ormning.common import Library
 from . import srcmap
 
 FILE = "srcmap-wasm.atz"
@@ -64,7 +64,7 @@ def _read(library, name):
     builder = library.builder
     return [
         library.if_(
-            library.not_(library.lt(library.inner("position"), library.len_(library.inner("bytes")))),
+            library.not_(library.less(library.inner("position"), library.length(library.inner("bytes")))),
             library.panic("read past the end"),
         ),
         builder.let(
@@ -90,22 +90,25 @@ def _read_leb128(library, signed):
             module_builder.loop(
                 builder.sequence(
                     library.if_(
-                        module_builder.operator_gt(library.cv("shift"), library.int_(28)),
+                        module_builder.operator_gt(library.cell_value("shift"), library.int_(28)),
                         library.panic("LEB128 over 32 bits"),
                     ),
                     *_read(library, "byte"),
-                    library.cset(
+                    library.cell_set(
                         "result",
                         module_builder.operator_or(
-                            library.cv("result"),
+                            library.cell_value("result"),
                             module_builder.operator_shl(
-                                module_builder.operator_and(builder.use("byte"), library.int_(127)), library.cv("shift")
+                                module_builder.operator_and(builder.use("byte"), library.int_(127)),
+                                library.cell_value("shift"),
                             ),
                         ),
                     ),
-                    library.cset("shift", library.add(library.cv("shift"), library.int_(7))),
-                    library.cset("last", builder.use("byte")),
-                    library.if_(library.lt(builder.use("byte"), library.int_(128)), module_builder.return_label(label)),
+                    library.cell_set("shift", library.add(library.cell_value("shift"), library.int_(7))),
+                    library.cell_set("last", builder.use("byte")),
+                    library.if_(
+                        library.less(builder.use("byte"), library.int_(128)), module_builder.return_label(label)
+                    ),
                 )
             ),
         ),
@@ -114,26 +117,31 @@ def _read_leb128(library, signed):
         out.append(
             library.if_(
                 library.and_(
-                    library.lt(library.cv("shift"), library.int_(32)),
-                    library.ne(module_builder.operator_and(library.cv("last"), library.int_(64)), library.int_(0)),
+                    library.less(library.cell_value("shift"), library.int_(32)),
+                    library.not_equal(
+                        module_builder.operator_and(library.cell_value("last"), library.int_(64)), library.int_(0)
+                    ),
                 ),
-                library.cset(
+                library.cell_set(
                     "result",
                     module_builder.operator_or(
-                        library.cv("result"), module_builder.operator_shl(library.int_(-1), library.cv("shift"))
+                        library.cell_value("result"),
+                        module_builder.operator_shl(library.int_(-1), library.cell_value("shift")),
                     ),
                 ),
             )
         )
-    out.append(library.ret(library.cv("result")))
+    out.append(library.return_value(library.cell_value("result")))
     return out
 
 
 def _cursor(library):
     """`cursor`: a read position in a byte list."""
     builder, module_builder = library.builder, library.module_builder
-    library.obj("cursor", [("bytes", ("list", "byte")), ("position", "int")], getters=["position"])
-    library.method("cursor", "u8", "()", "int", lambda: [*_read(library, "byte"), library.ret(builder.use("byte"))])
+    library.object("cursor", [("bytes", ("list", "byte")), ("position", "int")], getters=["position"])
+    library.method(
+        "cursor", "u8", "()", "int", lambda: [*_read(library, "byte"), library.return_value(builder.use("byte"))]
+    )
     library.method(
         "cursor",
         "u16",
@@ -142,7 +150,7 @@ def _cursor(library):
         lambda: [
             *_read(library, "byte_0"),
             *_read(library, "byte_1"),
-            library.ret(
+            library.return_value(
                 module_builder.operator_or(
                     builder.use("byte_0"), module_builder.operator_shl(builder.use("byte_1"), library.int_(8))
                 )
@@ -159,7 +167,7 @@ def _cursor(library):
             value = module_builder.operator_or(
                 value, module_builder.operator_shl(builder.use("byte_" + str(i)), library.int_(8 * i))
             )
-        return out + [library.ret(value)]
+        return out + [library.return_value(value)]
 
     library.method("cursor", "u32", "()", "int", u32)
     library.method("cursor", "uleb", "()", "int", lambda: _read_leb128(library, False))
@@ -178,8 +186,8 @@ def _cursor(library):
         ("list", "byte"),
         lambda: [
             library.if_(
-                library.lt(
-                    library.len_(library.inner("bytes")), library.add(library.inner("position"), builder.use("arg"))
+                library.less(
+                    library.length(library.inner("bytes")), library.add(library.inner("position"), builder.use("arg"))
                 ),
                 library.panic("read past the end"),
             ),
@@ -195,7 +203,7 @@ def _cursor(library):
             builder.module_builder.set(
                 library.inner("position"), library.add(library.inner("position"), builder.use("arg"))
             ),
-            library.ret(builder.use("out")),
+            library.return_value(builder.use("out")),
         ],
     )
 
@@ -208,7 +216,9 @@ def _cursor(library):
                 module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.inner("position"), library.len_(library.inner("bytes")))),
+                            library.not_(
+                                library.less(library.inner("position"), library.length(library.inner("bytes")))
+                            ),
                             library.panic("unterminated string"),
                         ),
                         builder.let("raw", library.get(library.inner("bytes"), library.inner("position"))),
@@ -216,14 +226,14 @@ def _cursor(library):
                             library.inner("position"), library.add(library.inner("position"), library.int_(1))
                         ),
                         library.if_(
-                            library.eq(_as_int(builder, builder.use("raw")), library.int_(0)),
+                            library.equal(_as_int(builder, builder.use("raw")), library.int_(0)),
                             module_builder.return_label(label),
                         ),
                         library.push(builder.use("out"), builder.use("raw")),
                     )
                 ),
             ),
-            library.ret(library.call("utf8", builder.use("out"))),
+            library.return_value(library.call("utf8", builder.use("out"))),
         ]
 
     library.method("cursor", "c_string", "()", "str", c_string)
@@ -235,73 +245,77 @@ def _new_cursor(library, bytes_, pos):
 
 def _helpers(library):
     builder, module_builder = library.builder, library.module_builder
-    library.func(
+    library.function(
         "utf8",
         ("list", "byte"),
         "str",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.unwrap(
                     builder.call(builder.eval_builtin("str_from_utf8"), builder.use("arg")), "a name is not UTF-8"
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "has_prefix",
         ("tup", "str", "str"),
         "bool",
         lambda: [
-            builder.let("string_bytes", builder.call(module_builder.eval_str_utf8(), library.a(0))),
-            builder.let("prefix_bytes", builder.call(module_builder.eval_str_utf8(), library.a(1))),
+            builder.let("string_bytes", builder.call(module_builder.eval_str_utf8(), library.argument_element(0))),
+            builder.let("prefix_bytes", builder.call(module_builder.eval_str_utf8(), library.argument_element(1))),
             library.if_(
-                library.lt(library.len_(builder.use("string_bytes")), library.len_(builder.use("prefix_bytes"))),
-                library.ret(library.false()),
+                library.less(library.length(builder.use("string_bytes")), library.length(builder.use("prefix_bytes"))),
+                library.return_value(library.false()),
             ),
             library.range_(
-                library.len_(builder.use("prefix_bytes")),
+                library.length(builder.use("prefix_bytes")),
                 "i",
                 library.if_(
-                    library.ne(
+                    library.not_equal(
                         library.get(builder.use("string_bytes"), builder.use("i")),
                         library.get(builder.use("prefix_bytes"), builder.use("i")),
                     ),
-                    library.ret(library.false()),
+                    library.return_value(library.false()),
                 ),
             ),
-            library.ret(library.true()),
+            library.return_value(library.true()),
         ],
     )
     # the byte of a value: its low 8 bits
-    library.func(
+    library.function(
         "byte",
         "int",
         "byte",
-        lambda: [library.ret(builder.call(builder.field(builder.use("arg"), "wrap"), module_builder.types_byte()))],
+        lambda: [
+            library.return_value(builder.call(builder.field(builder.use("arg"), "wrap"), module_builder.types_byte()))
+        ],
     )
-    library.func(
+    library.function(
         "put_uleb",
         ("tup", ("list", "byte"), "int"),
         None,
         lambda: [
-            library.cell("remaining", library.a(1)),
+            library.cell("remaining", library.argument_element(1)),
             module_builder.labeled(
                 "put",
                 module_builder.loop(
                     builder.sequence(
-                        builder.let("digit", module_builder.operator_and(library.cv("remaining"), library.int_(127))),
-                        library.cset(
-                            "remaining", module_builder.operator_ushr(library.cv("remaining"), library.int_(7))
+                        builder.let(
+                            "digit", module_builder.operator_and(library.cell_value("remaining"), library.int_(127))
                         ),
-                        library.ifel(
-                            library.eq(library.cv("remaining"), library.int_(0)),
+                        library.cell_set(
+                            "remaining", module_builder.operator_ushr(library.cell_value("remaining"), library.int_(7))
+                        ),
+                        library.if_else(
+                            library.equal(library.cell_value("remaining"), library.int_(0)),
                             [
-                                library.push(library.a(0), library.call("byte", builder.use("digit"))),
+                                library.push(library.argument_element(0), library.call("byte", builder.use("digit"))),
                                 module_builder.return_label("put"),
                             ],
                             [
                                 library.push(
-                                    library.a(0),
+                                    library.argument_element(0),
                                     library.call(
                                         "byte", module_builder.operator_or(builder.use("digit"), library.int_(128))
                                     ),
@@ -322,17 +336,17 @@ def _sections(library):
         [("id", "int"), ("name", "str"), ("start", "int"), ("payload", "int"), ("content", "int"), ("end", "int")],
     )
     magic = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]
-    library.func(
+    library.function(
         "sections",
         ("list", "byte"),
         ("list", "section"),
         lambda: [
             library.if_(
-                library.lt(library.len_(builder.use("arg")), library.int_(8)), library.panic("not a wasm module")
+                library.less(library.length(builder.use("arg")), library.int_(8)), library.panic("not a wasm module")
             ),
             *[
                 library.if_(
-                    library.ne(
+                    library.not_equal(
                         module_builder.operator_and(
                             _as_int(builder, library.get(builder.use("arg"), library.int_(i))), library.int_(255)
                         ),
@@ -350,72 +364,76 @@ def _sections(library):
                     builder.sequence(
                         library.if_(
                             library.not_(
-                                library.lt(
-                                    library.g(builder.use("cursor"), "position"), library.len_(builder.use("arg"))
+                                library.less(
+                                    library.accessor(builder.use("cursor"), "position"),
+                                    library.length(builder.use("arg")),
                                 )
                             ),
                             module_builder.return_label("sections"),
                         ),
-                        builder.let("start", library.g(builder.use("cursor"), "position")),
-                        builder.let("id", library.m(builder.use("cursor"), "u8")),
-                        builder.let("size", library.m(builder.use("cursor"), "uleb")),
-                        builder.let("payload", library.g(builder.use("cursor"), "position")),
+                        builder.let("start", library.accessor(builder.use("cursor"), "position")),
+                        builder.let("id", library.call_method(builder.use("cursor"), "u8")),
+                        builder.let("size", library.call_method(builder.use("cursor"), "uleb")),
+                        builder.let("payload", library.accessor(builder.use("cursor"), "position")),
                         builder.let("end", library.add(builder.use("payload"), builder.use("size"))),
                         library.if_(
-                            library.lt(library.len_(builder.use("arg")), builder.use("end")),
+                            library.less(library.length(builder.use("arg")), builder.use("end")),
                             library.panic("a section past the end"),
                         ),
-                        library.cell("name", library.s("")),
+                        library.cell("name", library.string("")),
                         library.if_(
-                            library.eq(builder.use("id"), library.int_(0)),
-                            library.cset("name", library.call("name", builder.use("cursor"))),
+                            library.equal(builder.use("id"), library.int_(0)),
+                            library.cell_set("name", library.call("name", builder.use("cursor"))),
                         ),
                         library.push(
                             builder.use("out"),
-                            library.mk(
+                            library.make_record(
                                 "section",
                                 entry("id", builder.use("id")),
-                                entry("name", library.cv("name")),
+                                entry("name", library.cell_value("name")),
                                 entry("start", builder.use("start")),
                                 entry("payload", builder.use("payload")),
-                                entry("content", library.g(builder.use("cursor"), "position")),
+                                entry("content", library.accessor(builder.use("cursor"), "position")),
                                 entry("end", builder.use("end")),
                             ),
                         ),
-                        library.m(builder.use("cursor"), "seek", builder.use("end")),
+                        library.call_method(builder.use("cursor"), "seek", builder.use("end")),
                     )
                 ),
             ),
-            library.ret(builder.use("out")),
+            library.return_value(builder.use("out")),
         ],
     )
-    library.func(
+    library.function(
         "name",
         "cursor",
         "str",
         lambda: [
-            library.ret(
-                library.call("utf8", library.m(builder.use("arg"), "take", library.m(builder.use("arg"), "uleb")))
+            library.return_value(
+                library.call(
+                    "utf8",
+                    library.call_method(builder.use("arg"), "take", library.call_method(builder.use("arg"), "uleb")),
+                )
             )
         ],
     )
-    library.func(
+    library.function(
         "find",
         ("tup", ("list", "section"), "str"),
         ("opt", "section"),
         lambda: [
             library.each(
-                library.a(0),
+                library.argument_element(0),
                 "section",
                 library.if_(
                     library.and_(
-                        library.eq(builder.field(builder.use("section"), "id"), library.int_(0)),
-                        library.eq(builder.field(builder.use("section"), "name"), library.a(1)),
+                        library.equal(builder.field(builder.use("section"), "id"), library.int_(0)),
+                        library.equal(builder.field(builder.use("section"), "name"), library.argument_element(1)),
                     ),
-                    library.ret(library.some("section", builder.use("section"))),
+                    library.return_value(library.some("section", builder.use("section"))),
                 ),
             ),
-            library.ret(library.none("section")),
+            library.return_value(library.none("section")),
         ],
     )
 
@@ -427,18 +445,19 @@ def _forms(library):
 
     def string_section(name):
         return library.unwrap(
-            library.call("find", builder.tuple(library.a(3), library.s(name))), "no " + name + " section"
+            library.call("find", builder.tuple(library.argument_element(3), library.string(name))),
+            "no " + name + " section",
         )
 
     def in_section(name):
         return [
             builder.let("section", string_section(name)),
-            builder.let("offset", library.m(library.a(0), "u32")),
-            library.ret(
-                library.m(
+            builder.let("offset", library.call_method(library.argument_element(0), "u32")),
+            library.return_value(
+                library.call_method(
                     _new_cursor(
                         library,
-                        library.a(2),
+                        library.argument_element(2),
                         library.add(builder.field(builder.use("section"), "content"), builder.use("offset")),
                     ),
                     "c_string",
@@ -446,90 +465,100 @@ def _forms(library):
             ),
         ]
 
-    library.func(
+    library.function(
         "form_string",
         ("tup", "cursor", "int", ("list", "byte"), ("list", "section")),
         "str",
         lambda: [
             library.if_(
-                library.eq(library.a(1), library.int_(FORM_STRING)), library.ret(library.m(library.a(0), "c_string"))
+                library.equal(library.argument_element(1), library.int_(FORM_STRING)),
+                library.return_value(library.call_method(library.argument_element(0), "c_string")),
             ),
-            library.if_(library.eq(library.a(1), library.int_(FORM_LINE_STRP)), *in_section(".debug_line_str")),
-            library.if_(library.eq(library.a(1), library.int_(FORM_STRP)), *in_section(".debug_str")),
-            library.panic("unsupported string form ", library.to_s(library.a(1))),
+            library.if_(
+                library.equal(library.argument_element(1), library.int_(FORM_LINE_STRP)), *in_section(".debug_line_str")
+            ),
+            library.if_(library.equal(library.argument_element(1), library.int_(FORM_STRP)), *in_section(".debug_str")),
+            library.panic("unsupported string form ", library.to_string(library.argument_element(1))),
         ],
     )
-    library.func(
+    library.function(
         "form_skip",
         ("tup", "cursor", "int"),
         None,
         lambda: [
             library.if_(
-                library.eq(library.a(1), library.int_(FORM_STRING)),
-                library.drop(library.m(library.a(0), "c_string")),
-                library.ret0(),
+                library.equal(library.argument_element(1), library.int_(FORM_STRING)),
+                library.drop(library.call_method(library.argument_element(0), "c_string")),
+                library.return_nothing(),
             ),
             library.if_(
-                library.eq(library.a(1), library.int_(FORM_UDATA)),
-                library.drop(library.m(library.a(0), "uleb")),
-                library.ret0(),
+                library.equal(library.argument_element(1), library.int_(FORM_UDATA)),
+                library.drop(library.call_method(library.argument_element(0), "uleb")),
+                library.return_nothing(),
             ),
             library.if_(
-                library.eq(library.a(1), library.int_(FORM_BLOCK)),
-                library.drop(library.m(library.a(0), "take", library.m(library.a(0), "uleb"))),
-                library.ret0(),
+                library.equal(library.argument_element(1), library.int_(FORM_BLOCK)),
+                library.drop(
+                    library.call_method(
+                        library.argument_element(0), "take", library.call_method(library.argument_element(0), "uleb")
+                    )
+                ),
+                library.return_nothing(),
             ),
             *[
                 library.if_(
-                    library.eq(library.a(1), library.int_(form)),
-                    library.drop(library.m(library.a(0), "take", library.int_(size))),
-                    library.ret0(),
+                    library.equal(library.argument_element(1), library.int_(form)),
+                    library.drop(library.call_method(library.argument_element(0), "take", library.int_(size))),
+                    library.return_nothing(),
                 )
                 for form, size in sorted({**FORM_FIXED, FORM_LINE_STRP: 4, FORM_STRP: 4}.items())
             ],
-            library.panic("unsupported form ", library.to_s(library.a(1))),
+            library.panic("unsupported form ", library.to_string(library.argument_element(1))),
         ],
     )
     # the entries of a directory or file table: each one's path (DW_LNCT_path)
-    library.func(
+    library.function(
         "entries",
         ("tup", "cursor", ("list", "byte"), ("list", "section")),
         ("list", "str"),
         lambda: [
-            builder.let("cursor", library.a(0)),
+            builder.let("cursor", library.argument_element(0)),
             builder.let("kinds", library.new_list("int")),
             builder.let("forms", library.new_list("int")),
             # (a range's count is evaluated each round: the counts are read first)
-            builder.let("format_count", library.m(builder.use("cursor"), "u8")),
+            builder.let("format_count", library.call_method(builder.use("cursor"), "u8")),
             library.range_(
                 builder.use("format_count"),
                 "i",
-                library.push(builder.use("kinds"), library.m(builder.use("cursor"), "uleb")),
-                library.push(builder.use("forms"), library.m(builder.use("cursor"), "uleb")),
+                library.push(builder.use("kinds"), library.call_method(builder.use("cursor"), "uleb")),
+                library.push(builder.use("forms"), library.call_method(builder.use("cursor"), "uleb")),
             ),
             builder.let("out", library.new_list("str")),
-            builder.let("entry_count", library.m(builder.use("cursor"), "uleb")),
+            builder.let("entry_count", library.call_method(builder.use("cursor"), "uleb")),
             library.range_(
                 builder.use("entry_count"),
                 "entry_index",
                 library.cell("path", library.none("str")),
                 library.range_(
-                    library.len_(builder.use("kinds")),
+                    library.length(builder.use("kinds")),
                     "format_index",
                     builder.let("form", library.get(builder.use("forms"), builder.use("format_index"))),
-                    library.ifel(
-                        library.eq(
+                    library.if_else(
+                        library.equal(
                             library.get(builder.use("kinds"), builder.use("format_index")), library.int_(LNCT_PATH)
                         ),
                         [
-                            library.cset(
+                            library.cell_set(
                                 "path",
                                 library.some(
                                     "str",
                                     library.call(
                                         "form_string",
                                         builder.tuple(
-                                            builder.use("cursor"), builder.use("form"), library.a(1), library.a(2)
+                                            builder.use("cursor"),
+                                            builder.use("form"),
+                                            library.argument_element(1),
+                                            library.argument_element(2),
                                         ),
                                     ),
                                 ),
@@ -539,10 +568,10 @@ def _forms(library):
                     ),
                 ),
                 library.push(
-                    builder.use("out"), library.unwrap(library.cv("path"), "a line table entry without a path")
+                    builder.use("out"), library.unwrap(library.cell_value("path"), "a line table entry without a path")
                 ),
             ),
-            library.ret(builder.use("out")),
+            library.return_value(builder.use("out")),
         ],
     )
 
@@ -552,26 +581,26 @@ def _line_rows(library):
     library.record("row", [("address", "int"), ("file", "str"), ("line", "int"), ("end", "bool")])
 
     def read_u8(name):
-        return builder.let(name, library.m(builder.use("cursor"), "u8"))
+        return builder.let(name, library.call_method(builder.use("cursor"), "u8"))
 
     def emit(end):
         return [
             library.if_(
-                library.not_(library.lt(library.cv("file"), library.len_(builder.use("files")))),
+                library.not_(library.less(library.cell_value("file"), library.length(builder.use("files")))),
                 library.panic(
                     "a row of file ",
-                    library.to_s(library.cv("file")),
+                    library.to_string(library.cell_value("file")),
                     " of ",
-                    library.to_s(library.len_(builder.use("files"))),
+                    library.to_string(library.length(builder.use("files"))),
                 ),
             ),
             library.push(
                 builder.use("rows"),
-                library.mk(
+                library.make_record(
                     "row",
-                    entry("address", library.cv("address")),
-                    entry("file", library.get(builder.use("files"), library.cv("file"))),
-                    entry("line", library.cv("line")),
+                    entry("address", library.cell_value("address")),
+                    entry("file", library.get(builder.use("files"), library.cell_value("file"))),
+                    entry("line", library.cell_value("line")),
                     entry("end", library.true() if end else library.false()),
                 ),
             ),
@@ -579,32 +608,32 @@ def _line_rows(library):
 
     def reset():
         return [
-            library.cset("address", library.int_(0)),
-            library.cset("file", library.int_(1)),
-            library.cset("line", library.int_(1)),
+            library.cell_set("address", library.int_(0)),
+            library.cell_set("file", library.int_(1)),
+            library.cell_set("line", library.int_(1)),
         ]
 
     def opcode_is(opcode):
-        return library.eq(builder.use("opcode"), library.int_(opcode))
+        return library.equal(builder.use("opcode"), library.int_(opcode))
 
     def program():
         """The opcodes of one unit's program, until its end."""
         special = [
             builder.let("adjusted", library.sub(builder.use("opcode"), builder.use("opcode_base"))),
-            library.cset(
+            library.cell_set(
                 "address",
                 library.add(
-                    library.cv("address"),
+                    library.cell_value("address"),
                     module_builder.operator_mul(
                         module_builder.operator_div(builder.use("adjusted"), builder.use("line_range")),
                         builder.use("minimum_instruction_length"),
                     ),
                 ),
             ),
-            library.cset(
+            library.cell_set(
                 "line",
                 library.add(
-                    library.cv("line"),
+                    library.cell_value("line"),
                     library.add(
                         builder.use("line_base"),
                         module_builder.operator_mod(builder.use("adjusted"), builder.use("line_range")),
@@ -614,31 +643,32 @@ def _line_rows(library):
             *emit(False),
         ]
         extended = [
-            builder.let("extended_length", library.m(builder.use("cursor"), "uleb")),
+            builder.let("extended_length", library.call_method(builder.use("cursor"), "uleb")),
             builder.let(
                 "extended_end",
-                library.add(library.g(builder.use("cursor"), "position"), builder.use("extended_length")),
+                library.add(library.accessor(builder.use("cursor"), "position"), builder.use("extended_length")),
             ),
-            builder.let("extended_opcode", library.m(builder.use("cursor"), "u8")),
+            builder.let("extended_opcode", library.call_method(builder.use("cursor"), "u8")),
             library.if_(
-                library.eq(builder.use("extended_opcode"), library.int_(LNE_END_SEQUENCE)), *emit(True), *reset()
+                library.equal(builder.use("extended_opcode"), library.int_(LNE_END_SEQUENCE)), *emit(True), *reset()
             ),
             library.if_(
-                library.eq(builder.use("extended_opcode"), library.int_(LNE_SET_ADDRESS)),
-                library.cset("address", library.m(builder.use("cursor"), "u32")),
+                library.equal(builder.use("extended_opcode"), library.int_(LNE_SET_ADDRESS)),
+                library.cell_set("address", library.call_method(builder.use("cursor"), "u32")),
             ),
-            library.m(builder.use("cursor"), "seek", builder.use("extended_end")),
+            library.call_method(builder.use("cursor"), "seek", builder.use("extended_end")),
         ]
         standard = [
             library.if_(opcode_is(LNS_COPY), *emit(False), module_builder.return_label("opcode")),
             library.if_(
                 opcode_is(LNS_ADVANCE_PC),
-                library.cset(
+                library.cell_set(
                     "address",
                     library.add(
-                        library.cv("address"),
+                        library.cell_value("address"),
                         module_builder.operator_mul(
-                            library.m(builder.use("cursor"), "uleb"), builder.use("minimum_instruction_length")
+                            library.call_method(builder.use("cursor"), "uleb"),
+                            builder.use("minimum_instruction_length"),
                         ),
                     ),
                 ),
@@ -646,20 +676,22 @@ def _line_rows(library):
             ),
             library.if_(
                 opcode_is(LNS_ADVANCE_LINE),
-                library.cset("line", library.add(library.cv("line"), library.m(builder.use("cursor"), "sleb"))),
+                library.cell_set(
+                    "line", library.add(library.cell_value("line"), library.call_method(builder.use("cursor"), "sleb"))
+                ),
                 module_builder.return_label("opcode"),
             ),
             library.if_(
                 opcode_is(LNS_SET_FILE),
-                library.cset("file", library.m(builder.use("cursor"), "uleb")),
+                library.cell_set("file", library.call_method(builder.use("cursor"), "uleb")),
                 module_builder.return_label("opcode"),
             ),
             library.if_(
                 opcode_is(LNS_CONST_ADD_PC),
-                library.cset(
+                library.cell_set(
                     "address",
                     library.add(
-                        library.cv("address"),
+                        library.cell_value("address"),
                         module_builder.operator_mul(
                             module_builder.operator_div(
                                 library.sub(library.int_(255), builder.use("opcode_base")), builder.use("line_range")
@@ -672,14 +704,17 @@ def _line_rows(library):
             ),
             library.if_(
                 opcode_is(LNS_FIXED_ADVANCE_PC),
-                library.cset("address", library.add(library.cv("address"), library.m(builder.use("cursor"), "u16"))),
+                library.cell_set(
+                    "address",
+                    library.add(library.cell_value("address"), library.call_method(builder.use("cursor"), "u16")),
+                ),
                 module_builder.return_label("opcode"),
             ),
             # any other standard opcode: its operands (ULEB128s) skipped
             library.range_(
                 library.get(builder.use("standard_lengths"), library.sub(builder.use("opcode"), library.int_(1))),
                 "operand",
-                library.drop(library.m(builder.use("cursor"), "uleb")),
+                library.drop(library.call_method(builder.use("cursor"), "uleb")),
             ),
         ]
         return module_builder.labeled(
@@ -687,7 +722,9 @@ def _line_rows(library):
             module_builder.loop(
                 builder.sequence(
                     library.if_(
-                        library.not_(library.lt(library.g(builder.use("cursor"), "position"), builder.use("unit_end"))),
+                        library.not_(
+                            library.less(library.accessor(builder.use("cursor"), "position"), builder.use("unit_end"))
+                        ),
                         module_builder.return_label("program"),
                     ),
                     read_u8("opcode"),
@@ -695,12 +732,12 @@ def _line_rows(library):
                         "opcode",
                         builder.sequence(
                             library.if_(
-                                library.not_(library.lt(builder.use("opcode"), builder.use("opcode_base"))),
+                                library.not_(library.less(builder.use("opcode"), builder.use("opcode_base"))),
                                 *special,
                                 module_builder.return_label("opcode"),
                             ),
                             library.if_(
-                                library.eq(builder.use("opcode"), library.int_(0)),
+                                library.equal(builder.use("opcode"), library.int_(0)),
                                 *extended,
                                 module_builder.return_label("opcode"),
                             ),
@@ -713,40 +750,41 @@ def _line_rows(library):
 
     def unit():
         return [
-            builder.let("unit_length", library.m(builder.use("cursor"), "u32")),
+            builder.let("unit_length", library.call_method(builder.use("cursor"), "u32")),
             library.if_(
-                library.eq(builder.use("unit_length"), library.int_(-1)), library.panic("a DWARF64 line table")
+                library.equal(builder.use("unit_length"), library.int_(-1)), library.panic("a DWARF64 line table")
             ),
             builder.let(
-                "unit_end", library.add(library.g(builder.use("cursor"), "position"), builder.use("unit_length"))
+                "unit_end", library.add(library.accessor(builder.use("cursor"), "position"), builder.use("unit_length"))
             ),
-            builder.let("version", library.m(builder.use("cursor"), "u16")),
+            builder.let("version", library.call_method(builder.use("cursor"), "u16")),
             library.if_(
-                library.ne(builder.use("version"), library.int_(5)),
-                library.panic("a line table of version ", library.to_s(builder.use("version"))),
+                library.not_equal(builder.use("version"), library.int_(5)),
+                library.panic("a line table of version ", library.to_string(builder.use("version"))),
             ),
             read_u8("address_size"),
             library.if_(
-                library.ne(builder.use("address_size"), library.int_(4)),
+                library.not_equal(builder.use("address_size"), library.int_(4)),
                 library.panic("a line table with addresses not 4 bytes"),
             ),
             read_u8("segment_selector_size"),
-            builder.let("header_length", library.m(builder.use("cursor"), "u32")),
+            builder.let("header_length", library.call_method(builder.use("cursor"), "u32")),
             builder.let(
-                "program_start", library.add(library.g(builder.use("cursor"), "position"), builder.use("header_length"))
+                "program_start",
+                library.add(library.accessor(builder.use("cursor"), "position"), builder.use("header_length")),
             ),
             read_u8("minimum_instruction_length"),
             read_u8("maximum_operations_per_instruction"),
             library.if_(
-                library.ne(builder.use("maximum_operations_per_instruction"), library.int_(1)),
+                library.not_equal(builder.use("maximum_operations_per_instruction"), library.int_(1)),
                 library.panic("a line table of VLIW instructions"),
             ),
             read_u8("default_is_stmt"),
             read_u8("line_base_unsigned"),
             builder.let(
                 "line_base",
-                library.cond(
-                    library.lt(builder.use("line_base_unsigned"), library.int_(128)),
+                library.if_value(
+                    library.less(builder.use("line_base_unsigned"), library.int_(128)),
                     builder.use("line_base_unsigned"),
                     library.sub(builder.use("line_base_unsigned"), library.int_(256)),
                 ),
@@ -757,21 +795,30 @@ def _line_rows(library):
             library.range_(
                 library.sub(builder.use("opcode_base"), library.int_(1)),
                 "i",
-                library.push(builder.use("standard_lengths"), library.m(builder.use("cursor"), "u8")),
+                library.push(builder.use("standard_lengths"), library.call_method(builder.use("cursor"), "u8")),
             ),
-            library.drop(library.call("entries", builder.tuple(builder.use("cursor"), library.a(0), library.a(1)))),
+            library.drop(
+                library.call(
+                    "entries",
+                    builder.tuple(builder.use("cursor"), library.argument_element(0), library.argument_element(1)),
+                )
+            ),
             builder.let(
-                "files", library.call("entries", builder.tuple(builder.use("cursor"), library.a(0), library.a(1)))
+                "files",
+                library.call(
+                    "entries",
+                    builder.tuple(builder.use("cursor"), library.argument_element(0), library.argument_element(1)),
+                ),
             ),
-            library.m(builder.use("cursor"), "seek", builder.use("program_start")),
+            library.call_method(builder.use("cursor"), "seek", builder.use("program_start")),
             library.cell("address", library.int_(0)),
             library.cell("file", library.int_(1)),
             library.cell("line", library.int_(1)),
             program(),
-            library.m(builder.use("cursor"), "seek", builder.use("unit_end")),
+            library.call_method(builder.use("cursor"), "seek", builder.use("unit_end")),
         ]
 
-    library.func(
+    library.function(
         "line_rows",
         ("tup", ("list", "byte"), ("list", "section")),
         ("list", "row"),
@@ -779,11 +826,14 @@ def _line_rows(library):
             builder.let(
                 "section",
                 library.unwrap(
-                    library.call("find", builder.tuple(library.a(1), library.s(".debug_line"))),
+                    library.call("find", builder.tuple(library.argument_element(1), library.string(".debug_line"))),
                     "no .debug_line section",
                 ),
             ),
-            builder.let("cursor", _new_cursor(library, library.a(0), builder.field(builder.use("section"), "content"))),
+            builder.let(
+                "cursor",
+                _new_cursor(library, library.argument_element(0), builder.field(builder.use("section"), "content")),
+            ),
             builder.let("rows", library.new_list("row")),
             module_builder.labeled(
                 "units",
@@ -791,8 +841,8 @@ def _line_rows(library):
                     builder.sequence(
                         library.if_(
                             library.not_(
-                                library.lt(
-                                    library.g(builder.use("cursor"), "position"),
+                                library.less(
+                                    library.accessor(builder.use("cursor"), "position"),
                                     builder.field(builder.use("section"), "end"),
                                 )
                             ),
@@ -802,7 +852,7 @@ def _line_rows(library):
                     )
                 ),
             ),
-            library.ret(builder.use("rows")),
+            library.return_value(builder.use("rows")),
         ],
     )
 
@@ -813,26 +863,28 @@ def _order(library):
     builder, module_builder = library.builder, library.module_builder
 
     def key(name):
-        return library.get(builder.use("arg"), library.get(library.cv("source"), library.cv(name)))
+        return library.get(builder.use("arg"), library.get(library.cell_value("source"), library.cell_value(name)))
 
     def minimum(left, right):
-        return library.cond(library.lt(left, right), left, right)
+        return library.if_value(library.less(left, right), left, right)
 
-    library.func(
+    library.function(
         "order",
         ("list", "int"),
         ("list", "int"),
         lambda: [
-            builder.let("count", library.len_(builder.use("arg"))),
+            builder.let("count", library.length(builder.use("arg"))),
             library.cell("source", library.new_list("int")),
-            library.range_(builder.use("count"), "index", library.push(library.cv("source"), builder.use("index"))),
+            library.range_(
+                builder.use("count"), "index", library.push(library.cell_value("source"), builder.use("index"))
+            ),
             library.cell("width", library.int_(1)),
             module_builder.labeled(
                 "widths",
                 module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.cv("width"), builder.use("count"))),
+                            library.not_(library.less(library.cell_value("width"), builder.use("count"))),
                             module_builder.return_label("widths"),
                         ),
                         builder.let("destination", library.new_list("int")),
@@ -842,26 +894,29 @@ def _order(library):
                             module_builder.loop(
                                 builder.sequence(
                                     library.if_(
-                                        library.not_(library.lt(library.cv("low"), builder.use("count"))),
+                                        library.not_(library.less(library.cell_value("low"), builder.use("count"))),
                                         module_builder.return_label("runs"),
                                     ),
                                     builder.let(
                                         "middle",
                                         minimum(
-                                            library.add(library.cv("low"), library.cv("width")), builder.use("count")
+                                            library.add(library.cell_value("low"), library.cell_value("width")),
+                                            builder.use("count"),
                                         ),
                                     ),
                                     builder.let(
                                         "high",
                                         minimum(
                                             library.add(
-                                                library.cv("low"),
-                                                module_builder.operator_mul(library.cv("width"), library.int_(2)),
+                                                library.cell_value("low"),
+                                                module_builder.operator_mul(
+                                                    library.cell_value("width"), library.int_(2)
+                                                ),
                                             ),
                                             builder.use("count"),
                                         ),
                                     ),
-                                    library.cell("i", library.cv("low")),
+                                    library.cell("i", library.cell_value("low")),
                                     library.cell("j", builder.use("middle")),
                                     module_builder.labeled(
                                         "merge",
@@ -870,18 +925,22 @@ def _order(library):
                                                 library.if_(
                                                     library.not_(
                                                         library.or_(
-                                                            library.lt(library.cv("i"), builder.use("middle")),
-                                                            library.lt(library.cv("j"), builder.use("high")),
+                                                            library.less(
+                                                                library.cell_value("i"), builder.use("middle")
+                                                            ),
+                                                            library.less(library.cell_value("j"), builder.use("high")),
                                                         )
                                                     ),
                                                     module_builder.return_label("merge"),
                                                 ),
-                                                library.ifel(
+                                                library.if_else(
                                                     library.and_(
-                                                        library.lt(library.cv("i"), builder.use("middle")),
+                                                        library.less(library.cell_value("i"), builder.use("middle")),
                                                         library.or_(
                                                             library.not_(
-                                                                library.lt(library.cv("j"), builder.use("high"))
+                                                                library.less(
+                                                                    library.cell_value("j"), builder.use("high")
+                                                                )
                                                             ),
                                                             module_builder.operator_le(key("i"), key("j")),
                                                         ),
@@ -889,35 +948,41 @@ def _order(library):
                                                     [
                                                         library.push(
                                                             builder.use("destination"),
-                                                            library.get(library.cv("source"), library.cv("i")),
+                                                            library.get(
+                                                                library.cell_value("source"), library.cell_value("i")
+                                                            ),
                                                         ),
-                                                        library.cset(
-                                                            "i", library.add(library.cv("i"), library.int_(1))
+                                                        library.cell_set(
+                                                            "i", library.add(library.cell_value("i"), library.int_(1))
                                                         ),
                                                     ],
                                                     [
                                                         library.push(
                                                             builder.use("destination"),
-                                                            library.get(library.cv("source"), library.cv("j")),
+                                                            library.get(
+                                                                library.cell_value("source"), library.cell_value("j")
+                                                            ),
                                                         ),
-                                                        library.cset(
-                                                            "j", library.add(library.cv("j"), library.int_(1))
+                                                        library.cell_set(
+                                                            "j", library.add(library.cell_value("j"), library.int_(1))
                                                         ),
                                                     ],
                                                 ),
                                             )
                                         ),
                                     ),
-                                    library.cset("low", builder.use("high")),
+                                    library.cell_set("low", builder.use("high")),
                                 )
                             ),
                         ),
-                        library.cset("source", builder.use("destination")),
-                        library.cset("width", module_builder.operator_mul(library.cv("width"), library.int_(2))),
+                        library.cell_set("source", builder.use("destination")),
+                        library.cell_set(
+                            "width", module_builder.operator_mul(library.cell_value("width"), library.int_(2))
+                        ),
                     )
                 ),
             ),
-            library.ret(library.cv("source")),
+            library.return_value(library.cell_value("source")),
         ],
     )
 
@@ -928,7 +993,7 @@ def _mappings(library):
     def vlq(value):
         return builder.call(builder.lower(builder.field(builder.use("srcmap"), "vlq")), value)
 
-    library.func(
+    library.function(
         "mappings",
         ("tup", ("list", "row"), "int", "str"),
         "str",
@@ -936,18 +1001,21 @@ def _mappings(library):
             builder.let("keys", library.new_list("int")),
             builder.let("values", library.new_list("int")),
             library.each(
-                library.a(0),
+                library.argument_element(0),
                 "row",
                 library.push(
-                    builder.use("keys"), library.add(library.a(1), builder.field(builder.use("row"), "address"))
+                    builder.use("keys"),
+                    library.add(library.argument_element(1), builder.field(builder.use("row"), "address")),
                 ),
                 library.push(
                     builder.use("values"),
-                    library.cond(
+                    library.if_value(
                         library.or_(
                             builder.field(builder.use("row"), "end"),
-                            library.eq(builder.field(builder.use("row"), "line"), library.int_(0)),
-                            library.not_(library.eq(builder.field(builder.use("row"), "file"), library.a(2))),
+                            library.equal(builder.field(builder.use("row"), "line"), library.int_(0)),
+                            library.not_(
+                                library.equal(builder.field(builder.use("row"), "file"), library.argument_element(2))
+                            ),
                         ),
                         library.int_(-1),
                         library.sub(builder.field(builder.use("row"), "line"), library.int_(1)),
@@ -959,17 +1027,18 @@ def _mappings(library):
             library.cell("previous_address", library.int_(0)),
             library.cell("previous_line", library.int_(0)),
             library.range_(
-                library.len_(builder.use("sorted_indices")),
+                library.length(builder.use("sorted_indices")),
                 "i",
                 builder.let("at", library.get(builder.use("sorted_indices"), builder.use("i"))),
                 builder.let("address", library.get(builder.use("keys"), builder.use("at"))),
                 # the last row at an address is the one kept: the next in order has another address
                 library.if_(
                     library.or_(
-                        library.eq(
-                            library.add(builder.use("i"), library.int_(1)), library.len_(builder.use("sorted_indices"))
+                        library.equal(
+                            library.add(builder.use("i"), library.int_(1)),
+                            library.length(builder.use("sorted_indices")),
                         ),
-                        library.ne(
+                        library.not_equal(
                             library.get(
                                 builder.use("keys"),
                                 library.get(
@@ -980,27 +1049,29 @@ def _mappings(library):
                         ),
                     ),
                     builder.let("value", library.get(builder.use("values"), builder.use("at"))),
-                    builder.let("column", vlq(library.sub(builder.use("address"), library.cv("previous_address")))),
-                    library.cset("previous_address", builder.use("address")),
-                    library.ifel(
-                        library.lt(builder.use("value"), library.int_(0)),
+                    builder.let(
+                        "column", vlq(library.sub(builder.use("address"), library.cell_value("previous_address")))
+                    ),
+                    library.cell_set("previous_address", builder.use("address")),
+                    library.if_else(
+                        library.less(builder.use("value"), library.int_(0)),
                         [library.push(builder.use("segments"), builder.use("column"))],
                         [
                             library.push(
                                 builder.use("segments"),
-                                library.cat(
+                                library.concatenate(
                                     builder.use("column"),
                                     "A",
-                                    vlq(library.sub(builder.use("value"), library.cv("previous_line"))),
+                                    vlq(library.sub(builder.use("value"), library.cell_value("previous_line"))),
                                     "A",
                                 ),
                             ),
-                            library.cset("previous_line", builder.use("value")),
+                            library.cell_set("previous_line", builder.use("value")),
                         ],
                     ),
                 ),
             ),
-            library.ret(library.join(builder.use("segments"), ",")),
+            library.return_value(library.join(builder.use("segments"), ",")),
         ],
     )
 
@@ -1011,25 +1082,29 @@ def _strip(library):
     def copy(destination, source):
         return library.each(source, "copied_byte", library.push(destination, builder.use("copied_byte")))
 
-    library.func(
+    library.function(
         "strip",
         ("tup", ("list", "byte"), ("list", "section"), "str"),
         ("list", "byte"),
         lambda: [
             builder.let("out", library.new_list("byte")),
             library.range_(
-                library.int_(8), "i", library.push(builder.use("out"), library.get(library.a(0), builder.use("i")))
+                library.int_(8),
+                "i",
+                library.push(builder.use("out"), library.get(library.argument_element(0), builder.use("i"))),
             ),
             library.each(
-                library.a(1),
+                library.argument_element(1),
                 "section",
                 library.if_(
                     library.not_(
                         library.and_(
-                            library.eq(builder.field(builder.use("section"), "id"), library.int_(0)),
+                            library.equal(builder.field(builder.use("section"), "id"), library.int_(0)),
                             library.call(
                                 "has_prefix",
-                                builder.tuple(builder.field(builder.use("section"), "name"), library.s(DEBUG_PREFIX)),
+                                builder.tuple(
+                                    builder.field(builder.use("section"), "name"), library.string(DEBUG_PREFIX)
+                                ),
                             ),
                         )
                     ),
@@ -1041,24 +1116,24 @@ def _strip(library):
                         library.push(
                             builder.use("out"),
                             library.get(
-                                library.a(0),
+                                library.argument_element(0),
                                 library.add(builder.field(builder.use("section"), "start"), builder.use("i")),
                             ),
                         ),
                     ),
                 ),
             ),
-            builder.let("name_bytes", builder.call(module_builder.eval_str_utf8(), library.s(URL_SECTION))),
-            builder.let("url_bytes", builder.call(module_builder.eval_str_utf8(), library.a(2))),
+            builder.let("name_bytes", builder.call(module_builder.eval_str_utf8(), library.string(URL_SECTION))),
+            builder.let("url_bytes", builder.call(module_builder.eval_str_utf8(), library.argument_element(2))),
             builder.let("payload", library.new_list("byte")),
-            library.call("put_uleb", builder.tuple(builder.use("payload"), library.len_(builder.use("name_bytes")))),
+            library.call("put_uleb", builder.tuple(builder.use("payload"), library.length(builder.use("name_bytes")))),
             copy(builder.use("payload"), builder.use("name_bytes")),
-            library.call("put_uleb", builder.tuple(builder.use("payload"), library.len_(builder.use("url_bytes")))),
+            library.call("put_uleb", builder.tuple(builder.use("payload"), library.length(builder.use("url_bytes")))),
             copy(builder.use("payload"), builder.use("url_bytes")),
             library.push(builder.use("out"), library.call("byte", library.int_(0))),
-            library.call("put_uleb", builder.tuple(builder.use("out"), library.len_(builder.use("payload")))),
+            library.call("put_uleb", builder.tuple(builder.use("out"), library.length(builder.use("payload")))),
             copy(builder.use("out"), builder.use("payload")),
-            library.ret(builder.use("out")),
+            library.return_value(builder.use("out")),
         ],
     )
 
@@ -1067,7 +1142,7 @@ def _build(library):
     builder = library.builder
     library.record("input", [("wasm", ("list", "byte")), ("source", "str"), ("url", "str")])
     library.record("built", [("wasm", ("list", "byte")), ("map", "str")])
-    library.func(
+    library.function(
         "code",
         ("list", "section"),
         "int",
@@ -1076,14 +1151,14 @@ def _build(library):
                 builder.use("arg"),
                 "section",
                 library.if_(
-                    library.eq(builder.field(builder.use("section"), "id"), library.int_(SECTION_CODE)),
-                    library.ret(builder.field(builder.use("section"), "payload")),
+                    library.equal(builder.field(builder.use("section"), "id"), library.int_(SECTION_CODE)),
+                    library.return_value(builder.field(builder.use("section"), "payload")),
                 ),
             ),
             library.panic("no code section"),
         ],
     )
-    library.func(
+    library.function(
         "build",
         "input",
         "built",
@@ -1100,8 +1175,8 @@ def _build(library):
                     ),
                 ),
             ),
-            library.ret(
-                library.mk(
+            library.return_value(
+                library.make_record(
                     "built",
                     entry(
                         "wasm",
@@ -1111,7 +1186,7 @@ def _build(library):
                     ),
                     entry(
                         "map",
-                        library.cat(
+                        library.concatenate(
                             '{"version":3,"sources":[',
                             builder.call(builder.eval_builtin("str_to_json"), library.arg("source")),
                             '],"names":[],"mappings":"',
@@ -1129,7 +1204,7 @@ EXPORTS = ["byte", "sections", "line_rows", "mappings", "strip", "build"]
 
 
 def module(builder):
-    library = Lib(builder, "srcmap_wasm")
+    library = Library(builder, "srcmap_wasm")
     _cursor(library)
     _helpers(library)
     _sections(library)
@@ -1144,8 +1219,8 @@ def module(builder):
     top.append(
         builder.return_(
             builder.record(
-                entry("input_t", builder.field(builder.use("R_input"), "type")),
-                *[entry(name, builder.field(builder.use("F_" + name), "func")) for name in EXPORTS],
+                entry("input_t", builder.field(builder.use("record_input"), "type")),
+                *[entry(name, builder.field(builder.use("function_" + name), "func")) for name in EXPORTS],
             )
         )
     )

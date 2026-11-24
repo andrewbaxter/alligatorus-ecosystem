@@ -2,17 +2,18 @@
 `SourceBuilder` and the helpers every dialect needs (byte-wise string order, quoting, hex, token lists, sorted keyed
 lists, error collection).
 
-A `Lib` collects the declarations of one definition set and emits them in an order the compiler accepts: every type is
-declared (records, unions, objects, interfaces) and every function declared before any body is defined, so bodies may
+A `Library` collects the declarations of one definition set and emits them in an order the compiler accepts: every type
+is declared (records, unions, objects, interfaces) and every function declared before any body is defined, so bodies may
 refer to anything; record fields, union variants, object fields and interface methods follow, then the bodies.
 
-Names: the definition set is bound as `definer`; a record `x` as `R_x`, a union `U_x` (its variants `V_x_<tag>`), an
-object `O_x`, an interface `I_x`, a function `F_x` (its value `F_x.func`). Type specs (`type_`) are strings naming a
-primitive (`str`, `int`, `long`, `bool`, `double`, `float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the
-empty tuple, a declared name, or tuples `("list", s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
+Names: the definition set is bound as `definer`; a record `x` as `record_x`, a union `union_x` (its variants
+`variant_x_<tag>`), an object `object_x`, an interface `interface_x`, a function `function_x` (its value
+`function_x.func`). Type specs (`type_`) are strings naming a primitive (`str`, `int`, `long`, `bool`, `double`,
+`float`, `short`, `uint`, `ubyte`, `byte`, `unique`), `()` for the empty tuple, a declared name, or tuples `("list",
+s)`, `("opt", s)`, `("map", k, v)`, `("tup", s...)`.
 
-Bodies are labeled `method`: a value leaves a body only by `library.ret(value)` (a bare `return` leaves the innermost
-sequence).
+Bodies are labeled `method`: a value leaves a body only by `library.return_value(value)` (a bare `return` leaves the
+innermost sequence).
 """
 
 from ..eco_mb import entry
@@ -35,7 +36,7 @@ PRIMITIVES = {
 }
 
 
-class Lib:
+class Library:
     def __init__(self, builder, prefix):
         self.builder = builder
         self.module_builder = builder.module_builder
@@ -61,14 +62,14 @@ class Lib:
         self._declare(name, "record")
         self.declaration_types.append(
             builder.let(
-                "R_" + name,
+                "record_" + name,
                 builder.call_method(builder.use("definer"), "record", builder.string(self.prefix + " " + name)),
             )
         )
         self.shapes.append(
             lambda: [
                 builder.call_method(
-                    builder.use("R_" + name),
+                    builder.use("record_" + name),
                     "impl",
                     builder.record(*[entry(field_name, self.type_(field_spec)) for field_name, field_spec in fields]),
                 )
@@ -80,7 +81,7 @@ class Lib:
         builder = self.builder
         self._declare(name, "union")
         self.declaration_types.append(
-            builder.let("U_" + name, builder.call_method_no_argument(builder.use("definer"), "union"))
+            builder.let("union_" + name, builder.call_method_no_argument(builder.use("definer"), "union"))
         )
 
         def shape():
@@ -89,9 +90,9 @@ class Lib:
                 payload = builder.tuple() if spec is None else self.type_(spec)
                 out.append(
                     builder.let(
-                        "V_" + name + "_" + tag,
+                        "variant_" + name + "_" + tag,
                         builder.call_method(
-                            builder.use("U_" + name),
+                            builder.use("union_" + name),
                             "variant",
                             builder.record(entry("tag", builder.string(tag)), entry("type_ref", payload)),
                         ),
@@ -104,18 +105,18 @@ class Lib:
     def enum(self, name, tags):
         self.union(name, [(tag, None) for tag in tags])
 
-    def obj(self, name, fields, getters=True, getter_prefix=""):
+    def object(self, name, fields, getters=True, getter_prefix=""):
         """An object over a record of `fields` (name, spec) pairs; `getters`: True for an accessor method per field
         (named like it, after `getter_prefix`), or a list of the fields that get one."""
         builder = self.builder
         self._declare(name, "object")
         self.declaration_types.append(
-            builder.let("O_" + name, builder.define_object(builder.use("definer"), self.prefix + " " + name))
+            builder.let("object_" + name, builder.define_object(builder.use("definer"), self.prefix + " " + name))
         )
         self.shapes.append(
             lambda: [
                 builder.object_implementation(
-                    builder.use("O_" + name),
+                    builder.use("object_" + name),
                     builder.record(*[entry(field_name, self.type_(field_spec)) for field_name, field_spec in fields]),
                 )
             ]
@@ -128,7 +129,7 @@ class Lib:
                 getter_prefix + field_name,
                 "()",
                 specs[field_name],
-                lambda field_name=field_name: [self.ret(self.inner(field_name))],
+                lambda field_name=field_name: [self.return_value(self.inner(field_name))],
             )
 
     def interface(self, name, methods):
@@ -136,16 +137,16 @@ class Lib:
         builder = self.builder
         self._declare(name, "iface")
         self.declaration_types.append(
-            builder.let("I_" + name, builder.call_method_no_argument(builder.use("definer"), "interface"))
+            builder.let("interface_" + name, builder.call_method_no_argument(builder.use("definer"), "interface"))
         )
-        self.declaration_types.append(builder.interface_implementation(builder.use("I_" + name), False))
+        self.declaration_types.append(builder.interface_implementation(builder.use("interface_" + name), False))
 
         def shape():
             out = []
             for method_name, argument, result in methods:
                 out.append(
                     builder.call_method(
-                        builder.use("I_" + name),
+                        builder.use("interface_" + name),
                         "func",
                         builder.record(
                             entry("name", builder.string(method_name)),
@@ -159,18 +160,18 @@ class Lib:
 
         self.shapes.append(shape)
 
-    def func(self, name, argument, result, body):
+    def function(self, name, argument, result, body):
         """A function of the set; `body()` yields the body statements; `result` None for one yielding nothing."""
         builder = self.builder
         if name in self.functions:
             raise ValueError("duplicate function " + name)
         self.functions[name] = True
         self.declaration_functions.append(
-            builder.let("F_" + name, builder.define_function(builder.use("definer"), self.prefix + "." + name))
+            builder.let("function_" + name, builder.define_function(builder.use("definer"), self.prefix + "." + name))
         )
         self.bodies.append(
             lambda: builder.function_implementation(
-                builder.use("F_" + name),
+                builder.use("function_" + name),
                 self.type_(argument),
                 self._return_type(result),
                 builder.option_type_none(),
@@ -182,7 +183,7 @@ class Lib:
         builder = self.builder
         self.bodies.append(
             lambda: builder.method_implementation(
-                builder.use("O_" + object_name),
+                builder.use("object_" + object_name),
                 name,
                 self.type_(argument),
                 self._return_type(result),
@@ -196,7 +197,7 @@ class Lib:
         builder = self.builder
         self.bodies.append(
             lambda: builder.implement_interface(
-                builder.use("O_" + object_name),
+                builder.use("object_" + object_name),
                 self.type_(interface),
                 *[(method_name, self.body(*body())) for method_name, body in methods],
             )
@@ -240,13 +241,13 @@ class Lib:
             return PRIMITIVES[spec](module_builder)
         kind = self.kinds.get(spec)
         if kind == "record":
-            type_expr = builder.field(builder.use("R_" + spec), "type")
+            type_expr = builder.field(builder.use("record_" + spec), "type")
         elif kind == "union":
-            type_expr = builder.field(builder.use("U_" + spec), "type")
+            type_expr = builder.field(builder.use("union_" + spec), "type")
         elif kind == "object":
-            type_expr = builder.field(builder.use("O_" + spec), "type")
+            type_expr = builder.field(builder.use("object_" + spec), "type")
         elif kind == "iface":
-            type_expr = builder.field(builder.use("I_" + spec), "type")
+            type_expr = builder.field(builder.use("interface_" + spec), "type")
         else:
             raise ValueError("unknown type spec " + repr(spec))
         return builder.lower(type_expr) if lowered else type_expr
@@ -259,10 +260,10 @@ class Lib:
     def body(self, *statements):
         return self.module_builder.labeled("method", self.builder.sequence(*statements))
 
-    def ret(self, value):
+    def return_value(self, value):
         return self.module_builder.return_to("method", value)
 
-    def ret0(self):
+    def return_nothing(self):
         return self.module_builder.return_label("method")
 
     def label(self, stem):
@@ -275,7 +276,7 @@ class Lib:
     def arg(self, *fields):
         return self.builder.field(self.builder.use("arg"), *fields)
 
-    def a(self, i):
+    def argument_element(self, i):
         """Element `i` of a tuple argument."""
         return self.module_builder.field(self.builder.use("arg"), self.builder.number(i))
 
@@ -283,46 +284,46 @@ class Lib:
         return self.module_builder.field(tuple_, self.builder.number(i))
 
     def function_value(self, name):
-        return self.builder.lower(self.builder.field(self.builder.use("F_" + name), "func"))
+        return self.builder.lower(self.builder.field(self.builder.use("function_" + name), "func"))
 
     def call(self, name, argument=None):
         return self.builder.call(self.function_value(name), self.builder.tuple() if argument is None else argument)
 
     def new(self, object_name, *pairs):
         return self.builder.call(
-            self.builder.lower(self.builder.field(self.builder.use("O_" + object_name), "new")),
+            self.builder.lower(self.builder.field(self.builder.use("object_" + object_name), "new")),
             self.builder.record(*pairs),
         )
 
-    def mk(self, record_name, *pairs):
+    def make_record(self, record_name, *pairs):
         return self.module_builder.as_(self.builder.record(*pairs), self.type_lowered(record_name))
 
     def variant(self, union, tag, payload=None):
         builder = self.builder
         return self.module_builder.as_(
             builder.call(
-                builder.lower(builder.use("V_" + union + "_" + tag)),
+                builder.lower(builder.use("variant_" + union + "_" + tag)),
                 builder.tuple() if payload is None else payload,
             ),
             self.type_lowered(union),
         )
 
-    def g(self, value, field):
+    def accessor(self, value, field):
         """The accessor `field` of the object `value`."""
         return self.builder.call_method_no_argument(value, field)
 
-    def m(self, value, method, argument=None):
+    def call_method(self, value, method, argument=None):
         return self.builder.call_method(value, method, self.builder.tuple() if argument is None else argument)
 
     def as_type(self, value, spec):
         """`value` as the (interface or option) type `spec`, inside a body."""
         return self.module_builder.as_(value, self.type_lowered(spec))
 
-    def s(self, text):
+    def string(self, text):
         return self.builder.string_constant(text)
 
-    def cat(self, *parts):
-        return self.builder.concatenate(*[self.s(part) if isinstance(part, str) else part for part in parts])
+    def concatenate(self, *parts):
+        return self.builder.concatenate(*[self.string(part) if isinstance(part, str) else part for part in parts])
 
     def true(self):
         return self.module_builder.as_(self.builder.boolean(True), self.module_builder.types_bool())
@@ -349,16 +350,16 @@ class Lib:
         return self.builder.option_none(self.type_lowered(spec))
 
     def cell(self, name, initial):
-        """A mutable local: read `library.cv(name)`, write `library.cset(name, value)`."""
+        """A mutable local: read `library.cell_value(name)`, write `library.cell_set(name, value)`."""
         return self.builder.let(name, self.builder.record(entry("value", initial)))
 
-    def cv(self, name):
+    def cell_value(self, name):
         return self.builder.field(self.builder.use(name), "value")
 
-    def cset(self, name, value):
-        return self.module_builder.set(self.cv(name), value)
+    def cell_set(self, name, value):
+        return self.module_builder.set(self.cell_value(name), value)
 
-    def len_(self, list_):
+    def length(self, list_):
         return self.builder.field(list_, "len")
 
     def get(self, list_, i):
@@ -376,13 +377,13 @@ class Lib:
     def sub(self, left, right):
         return self.module_builder.operator_sub(left, right)
 
-    def eq(self, left, right):
+    def equal(self, left, right):
         return self.builder.equal(left, right)
 
-    def ne(self, left, right):
+    def not_equal(self, left, right):
         return self.module_builder.operator_ne(left, right)
 
-    def lt(self, left, right):
+    def less(self, left, right):
         return self.module_builder.operator_lt(left, right)
 
     def not_(self, value):
@@ -405,11 +406,11 @@ class Lib:
     def if_(self, condition, *then):
         return self.builder.if_only(condition, self.builder.sequence(*then))
 
-    def ifel(self, condition, then, else_):
+    def if_else(self, condition, then, else_):
         """A statement `if` with both arms (lists of statements)."""
         return self.builder.if_else(condition, self.builder.sequence(*then), self.builder.sequence(*else_))
 
-    def cond(self, condition, then, else_):
+    def if_value(self, condition, then, else_):
         """A value `if`."""
         return self.builder.if_else(condition, then, else_)
 
@@ -419,19 +420,19 @@ class Lib:
     def range_(self, count, name, *statements):
         """`for name in 0..count` (`count` an int)."""
         builder = self.builder
-        label = self.label("rng")
+        label = self.label("range")
         return builder.sequence(
-            self.cell(name + "_c", self.int_(0)),
+            self.cell(name + "_counter", self.int_(0)),
             self.module_builder.labeled(
                 label,
                 self.module_builder.loop(
                     builder.sequence(
                         self.if_(
-                            self.not_(self.lt(self.cv(name + "_c"), count)),
+                            self.not_(self.less(self.cell_value(name + "_counter"), count)),
                             self.module_builder.return_label(label),
                         ),
-                        builder.let(name, self.cv(name + "_c")),
-                        self.cset(name + "_c", self.add(self.cv(name + "_c"), self.int_(1))),
+                        builder.let(name, self.cell_value(name + "_counter")),
+                        self.cell_set(name + "_counter", self.add(self.cell_value(name + "_counter"), self.int_(1))),
                         *statements,
                     )
                 ),
@@ -453,17 +454,17 @@ class Lib:
         return self.is_tag(value, ["some"])
 
     def unwrap(self, value, what):
-        binding = self.label("u")
+        binding = self.label("unwrap")
         return self.builder.match_of(
             value,
             binding,
             None,
             ("some", self.builder.use(binding)),
-            ("none", self.module_builder.panic(self.cat(self.prefix + ": " + what))),
+            ("none", self.module_builder.panic(self.concatenate(self.prefix + ": " + what))),
         )
 
     def panic(self, *parts):
-        return self.module_builder.panic(self.cat(self.prefix + ": ", *parts))
+        return self.module_builder.panic(self.concatenate(self.prefix + ": ", *parts))
 
     def drop(self, value):
         """`value` evaluated as a statement, its value discarded."""
@@ -472,7 +473,7 @@ class Lib:
     def log(self, value):
         return self.builder.call(self.module_builder.log(), value)
 
-    def to_s(self, value):
+    def to_string(self, value):
         return self.builder.to_string(value)
 
     def join(self, list_, separator):
@@ -496,80 +497,85 @@ def string_functions(library):
     def byte_to_int(value):
         return module_builder.as_(value, module_builder.types_int())
 
-    library.func(
+    library.function(
         "string_less",
         ("tup", "str", "str"),
         "bool",
         lambda: [
-            builder.let("left_bytes", builder.call(module_builder.eval_str_utf8(), library.a(0))),
-            builder.let("right_bytes", builder.call(module_builder.eval_str_utf8(), library.a(1))),
+            builder.let("left_bytes", builder.call(module_builder.eval_str_utf8(), library.argument_element(0))),
+            builder.let("right_bytes", builder.call(module_builder.eval_str_utf8(), library.argument_element(1))),
             library.cell("i", library.int_(0)),
             library.each(
                 builder.use("left_bytes"),
                 "left_byte",
                 library.if_(
-                    library.not_(library.lt(library.cv("i"), library.len_(builder.use("right_bytes")))),
-                    library.ret(library.false()),
+                    library.not_(library.less(library.cell_value("i"), library.length(builder.use("right_bytes")))),
+                    library.return_value(library.false()),
                 ),
-                builder.let("right_int", byte_to_int(library.get(builder.use("right_bytes"), library.cv("i")))),
+                builder.let("right_int", byte_to_int(library.get(builder.use("right_bytes"), library.cell_value("i")))),
                 builder.let("left_int", byte_to_int(builder.use("left_byte"))),
                 # bytes are signed: order them as unsigned
                 builder.let(
                     "left_unsigned",
-                    library.cond(
-                        library.lt(builder.use("left_int"), library.int_(0)),
+                    library.if_value(
+                        library.less(builder.use("left_int"), library.int_(0)),
                         library.add(builder.use("left_int"), library.int_(256)),
                         builder.use("left_int"),
                     ),
                 ),
                 builder.let(
                     "right_unsigned",
-                    library.cond(
-                        library.lt(builder.use("right_int"), library.int_(0)),
+                    library.if_value(
+                        library.less(builder.use("right_int"), library.int_(0)),
                         library.add(builder.use("right_int"), library.int_(256)),
                         builder.use("right_int"),
                     ),
                 ),
                 library.if_(
-                    library.lt(builder.use("left_unsigned"), builder.use("right_unsigned")), library.ret(library.true())
+                    library.less(builder.use("left_unsigned"), builder.use("right_unsigned")),
+                    library.return_value(library.true()),
                 ),
                 library.if_(
-                    library.lt(builder.use("right_unsigned"), builder.use("left_unsigned")),
-                    library.ret(library.false()),
+                    library.less(builder.use("right_unsigned"), builder.use("left_unsigned")),
+                    library.return_value(library.false()),
                 ),
-                library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
             ),
-            library.ret(library.lt(library.cv("i"), library.len_(builder.use("right_bytes")))),
+            library.return_value(library.less(library.cell_value("i"), library.length(builder.use("right_bytes")))),
         ],
     )
-    library.func(
+    library.function(
         "utf8",
         ("list", "byte"),
         "str",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.unwrap(
                     builder.call(builder.eval_builtin("str_from_utf8"), builder.use("arg")), "bytes are not UTF-8"
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "string_replace",
         ("tup", "str", "str", "str"),
         "str",
         lambda: [
             builder.let(
                 "from",
-                byte_to_int(library.get(builder.call(module_builder.eval_str_utf8(), library.a(1)), library.int_(0))),
+                byte_to_int(
+                    library.get(
+                        builder.call(module_builder.eval_str_utf8(), library.argument_element(1)), library.int_(0)
+                    )
+                ),
             ),
-            builder.let("to", builder.call(module_builder.eval_str_utf8(), library.a(2))),
+            builder.let("to", builder.call(module_builder.eval_str_utf8(), library.argument_element(2))),
             builder.let("out", builder.list_new(module_builder.types_byte())),
             library.each(
-                builder.call(module_builder.eval_str_utf8(), library.a(0)),
+                builder.call(module_builder.eval_str_utf8(), library.argument_element(0)),
                 "byte",
-                library.ifel(
-                    library.eq(byte_to_int(builder.use("byte")), builder.use("from")),
+                library.if_else(
+                    library.equal(byte_to_int(builder.use("byte")), builder.use("from")),
                     [
                         library.each(
                             builder.use("to"),
@@ -580,11 +586,11 @@ def string_functions(library):
                     [library.push(builder.use("out"), builder.use("byte"))],
                 ),
             ),
-            library.ret(library.call("utf8", builder.use("out"))),
+            library.return_value(library.call("utf8", builder.use("out"))),
         ],
     )
     digits = "0123456789abcdef"
-    library.func(
+    library.function(
         "bytes_hex",
         ("list", "ubyte"),
         "str",
@@ -608,7 +614,7 @@ def string_functions(library):
                     ),
                 ),
             ),
-            library.ret(library.call("utf8", builder.use("out"))),
+            library.return_value(library.call("utf8", builder.use("out"))),
         ],
     )
 
@@ -624,22 +630,23 @@ STRING_DEBUG_ESCAPES = [("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("\r", "\\r
 def string_debug_function(library):
     """`string_debug(s)`: Rust's `{:?}` of a string (needs `string_functions`' `string_replace`)."""
     builder = library.builder
-    library.func(
+    library.function(
         "string_debug",
         "str",
         "str",
         lambda: [
             library.cell("escaped", builder.use("arg")),
             *[
-                library.cset(
+                library.cell_set(
                     "escaped",
                     library.call(
-                        "string_replace", builder.tuple(library.cv("escaped"), library.s(character), library.s(escape))
+                        "string_replace",
+                        builder.tuple(library.cell_value("escaped"), library.string(character), library.string(escape)),
                     ),
                 )
                 for character, escape in STRING_DEBUG_ESCAPES
             ],
-            library.ret(library.cat('"', library.cv("escaped"), '"')),
+            library.return_value(library.concatenate('"', library.cell_value("escaped"), '"')),
         ],
     )
 
@@ -648,14 +655,14 @@ def tokens_object(library, quote, escape_quote):
     """`tokens`: the crate's `Tokens`, text built from pieces separated by single spaces. `s(text)` appends a piece,
     `id(name)` a quoted identifier (the quote doubled inside when `escape_quote`), `text(())` the text."""
     builder = library.builder
-    library.obj("tokens", [("parts", ("list", "str")), ("started", "bool")], getters=False)
+    library.object("tokens", [("parts", ("list", "str")), ("started", "bool")], getters=False)
 
     def separator():
-        return library.if_(library.inner("started"), library.push(library.inner("parts"), library.s(" ")))
+        return library.if_(library.inner("started"), library.push(library.inner("parts"), library.string(" ")))
 
     def mark(text):
         return library.if_(
-            library.not_(library.eq(text, library.s(""))),
+            library.not_(library.equal(text, library.string(""))),
             builder.module_builder.set(library.inner("started"), library.true()),
         )
 
@@ -670,7 +677,8 @@ def tokens_object(library, quote, escape_quote):
     def quoted():
         if escape_quote:
             return library.call(
-                "string_replace", builder.tuple(builder.use("arg"), library.s(quote), library.s(quote + quote))
+                "string_replace",
+                builder.tuple(builder.use("arg"), library.string(quote), library.string(quote + quote)),
             )
         return builder.use("arg")
 
@@ -681,19 +689,21 @@ def tokens_object(library, quote, escape_quote):
         None,
         lambda: [
             separator(),
-            library.push(library.inner("parts"), library.s(quote)),
+            library.push(library.inner("parts"), library.string(quote)),
             library.push(library.inner("parts"), quoted()),
-            library.push(library.inner("parts"), library.s(quote)),
+            library.push(library.inner("parts"), library.string(quote)),
             builder.module_builder.set(library.inner("started"), library.true()),
         ],
     )
-    library.method("tokens", "text", "()", "str", lambda: [library.ret(library.join(library.inner("parts"), ""))])
-    library.func(
+    library.method(
+        "tokens", "text", "()", "str", lambda: [library.return_value(library.join(library.inner("parts"), ""))]
+    )
+    library.function(
         "tokens_new",
         "()",
         "tokens",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.new("tokens", entry("parts", library.new_list("str")), entry("started", library.false()))
             )
         ],
@@ -707,43 +717,53 @@ def new_tokens(library):
 
 def tokens_push(library, tokens, piece):
     """`tokens.s(piece)`, `piece` a string or an expr."""
-    return library.m(tokens, "s", library.s(piece) if isinstance(piece, str) else piece)
+    return library.call_method(tokens, "s", library.string(piece) if isinstance(piece, str) else piece)
 
 
 def tokens_push_identifier(library, tokens, identifier):
     """`tokens.id(identifier)`, `identifier` a string or an expr."""
-    return library.m(tokens, "id", library.s(identifier) if isinstance(identifier, str) else identifier)
+    return library.call_method(tokens, "id", library.string(identifier) if isinstance(identifier, str) else identifier)
 
 
 def text(library, tokens):
-    return library.m(tokens, "text")
+    return library.call_method(tokens, "text")
 
 
 def errors_object(library):
     """`errs`: the crate's `Errs`, collected error messages, each `PATH -- message` (path segments joined by `/`)."""
     builder = library.builder
-    library.obj("errs", [("messages", ("list", "str"))])
+    library.object("errs", [("messages", ("list", "str"))])
     library.method(
         "errs",
         "err",
         ("tup", ("list", "str"), "str"),
         None,
         lambda: [
-            library.push(library.inner("messages"), library.cat(library.join(library.a(0), "/"), " -- ", library.a(1)))
+            library.push(
+                library.inner("messages"),
+                library.concatenate(
+                    library.join(library.argument_element(0), "/"), " -- ", library.argument_element(1)
+                ),
+            )
         ],
     )
-    library.func(
-        "errs_new", "()", "errs", lambda: [library.ret(library.new("errs", entry("messages", library.new_list("str"))))]
+    library.function(
+        "errs_new",
+        "()",
+        "errs",
+        lambda: [library.return_value(library.new("errs", entry("messages", library.new_list("str"))))],
     )
-    library.func(
+    library.function(
         "path_push",
         ("tup", ("list", "str"), "str"),
         ("list", "str"),
         lambda: [
             builder.let("out", library.new_list("str")),
-            library.each(library.a(0), "segment", library.push(builder.use("out"), builder.use("segment"))),
-            library.push(builder.use("out"), library.a(1)),
-            library.ret(builder.use("out")),
+            library.each(
+                library.argument_element(0), "segment", library.push(builder.use("out"), builder.use("segment"))
+            ),
+            library.push(builder.use("out"), library.argument_element(1)),
+            library.return_value(builder.use("out")),
         ],
     )
 
@@ -758,29 +778,29 @@ def sorted_put(library, list_, item, key_of):
         builder.let(prefix + "_item", item),
         library.cell(prefix + "_found", library.false()),
         library.range_(
-            library.len_(list_),
+            library.length(list_),
             prefix + "i",
             library.if_(
-                library.eq(key_of(library.get(list_, builder.use(prefix + "i"))), builder.use(prefix + "_key")),
+                library.equal(key_of(library.get(list_, builder.use(prefix + "i"))), builder.use(prefix + "_key")),
                 library.list_set(list_, builder.use(prefix + "i"), builder.use(prefix + "_item")),
-                library.cset(prefix + "_found", library.true()),
+                library.cell_set(prefix + "_found", library.true()),
             ),
         ),
         library.if_(
-            library.not_(library.cv(prefix + "_found")),
+            library.not_(library.cell_value(prefix + "_found")),
             library.push(list_, builder.use(prefix + "_item")),
-            library.cell(prefix + "j", library.sub(library.len_(list_), library.int_(1))),
+            library.cell(prefix + "j", library.sub(library.length(list_), library.int_(1))),
             builder.module_builder.labeled(
                 prefix + "_loop",
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.int_(0), library.cv(prefix + "j"))),
+                            library.not_(library.less(library.int_(0), library.cell_value(prefix + "j"))),
                             builder.module_builder.return_label(prefix + "_loop"),
                         ),
                         builder.let(
                             prefix + "_previous",
-                            library.get(list_, library.sub(library.cv(prefix + "j"), library.int_(1))),
+                            library.get(list_, library.sub(library.cell_value(prefix + "j"), library.int_(1))),
                         ),
                         library.if_(
                             library.not_(
@@ -793,11 +813,13 @@ def sorted_put(library, list_, item, key_of):
                             ),
                             builder.module_builder.return_label(prefix + "_loop"),
                         ),
-                        library.list_set(list_, library.cv(prefix + "j"), builder.use(prefix + "_previous")),
+                        library.list_set(list_, library.cell_value(prefix + "j"), builder.use(prefix + "_previous")),
                         library.list_set(
-                            list_, library.sub(library.cv(prefix + "j"), library.int_(1)), builder.use(prefix + "_item")
+                            list_,
+                            library.sub(library.cell_value(prefix + "j"), library.int_(1)),
+                            builder.use(prefix + "_item"),
                         ),
-                        library.cset(prefix + "j", library.sub(library.cv(prefix + "j"), library.int_(1))),
+                        library.cell_set(prefix + "j", library.sub(library.cell_value(prefix + "j"), library.int_(1))),
                     )
                 ),
             ),
@@ -817,7 +839,7 @@ def _scan(library, list_, key_of, key, hit, miss):
                 list_,
                 prefix + "_element",
                 library.if_(
-                    library.eq(key_of(builder.use(prefix + "_element")), builder.use(prefix + "_key")),
+                    library.equal(key_of(builder.use(prefix + "_element")), builder.use(prefix + "_key")),
                     builder.module_builder.return_to(prefix, hit(builder.use(prefix + "_element"))),
                 ),
             ),
@@ -839,7 +861,7 @@ def module(builder, name, quote, escape_quote, declares, exports):
     """A good-ormning library module: the set `name` with the shared string, text-format, tokens (identifiers quoted
     by `quote`, see `tokens_object`) and error helpers, then each of `declares(library)`; it returns `exports(library)`.
     """
-    library = Lib(builder, name)
+    library = Library(builder, name)
     string_functions(library)
     string_debug_function(library)
     textfmt.declare(library)

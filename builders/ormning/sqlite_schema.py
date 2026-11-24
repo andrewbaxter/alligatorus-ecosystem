@@ -75,20 +75,20 @@ def declare(library):
         library, PRIMITIVES, PRIMITIVE_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIMITIVE_TAG, None
     )
     schema_common.declare_versions(library)
-    library.func(
+    library.function(
         "table_rowid_field",
         ("tup", "table", ("opt", "str")),
         "field",
         lambda: [
-            check_open(library, library.g(library.a(0), "version")),
+            check_open(library, library.accessor(library.argument_element(0), "version")),
             builder.let(
                 "field",
                 new_field(
                     library,
-                    library.a(0),
-                    library.s("rowid"),
-                    library.option_or(library.a(1), "id", library.s("rowid")),
-                    library.mk(
+                    library.argument_element(0),
+                    library.string("rowid"),
+                    library.option_or(library.argument_element(1), "id", library.string("rowid")),
+                    library.make_record(
                         "field_type",
                         entry("migration_default", library.none("expr")),
                         entry("type", make_type(library, "auto")),
@@ -96,9 +96,12 @@ def declare(library):
                 ),
             ),
             sorted_put(
-                library, library.g(library.a(0), "fields"), builder.use("field"), lambda field: library.g(field, "key")
+                library,
+                library.accessor(library.argument_element(0), "fields"),
+                builder.use("field"),
+                lambda field: library.accessor(field, "key"),
             ),
-            library.ret(builder.use("field")),
+            library.return_value(builder.use("field")),
         ],
     )
     schema_common.declare_nodes(library, [])

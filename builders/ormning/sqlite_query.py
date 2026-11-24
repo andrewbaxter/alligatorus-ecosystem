@@ -129,7 +129,7 @@ def declare(library):
     library.enum("junction_op", [tag for tag, _, _ in JUNCTIONS])
     library.record("junction", [("body", "query_body"), ("op", "junction_op")])
     library.record("cte_column", [("field_id", "str"), ("sql_name", "str"), ("type", ("opt", "type"))])
-    library.obj(
+    library.object(
         "cte",
         [
             ("body", "query_body"),
@@ -169,7 +169,7 @@ def declare(library):
     library.union(
         "insert_source", [("rows", "insert_rows"), ("select", "insert_select"), ("values", ("list", "set_pair"))]
     )
-    library.obj(
+    library.object(
         "select",
         [
             ("distinct", "bool"),
@@ -187,7 +187,7 @@ def declare(library):
         ],
         getter_prefix="get_",
     )
-    library.obj(
+    library.object(
         "select_body",
         [
             ("distinct", "bool"),
@@ -203,7 +203,7 @@ def declare(library):
         ],
         getter_prefix="get_",
     )
-    library.obj(
+    library.object(
         "insert",
         [
             ("on_conflict", ("opt", "insert_conflict")),
@@ -213,7 +213,7 @@ def declare(library):
         ],
         getter_prefix="get_",
     )
-    library.obj(
+    library.object(
         "update",
         [
             ("alias", ("opt", "str")),
@@ -226,7 +226,7 @@ def declare(library):
         ],
         getter_prefix="get_",
     )
-    library.obj(
+    library.object(
         "delete",
         [
             ("alias", ("opt", "str")),
@@ -257,58 +257,64 @@ def declare(library):
     library.union("query_res", [("ok", "query_out"), ("err", ("list", "str"))])
 
     for tag, _ in RESULT_COUNTS:
-        library.func(
-            "res_count_" + tag, "()", "res_count", lambda tag=tag: [library.ret(library.variant("res_count", tag))]
+        library.function(
+            "res_count_" + tag,
+            "()",
+            "res_count",
+            lambda tag=tag: [library.return_value(library.variant("res_count", tag))],
         )
-    library.func(
+    library.function(
         "res_count_debug",
         "res_count",
         "str",
         lambda: [
-            library.ret(
-                library.match(builder.use("arg"), "_", [(tag, library.s(debug)) for tag, debug in RESULT_COUNTS])
+            library.return_value(
+                library.match(builder.use("arg"), "_", [(tag, library.string(debug)) for tag, debug in RESULT_COUNTS])
             )
         ],
     )
     for tag in JOIN_TYPES:
-        library.func(
-            "join_type_" + tag, "()", "join_type", lambda tag=tag: [library.ret(library.variant("join_type", tag))]
+        library.function(
+            "join_type_" + tag,
+            "()",
+            "join_type",
+            lambda tag=tag: [library.return_value(library.variant("join_type", tag))],
         )
     for tag, _, _ in JUNCTIONS:
-        library.func(
+        library.function(
             "junction_op_" + tag,
             "()",
             "junction_op",
-            lambda tag=tag: [library.ret(library.variant("junction_op", tag))],
+            lambda tag=tag: [library.return_value(library.variant("junction_op", tag))],
         )
-    library.func(
+    library.function(
         "junction_op_debug",
         "junction_op",
         "str",
         lambda: [
-            library.ret(
-                library.match(builder.use("arg"), "_", [(tag, library.s(debug)) for tag, _, debug in JUNCTIONS])
+            library.return_value(
+                library.match(builder.use("arg"), "_", [(tag, library.string(debug)) for tag, _, debug in JUNCTIONS])
             )
         ],
     )
     for tag in CONFLICTS:
-        library.func(
+        library.function(
             "insert_conflict_" + tag,
             "()",
             "insert_conflict",
-            lambda tag=tag: [library.ret(library.variant("insert_conflict", tag))],
+            lambda tag=tag: [library.return_value(library.variant("insert_conflict", tag))],
         )
-    library.func(
+    library.function(
         "index_hint_indexed_by",
         "str",
         "index_hint",
-        lambda: [library.ret(library.variant("index_hint", "indexed_by", builder.use("arg")))],
+        lambda: [library.return_value(library.variant("index_hint", "indexed_by", builder.use("arg")))],
     )
-    library.func(
+    library.function(
         "index_hint_not_indexed",
         "()",
         "index_hint",
-        lambda: [library.ret(library.variant("index_hint", "not_indexed"))],
+        lambda: [library.return_value(library.variant("index_hint", "not_indexed"))],
     )
 
     new_tokens, tokens_push, tokens_push_identifier, text, path_push, built = (
@@ -324,7 +330,7 @@ def declare(library):
         return library.field_ref_debug(reference)
 
     def optional_binding_type(binding_type):
-        return library.mk(
+        return library.make_record(
             "binding_type",
             entry("binding", builder.field(binding_type, "binding")),
             entry("type", library.with_flag(builder.field(binding_type, "type"), "opt", library.true())),
@@ -341,46 +347,57 @@ def declare(library):
         ("list", "returning"),
         "res_count",
     )
-    library.func(
+    library.function(
         "returning_values_build",
         returning_values_arguments,
         ("list", "binding_type"),
         lambda: returning_values(library),
     )
-    library.func(
+    library.function(
         "returning_build",
         returning_values_arguments,
         ("list", "binding_type"),
         lambda: [
             library.if_(
-                library.lt(library.int_(0), library.len_(library.a(4))), tokens_push(library.a(3), "returning")
+                library.less(library.int_(0), library.length(library.argument_element(4))),
+                tokens_push(library.argument_element(3), "returning"),
             ),
-            library.ret(library.call("returning_values_build", builder.tuple(*[library.a(i) for i in range(6)]))),
+            library.return_value(
+                library.call("returning_values_build", builder.tuple(*[library.argument_element(i) for i in range(6)]))
+            ),
         ],
     )
 
-    library.func(
+    library.function(
         "set_build",
         ("tup", "query_context", ("list", "str"), "scope", "tokens", ("list", "set_pair")),
         None,
         lambda: [
-            tokens_push(library.a(3), "set"),
+            tokens_push(library.argument_element(3), "set"),
             library.cell("i", library.int_(0)),
             library.each(
-                library.a(4),
+                library.argument_element(4),
                 "set_pair",
-                builder.let("set_path", path_push(library.a(1), "Set field ", library.to_s(library.cv("i")))),
-                library.if_(library.lt(library.int_(0), library.cv("i")), tokens_push(library.a(3), ",")),
-                library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                builder.let(
+                    "set_path",
+                    path_push(library.argument_element(1), "Set field ", library.to_string(library.cell_value("i"))),
+                ),
+                library.if_(
+                    library.less(library.int_(0), library.cell_value("i")),
+                    tokens_push(library.argument_element(3), ","),
+                ),
+                library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
                 builder.match_of(
-                    field_info_of(library, library.a(0), builder.field(builder.use("set_pair"), "field")),
+                    field_info_of(
+                        library, library.argument_element(0), builder.field(builder.use("set_pair"), "field")
+                    ),
                     "field_info",
                     None,
                     (
                         "none",
                         context_error(
                             library,
-                            library.a(0),
+                            library.argument_element(0),
                             builder.use("set_path"),
                             "Set field ",
                             field_ref_debug(builder.field(builder.use("set_pair"), "field")),
@@ -390,28 +407,30 @@ def declare(library):
                     (
                         "some",
                         builder.sequence(
-                            tokens_push_identifier(library.a(3), builder.field(builder.use("field_info"), "sql_name")),
-                            tokens_push(library.a(3), "="),
+                            tokens_push_identifier(
+                                library.argument_element(3), builder.field(builder.use("field_info"), "sql_name")
+                            ),
+                            tokens_push(library.argument_element(3), "="),
                             builder.let(
                                 "value_built",
                                 library.build(
-                                    library.a(0),
+                                    library.argument_element(0),
                                     builder.use("set_path"),
-                                    library.a(2),
+                                    library.argument_element(2),
                                     builder.field(builder.use("set_pair"), "value"),
                                 ),
                             ),
                             library.call(
                                 "check_assignable",
                                 builder.tuple(
-                                    library.g(library.a(0), "errs"),
+                                    library.accessor(library.argument_element(0), "errs"),
                                     builder.use("set_path"),
                                     builder.field(builder.use("field_info"), "type"),
                                     builder.field(builder.use("value_built"), "type"),
                                     library.some("expr", builder.field(builder.use("set_pair"), "value")),
                                 ),
                             ),
-                            tokens_push(library.a(3), builder.field(builder.use("value_built"), "sql")),
+                            tokens_push(library.argument_element(3), builder.field(builder.use("value_built"), "sql")),
                         ),
                     ),
                 ),
@@ -420,10 +439,14 @@ def declare(library):
     )
 
     def junction_sql(operator):
-        return library.match(operator, "_", [(tag, library.s(sql)) for tag, sql, _ in JUNCTIONS])
+        return library.match(operator, "_", [(tag, library.string(sql)) for tag, sql, _ in JUNCTIONS])
 
     def with_build():
-        context, path, with_clause = library.a(0), library.a(1), library.a(2)
+        context, path, with_clause = (
+            library.argument_element(0),
+            library.argument_element(1),
+            library.argument_element(2),
+        )
         return [
             builder.let("out", new_tokens()),
             tokens_push(builder.use("out"), "with"),
@@ -432,11 +455,13 @@ def declare(library):
             library.each(
                 builder.field(with_clause, "ctes"),
                 "cte",
-                library.if_(library.lt(library.int_(0), library.cv("cte_index")), tokens_push(builder.use("out"), ",")),
-                builder.let("cte_path", path_push(path, "CTE ", library.to_s(library.cv("cte_index")))),
-                library.cset("cte_index", library.add(library.cv("cte_index"), library.int_(1))),
-                builder.let("columns", library.g(builder.use("cte"), "columns")),
-                builder.let("cte_table_id", library.g(builder.use("cte"), "table_id")),
+                library.if_(
+                    library.less(library.int_(0), library.cell_value("cte_index")), tokens_push(builder.use("out"), ",")
+                ),
+                builder.let("cte_path", path_push(path, "CTE ", library.to_string(library.cell_value("cte_index")))),
+                library.cell_set("cte_index", library.add(library.cell_value("cte_index"), library.int_(1))),
+                builder.let("columns", library.accessor(builder.use("cte"), "columns")),
+                builder.let("cte_table_id", library.accessor(builder.use("cte"), "table_id")),
                 tokens_push_identifier(builder.use("out"), builder.use("cte_table_id")),
                 tokens_push(builder.use("out"), "("),
                 library.cell("column_count", library.int_(0)),
@@ -444,9 +469,10 @@ def declare(library):
                     builder.use("columns"),
                     "column",
                     library.if_(
-                        library.lt(library.int_(0), library.cv("column_count")), tokens_push(builder.use("out"), ",")
+                        library.less(library.int_(0), library.cell_value("column_count")),
+                        tokens_push(builder.use("out"), ","),
                     ),
-                    library.cset("column_count", library.add(library.cv("column_count"), library.int_(1))),
+                    library.cell_set("column_count", library.add(library.cell_value("column_count"), library.int_(1))),
                     tokens_push_identifier(builder.use("out"), builder.field(builder.use("column"), "sql_name")),
                 ),
                 tokens_push(builder.use("out"), ")"),
@@ -454,24 +480,24 @@ def declare(library):
                 tokens_push(builder.use("out"), "("),
                 library.if_(
                     builder.field(with_clause, "recursive"),
-                    builder.let("saved_errors", library.g(context, "errs")),
-                    library.m(context, "set_errs", library.call("errs_new")),
+                    builder.let("saved_errors", library.accessor(context, "errs")),
+                    library.call_method(context, "set_errs", library.call("errs_new")),
                     builder.let(
                         "first",
                         library.call(
                             "query_body_build",
                             builder.tuple(
-                                library.g(builder.use("cte"), "body"),
+                                library.accessor(builder.use("cte"), "body"),
                                 context,
                                 builder.use("cte_path"),
                                 library.variant("res_count", "many"),
                             ),
                         ),
                     ),
-                    library.m(context, "set_errs", builder.use("saved_errors")),
+                    library.call_method(context, "set_errs", builder.use("saved_errors")),
                     builder.let("recursive_fields", library.new_list("field_info")),
                     library.range_(
-                        library.len_(builder.use("columns")),
+                        library.length(builder.use("columns")),
                         "column_index",
                         builder.let("column", library.get(builder.use("columns"), builder.use("column_index"))),
                         builder.match_of(
@@ -482,7 +508,7 @@ def declare(library):
                                 "some",
                                 library.push(
                                     builder.use("recursive_fields"),
-                                    library.mk(
+                                    library.make_record(
                                         "field_info",
                                         entry("field_id", builder.field(builder.use("column"), "field_id")),
                                         entry("sql_name", builder.field(builder.use("column"), "sql_name")),
@@ -493,13 +519,13 @@ def declare(library):
                             (
                                 "none",
                                 library.if_(
-                                    library.lt(
+                                    library.less(
                                         builder.use("column_index"),
-                                        library.len_(builder.field(builder.use("first"), "type")),
+                                        library.length(builder.field(builder.use("first"), "type")),
                                     ),
                                     library.push(
                                         builder.use("recursive_fields"),
-                                        library.mk(
+                                        library.make_record(
                                             "field_info",
                                             entry("field_id", builder.field(builder.use("column"), "field_id")),
                                             entry("sql_name", builder.field(builder.use("column"), "sql_name")),
@@ -520,7 +546,7 @@ def declare(library):
                         ),
                     ),
                     builder.call_method(
-                        library.g(context, "tables"),
+                        library.accessor(context, "tables"),
                         "put",
                         builder.tuple(
                             builder.use("cte_table_id"),
@@ -537,7 +563,7 @@ def declare(library):
                     library.call(
                         "query_body_build",
                         builder.tuple(
-                            library.g(builder.use("cte"), "body"),
+                            library.accessor(builder.use("cte"), "body"),
                             context,
                             builder.use("cte_path"),
                             library.variant("res_count", "many"),
@@ -546,9 +572,9 @@ def declare(library):
                 ),
                 library.if_(
                     library.not_(
-                        library.eq(
-                            library.len_(builder.field(builder.use("body_built"), "type")),
-                            library.len_(builder.use("columns")),
+                        library.equal(
+                            library.length(builder.field(builder.use("body_built"), "type")),
+                            library.length(builder.use("columns")),
                         )
                     ),
                     context_error(
@@ -556,22 +582,23 @@ def declare(library):
                         context,
                         builder.use("cte_path"),
                         "Select returns ",
-                        library.to_s(library.len_(builder.field(builder.use("body_built"), "type"))),
+                        library.to_string(library.length(builder.field(builder.use("body_built"), "type"))),
                         " columns but the CTE needs exactly ",
-                        library.to_s(library.len_(builder.use("columns"))),
+                        library.to_string(library.length(builder.use("columns"))),
                         " columns",
                     ),
                 ),
                 builder.let("fields", library.new_list("field_info")),
                 builder.let("column_types", library.new_list("type")),
                 library.range_(
-                    library.len_(builder.use("columns")),
+                    library.length(builder.use("columns")),
                     "column_index",
                     builder.let("column", library.get(builder.use("columns"), builder.use("column_index"))),
                     builder.let(
                         "has_body_type",
-                        library.lt(
-                            builder.use("column_index"), library.len_(builder.field(builder.use("body_built"), "type"))
+                        library.less(
+                            builder.use("column_index"),
+                            library.length(builder.field(builder.use("body_built"), "type")),
                         ),
                     ),
                     builder.let(
@@ -588,11 +615,11 @@ def declare(library):
                                             library.call(
                                                 "check_assignable",
                                                 builder.tuple(
-                                                    library.g(context, "errs"),
+                                                    library.accessor(context, "errs"),
                                                     path_push(
                                                         builder.use("cte_path"),
                                                         "Select return ",
-                                                        library.to_s(builder.use("column_index")),
+                                                        library.to_string(builder.use("column_index")),
                                                     ),
                                                     builder.use("wanted_type"),
                                                     library.one_binding_type(
@@ -613,7 +640,7 @@ def declare(library):
                                 ),
                                 (
                                     "none",
-                                    library.cond(
+                                    library.if_value(
                                         builder.use("has_body_type"),
                                         library.some(
                                             "type",
@@ -642,7 +669,7 @@ def declare(library):
                                 library.push(builder.use("column_types"), builder.use("known_type")),
                                 library.push(
                                     builder.use("fields"),
-                                    library.mk(
+                                    library.make_record(
                                         "field_info",
                                         entry("field_id", builder.field(builder.use("column"), "field_id")),
                                         entry("sql_name", builder.field(builder.use("column"), "sql_name")),
@@ -654,7 +681,7 @@ def declare(library):
                     ),
                 ),
                 builder.call_method(
-                    library.g(context, "tables"),
+                    library.accessor(context, "tables"),
                     "put",
                     builder.tuple(
                         builder.use("cte_table_id"),
@@ -668,19 +695,21 @@ def declare(library):
                 tokens_push(builder.use("out"), builder.field(builder.use("body_built"), "sql")),
                 library.cell("junction_index", library.int_(0)),
                 library.each(
-                    library.g(builder.use("cte"), "body_junctions"),
+                    library.accessor(builder.use("cte"), "body_junctions"),
                     "junction",
                     builder.let(
                         "junction_path",
                         path_push(
                             builder.use("cte_path"),
                             "Junction clause ",
-                            library.to_s(library.cv("junction_index")),
+                            library.to_string(library.cell_value("junction_index")),
                             " - ",
                             library.call("junction_op_debug", builder.field(builder.use("junction"), "op")),
                         ),
                     ),
-                    library.cset("junction_index", library.add(library.cv("junction_index"), library.int_(1))),
+                    library.cell_set(
+                        "junction_index", library.add(library.cell_value("junction_index"), library.int_(1))
+                    ),
                     tokens_push(builder.use("out"), junction_sql(builder.field(builder.use("junction"), "op"))),
                     builder.let(
                         "junction_built",
@@ -694,11 +723,11 @@ def declare(library):
                             ),
                         ),
                     ),
-                    library.ifel(
+                    library.if_else(
                         library.not_(
-                            library.eq(
-                                library.len_(builder.field(builder.use("junction_built"), "type")),
-                                library.len_(builder.use("columns")),
+                            library.equal(
+                                library.length(builder.field(builder.use("junction_built"), "type")),
+                                library.length(builder.use("columns")),
                             )
                         ),
                         [
@@ -707,26 +736,28 @@ def declare(library):
                                 context,
                                 builder.use("junction_path"),
                                 "Select returns ",
-                                library.to_s(library.len_(builder.field(builder.use("junction_built"), "type"))),
+                                library.to_string(library.length(builder.field(builder.use("junction_built"), "type"))),
                                 " columns but the CTE needs exactly ",
-                                library.to_s(library.len_(builder.use("columns"))),
+                                library.to_string(library.length(builder.use("columns"))),
                                 " columns",
                             )
                         ],
                         [
                             library.range_(
-                                library.len_(builder.field(builder.use("junction_built"), "type")),
+                                library.length(builder.field(builder.use("junction_built"), "type")),
                                 "return_index",
                                 library.if_(
-                                    library.lt(builder.use("return_index"), library.len_(builder.use("column_types"))),
+                                    library.less(
+                                        builder.use("return_index"), library.length(builder.use("column_types"))
+                                    ),
                                     library.call(
                                         "check_assignable",
                                         builder.tuple(
-                                            library.g(context, "errs"),
+                                            library.accessor(context, "errs"),
                                             path_push(
                                                 builder.use("junction_path"),
                                                 "Select return ",
-                                                library.to_s(builder.use("return_index")),
+                                                library.to_string(builder.use("return_index")),
                                             ),
                                             library.get(builder.use("column_types"), builder.use("return_index")),
                                             library.one_binding_type(
@@ -749,13 +780,18 @@ def declare(library):
                 ),
                 tokens_push(builder.use("out"), ")"),
             ),
-            library.ret(text(builder.use("out"))),
+            library.return_value(text(builder.use("out"))),
         ]
 
-    library.func("with_build", ("tup", "query_context", ("list", "str"), "with"), "str", with_build)
+    library.function("with_build", ("tup", "query_context", ("list", "str"), "with"), "str", with_build)
 
     def junction_build():
-        context, path, base, junctions = library.a(0), library.a(1), library.a(2), library.a(3)
+        context, path, base, junctions = (
+            library.argument_element(0),
+            library.argument_element(1),
+            library.argument_element(2),
+            library.argument_element(3),
+        )
         return [
             builder.let("out", new_tokens()),
             library.cell("junction_index", library.int_(0)),
@@ -770,12 +806,14 @@ def declare(library):
                             path_push(
                                 path,
                                 "Junction clause ",
-                                library.to_s(library.cv("junction_index")),
+                                library.to_string(library.cell_value("junction_index")),
                                 " - ",
                                 library.call("junction_op_debug", builder.field(builder.use("junction"), "op")),
                             ),
                         ),
-                        library.cset("junction_index", library.add(library.cv("junction_index"), library.int_(1))),
+                        library.cell_set(
+                            "junction_index", library.add(library.cell_value("junction_index"), library.int_(1))
+                        ),
                         tokens_push(builder.use("out"), junction_sql(builder.field(builder.use("junction"), "op"))),
                         builder.let(
                             "junction_built",
@@ -791,9 +829,9 @@ def declare(library):
                         ),
                         library.if_(
                             library.not_(
-                                library.eq(
-                                    library.len_(builder.field(builder.use("junction_built"), "type")),
-                                    library.len_(base),
+                                library.equal(
+                                    library.length(builder.field(builder.use("junction_built"), "type")),
+                                    library.length(base),
                                 )
                             ),
                             context_error(
@@ -801,24 +839,24 @@ def declare(library):
                                 context,
                                 builder.use("junction_path"),
                                 "Select returns ",
-                                library.to_s(library.len_(builder.field(builder.use("junction_built"), "type"))),
+                                library.to_string(library.length(builder.field(builder.use("junction_built"), "type"))),
                                 " columns but the base select has ",
-                                library.to_s(library.len_(base)),
+                                library.to_string(library.length(base)),
                                 " columns and these must match exactly",
                             ),
                             builder.module_builder.return_label("junction_iteration"),
                         ),
                         library.range_(
-                            library.len_(builder.field(builder.use("junction_built"), "type")),
+                            library.length(builder.field(builder.use("junction_built"), "type")),
                             "return_index",
                             library.call(
                                 "check_assignable",
                                 builder.tuple(
-                                    library.g(context, "errs"),
+                                    library.accessor(context, "errs"),
                                     path_push(
                                         builder.use("junction_path"),
                                         "Select return ",
-                                        library.to_s(builder.use("return_index")),
+                                        library.to_string(builder.use("return_index")),
                                     ),
                                     builder.field(library.get(base, builder.use("return_index")), "type"),
                                     library.one_binding_type(
@@ -838,10 +876,10 @@ def declare(library):
                     ),
                 ),
             ),
-            library.ret(text(builder.use("out"))),
+            library.return_value(text(builder.use("out"))),
         ]
 
-    library.func(
+    library.function(
         "junction_build",
         ("tup", "query_context", ("list", "str"), ("list", "binding_type"), ("list", "junction")),
         "str",
@@ -871,7 +909,7 @@ def declare(library):
                     "right",
                     builder.sequence(
                         library.range_(
-                            library.len_(fields_list),
+                            library.length(fields_list),
                             "field_index",
                             library.list_set(
                                 fields_list,
@@ -886,7 +924,7 @@ def declare(library):
                     "full",
                     builder.sequence(
                         library.range_(
-                            library.len_(fields_list),
+                            library.length(fields_list),
                             "field_index",
                             library.list_set(
                                 fields_list,
@@ -936,7 +974,7 @@ def declare(library):
         )
 
     def join_sql(join_type):
-        return library.match(join_type, "_", [(join_type, library.s(sql)) for join_type, sql in JOIN_SQL.items()])
+        return library.match(join_type, "_", [(join_type, library.string(sql)) for join_type, sql in JOIN_SQL.items()])
 
     def function_arguments(context, path, out, arguments):
         return builder.sequence(
@@ -944,17 +982,17 @@ def declare(library):
             library.each(
                 arguments,
                 "argument",
-                library.if_(library.lt(library.int_(0), library.cv("argument_index")), tokens_push(out, ",")),
+                library.if_(library.less(library.int_(0), library.cell_value("argument_index")), tokens_push(out, ",")),
                 builder.let(
                     "argument_built",
                     library.build(
                         context,
-                        path_push(path, "Arg ", library.to_s(library.cv("argument_index"))),
+                        path_push(path, "Arg ", library.to_string(library.cell_value("argument_index"))),
                         library.call("scope_new"),
                         builder.use("argument"),
                     ),
                 ),
-                library.cset("argument_index", library.add(library.cv("argument_index"), library.int_(1))),
+                library.cell_set("argument_index", library.add(library.cell_value("argument_index"), library.int_(1))),
                 tokens_push(out, builder.field(builder.use("argument_built"), "sql")),
             ),
         )
@@ -965,7 +1003,7 @@ def declare(library):
             source_alias,
             "alias",
             None,
-            ("none", library.ret(built(fields, text(out)))),
+            ("none", library.return_value(built(fields, text(out)))),
             (
                 "some",
                 builder.sequence(
@@ -976,7 +1014,7 @@ def declare(library):
                             library.if_(
                                 is_table,
                                 builder.call_method(
-                                    library.g(library.a(0), "table_aliases"),
+                                    library.accessor(library.argument_element(0), "table_aliases"),
                                     "put",
                                     builder.tuple(builder.use("alias"), table_key),
                                 ),
@@ -991,11 +1029,11 @@ def declare(library):
                         "original_field",
                         library.push(
                             builder.use("aliased"),
-                            library.mk(
+                            library.make_record(
                                 "binding_type",
                                 entry(
                                     "binding",
-                                    library.mk(
+                                    library.make_record(
                                         "binding",
                                         entry("id", builder.field(builder.use("original_field"), "binding", "id")),
                                         entry("table_id", builder.use("alias")),
@@ -1005,20 +1043,23 @@ def declare(library):
                             ),
                         ),
                     ),
-                    library.ret(built(builder.use("aliased"), text(out))),
+                    library.return_value(built(builder.use("aliased"), text(out))),
                 ),
             ),
         )
 
     def named_source_build():
-        context, path, source = library.a(0), library.a(1), library.a(2)
+        context, path, source = library.argument_element(0), library.argument_element(1), library.argument_element(2)
         return [
             builder.let("out", new_tokens()),
             builder.let("is_table", library.is_tag(builder.field(source, "source"), ["table"])),
             builder.let(
                 "table_key",
                 library.match(
-                    builder.field(source, "source"), "table_id", [("table", builder.use("table_id"))], library.s("")
+                    builder.field(source, "source"),
+                    "table_id",
+                    [("table", builder.use("table_id"))],
+                    library.string(""),
                 ),
             ),
             builder.let(
@@ -1061,10 +1102,12 @@ def declare(library):
                                         table_ref_debug(library, builder.use("join_source")),
                                         " in version",
                                     ),
-                                    library.ret(library.empty_built()),
+                                    library.return_value(library.empty_built()),
                                 ),
                                 builder.let("info", lookup_table(library, context, builder.use("join_source"))),
-                                tokens_push_identifier(builder.use("out"), library.g(builder.use("info"), "sql_name")),
+                                tokens_push_identifier(
+                                    builder.use("out"), library.accessor(builder.use("info"), "sql_name")
+                                ),
                                 builder.match_of(
                                     builder.field(source, "index_hint"),
                                     "index_hint",
@@ -1095,8 +1138,10 @@ def declare(library):
                             "func",
                             library.block_value(
                                 builder.let("function_name", builder.field(builder.use("join_source"), "name")),
-                                library.ifel(
-                                    library.eq(builder.use("function_name"), library.s("__good_ormning_rarray")),
+                                library.if_else(
+                                    library.equal(
+                                        builder.use("function_name"), library.string("__good_ormning_rarray")
+                                    ),
                                     [
                                         function_arguments(
                                             context,
@@ -1117,21 +1162,23 @@ def declare(library):
                                         tokens_push(builder.use("out"), ")"),
                                     ],
                                 ),
-                                library.cond(
+                                library.if_value(
                                     library.or_(
-                                        library.eq(builder.use("function_name"), library.s("rarray")),
-                                        library.eq(builder.use("function_name"), library.s("__good_ormning_rarray")),
+                                        library.equal(builder.use("function_name"), library.string("rarray")),
+                                        library.equal(
+                                            builder.use("function_name"), library.string("__good_ormning_rarray")
+                                        ),
                                     ),
                                     library.block_value(
                                         builder.let(
                                             "value_type",
-                                            library.cond(
-                                                library.lt(
+                                            library.if_value(
+                                                library.less(
                                                     library.int_(0),
-                                                    library.len_(builder.field(builder.use("join_source"), "args")),
+                                                    library.length(builder.field(builder.use("join_source"), "args")),
                                                 ),
                                                 library.match(
-                                                    library.g(
+                                                    library.accessor(
                                                         library.get(
                                                             builder.field(builder.use("join_source"), "args"),
                                                             library.int_(0),
@@ -1170,21 +1217,21 @@ def declare(library):
                                                         path_push(path, "From"),
                                                         "rarray requires a single array parameter argument",
                                                     ),
-                                                    library.ret(library.empty_built()),
+                                                    library.return_value(library.empty_built()),
                                                 ),
                                             ),
                                             ("some", builder.sequence()),
                                         ),
                                         library.new_list(
                                             "binding_type",
-                                            library.mk(
+                                            library.make_record(
                                                 "binding_type",
                                                 entry(
                                                     "binding",
-                                                    library.mk(
+                                                    library.make_record(
                                                         "binding",
-                                                        entry("id", library.s("value")),
-                                                        entry("table_id", library.s("")),
+                                                        entry("id", library.string("value")),
+                                                        entry("table_id", library.string("")),
                                                     ),
                                                 ),
                                                 entry("type", library.unwrap(builder.use("value_type"), "rarray type")),
@@ -1229,9 +1276,13 @@ def declare(library):
                                     "join",
                                     builder.let(
                                         "join_path",
-                                        path_push(path, "Nested join ", library.to_s(library.cv("join_index"))),
+                                        path_push(
+                                            path, "Nested join ", library.to_string(library.cell_value("join_index"))
+                                        ),
                                     ),
-                                    library.cset("join_index", library.add(library.cv("join_index"), library.int_(1))),
+                                    library.cell_set(
+                                        "join_index", library.add(library.cell_value("join_index"), library.int_(1))
+                                    ),
                                     tokens_push(
                                         builder.use("inner"), join_sql(builder.field(builder.use("join"), "type"))
                                     ),
@@ -1308,15 +1359,20 @@ def declare(library):
             ),
         ]
 
-    library.func(
+    library.function(
         "named_source_build", ("tup", "query_context", ("list", "str"), "named_source"), "built", named_source_build
     )
 
     def select_build():
-        query, context, path, result_count = library.a(0), library.a(1), library.a(2), library.a(3)
+        query, context, path, result_count = (
+            library.argument_element(0),
+            library.argument_element(1),
+            library.argument_element(2),
+            library.argument_element(3),
+        )
 
         def query_get(field):
-            return library.g(query, "get_" + field)
+            return library.accessor(query, "get_" + field)
 
         return [
             builder.let("scope", library.call("scope_new")),
@@ -1336,7 +1392,7 @@ def declare(library):
             tokens_push(builder.use("out"), "select"),
             library.if_(query_get("distinct"), tokens_push(builder.use("out"), "distinct")),
             library.if_(
-                library.eq(library.len_(query_get("returning")), library.int_(0)),
+                library.equal(library.length(query_get("returning")), library.int_(0)),
                 context_error(library, context, path, "Select must have at least one output, but outputs are empty"),
             ),
             builder.let(
@@ -1359,8 +1415,8 @@ def declare(library):
             library.each(
                 query_get("join"),
                 "join",
-                builder.let("join_path", path_push(path, "Join ", library.to_s(library.cv("join_index")))),
-                library.cset("join_index", library.add(library.cv("join_index"), library.int_(1))),
+                builder.let("join_path", path_push(path, "Join ", library.to_string(library.cell_value("join_index")))),
+                library.cell_set("join_index", library.add(library.cell_value("join_index"), library.int_(1))),
                 builder.let("join_tokens", new_tokens()),
                 tokens_push(builder.use("join_tokens"), join_sql(builder.field(builder.use("join"), "type"))),
                 builder.let(
@@ -1424,25 +1480,26 @@ def declare(library):
             ),
             where_clause(library, builder.use("out"), context, path, query_get("where_"), builder.use("scope")),
             library.if_(
-                library.lt(library.int_(0), library.len_(query_get("group"))),
+                library.less(library.int_(0), library.length(query_get("group"))),
                 tokens_push(builder.use("out"), "group by"),
                 library.cell("group_index", library.int_(0)),
                 library.each(
                     query_get("group"),
                     "group_expression",
                     library.if_(
-                        library.lt(library.int_(0), library.cv("group_index")), tokens_push(builder.use("out"), ",")
+                        library.less(library.int_(0), library.cell_value("group_index")),
+                        tokens_push(builder.use("out"), ","),
                     ),
                     builder.let(
                         "group_built",
                         library.build(
                             context,
-                            path_push(path, "Group by ", library.to_s(library.cv("group_index"))),
+                            path_push(path, "Group by ", library.to_string(library.cell_value("group_index"))),
                             builder.use("scope"),
                             builder.use("group_expression"),
                         ),
                     ),
-                    library.cset("group_index", library.add(library.cv("group_index"), library.int_(1))),
+                    library.cell_set("group_index", library.add(library.cell_value("group_index"), library.int_(1))),
                     tokens_push(builder.use("out"), builder.field(builder.use("group_built"), "sql")),
                 ),
             ),
@@ -1472,7 +1529,7 @@ def declare(library):
                 ),
             ),
             library.if_(
-                library.lt(library.int_(0), library.len_(query_get("junction"))),
+                library.less(library.int_(0), library.length(query_get("junction"))),
                 tokens_push(
                     builder.use("out"),
                     library.call(
@@ -1486,16 +1543,16 @@ def declare(library):
                 "output_column",
                 library.if_(
                     library.not_(
-                        library.eq(builder.field(builder.use("output_column"), "binding", "id"), library.s(""))
+                        library.equal(builder.field(builder.use("output_column"), "binding", "id"), library.string(""))
                     ),
                     library.call(
                         "scope_put",
                         builder.tuple(
                             builder.use("order_scope"),
-                            library.mk(
+                            library.make_record(
                                 "binding",
                                 entry("id", builder.field(builder.use("output_column"), "binding", "id")),
-                                entry("table_id", library.s("")),
+                                entry("table_id", library.string("")),
                             ),
                             builder.field(builder.use("output_column"), "type"),
                         ),
@@ -1528,7 +1585,7 @@ def declare(library):
                                 library.call(
                                     "assert_scalar",
                                     builder.tuple(
-                                        library.g(context, "errs"),
+                                        library.accessor(context, "errs"),
                                         builder.use("clause_path"),
                                         builder.field(builder.use("clause_built"), "type"),
                                     ),
@@ -1564,17 +1621,17 @@ def declare(library):
                 )
                 for clause in ["limit", "offset"]
             ],
-            library.ret(built(builder.use("out_type"), text(builder.use("out")))),
+            library.return_value(built(builder.use("out_type"), text(builder.use("out")))),
         ]
 
-    library.func(
+    library.function(
         "select_build", ("tup", "select", "query_context", ("list", "str"), "res_count"), "built", select_build
     )
 
     # ---- select_body.rs
 
     def select_body_named_source_build():
-        context, path, source = library.a(0), library.a(1), library.a(2)
+        context, path, source = library.argument_element(0), library.argument_element(1), library.argument_element(2)
         return [
             builder.let("out", new_tokens()),
             builder.let(
@@ -1617,11 +1674,13 @@ def declare(library):
                                         "No known table with id ",
                                         table_ref_debug(library, builder.use("join_source")),
                                     ),
-                                    library.ret(library.empty_built()),
+                                    library.return_value(library.empty_built()),
                                 ),
                                 builder.let("info", lookup_table(library, context, builder.use("join_source"))),
                                 builder.let("table_key", builder.use("join_source")),
-                                tokens_push_identifier(builder.use("out"), library.g(builder.use("info"), "sql_name")),
+                                tokens_push_identifier(
+                                    builder.use("out"), library.accessor(builder.use("info"), "sql_name")
+                                ),
                                 table_fields(library, builder.use("info")),
                             ),
                         ),
@@ -1634,18 +1693,20 @@ def declare(library):
                                     context, path, builder.use("out"), builder.field(builder.use("join_source"), "args")
                                 ),
                                 tokens_push(builder.use("out"), ")"),
-                                library.cond(
-                                    library.eq(builder.field(builder.use("join_source"), "name"), library.s("rarray")),
+                                library.if_value(
+                                    library.equal(
+                                        builder.field(builder.use("join_source"), "name"), library.string("rarray")
+                                    ),
                                     library.new_list(
                                         "binding_type",
-                                        library.mk(
+                                        library.make_record(
                                             "binding_type",
                                             entry(
                                                 "binding",
-                                                library.mk(
+                                                library.make_record(
                                                     "binding",
-                                                    entry("id", library.s("value")),
-                                                    entry("table_id", library.s("")),
+                                                    entry("id", library.string("value")),
+                                                    entry("table_id", library.string("")),
                                                 ),
                                             ),
                                             entry("type", library.simple("i32")),
@@ -1661,7 +1722,7 @@ def declare(library):
             alias_fields(builder.field(source, "alias"), builder.use("fields"), builder.use("out"), None, None),
         ]
 
-    library.func(
+    library.function(
         "select_body_named_source_build",
         ("tup", "query_context", ("list", "str"), "select_body_named_source"),
         "built",
@@ -1670,15 +1731,15 @@ def declare(library):
 
     def select_body_build_internal():
         query, context, inject, path, result_count = (
-            library.a(0),
-            library.a(1),
-            library.a(2),
-            library.a(3),
-            library.a(4),
+            library.argument_element(0),
+            library.argument_element(1),
+            library.argument_element(2),
+            library.argument_element(3),
+            library.argument_element(4),
         )
 
         def query_get(field):
-            return library.g(query, "get_" + field)
+            return library.accessor(query, "get_" + field)
 
         return [
             builder.let(
@@ -1703,15 +1764,15 @@ def declare(library):
             library.each(
                 query_get("join"),
                 "join",
-                builder.let("join_path", path_push(path, "Join ", library.to_s(library.cv("join_index")))),
-                library.cset("join_index", library.add(library.cv("join_index"), library.int_(1))),
+                builder.let("join_path", path_push(path, "Join ", library.to_string(library.cell_value("join_index")))),
+                library.cell_set("join_index", library.add(library.cell_value("join_index"), library.int_(1))),
                 builder.let("join_tokens", new_tokens()),
                 tokens_push(
                     builder.use("join_tokens"),
                     library.match(
                         builder.field(builder.use("join"), "type"),
                         "_",
-                        [(join_type, library.s(sql)) for join_type, sql in SELECT_BODY_JOIN_SQL.items()],
+                        [(join_type, library.string(sql)) for join_type, sql in SELECT_BODY_JOIN_SQL.items()],
                     ),
                 ),
                 tokens_push(builder.use("join_tokens"), "join"),
@@ -1752,7 +1813,7 @@ def declare(library):
             tokens_push(builder.use("out"), "select"),
             library.if_(query_get("distinct"), tokens_push(builder.use("out"), "distinct")),
             library.if_(
-                library.eq(library.len_(query_get("returning")), library.int_(0)),
+                library.equal(library.length(query_get("returning")), library.int_(0)),
                 context_error(library, context, path, "Select must have at least one output, but outputs are empty"),
             ),
             builder.let(
@@ -1771,19 +1832,21 @@ def declare(library):
             ),
             where_clause(library, builder.use("out"), context, path, query_get("where_"), builder.use("scope")),
             library.if_(
-                library.lt(library.int_(0), library.len_(query_get("group"))),
+                library.less(library.int_(0), library.length(query_get("group"))),
                 tokens_push(builder.use("out"), "group by"),
                 library.cell("group_index", library.int_(0)),
                 library.each(
                     query_get("group"),
                     "group_expression",
                     builder.let(
-                        "group_path", path_push(path, "Group by clause ", library.to_s(library.cv("group_index")))
+                        "group_path",
+                        path_push(path, "Group by clause ", library.to_string(library.cell_value("group_index"))),
                     ),
                     library.if_(
-                        library.lt(library.int_(0), library.cv("group_index")), tokens_push(builder.use("out"), ",")
+                        library.less(library.int_(0), library.cell_value("group_index")),
+                        tokens_push(builder.use("out"), ","),
                     ),
-                    library.cset("group_index", library.add(library.cv("group_index"), library.int_(1))),
+                    library.cell_set("group_index", library.add(library.cell_value("group_index"), library.int_(1))),
                     builder.let(
                         "group_built",
                         library.build(
@@ -1833,7 +1896,7 @@ def declare(library):
                 for clause, label in [("limit", "Limit"), ("offset", "Offset")]
             ],
             library.if_(
-                library.lt(library.int_(0), library.len_(query_get("junctions"))),
+                library.less(library.int_(0), library.length(query_get("junctions"))),
                 tokens_push(
                     builder.use("out"),
                     library.call(
@@ -1841,10 +1904,10 @@ def declare(library):
                     ),
                 ),
             ),
-            library.ret(built(builder.use("out_type"), text(builder.use("out")))),
+            library.return_value(built(builder.use("out_type"), text(builder.use("out")))),
         ]
 
-    library.func(
+    library.function(
         "select_body_build_internal",
         ("tup", "select_body", "query_context", "scope", ("list", "str"), "res_count"),
         "built",
@@ -1858,13 +1921,13 @@ def declare(library):
         return builder.sequence(
             builder.let("scope", library.call("scope_new")),
             library.each(
-                library.g(info, "fields"),
+                library.accessor(info, "fields"),
                 "table_field",
                 library.call(
                     "scope_put",
                     builder.tuple(
                         builder.use("scope"),
-                        library.mk(
+                        library.make_record(
                             "binding",
                             entry("id", builder.field(builder.use("table_field"), "field_id")),
                             entry("table_id", alias if alias is not None else table_key),
@@ -1950,7 +2013,7 @@ def declare(library):
             ),
         ]
 
-    library.func(
+    library.function(
         "insert_build",
         ("tup", "insert", "query_context", ("list", "str"), "res_count"),
         "built",
@@ -1961,7 +2024,7 @@ def declare(library):
 
     def index_hint(query, out):
         return builder.match_of(
-            library.g(query, "get_index_hint"),
+            library.accessor(query, "get_index_hint"),
             "index_hint",
             builder.sequence(),
             (
@@ -1981,7 +2044,7 @@ def declare(library):
             ),
         )
 
-    library.func(
+    library.function(
         "update_build",
         ("tup", "update", "query_context", ("list", "str"), "res_count"),
         "built",
@@ -1990,7 +2053,7 @@ def declare(library):
         ),
     )
 
-    library.func(
+    library.function(
         "delete_build",
         ("tup", "delete", "query_context", ("list", "str"), "res_count"),
         "built",
@@ -2006,21 +2069,26 @@ def declare(library):
         ),
     )
 
-    library.func(
+    library.function(
         "query_body_build",
         ("tup", "query_body", "query_context", ("list", "str"), "res_count"),
         "built",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.match(
-                    library.a(0),
+                    library.argument_element(0),
                     "body",
                     [
                         (
                             "select",
                             library.call(
                                 "select_build",
-                                builder.tuple(builder.use("body"), library.a(1), library.a(2), library.a(3)),
+                                builder.tuple(
+                                    builder.use("body"),
+                                    library.argument_element(1),
+                                    library.argument_element(2),
+                                    library.argument_element(3),
+                                ),
                             ),
                         ),
                         (
@@ -2029,10 +2097,10 @@ def declare(library):
                                 "select_body_build_internal",
                                 builder.tuple(
                                     builder.use("body"),
-                                    library.a(1),
+                                    library.argument_element(1),
                                     library.call("scope_new"),
-                                    library.a(2),
-                                    library.a(3),
+                                    library.argument_element(2),
+                                    library.argument_element(3),
                                 ),
                             ),
                         ),
@@ -2040,21 +2108,36 @@ def declare(library):
                             "insert",
                             library.call(
                                 "insert_build",
-                                builder.tuple(builder.use("body"), library.a(1), library.a(2), library.a(3)),
+                                builder.tuple(
+                                    builder.use("body"),
+                                    library.argument_element(1),
+                                    library.argument_element(2),
+                                    library.argument_element(3),
+                                ),
                             ),
                         ),
                         (
                             "update",
                             library.call(
                                 "update_build",
-                                builder.tuple(builder.use("body"), library.a(1), library.a(2), library.a(3)),
+                                builder.tuple(
+                                    builder.use("body"),
+                                    library.argument_element(1),
+                                    library.argument_element(2),
+                                    library.argument_element(3),
+                                ),
                             ),
                         ),
                         (
                             "delete",
                             library.call(
                                 "delete_build",
-                                builder.tuple(builder.use("body"), library.a(1), library.a(2), library.a(3)),
+                                builder.tuple(
+                                    builder.use("body"),
+                                    library.argument_element(1),
+                                    library.argument_element(2),
+                                    library.argument_element(3),
+                                ),
                             ),
                         ),
                     ],
@@ -2080,7 +2163,11 @@ def declare(library):
             lambda: [
                 library.push(
                     library.inner("order"),
-                    library.mk("order_by", entry("expr", library.a(0)), entry("order", library.a(1))),
+                    library.make_record(
+                        "order_by",
+                        entry("expr", library.argument_element(0)),
+                        entry("order", library.argument_element(1)),
+                    ),
                 )
             ],
         )
@@ -2139,10 +2226,10 @@ def declare(library):
                     library.variant(
                         "insert_conflict",
                         "do_update",
-                        library.mk(
+                        library.make_record(
                             "do_update",
-                            entry("conflict", field_references(library, library.a(0))),
-                            entry("set", set_pairs(library, library.a(1))),
+                            entry("conflict", field_references(library, library.argument_element(0))),
+                            entry("set", set_pairs(library, library.argument_element(1))),
                         ),
                     ),
                 ),
@@ -2166,11 +2253,11 @@ def declare(library):
     setter(library, "delete", "with", "with", "with", lambda value: library.some("with", value))
 
     def table_source(table):
-        return library.mk(
+        return library.make_record(
             "named_source",
             entry("alias", library.none("str")),
             entry("index_hint", library.none("index_hint")),
-            entry("source", library.variant("join_source", "table", library.g(table, "id"))),
+            entry("source", library.variant("join_source", "table", library.accessor(table, "id"))),
         )
 
     def new_select(source):
@@ -2179,84 +2266,93 @@ def declare(library):
     def new_select_body(source):
         return new_defaulted(library, "select_body", source, SELECT_BODY_FIELDS)
 
-    library.func("new_select", "table", "select", lambda: [library.ret(new_select(table_source(builder.use("arg"))))])
-    library.func("new_select_from", "named_source", "select", lambda: [library.ret(new_select(builder.use("arg")))])
-    library.func(
+    library.function(
+        "new_select", "table", "select", lambda: [library.return_value(new_select(table_source(builder.use("arg"))))]
+    )
+    library.function(
+        "new_select_from", "named_source", "select", lambda: [library.return_value(new_select(builder.use("arg")))]
+    )
+    library.function(
         "new_select_body",
         "table",
         "select_body",
         lambda: [
-            library.ret(
+            library.return_value(
                 new_select_body(
-                    library.mk(
+                    library.make_record(
                         "select_body_named_source",
                         entry("alias", library.none("str")),
                         entry(
                             "source",
-                            library.variant("select_body_join_source", "table", library.g(builder.use("arg"), "id")),
+                            library.variant(
+                                "select_body_join_source", "table", library.accessor(builder.use("arg"), "id")
+                            ),
                         ),
                     )
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "new_select_body_from",
         "select_body_named_source",
         "select_body",
-        lambda: [library.ret(new_select_body(builder.use("arg")))],
+        lambda: [library.return_value(new_select_body(builder.use("arg")))],
     )
 
-    library.func(
+    library.function(
         "new_insert",
         ("tup", "table", ("list", ("tup", "field", "expr"))),
         "insert",
         lambda: [
             *duplicate_check(library, "insert", "key"),
-            library.ret(
+            library.return_value(
                 library.new(
                     "insert",
                     entry("on_conflict", library.none("insert_conflict")),
                     entry("returning", library.new_list("returning")),
-                    entry("source", library.variant("insert_source", "values", set_pairs(library, library.a(1)))),
-                    entry("table", library.g(library.a(0), "id")),
+                    entry(
+                        "source",
+                        library.variant("insert_source", "values", set_pairs(library, library.argument_element(1))),
+                    ),
+                    entry("table", library.accessor(library.argument_element(0), "id")),
                 )
             ),
         ],
     )
-    library.func(
+    library.function(
         "new_update",
         ("tup", "table", ("list", ("tup", "field", "expr"))),
         "update",
         lambda: [
             *duplicate_check(library, "update", "key"),
-            library.ret(
+            library.return_value(
                 library.new(
                     "update",
                     entry("alias", library.none("str")),
                     entry("from", library.new_list("named_source")),
                     entry("index_hint", library.none("index_hint")),
                     entry("returning", library.new_list("returning")),
-                    entry("table", library.g(library.a(0), "id")),
-                    entry("values", set_pairs(library, library.a(1))),
+                    entry("table", library.accessor(library.argument_element(0), "id")),
+                    entry("values", set_pairs(library, library.argument_element(1))),
                     entry("where_", library.none("expr")),
                 )
             ),
         ],
     )
-    library.func(
+    library.function(
         "new_delete",
         "table",
         "delete",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.new(
                     "delete",
                     entry("alias", library.none("str")),
                     entry("using", library.new_list("named_source")),
                     entry("index_hint", library.none("index_hint")),
                     entry("returning", library.new_list("returning")),
-                    entry("table", library.g(builder.use("arg"), "id")),
+                    entry("table", library.accessor(builder.use("arg"), "id")),
                     entry("where_", library.none("expr")),
                     entry("with", library.none("with")),
                 )
@@ -2264,199 +2360,233 @@ def declare(library):
         ],
     )
     for kind in ["delete", "insert", "select", "select_body", "update"]:
-        library.func(
+        library.function(
             "body_" + kind,
             kind,
             "query_body",
-            lambda kind=kind: [library.ret(library.variant("query_body", kind, builder.use("arg")))],
+            lambda kind=kind: [library.return_value(library.variant("query_body", kind, builder.use("arg")))],
         )
         if kind == "select_body":
             continue
-        library.func(
+        library.function(
             kind + "_build_query",
             ("tup", kind, "str", "res_count"),
             "query",
             lambda kind=kind: [
-                library.ret(
-                    library.mk(
+                library.return_value(
+                    library.make_record(
                         "query",
-                        entry("name", library.a(1)),
-                        entry("body", library.variant("query_body", kind, library.a(0))),
-                        entry("res_count", library.a(2)),
+                        entry("name", library.argument_element(1)),
+                        entry("body", library.variant("query_body", kind, library.argument_element(0))),
+                        entry("res_count", library.argument_element(2)),
                         entry("res_name", library.none("str")),
                     )
                 )
             ],
         )
-        library.func(
+        library.function(
             kind + "_build_query_named_res",
             ("tup", kind, "str", "res_count", "str"),
             "query",
             lambda kind=kind: [
-                library.ret(
-                    library.mk(
+                library.return_value(
+                    library.make_record(
                         "query",
-                        entry("name", library.a(1)),
-                        entry("body", library.variant("query_body", kind, library.a(0))),
-                        entry("res_count", library.a(2)),
-                        entry("res_name", library.some("str", library.a(3))),
+                        entry("name", library.argument_element(1)),
+                        entry("body", library.variant("query_body", kind, library.argument_element(0))),
+                        entry("res_count", library.argument_element(2)),
+                        entry("res_name", library.some("str", library.argument_element(3))),
                     )
                 )
             ],
         )
 
     # named sources, joins, junctions, ctes
-    library.func(
+    library.function(
         "named_source",
         ("tup", "join_source", ("opt", "str"), ("opt", "index_hint")),
         "named_source",
         lambda: [
-            library.ret(
-                library.mk(
+            library.return_value(
+                library.make_record(
                     "named_source",
-                    entry("alias", library.a(1)),
-                    entry("index_hint", library.a(2)),
-                    entry("source", library.a(0)),
+                    entry("alias", library.argument_element(1)),
+                    entry("index_hint", library.argument_element(2)),
+                    entry("source", library.argument_element(0)),
                 )
             )
         ],
     )
-    library.func(
-        "join_source_empty", "()", "join_source", lambda: [library.ret(library.variant("join_source", "empty"))]
+    library.function(
+        "join_source_empty",
+        "()",
+        "join_source",
+        lambda: [library.return_value(library.variant("join_source", "empty"))],
     )
-    library.func(
+    library.function(
         "join_source_table",
         "table",
         "join_source",
-        lambda: [library.ret(library.variant("join_source", "table", library.g(builder.use("arg"), "id")))],
+        lambda: [
+            library.return_value(library.variant("join_source", "table", library.accessor(builder.use("arg"), "id")))
+        ],
     )
-    library.func(
+    library.function(
         "join_source_table_id",
         "str",
         "join_source",
-        lambda: [library.ret(library.variant("join_source", "table", builder.use("arg")))],
+        lambda: [library.return_value(library.variant("join_source", "table", builder.use("arg")))],
     )
-    library.func(
+    library.function(
         "join_source_subsel",
         "select",
         "join_source",
-        lambda: [library.ret(library.variant("join_source", "subsel", builder.use("arg")))],
+        lambda: [library.return_value(library.variant("join_source", "subsel", builder.use("arg")))],
     )
-    library.func(
+    library.function(
         "join_source_func",
         ("tup", "str", ("list", "expr")),
         "join_source",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant(
                     "join_source",
                     "func",
-                    library.mk("function_source", entry("name", library.a(0)), entry("args", library.a(1))),
+                    library.make_record(
+                        "function_source",
+                        entry("name", library.argument_element(0)),
+                        entry("args", library.argument_element(1)),
+                    ),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "join_source_nested",
         ("tup", "named_source", ("list", "join")),
         "join_source",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant(
                     "join_source",
                     "nested_join",
-                    library.mk("nested_join", entry("base", library.a(0)), entry("joins", library.a(1))),
+                    library.make_record(
+                        "nested_join",
+                        entry("base", library.argument_element(0)),
+                        entry("joins", library.argument_element(1)),
+                    ),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "join",
         ("tup", "join_type", "named_source", ("opt", "expr")),
         "join",
         lambda: [
-            library.ret(
-                library.mk(
-                    "join", entry("on", library.a(2)), entry("source", library.a(1)), entry("type", library.a(0))
+            library.return_value(
+                library.make_record(
+                    "join",
+                    entry("on", library.argument_element(2)),
+                    entry("source", library.argument_element(1)),
+                    entry("type", library.argument_element(0)),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "select_body_named_source",
         ("tup", "select_body_join_source", ("opt", "str")),
         "select_body_named_source",
         lambda: [
-            library.ret(
-                library.mk("select_body_named_source", entry("alias", library.a(1)), entry("source", library.a(0)))
+            library.return_value(
+                library.make_record(
+                    "select_body_named_source",
+                    entry("alias", library.argument_element(1)),
+                    entry("source", library.argument_element(0)),
+                )
             )
         ],
     )
-    library.func(
+    library.function(
         "select_body_join_source_table",
         "table",
         "select_body_join_source",
-        lambda: [library.ret(library.variant("select_body_join_source", "table", library.g(builder.use("arg"), "id")))],
+        lambda: [
+            library.return_value(
+                library.variant("select_body_join_source", "table", library.accessor(builder.use("arg"), "id"))
+            )
+        ],
     )
-    library.func(
+    library.function(
         "select_body_join_source_table_id",
         "str",
         "select_body_join_source",
-        lambda: [library.ret(library.variant("select_body_join_source", "table", builder.use("arg")))],
+        lambda: [library.return_value(library.variant("select_body_join_source", "table", builder.use("arg")))],
     )
-    library.func(
+    library.function(
         "select_body_join_source_subsel",
         "select_body",
         "select_body_join_source",
-        lambda: [library.ret(library.variant("select_body_join_source", "subsel", builder.use("arg")))],
+        lambda: [library.return_value(library.variant("select_body_join_source", "subsel", builder.use("arg")))],
     )
-    library.func(
+    library.function(
         "select_body_join_source_func",
         ("tup", "str", ("list", "expr")),
         "select_body_join_source",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant(
                     "select_body_join_source",
                     "func",
-                    library.mk("function_source", entry("name", library.a(0)), entry("args", library.a(1))),
+                    library.make_record(
+                        "function_source",
+                        entry("name", library.argument_element(0)),
+                        entry("args", library.argument_element(1)),
+                    ),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "select_body_join",
         ("tup", "join_type", "select_body_named_source", ("opt", "expr")),
         "select_body_join",
         lambda: [
-            library.ret(
-                library.mk(
+            library.return_value(
+                library.make_record(
                     "select_body_join",
-                    entry("on", library.a(2)),
-                    entry("source", library.a(1)),
-                    entry("type", library.a(0)),
+                    entry("on", library.argument_element(2)),
+                    entry("source", library.argument_element(1)),
+                    entry("type", library.argument_element(0)),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "junction",
         ("tup", "junction_op", "query_body"),
         "junction",
-        lambda: [library.ret(library.mk("junction", entry("body", library.a(1)), entry("op", library.a(0))))],
+        lambda: [
+            library.return_value(
+                library.make_record(
+                    "junction", entry("body", library.argument_element(1)), entry("op", library.argument_element(0))
+                )
+            )
+        ],
     )
-    library.func(
+    library.function(
         "cte_new",
         ("tup", "str", "query_body"),
         "cte",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.new(
                     "cte",
-                    entry("body", library.a(1)),
+                    entry("body", library.argument_element(1)),
                     entry("body_junctions", library.new_list("junction")),
                     entry("columns", library.new_list("cte_column")),
-                    entry("table_id", library.a(0)),
+                    entry("table_id", library.argument_element(0)),
                 )
             )
         ],
@@ -2469,11 +2599,11 @@ def declare(library):
         lambda: [
             library.push(
                 library.inner("columns"),
-                library.mk(
+                library.make_record(
                     "cte_column",
-                    entry("field_id", library.a(0)),
-                    entry("sql_name", library.a(0)),
-                    entry("type", library.some("type", library.a(1))),
+                    entry("field_id", library.argument_element(0)),
+                    entry("sql_name", library.argument_element(0)),
+                    entry("type", library.some("type", library.argument_element(1))),
                 ),
             )
         ],
@@ -2486,7 +2616,7 @@ def declare(library):
         lambda: [
             library.push(
                 library.inner("columns"),
-                library.mk(
+                library.make_record(
                     "cte_column",
                     entry("field_id", builder.use("arg")),
                     entry("sql_name", builder.use("arg")),
@@ -2496,87 +2626,93 @@ def declare(library):
         ],
     )
     pusher(library, "cte", "body_junction", "body_junctions", "junction")
-    library.func(
+    library.function(
         "with_new",
         ("tup", ("list", "cte"), "bool"),
         "with",
-        lambda: [library.ret(library.mk("with", entry("ctes", library.a(0)), entry("recursive", library.a(1))))],
+        lambda: [
+            library.return_value(
+                library.make_record(
+                    "with", entry("ctes", library.argument_element(0)), entry("recursive", library.argument_element(1))
+                )
+            )
+        ],
     )
-    library.func(
+    library.function(
         "insert_source_rows",
         ("tup", ("list", "field"), ("list", ("list", "expr"))),
         "insert_source",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant(
                     "insert_source",
                     "rows",
-                    library.mk(
+                    library.make_record(
                         "insert_rows",
-                        entry("columns", field_references(library, library.a(0))),
-                        entry("rows", library.a(1)),
+                        entry("columns", field_references(library, library.argument_element(0))),
+                        entry("rows", library.argument_element(1)),
                     ),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "insert_source_select",
         ("tup", ("list", "field"), "select"),
         "insert_source",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant(
                     "insert_source",
                     "select",
-                    library.mk(
+                    library.make_record(
                         "insert_select",
-                        entry("columns", field_references(library, library.a(0))),
-                        entry("select", library.a(1)),
+                        entry("columns", field_references(library, library.argument_element(0))),
+                        entry("select", library.argument_element(1)),
                     ),
                 )
             )
         ],
     )
-    library.func(
+    library.function(
         "insert_conflict_do_nothing_on",
         ("list", "field"),
         "insert_conflict",
         lambda: [
-            library.ret(
+            library.return_value(
                 library.variant("insert_conflict", "do_nothing_on", field_references(library, builder.use("arg")))
             )
         ],
     )
-    library.func(
+    library.function(
         "returning",
         ("tup", "expr", ("opt", "str")),
         "returning",
-        lambda: [library.ret(returning(library, library.a(0), library.a(1)))],
+        lambda: [library.return_value(returning(library, library.argument_element(0), library.argument_element(1)))],
     )
 
     # ---- generate: queries against a version
 
-    library.func(
+    library.function(
         "version_tables_info",
         "version",
         ("map", "str", "table_info"),
         lambda: [
             builder.let("out", library.new_map("str", "table_info")),
             library.each(
-                library.g(builder.use("arg"), "tables"),
+                library.accessor(builder.use("arg"), "tables"),
                 "table",
                 builder.let("fields", library.new_list("field_info")),
                 library.each(
-                    library.g(builder.use("table"), "fields"),
+                    library.accessor(builder.use("table"), "fields"),
                     "field",
                     library.push(
                         builder.use("fields"),
-                        library.mk(
+                        library.make_record(
                             "field_info",
-                            entry("field_id", library.g(builder.use("field"), "key")),
-                            entry("sql_name", library.g(builder.use("field"), "id")),
-                            entry("type", builder.field(library.g(builder.use("field"), "type"), "type")),
+                            entry("field_id", library.accessor(builder.use("field"), "key")),
+                            entry("sql_name", library.accessor(builder.use("field"), "id")),
+                            entry("type", builder.field(library.accessor(builder.use("field"), "type"), "type")),
                         ),
                     ),
                 ),
@@ -2584,22 +2720,22 @@ def declare(library):
                     builder.use("out"),
                     "put",
                     builder.tuple(
-                        library.g(builder.use("table"), "id"),
+                        library.accessor(builder.use("table"), "id"),
                         library.new(
                             "table_info",
-                            entry("sql_name", library.g(builder.use("table"), "id")),
+                            entry("sql_name", library.accessor(builder.use("table"), "id")),
                             entry("fields", builder.use("fields")),
                         ),
                     ),
                 ),
             ),
-            library.ret(builder.use("out")),
+            library.return_value(builder.use("out")),
         ],
     )
 
-    library.func("build_query", ("tup", "version", "query"), "query_res", lambda: build_query(library))
+    library.function("build_query", ("tup", "version", "query"), "query_res", lambda: build_query(library))
     for kind in ["insert", "update", "delete"]:
-        library.func(
+        library.function(
             kind + "_build_migration",
             ("tup", kind, "version"),
             "str",
@@ -2608,15 +2744,17 @@ def declare(library):
                     "query_context",
                     library.call(
                         "query_context_new",
-                        builder.tuple(library.call("errs_new"), library.call("version_tables_info", library.a(1))),
+                        builder.tuple(
+                            library.call("errs_new"), library.call("version_tables_info", library.argument_element(1))
+                        ),
                     ),
                 ),
-                library.ret(
+                library.return_value(
                     builder.field(
                         library.call(
                             kind + "_build",
                             builder.tuple(
-                                library.a(0),
+                                library.argument_element(0),
                                 builder.use("query_context"),
                                 library.new_list("str"),
                                 library.variant("res_count", "none"),
@@ -2630,30 +2768,30 @@ def declare(library):
 
     # ---- migration defaults (field.rs create)
 
-    library.func(
+    library.function(
         "migration_default_sql",
         ("tup", "migrate_context", ("list", "str"), "str", "field", "expr"),
         "str",
         lambda: [
-            builder.let("field", library.a(3)),
-            builder.let("field_type", builder.field(library.g(builder.use("field"), "type"), "type")),
+            builder.let("field", library.argument_element(3)),
+            builder.let("field_type", builder.field(library.accessor(builder.use("field"), "type"), "type")),
             builder.let("tables", library.new_map("str", "table_info")),
             builder.call_method(
                 builder.use("tables"),
                 "put",
                 builder.tuple(
-                    library.a(2),
+                    library.argument_element(2),
                     library.new(
                         "table_info",
-                        entry("sql_name", library.a(2)),
+                        entry("sql_name", library.argument_element(2)),
                         entry(
                             "fields",
                             library.new_list(
                                 "field_info",
-                                library.mk(
+                                library.make_record(
                                     "field_info",
-                                    entry("field_id", library.g(builder.use("field"), "id")),
-                                    entry("sql_name", library.g(builder.use("field"), "id")),
+                                    entry("field_id", library.accessor(builder.use("field"), "id")),
+                                    entry("sql_name", library.accessor(builder.use("field"), "id")),
                                     entry("type", builder.use("field_type")),
                                 ),
                             ),
@@ -2664,44 +2802,50 @@ def declare(library):
             builder.let(
                 "query_context",
                 library.call(
-                    "query_context_new", builder.tuple(library.g(library.a(0), "errs"), builder.use("tables"))
+                    "query_context_new",
+                    builder.tuple(library.accessor(library.argument_element(0), "errs"), builder.use("tables")),
                 ),
             ),
             builder.let(
                 "default_built",
-                library.build(builder.use("query_context"), library.a(1), library.call("scope_new"), library.a(4)),
+                library.build(
+                    builder.use("query_context"),
+                    library.argument_element(1),
+                    library.call("scope_new"),
+                    library.argument_element(4),
+                ),
             ),
             library.call(
                 "check_assignable",
                 builder.tuple(
-                    library.g(builder.use("query_context"), "errs"),
-                    library.a(1),
-                    library.mk(
+                    library.accessor(builder.use("query_context"), "errs"),
+                    library.argument_element(1),
+                    library.make_record(
                         "type",
                         entry("arr", library.false()),
                         entry("opt", library.false()),
                         entry("type", builder.field(builder.use("field_type"), "type")),
                     ),
                     builder.field(builder.use("default_built"), "type"),
-                    library.some("expr", library.a(4)),
+                    library.some("expr", library.argument_element(4)),
                 ),
             ),
             library.if_(
-                library.lt(library.int_(0), library.len_(library.g(builder.use("query_context"), "args"))),
-                library.m(
-                    library.g(builder.use("query_context"), "errs"),
+                library.less(library.int_(0), library.length(library.accessor(builder.use("query_context"), "args"))),
+                library.call_method(
+                    library.accessor(builder.use("query_context"), "errs"),
                     "err",
                     builder.tuple(
-                        library.a(1),
-                        library.cat(
+                        library.argument_element(1),
+                        library.concatenate(
                             "Default expressions must not have any parameters, but this has ",
-                            library.to_s(library.len_(library.g(builder.use("query_context"), "args"))),
+                            library.to_string(library.length(library.accessor(builder.use("query_context"), "args"))),
                             " parameters",
                         ),
                     ),
                 ),
             ),
-            library.ret(builder.field(builder.use("default_built"), "sql")),
+            library.return_value(builder.field(builder.use("default_built"), "sql")),
         ],
     )
 
@@ -2713,7 +2857,7 @@ def exports(library):
     builder = library.builder
 
     def function_of(name):
-        return builder.field(builder.use("F_" + name), "func")
+        return builder.field(builder.use("function_" + name), "func")
 
     def type_of(name):
         return library.type_(name)

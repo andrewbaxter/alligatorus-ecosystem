@@ -77,18 +77,21 @@ USER_PRIMITIVE_TAG = {"str": "string"}
 def declare_primitive_rules(library):
     builder = library.builder
     for tag in PRIMITIVES:
-        library.func(
-            "primitive_" + tag, "()", "type_prim", lambda tag=tag: [library.ret(library.variant("type_prim", tag))]
+        library.function(
+            "primitive_" + tag,
+            "()",
+            "type_prim",
+            lambda tag=tag: [library.return_value(library.variant("type_prim", tag))],
         )
 
     def some_primitive(primitive):
-        return library.ret(library.some("type_prim", primitive))
+        return library.return_value(library.some("type_prim", primitive))
 
     def unify_types():
         left, right = builder.use("left"), builder.use("right")
         return [
-            builder.let("left", library.a(0)),
-            builder.let("right", library.a(1)),
+            builder.let("left", library.argument_element(0)),
+            builder.let("right", library.argument_element(1)),
             library.if_(library.call("primitive_equal", builder.tuple(left, right)), some_primitive(left)),
             library.if_(
                 library.or_(
@@ -127,11 +130,11 @@ def declare_primitive_rules(library):
                 library.if_(library.is_tag(left, ["i16"]), some_primitive(library.variant("type_prim", "i32"))),
                 some_primitive(left),
             ),
-            library.ret(library.none("type_prim")),
+            library.return_value(library.none("type_prim")),
         ]
 
     # the crate's `unify_types`: the type both sides can be, if any
-    library.func("unify_types", ("tup", "type_prim", "type_prim"), ("opt", "type_prim"), unify_types)
+    library.function("unify_types", ("tup", "type_prim", "type_prim"), ("opt", "type_prim"), unify_types)
 
 
 def foreign_key_remote_keys(library):
@@ -145,10 +148,10 @@ def foreign_key_remote_keys(library):
             library.push(builder.use("remote_fields"), library.tuple_element(builder.use("field_pair"), 1)),
         ),
         library.each(
-            library.g(builder.use("remote"), "constraints"),
+            library.accessor(builder.use("remote"), "constraints"),
             "remote_constraint",
             builder.match_of(
-                library.g(builder.use("remote_constraint"), "type"),
+                library.accessor(builder.use("remote_constraint"), "type"),
                 "remote_primary_key",
                 builder.sequence(),
                 (
@@ -166,7 +169,7 @@ def foreign_key_remote_keys(library):
                                 library,
                                 GRAPH_ID_CONSTRAINT,
                                 builder.use("remote_table_id"),
-                                library.g(builder.use("remote_constraint"), "id"),
+                                library.accessor(builder.use("remote_constraint"), "id"),
                             ),
                         ),
                     ),
@@ -174,14 +177,16 @@ def foreign_key_remote_keys(library):
             ),
         ),
         library.each(
-            library.g(builder.use("remote"), "indices"),
+            library.accessor(builder.use("remote"), "indices"),
             "remote_index",
             library.if_(
                 library.and_(
-                    library.g(builder.use("remote_index"), "unique"),
+                    library.accessor(builder.use("remote_index"), "unique"),
                     library.call(
                         "string_set_equal",
-                        builder.tuple(library.g(builder.use("remote_index"), "fields"), builder.use("remote_fields")),
+                        builder.tuple(
+                            library.accessor(builder.use("remote_index"), "fields"), builder.use("remote_fields")
+                        ),
                     ),
                 ),
                 library.push(
@@ -190,7 +195,7 @@ def foreign_key_remote_keys(library):
                         library,
                         GRAPH_ID_INDEX,
                         builder.use("remote_table_id"),
-                        library.g(builder.use("remote_index"), "id"),
+                        library.accessor(builder.use("remote_index"), "id"),
                     ),
                 ),
             ),
@@ -211,28 +216,32 @@ def declare(library):
     schema_common.declare_versions(library)
     schema_common.declare_nodes(library, [("remote_keys", ("list", "str"))])
     # whether two lists hold the same strings (a `BTreeSet` comparison)
-    library.func(
+    library.function(
         "string_set_equal",
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [
             library.each(
-                library.a(0),
+                library.argument_element(0),
                 "element",
                 library.if_(
-                    library.not_(contains(library, library.a(1), lambda value: value, builder.use("element"))),
-                    library.ret(library.false()),
+                    library.not_(
+                        contains(library, library.argument_element(1), lambda value: value, builder.use("element"))
+                    ),
+                    library.return_value(library.false()),
                 ),
             ),
             library.each(
-                library.a(1),
+                library.argument_element(1),
                 "element",
                 library.if_(
-                    library.not_(contains(library, library.a(0), lambda value: value, builder.use("element"))),
-                    library.ret(library.false()),
+                    library.not_(
+                        contains(library, library.argument_element(0), lambda value: value, builder.use("element"))
+                    ),
+                    library.return_value(library.false()),
                 ),
             ),
-            library.ret(library.true()),
+            library.return_value(library.true()),
         ],
     )
     schema_common.declare_to_migrate_nodes(library, foreign_key_remote_keys)
