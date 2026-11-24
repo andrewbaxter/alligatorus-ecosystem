@@ -3656,9 +3656,9 @@ def _borrow_type_implementation(builder, out):
             builder.if_only(
                 is_borrow_type_of(builder, argument(builder, "dest_type"), under()),
                 builder.sequence(
-                    builder.let("bk", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.if_only(
-                        kind_above(builder, builder.use("bk"), inner_field(builder, "kind")),
+                        kind_above(builder, builder.use("borrow_kind"), inner_field(builder, "kind")),
                         return_method(
                             builder,
                             error_code_value(
@@ -3668,7 +3668,7 @@ def _borrow_type_implementation(builder, out):
                             ),
                         ),
                     ),
-                    builder.let("__use", use_(builder.use("bk"), code_value_type(builder), "borrow cast")),
+                    builder.let("__use", use_(builder.use("borrow_kind"), code_value_type(builder), "borrow cast")),
                     land(),
                     return_method(
                         builder,
@@ -3677,7 +3677,7 @@ def _borrow_type_implementation(builder, out):
                             retag_in_method(
                                 builder,
                                 argument(builder, "cv"),
-                                to_output(reborrow(builder.use("bk"), builder.boolean(True))),
+                                to_output(reborrow(builder.use("borrow_kind"), builder.boolean(True))),
                                 code_value_type(builder),
                             ),
                         ),
@@ -3687,9 +3687,9 @@ def _borrow_type_implementation(builder, out):
             builder.if_only(
                 is_borrow_type_over_convertible(argument(builder, "dest_type")),
                 builder.sequence(
-                    builder.let("bk", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.if_only(
-                        kind_above(builder, builder.use("bk"), inner_field(builder, "kind")),
+                        kind_above(builder, builder.use("borrow_kind"), inner_field(builder, "kind")),
                         return_method(
                             builder,
                             error_code_value(
@@ -3699,7 +3699,7 @@ def _borrow_type_implementation(builder, out):
                             ),
                         ),
                     ),
-                    builder.let("__use", use_(builder.use("bk"), code_value_type(builder), "borrow upcast")),
+                    builder.let("__use", use_(builder.use("borrow_kind"), code_value_type(builder), "borrow upcast")),
                     land(),
                     # an element view's place is the viewed type's, an owner's under is what it reads as (the
                     # same place: the pointer as it is); another under converts, the converted value's place
@@ -3742,7 +3742,7 @@ def _borrow_type_implementation(builder, out):
                                             ),
                                         ),
                                     ),
-                                    builder.use("bk"),
+                                    builder.use("borrow_kind"),
                                 ),
                             ),
                         ),
@@ -3757,7 +3757,7 @@ def _borrow_type_implementation(builder, out):
                                 builder,
                                 borrow_type_field(builder, argument(builder, "dest_type"), "under"),
                                 builder.use("under_converted"),
-                                builder.use("bk"),
+                                builder.use("borrow_kind"),
                                 to_output(upcast_borrow(argument(builder, "dest_type"))),
                                 code_value_type(builder),
                             ),
@@ -5909,7 +5909,7 @@ def function_builder(builder, out):
                     target_mb.argument_holds_let(builder),
                     builder.foreach(
                         inner_field(builder, "parameters"),
-                        "pt",
+                        "parameter_type",
                         builder.sequence(
                             builder.let(
                                 "argument_code_value",
@@ -5919,7 +5919,7 @@ def function_builder(builder, out):
                                         builder,
                                         xx(builder),
                                         loc(builder),
-                                        builder.use("pt"),
+                                        builder.use("parameter_type"),
                                         builder.call_method(
                                             builder.use("argument_values"),
                                             "get",
@@ -5941,7 +5941,9 @@ def function_builder(builder, out):
                             # below: the argument's own end as the call consumes it)
                             builder.if_only(
                                 and_bool(
-                                    builder, is_input(builder.use("pt")), is_borrow_type(builder, builder.use("at"))
+                                    builder,
+                                    is_input(builder.use("parameter_type")),
+                                    is_borrow_type(builder, builder.use("at")),
                                 ),
                                 builder.sequence(
                                     builder.if_only(
@@ -5956,7 +5958,10 @@ def function_builder(builder, out):
                                                     ),
                                                 ),
                                                 entry("path", borrow_type_field(builder, builder.use("at"), "path")),
-                                                entry("kind", borrow_type_field(builder, builder.use("pt"), "kind")),
+                                                entry(
+                                                    "kind",
+                                                    borrow_type_field(builder, builder.use("parameter_type"), "kind"),
+                                                ),
                                                 entry(
                                                     "via",
                                                     origin_via(
@@ -5982,7 +5987,7 @@ def function_builder(builder, out):
                                 ),
                             ),
                             builder.if_only(
-                                is_input(builder.use("pt")),
+                                is_input(builder.use("parameter_type")),
                                 builder.sequence(
                                     builder.let(
                                         "cl",

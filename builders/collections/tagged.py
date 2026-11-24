@@ -1,7 +1,7 @@
 """Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the parts its payloads are stored
 in, one storage holding the payload whole) whose payloads drop, shared by union.py and option.py: a module calls
 `bound(builder, shape, statements)` among its objects and `bound_type(builder, shape, statements)` among its type's
-impls, `shape` the `Shape` telling how to read its type's variants.
+implementations, `shape` the `Shape` telling how to read its type's variants.
 
 Storage and ownership are separate. The storage is the tuple, all plain values: a bound tagged value binds it through
 the tuple's own (plain) binding, so a parameter's binding is a view of its slots and emits no code. The ownership is the

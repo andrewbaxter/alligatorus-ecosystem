@@ -324,7 +324,7 @@ def _implementations_top(builder, top, declarations, body):
                     builder.field(builder.use("interface"), "declare"),
                     builder.record(
                         builder.entry("methods", methods),
-                        builder.entry("impls", builder.record(*implementation_records)),
+                        builder.entry("implementations", builder.record(*implementation_records)),
                     ),
                 ),
             )

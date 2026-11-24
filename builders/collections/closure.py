@@ -87,7 +87,7 @@ def _closure_constructors(builder, statements, target):
                         builder.lower(inner_field(builder, "vtable_pointer_type")),
                     ),
                 ),
-                builder.lower(inner_field(builder, "pt")),
+                builder.lower(inner_field(builder, "pair_type")),
             ),
             builder.lower(inner_field(builder, "raw")),
         )
@@ -133,7 +133,7 @@ def _closure_constructors(builder, statements, target):
         ("raw", eval_type(builder)),
         ("vtable", builder.module_builder.eval_value()),
         ("vtable_pointer_type", eval_type(builder)),
-        ("pt", eval_type(builder)),
+        ("pair_type", eval_type(builder)),
         ("store", builder.module_builder.eval_value()),
     ]
     record.constructor_type(
@@ -144,7 +144,7 @@ def _closure_constructors(builder, statements, target):
     )
 
 
-CALLABLE_TYPES = ["owned_callable_type", "raw", "method_argument_type", "method_result_type", "pt"]
+CALLABLE_TYPES = ["owned_callable_type", "raw", "method_argument_type", "method_result_type", "pair_type"]
 
 
 def _callable_lets(builder):
@@ -163,7 +163,8 @@ def _callable_lets(builder):
 def _callable_part(builder, label, collector):
     """The statement binding `callable_types_o` to an option (none when it failed, its errors added to the expr_err list
     `collector`) of the record of `CALLABLE_TYPES`: `owned_callable_type` (the argument's `callable`, the owned callable
-    type), `raw` (its callable interface type), the method's `method_argument_type` and `method_result_type`, and `pt`.
+    type), `raw` (its callable interface type), the method's `method_argument_type` and `method_result_type`, and
+    `pair_type`.
     """
 
     def statements(fail):
@@ -249,11 +250,11 @@ def _callable_part(builder, label, collector):
                     entry("method_argument_type", builder.call_method(builder.use("method"), "arg", builder.tuple())),
                     entry("method_result_type", builder.call_method(builder.use("method"), "ret", builder.tuple())),
                     entry(
-                        "pt",
+                        "pair_type",
                         interface_call_no_argument(
                             builder,
                             builder.use("interface_value_interface"),
-                            "pt",
+                            "pair_type",
                             aspect_of_type(
                                 builder, xx(builder), builder.use("raw"), builder.use("interface_value_interface")
                             ),
@@ -319,7 +320,7 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
                 entry("record_handle", builder.use("record_handle_type")),
                 *[
                     entry(field_name, builder.use(field_name))
-                    for field_name in ["pointer_void", "vtable_pointer_type", "raw", "pt", "store"]
+                    for field_name in ["pointer_void", "vtable_pointer_type", "raw", "pair_type", "store"]
                 ],
                 entry("vtable", vtable),
             ),
@@ -818,7 +819,7 @@ def _callback_of(builder, statements):
             not_callable(),
         )
     )
-    for name in ["pt", "pointer_void", "methods"]:
+    for name in ["pair_type", "pointer_void", "methods"]:
         parts.append(
             builder.let(
                 name,
@@ -952,7 +953,7 @@ def _callback_of(builder, statements):
                                             builder, builder.field(builder.use("destructor"), "forget_key"), BODY_MODULE
                                         ),
                                     ),
-                                    builder.lower(builder.use("pt")),
+                                    builder.lower(builder.use("pair_type")),
                                 ),
                             ),
                             builder.module_builder.return_to(
@@ -1008,7 +1009,7 @@ def module(builder):
     statements.append(builder.let("vtable_pointer_type", iface.vtable_pointer_type(builder)))
     statements.append(
         builder.let(
-            "pt",
+            "pair_type",
             builder.call(
                 builder.field(builder.use("lib"), "tuple"),
                 builder.tuple(builder.use("pointer_void"), builder.use("vtable_pointer_type")),

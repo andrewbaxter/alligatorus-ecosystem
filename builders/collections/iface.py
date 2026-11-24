@@ -23,9 +23,9 @@ stateless implementation's self is the null pointer). The vtable is one constant
 
 Method arguments and results are scalars (an i32 handle, a pointer, a number); tuples are not taken.
 
-`interface_value_interface` is the interface value types' interface (fields `id`, `methods`, `pt`, `pointer_void`,
-`pvt`: the pair, object pointer and vtable pointer types), for libraries building on interface values
-(closure-llvm.atz).
+`interface_value_interface` is the interface value types' interface (fields `id`, `methods`, `pair_type`,
+`pointer_void`, `vtable_pointer_type`: the pair, object pointer and vtable pointer types), for libraries building on
+interface values (closure-llvm.atz).
 """
 
 from .. import target_mb
@@ -134,9 +134,9 @@ def _interface_type(builder, statements):
     fields = [
         entry("id", unique_type(builder)),
         entry("methods", builder.list_type(object_type(builder, "interface_method"))),
-        entry("pt", eval_type(builder)),
+        entry("pair_type", eval_type(builder)),
         entry("pointer_void", eval_type(builder)),
-        entry("pvt", eval_type(builder)),
+        entry("vtable_pointer_type", eval_type(builder)),
     ]
 
     def method_value():
@@ -223,7 +223,7 @@ def _interface_type(builder, statements):
         fields,
         {},
         [],
-        under="pt",
+        under="pair_type",
         from_under=True,
         description_expression=builder.string("interface"),
         identity="id",
@@ -310,9 +310,9 @@ def _interface_type(builder, statements):
                         ),
                     ),
                     builder.let(
-                        "pt",
+                        "pair_type",
                         aspect_call(
-                            builder, xx(builder), builder.use("handle_type"), "interface_value_interface", "pt"
+                            builder, xx(builder), builder.use("handle_type"), "interface_value_interface", "pair_type"
                         ),
                     ),
                     builder.let(
@@ -353,7 +353,8 @@ def _interface_type(builder, statements):
                                     builder.let(
                                         "__pair",
                                         builder.module_builder.as_(
-                                            graft(builder, builder.use("receiver")), builder.lower(builder.use("pt"))
+                                            graft(builder, builder.use("receiver")),
+                                            builder.lower(builder.use("pair_type")),
                                         ),
                                     ),
                                     builder.let(
@@ -533,13 +534,16 @@ def _declare(builder, statements):
         )
     )
     parts.append(builder.let("pointer_void", builder.lower(builder.use("pointer_void"))))
-    parts.append(builder.let("pvt", builder.lower(builder.use("pvt"))))
-    parts.append(builder.let("pt", builder.lower(builder.use("pt"))))
+    parts.append(builder.let("vtable_pointer_type", builder.lower(builder.use("vtable_pointer_type"))))
+    parts.append(builder.let("pair_type", builder.lower(builder.use("pair_type"))))
     parts.append(
         builder.let(
             "destroy_type",
             function_type_of(
-                builder, builder.lower(builder.use("lib")), [builder.use("pt")], builder.lower(builder.use("void"))
+                builder,
+                builder.lower(builder.use("lib")),
+                [builder.use("pair_type")],
+                builder.lower(builder.use("void")),
             ),
         )
     )
@@ -599,9 +603,9 @@ def _declare(builder, statements):
                     builder.record(
                         entry("id", fresh_unique(builder)),
                         entry("methods", builder.use("methods")),
-                        entry("pt", builder.use("pt")),
+                        entry("pair_type", builder.use("pair_type")),
                         entry("pointer_void", builder.use("pointer_void")),
-                        entry("pvt", builder.use("pvt")),
+                        entry("vtable_pointer_type", builder.use("vtable_pointer_type")),
                     ),
                 ),
                 builder.module_builder.eval_type(),
@@ -826,7 +830,9 @@ def _implement(builder, statements):
         )
     )
     parts.append(
-        builder.let("pt", aspect_call(builder, xx(builder), builder.use("raw"), "interface_value_interface", "pt"))
+        builder.let(
+            "pair_type", aspect_call(builder, xx(builder), builder.use("raw"), "interface_value_interface", "pair_type")
+        )
     )
 
     def function_key(wrapper):
@@ -961,10 +967,10 @@ def _implement(builder, statements):
                                             builder.call(
                                                 lower_times(builder, builder.use("vtable"), BODY_HOST), builder.tuple()
                                             ),
-                                            lower_times(builder, builder.use("pvt"), BODY_MODULE),
+                                            lower_times(builder, builder.use("vtable_pointer_type"), BODY_MODULE),
                                         ),
                                     ),
-                                    lower_times(builder, builder.use("pt"), BODY_HOST),
+                                    lower_times(builder, builder.use("pair_type"), BODY_HOST),
                                 ),
                                 lower_times(builder, builder.use("raw"), BODY_HOST),
                             ),
@@ -1053,13 +1059,13 @@ def module(builder):
     statements.append(
         builder.let("pointer_void", builder.call(builder.field(builder.use("lib"), "pointer"), builder.use("void")))
     )
-    statements.append(builder.let("pvt", vtable_pointer_type(builder)))
+    statements.append(builder.let("vtable_pointer_type", vtable_pointer_type(builder)))
     statements.append(
         builder.let(
-            "pt",
+            "pair_type",
             builder.call(
                 builder.field(builder.use("lib"), "tuple"),
-                builder.tuple(builder.use("pointer_void"), builder.use("pvt")),
+                builder.tuple(builder.use("pointer_void"), builder.use("vtable_pointer_type")),
             ),
         )
     )
