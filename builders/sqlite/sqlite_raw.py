@@ -12,7 +12,7 @@ cover.
 Constants (`int`s that take the integer type they meet): `result_<name>` for the primary result codes,
 `type_<name>` for the fundamental datatypes (`integer`, `float`, `text`, `blob`, `null`), `open_<name>` for the
 `sqlite3_open_v2` flags, `prepare_<name>` for the `sqlite3_prepare_v3` flags, `limit_<name>` for the
-`sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `enc_<name>`
+`sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `encoding_<name>`
 for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: the last argument of `sqlite3_bind_text64` and
 `sqlite3_result_text64`) and `index_constraint_<name>` for the operators of a virtual table's `sqlite3_index_info`
 constraints (`eq`, `gt`, ..., `function`).
@@ -22,7 +22,7 @@ from ..llvm.extern import Extern, bind_types, llvm_top
 
 FILE = "sqlite-raw-3.51.atz"
 
-LIB = "sqlite3"
+LIBRARY = "sqlite3"
 
 EXTERNS = [
     # connections
@@ -215,34 +215,37 @@ INDEX_CONSTRAINTS = [
     ("function", 150),
 ]
 
-CONSTS = (
-    [("result_" + n, v) for n, v in RESULTS]
-    + [("type_" + n, v) for n, v in TYPES]
-    + [("open_" + n, v) for n, v in OPENS]
-    + [("prepare_" + n, v) for n, v in PREPARES]
-    + [("limit_" + n, v) for n, v in LIMITS]
-    + [("blob_" + n, v) for n, v in BLOBS]
-    + [("enc_" + n, v) for n, v in ENCODINGS]
-    + [("index_constraint_" + n, v) for n, v in INDEX_CONSTRAINTS]
+CONSTANTS = (
+    [("result_" + name, value) for name, value in RESULTS]
+    + [("type_" + name, value) for name, value in TYPES]
+    + [("open_" + name, value) for name, value in OPENS]
+    + [("prepare_" + name, value) for name, value in PREPARES]
+    + [("limit_" + name, value) for name, value in LIMITS]
+    + [("blob_" + name, value) for name, value in BLOBS]
+    + [("encoding_" + name, value) for name, value in ENCODINGS]
+    + [("index_constraint_" + name, value) for name, value in INDEX_CONSTRAINTS]
 )
 
 
 def module(builder):
-    x = []
-    x.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
+    statements = []
+    statements.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_top(builder)
-    bind_types(builder, x, llvm)
-    x.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
-    x.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
+    bind_types(builder, statements, llvm)
+    statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
+    statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     fields = []
-    for ex in EXTERNS:
-        x.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
+    for extern in EXTERNS:
+        statements.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
         fields.append(
-            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), LIB))
+            builder.entry(
+                extern.name,
+                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), LIBRARY),
+            )
         )
-    for name, value in CONSTS:
+    for name, value in CONSTANTS:
         fields.append(
             builder.entry(name, builder.module_builder.as_(builder.number(value), builder.module_builder.types_int()))
         )
-    x.append(builder.return_(builder.record(*fields)))
-    return x
+    statements.append(builder.return_(builder.record(*fields)))
+    return statements

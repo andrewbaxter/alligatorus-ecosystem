@@ -12,26 +12,26 @@ from ..eco_mb import entry
 from . import client
 
 TEXTS = [
-    ("s_path", "sock/.s.PGSQL.5432"),
-    ("s_user", "at"),
-    ("s_db", "postgres"),
-    ("s_empty", ""),
-    ("s_pwuser", "pwuser"),
-    ("s_secret", "secret"),
-    ("s_wrong", "wrong"),
-    ("s_q1", "select 1 as one, null as two, 'hé' as three"),
-    ("s_q2", "create temp table t (a int, b text); insert into t values (1, 'x'), (2, 'y')"),
-    ("s_q3", "select a, b from t order by a"),
-    ("s_q4", "selec bogus"),
-    ("s_q5", "select 2"),
-    ("s_q6", "select 1; select 2 as b, 3 as c"),
+    ("string_path", "sock/.s.PGSQL.5432"),
+    ("string_user", "at"),
+    ("string_database", "postgres"),
+    ("string_empty", ""),
+    ("string_password_user", "pwuser"),
+    ("string_secret", "secret"),
+    ("string_wrong", "wrong"),
+    ("string_query_1", "select 1 as one, null as two, 'hé' as three"),
+    ("string_query_2", "create temp table t (a int, b text); insert into t values (1, 'x'), (2, 'y')"),
+    ("string_query_3", "select a, b from t order by a"),
+    ("string_query_4", "selec bogus"),
+    ("string_query_5", "select 2"),
+    ("string_query_6", "select 1; select 2 as b, 3 as c"),
 ]
 SYNTAX_ERROR = "42601"
 INVALID_PASSWORD = "28P01"
 
 
 def module(builder):
-    mb = builder.module_builder
+    module_builder = builder.module_builder
     app = AppTest(builder)
     for prim in ["u8", "i1"]:
         app.prim(prim)
@@ -45,52 +45,54 @@ def module(builder):
         )
     check = app.lower()
     top = app.top
-    lo = app.lo
-    top.append(builder.let("pg_lib", builder.import_local("postgres", client.FILE)))
+    lowered = app.lo
+    top.append(builder.let("postgres_library", builder.import_local("postgres", client.FILE)))
     top.append(
         builder.let(
-            "pg",
+            "postgres",
             builder.call(
-                builder.field(builder.use("pg_lib"), "client"),
-                builder.call(builder.field(builder.use("pg_lib"), "setup"), builder.tuple()),
+                builder.field(builder.use("postgres_library"), "client"),
+                builder.call(builder.field(builder.use("postgres_library"), "setup"), builder.tuple()),
             ),
         )
     )
 
-    def pg(name):
-        return builder.lower(builder.field(builder.use("pg"), name))
+    def postgres_field(name):
+        return builder.lower(builder.field(builder.use("postgres"), name))
 
     def text(name):
-        return mb.as_(builder.call(lo(name), builder.tuple()), pg("bytes_of"))
+        return module_builder.as_(builder.call(lowered(name), builder.tuple()), postgres_field("bytes_of"))
 
-    def call(name, *args):
-        return builder.call(pg(name), args[0] if len(args) == 1 else builder.tuple(*args))
+    def call(name, *arguments):
+        return builder.call(postgres_field(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
     def true():
-        return mb.as_(builder.boolean(True), lo("t_i1"))
+        return module_builder.as_(builder.boolean(True), lowered("t_i1"))
 
     def false():
-        return mb.as_(builder.boolean(False), lo("t_i1"))
+        return module_builder.as_(builder.boolean(False), lowered("t_i1"))
 
-    def u8(n):
-        return mb.as_(builder.number(n), lo("t_u8"))
+    def u8(value):
+        return module_builder.as_(builder.number(value), lowered("t_u8"))
 
-    def same(v, data):
-        """Whether the byte vec expression `v` holds `data` (bytes or text)."""
+    def same(value, data):
+        """Whether the byte vec expression `value` holds `data` (bytes or text)."""
         data = data.encode() if isinstance(data, str) else data
-        cond = builder.equal(builder.field(v, "len"), builder.number(len(data)))
-        for i, b in enumerate(data):
-            cond = builder.if_else(
-                cond, builder.equal(builder.call(builder.field(v, "at"), builder.number(i)), builder.number(b)), false()
+        condition = builder.equal(builder.field(value, "len"), builder.number(len(data)))
+        for i, byte in enumerate(data):
+            condition = builder.if_else(
+                condition,
+                builder.equal(builder.call(builder.field(value, "at"), builder.number(i)), builder.number(byte)),
+                false(),
             )
-        return cond
+        return condition
 
-    def col(r, row, i):
-        """Column `i` of row `row` of the result binding `r` (a `Column`, in place)."""
+    def column(result, row, i):
+        """Column `i` of row `row` of the result binding `result` (a `Column`, in place)."""
         return builder.call(
             builder.field(
                 builder.field(
-                    builder.call(builder.field(builder.field(builder.use(r), "rows"), "at"), builder.number(row)),
+                    builder.call(builder.field(builder.field(builder.use(result), "rows"), "at"), builder.number(row)),
                     "columns",
                 ),
                 "at",
@@ -98,70 +100,77 @@ def module(builder):
             builder.number(i),
         )
 
-    def col_is(r, row, i, data):
+    def column_is(result, row, i, data):
         return builder.match_of(
-            col(r, row, i), "__p", None, ("null", false()), ("value", same(builder.use("__p"), data))
+            column(result, row, i),
+            "__payload",
+            None,
+            ("null", false()),
+            ("value", same(builder.use("__payload"), data)),
         )
 
-    def col_null(r, row, i):
-        return builder.match_of(col(r, row, i), "__p", None, ("null", true()), ("value", false()))
+    def column_null(result, row, i):
+        return builder.match_of(column(result, row, i), "__payload", None, ("null", true()), ("value", false()))
 
-    def len_is(v, n):
-        return builder.equal(builder.field(v, "len"), builder.number(n))
+    def length_is(value, length):
+        return builder.equal(builder.field(value, "len"), builder.number(length))
 
     def server_error(ok, body, sqlstate):
         """Statements: `body` must throw `server` whose field 'C' is `sqlstate`; `ok` (an i1 binding) says so. The
         fields are moved out of the error and read by popping them (an element holding a struct cannot be bound in
         place)."""
-        fields = builder.use("__f")
+        fields = builder.use("__fields")
         return [
             builder.let(ok, false()),
-            mb.try_catch_finally(
+            module_builder.try_catch_finally(
                 body,
                 (
-                    "__err",
-                    pg("error"),
+                    "__error",
+                    postgres_field("error"),
                     builder.match_of(
-                        builder.call(builder.field(builder.use("__err"), "move"), builder.tuple()),
-                        "__p",
+                        builder.call(builder.field(builder.use("__error"), "move"), builder.tuple()),
+                        "__payload",
                         builder.sequence(),
                         (
                             "server",
                             builder.sequence(
                                 builder.let(
-                                    "__f",
+                                    "__fields",
                                     builder.call(
-                                        builder.field(builder.field(builder.use("__p"), "fields"), "move"),
+                                        builder.field(builder.field(builder.use("__payload"), "fields"), "move"),
                                         builder.tuple(),
                                     ),
                                 ),
-                                mb.labeled(
+                                module_builder.labeled(
                                     "__pop",
                                     builder.foreach(
                                         app.loop(),
                                         "_",
                                         builder.match_of(
                                             builder.call(builder.field(fields, "pop"), builder.tuple()),
-                                            "__o",
+                                            "__option",
                                             None,
-                                            ("none", mb.return_label("__pop")),
+                                            ("none", module_builder.return_label("__pop")),
                                             (
                                                 "some",
                                                 builder.match_of(
-                                                    builder.use("__o"),
-                                                    "__fv",
+                                                    builder.use("__option"),
+                                                    "__field_value",
                                                     None,
                                                     ("end", builder.sequence()),
                                                     (
                                                         "field",
                                                         builder.if_only(
                                                             builder.equal(
-                                                                builder.field(builder.use("__fv"), "code"), u8(ord("C"))
+                                                                builder.field(builder.use("__field_value"), "code"),
+                                                                u8(ord("C")),
                                                             ),
-                                                            mb.set(
+                                                            module_builder.set(
                                                                 builder.use(ok),
                                                                 same(
-                                                                    builder.field(builder.use("__fv"), "value"),
+                                                                    builder.field(
+                                                                        builder.use("__field_value"), "value"
+                                                                    ),
                                                                     sqlstate,
                                                                 ),
                                                             ),
@@ -183,90 +192,123 @@ def module(builder):
     def guarded(body_):
         """`body_` (statements binding what they use: a connection moved by `close` must not outlive the try), an
         `error` thrown out of it a failed check."""
-        return mb.try_catch_finally(
+        return module_builder.try_catch_finally(
             builder.sequence(body_, builder.sequence()),
-            ("__e", pg("error"), builder.sequence(check(false()), builder.sequence())),
+            ("__guarded_error", postgres_field("error"), builder.sequence(check(false()), builder.sequence())),
             None,
         )
 
     trusted = builder.sequence(
-        builder.let("c", call("connect", text("s_path"), text("s_user"), text("s_db"), text("s_empty"))),
-        builder.let("r1", call("query", builder.use("c"), text("s_q1"))),
-        check(len_is(builder.field(builder.use("r1"), "fields"), 3)),
+        builder.let(
+            "connection",
+            call("connect", text("string_path"), text("string_user"), text("string_database"), text("string_empty")),
+        ),
+        builder.let("result_1", call("query", builder.use("connection"), text("string_query_1"))),
+        check(length_is(builder.field(builder.use("result_1"), "fields"), 3)),
         check(
             same(
                 builder.field(
-                    builder.call(builder.field(builder.field(builder.use("r1"), "fields"), "at"), builder.number(1)),
+                    builder.call(
+                        builder.field(builder.field(builder.use("result_1"), "fields"), "at"), builder.number(1)
+                    ),
                     "name",
                 ),
                 "two",
             )
         ),
-        check(len_is(builder.field(builder.use("r1"), "rows"), 1)),
+        check(length_is(builder.field(builder.use("result_1"), "rows"), 1)),
         check(
-            len_is(
+            length_is(
                 builder.field(
-                    builder.call(builder.field(builder.field(builder.use("r1"), "rows"), "at"), builder.number(0)),
+                    builder.call(
+                        builder.field(builder.field(builder.use("result_1"), "rows"), "at"), builder.number(0)
+                    ),
                     "columns",
                 ),
                 3,
             )
         ),
-        check(col_is("r1", 0, 0, "1")),
-        check(col_null("r1", 0, 1)),
-        check(col_is("r1", 0, 2, "hé")),
-        check(same(builder.field(builder.use("r1"), "tag"), "SELECT 1")),
-        builder.let("r2", call("query", builder.use("c"), text("s_q2"))),
-        check(same(builder.field(builder.use("r2"), "tag"), "INSERT 0 2")),
-        check(len_is(builder.field(builder.use("r2"), "fields"), 0)),
-        check(len_is(builder.field(builder.use("r2"), "rows"), 0)),
-        builder.let("r3", call("query", builder.use("c"), text("s_q3"))),
-        check(len_is(builder.field(builder.use("r3"), "rows"), 2)),
-        check(col_is("r3", 1, 0, "2")),
-        check(col_is("r3", 1, 1, "y")),
+        check(column_is("result_1", 0, 0, "1")),
+        check(column_null("result_1", 0, 1)),
+        check(column_is("result_1", 0, 2, "hé")),
+        check(same(builder.field(builder.use("result_1"), "tag"), "SELECT 1")),
+        builder.let("result_2", call("query", builder.use("connection"), text("string_query_2"))),
+        check(same(builder.field(builder.use("result_2"), "tag"), "INSERT 0 2")),
+        check(length_is(builder.field(builder.use("result_2"), "fields"), 0)),
+        check(length_is(builder.field(builder.use("result_2"), "rows"), 0)),
+        builder.let("result_3", call("query", builder.use("connection"), text("string_query_3"))),
+        check(length_is(builder.field(builder.use("result_3"), "rows"), 2)),
+        check(column_is("result_3", 1, 0, "2")),
+        check(column_is("result_3", 1, 1, "y")),
         *server_error(
-            "syntax", builder.sequence(builder.let("__r4", call("query", builder.use("c"), text("s_q4")))), SYNTAX_ERROR
+            "syntax",
+            builder.sequence(
+                builder.let("__result_4", call("query", builder.use("connection"), text("string_query_4")))
+            ),
+            SYNTAX_ERROR,
         ),
         check(builder.use("syntax")),
-        builder.let("r5", call("query", builder.use("c"), text("s_q5"))),
-        check(col_is("r5", 0, 0, "2")),
-        builder.let("r7", call("query", builder.use("c"), text("s_q6"))),
-        check(len_is(builder.field(builder.use("r7"), "fields"), 2)),
+        builder.let("result_5", call("query", builder.use("connection"), text("string_query_5"))),
+        check(column_is("result_5", 0, 0, "2")),
+        builder.let("result_7", call("query", builder.use("connection"), text("string_query_6"))),
+        check(length_is(builder.field(builder.use("result_7"), "fields"), 2)),
         check(
             same(
                 builder.field(
-                    builder.call(builder.field(builder.field(builder.use("r7"), "fields"), "at"), builder.number(1)),
+                    builder.call(
+                        builder.field(builder.field(builder.use("result_7"), "fields"), "at"), builder.number(1)
+                    ),
                     "name",
                 ),
                 "c",
             )
         ),
-        check(len_is(builder.field(builder.use("r7"), "rows"), 1)),
+        check(length_is(builder.field(builder.use("result_7"), "rows"), 1)),
         check(
-            len_is(
+            length_is(
                 builder.field(
-                    builder.call(builder.field(builder.field(builder.use("r7"), "rows"), "at"), builder.number(0)),
+                    builder.call(
+                        builder.field(builder.field(builder.use("result_7"), "rows"), "at"), builder.number(0)
+                    ),
                     "columns",
                 ),
                 2,
             )
         ),
-        check(col_is("r7", 0, 0, "2")),
-        check(col_is("r7", 0, 1, "3")),
-        check(same(builder.field(builder.use("r7"), "tag"), "SELECT 1")),
-        call("close", builder.use("c")),
+        check(column_is("result_7", 0, 0, "2")),
+        check(column_is("result_7", 0, 1, "3")),
+        check(same(builder.field(builder.use("result_7"), "tag"), "SELECT 1")),
+        call("close", builder.use("connection")),
     )
     password = builder.sequence(
-        builder.let("c2", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_secret"))),
-        builder.let("r6", call("query", builder.use("c2"), text("s_q5"))),
-        check(len_is(builder.field(builder.use("r6"), "rows"), 1)),
-        call("close", builder.use("c2")),
+        builder.let(
+            "connection_password",
+            call(
+                "connect",
+                text("string_path"),
+                text("string_password_user"),
+                text("string_database"),
+                text("string_secret"),
+            ),
+        ),
+        builder.let("result_6", call("query", builder.use("connection_password"), text("string_query_5"))),
+        check(length_is(builder.field(builder.use("result_6"), "rows"), 1)),
+        call("close", builder.use("connection_password")),
     )
     wrong = builder.sequence(
         *server_error(
             "password",
             builder.sequence(
-                builder.let("__c3", call("connect", text("s_path"), text("s_pwuser"), text("s_db"), text("s_wrong")))
+                builder.let(
+                    "__connection_wrong",
+                    call(
+                        "connect",
+                        text("string_path"),
+                        text("string_password_user"),
+                        text("string_database"),
+                        text("string_wrong"),
+                    ),
+                )
             ),
             INVALID_PASSWORD,
         ),

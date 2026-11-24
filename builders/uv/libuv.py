@@ -14,7 +14,7 @@ from collections import namedtuple
 
 from ..llvm.extern import Extern, bind_types, llvm_top
 
-LIB = "uv"
+LIBRARY = "uv"
 
 EXTERNS = [
     Extern("uv_default_loop", [], "pv", False),
@@ -71,7 +71,7 @@ EXTERNS = [
     Extern("uv_signal_stop", ["pv"], "i32", False),
 ]
 
-_Field = namedtuple("_Field", ["name", "ty"])
+_Field = namedtuple("_Field", ["name", "type_name"])
 
 _TIMESPEC = [_Field("sec", "i64"), _Field("nsec", "i64")]
 
@@ -83,10 +83,23 @@ STRUCTS = [
     (
         "stat",
         [
-            _Field(n, "u64")
-            for n in ["dev", "mode", "nlink", "uid", "gid", "rdev", "ino", "size", "blksize", "blocks", "flags", "gen"]
+            _Field(name, "u64")
+            for name in [
+                "dev",
+                "mode",
+                "nlink",
+                "uid",
+                "gid",
+                "rdev",
+                "ino",
+                "size",
+                "blksize",
+                "blocks",
+                "flags",
+                "gen",
+            ]
         ]
-        + [_Field(n, "timespec") for n in ["atim", "mtim", "ctim", "birthtim"]],
+        + [_Field(name, "timespec") for name in ["atim", "mtim", "ctim", "birthtim"]],
     ),
     (
         "sockaddr_in",
@@ -109,7 +122,7 @@ STRUCTS = [
 # The size of `struct sockaddr_storage`: a block any socket address fits.
 SOCKADDR_STORAGE = 128
 
-KONSTS = [
+CONSTANTS = [
     # uv_handle_type
     ("handle_unknown", 0),
     ("handle_named_pipe", 7),
@@ -167,14 +180,15 @@ def module(builder):
     llvm = llvm_top(builder)
     bind_types(builder, top, llvm)
     for name, fields in STRUCTS:
-        fs = [
+        struct_fields = [
             builder.call(
                 llvm("field"),
                 builder.record(
-                    builder.entry("key", builder.string(f.name)), builder.entry("ty", builder.use("t_" + f.ty))
+                    builder.entry("key", builder.string(field.name)),
+                    builder.entry("ty", builder.use("t_" + field.type_name)),
                 ),
             )
-            for f in fields
+            for field in fields
         ]
         top.append(
             builder.let(
@@ -182,23 +196,27 @@ def module(builder):
                 builder.call(
                     llvm("struct"),
                     builder.record(
-                        builder.entry("name", builder.string("uv." + name)), builder.entry("fields", builder.tuple(*fs))
+                        builder.entry("name", builder.string("uv." + name)),
+                        builder.entry("fields", builder.tuple(*struct_fields)),
                     ),
                 ),
             )
         )
         top.append(builder.let("t_p_" + name, builder.call(llvm("ptr"), builder.use("t_" + name))))
-    for ex in EXTERNS:
-        top.append(builder.let(ex.name + "_fn_t", ex.fn_type(builder, llvm)))
+    for extern in EXTERNS:
+        top.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
     fields = []
-    for ex in EXTERNS:
+    for extern in EXTERNS:
         fields.append(
-            builder.entry(ex.name, ex.declare(builder, llvm("extern_fn"), builder.use(ex.name + "_fn_t"), LIB))
+            builder.entry(
+                extern.name,
+                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), LIBRARY),
+            )
         )
     for name, _ in STRUCTS:
         fields.append(builder.entry(name, builder.use("t_" + name)))
         fields.append(builder.entry("p_" + name, builder.use("t_p_" + name)))
-    for name, value in KONSTS:
+    for name, value in CONSTANTS:
         fields.append(builder.entry(name, builder.number(value)))
     top.append(builder.return_(builder.record(*fields)))
     return top

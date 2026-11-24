@@ -10,31 +10,32 @@ depend on its argument, and a schema and its codec are host values lowered into 
 exported (as inarybay-llvm.atz's are).
 
 Types:
-- `conn` is the connection: socket.atz's owned `socket` (dropping a connection closes its socket without a
-  Terminate message; only `connect` makes one: the socket layer adopts the descriptor), `conn_ref` the borrow the
-  functions take (an owned connection passes as one). The backend key data (process id, cancellation key) is read and
-dropped. - `bytes` is socket.atz's byte slice: what text is passed as. `buf` is the owned byte vec (themodel-llvm's
-  `bytes` vecinfo) text and column values come back as (`buf_new`, `buf_ref` its parts).
+- `connection` is the connection: socket.atz's owned `socket` (dropping a connection closes its socket without a
+  Terminate message; only `connect` makes one: the socket layer adopts the descriptor), `connection_ref` the borrow
+  the functions take (an owned connection passes as one). The backend key data (process id, cancellation key) is
+  read and dropped.
+- `bytes` is socket.atz's byte slice: what text is passed as. `buffer` is the owned byte vec (themodel-llvm's
+  `bytes` vecinfo) text and column values come back as (`buffer_new`, `buffer_ref` its parts).
 - `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
   RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
   vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
   `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vecinfos of those
   vecs (`fields_ref`, `fields_new` and the `rows_*` their parts).
-- The model's types are `t_<Type>` and the union variants `v_<Union>_<variant>` (postgres-proto.atz), `graph` its
+- The model's types are `t_<Type>` and the union variants `variant_<Union>_<variant>` (postgres-proto.atz), `graph` its
   themodel-llvm graph (for `make`), `codec` its inarybay-llvm codec.
 
 Functions (each throws `error`):
-- `connect((path, user, database, password))` -> owned `conn`: connects to the socket file `path` (bytes, as
+- `connect((path, user, database, password))` -> owned `connection`: connects to the socket file `path` (bytes, as
   `socket.unix_connect` takes it), sends the startup message and runs authentication: `ok` needs nothing, a
-  cleartext request sends `password`; md5 and every other method fail with `auth`. Parameter statuses, the backend
-  key data and notices are read and dropped; the first ReadyForQuery completes the connection.
-- `query((c, sql))` -> `result`: the simple query protocol over `sql` (bytes): every statement in it runs, and the
-  messages are read until ReadyForQuery; each statement's CommandComplete (or EmptyQueryResponse) ends its result
-  set, and the next statement's first message (RowDescription, DataRow, CommandComplete) starts a fresh one, so
-  `result` is the last statement's. Parameter statuses and notices are dropped. A server error (ErrorResponse) is
+  cleartext request sends `password`; md5 and every other method fail with `authentication`. Parameter statuses, the
+  backend key data and notices are read and dropped; the first ReadyForQuery completes the connection.
+- `query((connection, sql))` -> `result`: the simple query protocol over `sql` (bytes): every statement in it runs,
+  and the messages are read until ReadyForQuery; each statement's CommandComplete (or EmptyQueryResponse) ends its
+  result set, and the next statement's first message (RowDescription, DataRow, CommandComplete) starts a fresh one,
+  so `result` is the last statement's. Parameter statuses and notices are dropped. A server error (ErrorResponse) is
   read to its ReadyForQuery first, so the connection stays usable, then thrown as `server`; the statements after
   the failing one do not run (the server skips them).
-- `close(c)`: sends Terminate over the owned connection `c` (taken) and drops it.
+- `close(connection)`: sends Terminate over the owned connection `connection` (taken) and drops it.
 
 `error` is a union (an llvm exception, `llvm.fn_throws`):
 - `io {code}`: a socket failure, `code` as socket.atz throws it (errno, a resolver code, 0 at the end of the stream);
@@ -51,8 +52,8 @@ Received messages are dispatched by name over postgres-proto.atz's `BACKEND` tab
 with a length under the header's own 4 bytes is a `protocol` error, as is sending a body too long for the Int32
 length field (lengths are `usize`, converted at the length field).
 
-Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `auth`), TCP and TLS connections (Unix
-domain sockets only), the extended query protocol (Parse/Bind/Execute: no parameters, no binary formats), cancel
+Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `authentication`), TCP and TLS connections
+(Unix domain sockets only), the extended query protocol (Parse/Bind/Execute: no parameters, no binary formats), cancel
 requests (the backend key data is dropped).
 """
 
@@ -69,13 +70,13 @@ from . import proto
 
 FILE = "postgres.atz"
 
-_TG = TargetLlvm()
+_TARGET = TargetLlvm()
 # the module-level imports the constant function's body lowers in
-IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "sk", "tm", "tml", "ibl"]
+IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "sockets", "tm", "themodel_llvm", "inarybay_llvm"]
 
 MODEL_TYPES = [
     "Header",
-    "StartupLen",
+    "StartupLength",
     "Startup",
     "Password",
     "Query",
@@ -107,101 +108,109 @@ VARIANTS = [
 ERROR_KINDS = {
     "io": [("code", "t_i32")],
     "protocol": [("type", "t_u8")],
-    "auth": [("code", "t_i32")],
+    "authentication": [("code", "t_i32")],
     "server": [("fields", "error_fields")],
 }
 
 
-def _lo(builder, name):
+def _lowered_use(builder, name):
     return builder.lower(builder.use(name))
 
 
-def _ibl(builder, name):
-    return builder.lower(builder.field(builder.use("ibl"), name))
+def _inarybay_field(builder, name):
+    return builder.lower(builder.field(builder.use("inarybay_llvm"), name))
 
 
-def _sk(builder, name):
-    return builder.lower(builder.field(builder.use("sk"), name))
+def _socket_field(builder, name):
+    return builder.lower(builder.field(builder.use("sockets"), name))
 
 
 def _throw(builder, value):
     return builder.call(builder.lower(builder.field(builder.use("lib"), "throw")), value)
 
 
-def _i32(builder, n):
-    return builder.module_builder.as_(builder.number(n), _lo(builder, "t_i32"))
+def _i32(builder, value):
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_i32"))
 
 
-def _usize(builder, n):
-    return builder.module_builder.as_(builder.number(n), _lo(builder, "t_usize"))
+def _usize(builder, value):
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_usize"))
 
 
-def _wire_len(builder, name, n, type_byte):
-    """Statements binding `name` to the message length field (the protocol's Int32) of a body of `n` bytes (a
+def _wire_length(builder, name, count, type_byte):
+    """Statements binding `name` to the message length field (the protocol's Int32) of a body of `count` bytes (a
     `usize`) and the field's own 4: the one conversion of a length to the wire's Int32, a body too long for it (past
     2147483643 bytes) a `protocol` error over the message's type byte."""
     return [
         builder.if_only(
-            builder.module_builder.operator_gt(n, builder.number(2147483643)), _err(builder, "protocol", type=type_byte)
+            builder.module_builder.operator_gt(count, builder.number(2147483643)),
+            _error(builder, "protocol", type=type_byte),
         ),
         builder.let(
             name,
             builder.call(
-                builder.field(builder.module_builder.operator_add(n, builder.number(4)), "wrap"), _lo(builder, "t_i32")
+                builder.field(builder.module_builder.operator_add(count, builder.number(4)), "wrap"),
+                _lowered_use(builder, "t_i32"),
             ),
         ),
     ]
 
 
-def _body_len(builder, n):
-    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `n` (an `i32`, not
-    negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
-    return builder.call(builder.field(n, "wrap"), _lo(builder, "t_usize"))
+def _body_length(builder, length_field):
+    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`,
+    not negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
+    return builder.call(builder.field(length_field, "wrap"), _lowered_use(builder, "t_usize"))
 
 
-def _u8(builder, n):
-    return builder.module_builder.as_(builder.number(n), _lo(builder, "t_u8"))
+def _u8(builder, value):
+    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "t_u8"))
 
 
-def _i1(builder, b):
-    return builder.module_builder.as_(builder.boolean(b), _lo(builder, "t_i1"))
+def _i1(builder, boolean):
+    return builder.module_builder.as_(builder.boolean(boolean), _lowered_use(builder, "t_i1"))
 
 
-def _err(builder, kind, **fields):
+def _error(builder, kind, **fields):
     """A thrown `error` of `kind` with its payload fields."""
     return _throw(
-        builder, builder.call(_lo(builder, "ek_" + kind), builder.record(*[entry(k, v) for k, v in fields.items()]))
+        builder,
+        builder.call(
+            _lowered_use(builder, "error_" + kind),
+            builder.record(*[entry(key, value) for key, value in fields.items()]),
+        ),
     )
 
 
-def _io(builder, *stmts):
-    """`stmts`, a socket failure (an `i32`) rethrown as `io`."""
-    return _io_v(builder, builder.sequence(*stmts))
+def _io_rethrown(builder, *statements):
+    """`statements`, a socket failure (an `i32`) rethrown as `io`."""
+    return _io_rethrown_value(builder, builder.sequence(*statements))
 
 
-def _io_v(builder, expr):
+def _io_rethrown_value(builder, expr):
     """`expr` (a statement, or the value it yields), a socket failure (an `i32`) rethrown as `io`."""
     return builder.module_builder.try_catch_finally(
-        expr, ("__io", _lo(builder, "t_i32"), _err(builder, "io", code=builder.use("__io"))), None
+        expr,
+        ("__io_error", _lowered_use(builder, "t_i32"), _error(builder, "io", code=builder.use("__io_error"))),
+        None,
     )
 
 
-def _read(builder, prefix, src, type_byte):
-    """The body `src` (an owned byte vec binding) read as the message `prefix`: its value; a reader's failure is a
+def _read(builder, prefix, source, type_byte):
+    """The body `source` (an owned byte vec binding) read as the message `prefix`: its value; a reader's failure is a
     `protocol` error over the message's type byte."""
     return builder.module_builder.try_catch_finally(
         builder.field(
             builder.call(
-                _ibl(builder, "read"),
+                _inarybay_field(builder, "read"),
                 builder.tuple(
-                    _lo(builder, "codec"),
+                    _lowered_use(builder, "codec"),
                     builder.string(prefix),
-                    builder.call(builder.field(src, "slice"), builder.tuple()),
+                    builder.call(builder.field(source, "slice"), builder.tuple()),
                 ),
             ),
             "value",
         ),
-        ("__pe", _lo(builder, "err_t"), _err(builder, "protocol", type=type_byte)),
+        ("__protocol_error", _lowered_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
         None,
     )
 
@@ -211,14 +220,17 @@ def _write(builder, prefix, value, type_byte):
     an owned temporary's cleanup would stand between the writer's exception and the catch): a new owned byte vec;
     a writer's failure is a `protocol` error over the message's type byte (0 for the startup message)."""
     return builder.module_builder.try_catch_finally(
-        builder.call(_ibl(builder, "write"), builder.tuple(_lo(builder, "codec"), builder.string(prefix), value)),
-        ("__pe", _lo(builder, "err_t"), _err(builder, "protocol", type=type_byte)),
+        builder.call(
+            _inarybay_field(builder, "write"),
+            builder.tuple(_lowered_use(builder, "codec"), builder.string(prefix), value),
+        ),
+        ("__protocol_error", _lowered_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
         None,
     )
 
 
-def _call(builder, name, *args):
-    return builder.call(_lo(builder, name), args[0] if len(args) == 1 else builder.tuple(*args))
+def _call(builder, name, *arguments):
+    return builder.call(_lowered_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
 
 def _slice(builder, v):
@@ -226,16 +238,16 @@ def _slice(builder, v):
     return builder.call(builder.field(v, "slice"), builder.tuple())
 
 
-def _new_buf(builder, name):
-    return builder.let(name, builder.call(_lo(builder, "buf_new"), builder.tuple()))
+def _new_buffer(builder, name):
+    return builder.let(name, builder.call(_lowered_use(builder, "buffer_new"), builder.tuple()))
 
 
 def _new_fields(builder):
-    return builder.call(_lo(builder, "fields_new"), builder.tuple())
+    return builder.call(_lowered_use(builder, "fields_new"), builder.tuple())
 
 
 def _new_rows(builder):
-    return builder.call(_lo(builder, "rows_new"), builder.tuple())
+    return builder.call(_lowered_use(builder, "rows_new"), builder.tuple())
 
 
 def _next_statement(builder):
@@ -251,59 +263,59 @@ def _next_statement(builder):
     )
 
 
-def _is(builder, t, name):
-    """Whether the type byte binding `t` is the backend message `name`'s (proto.BACKEND)."""
-    return builder.equal(builder.use(t), _u8(builder, proto.BACKEND[name]))
+def _is_message(builder, type_byte, name):
+    """Whether the type byte binding `type_byte` is the backend message `name`'s (proto.BACKEND)."""
+    return builder.equal(builder.use(type_byte), _u8(builder, proto.BACKEND[name]))
 
 
 def _message_loop(builder, label, arms, otherwise):
-    """A loop receiving messages into `m` (`{type, body}`), its type byte as `t`, dispatching on it: `arms` is
-    (backend message name, statements) pairs, `otherwise` the statements for any other type."""
+    """A loop receiving messages into `received` (`{type, body}`), its type byte as `type_byte`, dispatching on it:
+    `arms` is (backend message name, statements) pairs, `otherwise` the statements for any other type."""
     dispatch = otherwise
-    for name, stmts in reversed(arms):
-        dispatch = builder.if_else(_is(builder, "t", name), builder.sequence(*stmts), dispatch)
+    for name, statements in reversed(arms):
+        dispatch = builder.if_else(_is_message(builder, "type_byte", name), builder.sequence(*statements), dispatch)
     return builder.module_builder.labeled(
         label,
         builder.foreach(
             builder.lower(builder.field(builder.use("lib"), "loop")),
             "_",
             builder.sequence(
-                builder.let("m", _call(builder, "recv", builder.use("s"))),
-                builder.let("t", builder.field(builder.use("m"), "type")),
+                builder.let("received", _call(builder, "receive", builder.use("client_socket"))),
+                builder.let("type_byte", builder.field(builder.use("received"), "type")),
                 dispatch,
             ),
         ),
     )
 
 
-def _fns(builder):
+def _functions(builder):
     """(name, parameter names, parameter type bindings, result type binding, body) of the function dependencies."""
-    fns = []
+    functions = []
 
-    def fn(name, params, types, ret, *stmts):
-        fns.append((name, params, types, ret, builder.sequence(*stmts)))
+    def function(name, parameters, types, return_type, *statements):
+        functions.append((name, parameters, types, return_type, builder.sequence(*statements)))
 
-    # buf_of(s): the bytes of the slice `s` as a new owned vec
-    fn(
-        "buf_of",
-        ["sl"],
+    # buffer_of(source): the bytes of the slice `source` as a new owned vec
+    function(
+        "buffer_of",
+        ["source"],
         ["bytes"],
-        "buf",
-        _new_buf(builder, "v"),
+        "buffer",
+        _new_buffer(builder, "buffer"),
         builder.let("i", _usize(builder, 0)),
         builder.module_builder.labeled(
-            "__cp",
+            "__copy",
             builder.foreach(
                 builder.lower(builder.field(builder.use("lib"), "loop")),
                 "_",
                 builder.sequence(
                     builder.if_only(
-                        builder.equal(builder.use("i"), builder.field(builder.use("sl"), "len")),
-                        builder.module_builder.return_label("__cp"),
+                        builder.equal(builder.use("i"), builder.field(builder.use("source"), "len")),
+                        builder.module_builder.return_label("__copy"),
                     ),
                     builder.call(
-                        builder.field(builder.use("v"), "push"),
-                        builder.call(builder.field(builder.use("sl"), "at"), builder.use("i")),
+                        builder.field(builder.use("buffer"), "push"),
+                        builder.call(builder.field(builder.use("source"), "at"), builder.use("i")),
                     ),
                     builder.module_builder.set(
                         builder.use("i"), builder.module_builder.operator_add(builder.use("i"), builder.number(1))
@@ -311,99 +323,116 @@ def _fns(builder):
                 ),
             ),
         ),
-        builder.return_(builder.use("v")),
+        builder.return_(builder.use("buffer")),
     )
-    # send(s, type, body): the header (the type byte and the length counting itself and the body) then the body
-    fn(
+    # send(client_socket, type, body): the header (the type byte and the length counting itself and the body) then the
+    # body
+    function(
         "send",
-        ["s", "type", "body"],
-        ["socket_ref", "t_u8", "buf"],
+        ["client_socket", "type", "body"],
+        ["socket_ref", "t_u8", "buffer"],
         "t_void",
-        *_wire_len(builder, "wl", builder.field(builder.use("body"), "len"), builder.use("type")),
+        *_wire_length(builder, "wire_length", builder.field(builder.use("body"), "len"), builder.use("type")),
         builder.let(
-            "hv",
+            "header_value",
             builder.module_builder.as_(
-                builder.record(entry("type", builder.use("type")), entry("len", builder.use("wl"))),
-                _lo(builder, "t_Header"),
+                builder.record(entry("type", builder.use("type")), entry("length", builder.use("wire_length"))),
+                _lowered_use(builder, "t_Header"),
             ),
         ),
-        builder.let("hdr", _write(builder, "header", builder.use("hv"), builder.use("type"))),
-        _io(
+        builder.let("header_bytes", _write(builder, "header", builder.use("header_value"), builder.use("type"))),
+        _io_rethrown(
             builder,
             builder.call(
-                _sk(builder, "write_all"), builder.tuple(builder.use("s"), _slice(builder, builder.use("hdr")))
+                _socket_field(builder, "write_all"),
+                builder.tuple(builder.use("client_socket"), _slice(builder, builder.use("header_bytes"))),
             ),
             builder.call(
-                _sk(builder, "write_all"), builder.tuple(builder.use("s"), _slice(builder, builder.use("body")))
+                _socket_field(builder, "write_all"),
+                builder.tuple(builder.use("client_socket"), _slice(builder, builder.use("body"))),
             ),
         ),
     )
-    # send_startup(s, user, database): the startup message, its length prefix without a type byte
-    fn(
+    # send_startup(client_socket, user, database): the startup message, its length prefix without a type byte
+    function(
         "send_startup",
-        ["s", "user", "database"],
+        ["client_socket", "user", "database"],
         ["socket_ref", "bytes", "bytes"],
         "t_void",
         builder.let(
-            "sv",
+            "startup_value",
             builder.module_builder.as_(
                 builder.record(
-                    entry("user", _call(builder, "buf_of", builder.use("user"))),
-                    entry("database", _call(builder, "buf_of", builder.use("database"))),
+                    entry("user", _call(builder, "buffer_of", builder.use("user"))),
+                    entry("database", _call(builder, "buffer_of", builder.use("database"))),
                 ),
-                _lo(builder, "t_Startup"),
+                _lowered_use(builder, "t_Startup"),
             ),
         ),
-        builder.let("body", _write(builder, "startup", builder.use("sv"), _u8(builder, 0))),
-        *_wire_len(builder, "wl", builder.field(builder.use("body"), "len"), _u8(builder, 0)),
+        builder.let("body", _write(builder, "startup", builder.use("startup_value"), _u8(builder, 0))),
+        *_wire_length(builder, "wire_length", builder.field(builder.use("body"), "len"), _u8(builder, 0)),
         builder.let(
-            "lv",
-            builder.module_builder.as_(builder.record(entry("len", builder.use("wl"))), _lo(builder, "t_StartupLen")),
+            "length_value",
+            builder.module_builder.as_(
+                builder.record(entry("length", builder.use("wire_length"))), _lowered_use(builder, "t_StartupLength")
+            ),
         ),
-        builder.let("hdr", _write(builder, "startup_len", builder.use("lv"), _u8(builder, 0))),
-        _io(
+        builder.let("header_bytes", _write(builder, "startup_length", builder.use("length_value"), _u8(builder, 0))),
+        _io_rethrown(
             builder,
             builder.call(
-                _sk(builder, "write_all"), builder.tuple(builder.use("s"), _slice(builder, builder.use("hdr")))
+                _socket_field(builder, "write_all"),
+                builder.tuple(builder.use("client_socket"), _slice(builder, builder.use("header_bytes"))),
             ),
             builder.call(
-                _sk(builder, "write_all"), builder.tuple(builder.use("s"), _slice(builder, builder.use("body")))
+                _socket_field(builder, "write_all"),
+                builder.tuple(builder.use("client_socket"), _slice(builder, builder.use("body"))),
             ),
         ),
     )
-    # recv(s): the next message: its type byte and its body (the bytes after the header); a length under the
-    # header's own 4 is a protocol error, exactly 4 an empty body
-    fn(
-        "recv",
-        ["s"],
+    # receive(client_socket): the next message: its type byte and its body (the bytes after the header); a length under
+    # the header's own 4 is a protocol error, exactly 4 an empty body
+    function(
+        "receive",
+        ["client_socket"],
         ["socket_ref"],
         "message",
-        _new_buf(builder, "hb"),
-        builder.call(builder.field(builder.use("hb"), "zeroed"), _usize(builder, 5)),
-        _io(
+        _new_buffer(builder, "header_bytes"),
+        builder.call(builder.field(builder.use("header_bytes"), "zeroed"), _usize(builder, 5)),
+        _io_rethrown(
             builder,
             builder.call(
-                _sk(builder, "read_exact"),
-                builder.tuple(builder.use("s"), builder.use("hb"), _usize(builder, 0), _usize(builder, 5)),
+                _socket_field(builder, "read_exact"),
+                builder.tuple(
+                    builder.use("client_socket"), builder.use("header_bytes"), _usize(builder, 0), _usize(builder, 5)
+                ),
             ),
         ),
-        builder.let("h", _read(builder, "header", builder.use("hb"), _u8(builder, 0))),
-        builder.let("n", builder.module_builder.operator_sub(builder.field(builder.use("h"), "len"), _i32(builder, 4))),
-        builder.if_only(
-            builder.module_builder.operator_lt(builder.use("n"), _i32(builder, 0)),
-            _err(builder, "protocol", type=builder.field(builder.use("h"), "type")),
+        builder.let("header", _read(builder, "header", builder.use("header_bytes"), _u8(builder, 0))),
+        builder.let(
+            "body_length_field",
+            builder.module_builder.operator_sub(builder.field(builder.use("header"), "length"), _i32(builder, 4)),
         ),
-        _new_buf(builder, "body"),
-        builder.let("bn", _body_len(builder, builder.use("n"))),
         builder.if_only(
-            builder.module_builder.operator_gt(builder.use("bn"), builder.number(0)),
+            builder.module_builder.operator_lt(builder.use("body_length_field"), _i32(builder, 0)),
+            _error(builder, "protocol", type=builder.field(builder.use("header"), "type")),
+        ),
+        _new_buffer(builder, "body"),
+        builder.let("body_length", _body_length(builder, builder.use("body_length_field"))),
+        builder.if_only(
+            builder.module_builder.operator_gt(builder.use("body_length"), builder.number(0)),
             builder.sequence(
-                builder.call(builder.field(builder.use("body"), "zeroed"), builder.use("bn")),
-                _io(
+                builder.call(builder.field(builder.use("body"), "zeroed"), builder.use("body_length")),
+                _io_rethrown(
                     builder,
                     builder.call(
-                        _sk(builder, "read_exact"),
-                        builder.tuple(builder.use("s"), builder.use("body"), _usize(builder, 0), builder.use("bn")),
+                        _socket_field(builder, "read_exact"),
+                        builder.tuple(
+                            builder.use("client_socket"),
+                            builder.use("body"),
+                            _usize(builder, 0),
+                            builder.use("body_length"),
+                        ),
                     ),
                 ),
             ),
@@ -411,23 +440,23 @@ def _fns(builder):
         builder.return_(
             builder.module_builder.as_(
                 builder.record(
-                    entry("type", builder.field(builder.use("h"), "type")), entry("body", builder.use("body"))
+                    entry("type", builder.field(builder.use("header"), "type")), entry("body", builder.use("body"))
                 ),
-                _lo(builder, "message"),
+                _lowered_use(builder, "message"),
             )
         ),
     )
     # server_error(body): the fields of an ErrorResponse body (owned: they leave with the exception)
-    fn(
+    function(
         "server_error",
         ["body", "type"],
-        ["buf_ref", "t_u8"],
+        ["buffer_ref", "t_u8"],
         "error_fields",
-        builder.let("r", _read(builder, "fields", builder.use("body"), builder.use("type"))),
-        builder.return_(builder.call_method_no_argument(builder.field(builder.use("r"), "fields"), "move")),
+        builder.let("response", _read(builder, "fields", builder.use("body"), builder.use("type"))),
+        builder.return_(builder.call_method_no_argument(builder.field(builder.use("response"), "fields"), "move")),
     )
     # open(path): the connected socket, a failure as `io`
-    fn(
+    function(
         "open",
         ["path"],
         ["bytes"],
@@ -435,81 +464,92 @@ def _fns(builder):
         builder.return_(
             builder.module_builder.labeled(
                 "__open",
-                _io_v(
+                _io_rethrown_value(
                     builder,
                     builder.module_builder.return_to(
-                        "__open", builder.call(_sk(builder, "unix_connect"), builder.use("path"))
+                        "__open", builder.call(_socket_field(builder, "unix_connect"), builder.use("path"))
                     ),
                 ),
             )
         ),
     )
-    # drain(s): the messages up to the next ReadyForQuery, dropped (after an ErrorResponse)
-    fn(
+    # drain(client_socket): the messages up to the next ReadyForQuery, dropped (after an ErrorResponse)
+    function(
         "drain",
-        ["s"],
+        ["client_socket"],
         ["socket_ref"],
         "t_void",
         _message_loop(
-            builder, "__dr", [("ready_for_query", [builder.module_builder.return_label("__dr")])], builder.sequence()
+            builder,
+            "__drain",
+            [("ready_for_query", [builder.module_builder.return_label("__drain")])],
+            builder.sequence(),
         ),
     )
     # connect
-    fn(
+    function(
         "connect",
         ["path", "user", "database", "password"],
         ["bytes", "bytes", "bytes", "bytes"],
-        "conn",
-        builder.let("s", _call(builder, "open", builder.use("path"))),
-        _call(builder, "send_startup", builder.use("s"), builder.use("user"), builder.use("database")),
+        "connection",
+        builder.let("client_socket", _call(builder, "open", builder.use("path"))),
+        _call(builder, "send_startup", builder.use("client_socket"), builder.use("user"), builder.use("database")),
         _message_loop(
             builder,
-            "__rx",
+            "__receive",
             [
                 (
                     "authentication",
                     [
                         builder.let(
-                            "a",
-                            _read(builder, "authentication", builder.field(builder.use("m"), "body"), builder.use("t")),
+                            "authentication",
+                            _read(
+                                builder,
+                                "authentication",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
+                            ),
                         ),
                         builder.match_of(
-                            builder.use("a"),
-                            "__p",
+                            builder.use("authentication"),
+                            "__payload",
                             None,
                             ("ok", builder.sequence()),
                             (
                                 "cleartext_password",
                                 builder.sequence(
                                     builder.let(
-                                        "pv",
+                                        "password_value",
                                         builder.module_builder.as_(
                                             builder.record(
-                                                entry("password", _call(builder, "buf_of", builder.use("password")))
+                                                entry("password", _call(builder, "buffer_of", builder.use("password")))
                                             ),
-                                            _lo(builder, "t_Password"),
+                                            _lowered_use(builder, "t_Password"),
                                         ),
                                     ),
                                     builder.let(
-                                        "pw",
+                                        "password_bytes",
                                         _write(
                                             builder,
                                             "password",
-                                            builder.use("pv"),
+                                            builder.use("password_value"),
                                             _u8(builder, proto.FRONTEND["password"]),
                                         ),
                                     ),
                                     _call(
                                         builder,
                                         "send",
-                                        builder.use("s"),
+                                        builder.use("client_socket"),
                                         _u8(builder, proto.FRONTEND["password"]),
-                                        builder.use("pw"),
+                                        builder.use("password_bytes"),
                                     ),
                                 ),
                             ),
-                            ("md5_password", _err(builder, "auth", code=_i32(builder, proto.AUTH_MD5))),
-                            ("other", _err(builder, "auth", code=builder.field(builder.use("__p"), "code"))),
+                            ("md5_password", _error(builder, "authentication", code=_i32(builder, proto.AUTH_MD5))),
+                            (
+                                "other",
+                                _error(builder, "authentication", code=builder.field(builder.use("__payload"), "code")),
+                            ),
                         ),
                     ],
                 ),
@@ -519,58 +559,75 @@ def _fns(builder):
                 (
                     "error_response",
                     [
-                        _err(
+                        _error(
                             builder,
                             "server",
                             fields=_call(
-                                builder, "server_error", builder.field(builder.use("m"), "body"), builder.use("t")
+                                builder,
+                                "server_error",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
                             ),
                         )
                     ],
                 ),
-                ("ready_for_query", [builder.module_builder.return_label("__rx")]),
+                ("ready_for_query", [builder.module_builder.return_label("__receive")]),
             ],
-            _err(builder, "protocol", type=builder.use("t")),
+            _error(builder, "protocol", type=builder.use("type_byte")),
         ),
-        builder.return_(builder.use("s")),
+        builder.return_(builder.use("client_socket")),
     )
     # query
-    fn(
+    function(
         "query",
-        ["s", "sql"],
-        ["conn_ref", "bytes"],
+        ["client_socket", "sql"],
+        ["connection_ref", "bytes"],
         "result",
         builder.let(
-            "qv",
+            "query_value",
             builder.module_builder.as_(
-                builder.record(entry("query", _call(builder, "buf_of", builder.use("sql")))), _lo(builder, "t_Query")
+                builder.record(entry("query", _call(builder, "buffer_of", builder.use("sql")))),
+                _lowered_use(builder, "t_Query"),
             ),
         ),
-        builder.let("qw", _write(builder, "query", builder.use("qv"), _u8(builder, proto.FRONTEND["query"]))),
-        _call(builder, "send", builder.use("s"), _u8(builder, proto.FRONTEND["query"]), builder.use("qw")),
+        builder.let(
+            "query_bytes", _write(builder, "query", builder.use("query_value"), _u8(builder, proto.FRONTEND["query"]))
+        ),
+        _call(
+            builder,
+            "send",
+            builder.use("client_socket"),
+            _u8(builder, proto.FRONTEND["query"]),
+            builder.use("query_bytes"),
+        ),
         builder.let("fields", _new_fields(builder)),
         builder.let("rows", _new_rows(builder)),
-        _new_buf(builder, "tag"),
+        _new_buffer(builder, "tag"),
         # `done`: a statement's result set is complete (CommandComplete or EmptyQueryResponse); the next statement's
         # messages start over, so `result` is the last statement's
         builder.let("done", _i1(builder, False)),
         _message_loop(
             builder,
-            "__rx",
+            "__receive",
             [
                 (
                     "row_description",
                     [
                         _next_statement(builder),
                         builder.let(
-                            "rd",
+                            "row_description",
                             _read(
-                                builder, "row_description", builder.field(builder.use("m"), "body"), builder.use("t")
+                                builder,
+                                "row_description",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
                             ),
                         ),
                         builder.module_builder.set(
                             builder.use("fields"),
-                            builder.call_method_no_argument(builder.field(builder.use("rd"), "fields"), "move"),
+                            builder.call_method_no_argument(
+                                builder.field(builder.use("row_description"), "fields"), "move"
+                            ),
                         ),
                     ],
                 ),
@@ -580,7 +637,12 @@ def _fns(builder):
                         _next_statement(builder),
                         builder.call(
                             builder.field(builder.use("rows"), "push"),
-                            _read(builder, "data_row", builder.field(builder.use("m"), "body"), builder.use("t")),
+                            _read(
+                                builder,
+                                "data_row",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
+                            ),
                         ),
                     ],
                 ),
@@ -589,14 +651,19 @@ def _fns(builder):
                     [
                         _next_statement(builder),
                         builder.let(
-                            "cc",
+                            "command_complete",
                             _read(
-                                builder, "command_complete", builder.field(builder.use("m"), "body"), builder.use("t")
+                                builder,
+                                "command_complete",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
                             ),
                         ),
                         builder.module_builder.set(
                             builder.use("tag"),
-                            builder.call_method_no_argument(builder.field(builder.use("cc"), "tag"), "move"),
+                            builder.call_method_no_argument(
+                                builder.field(builder.use("command_complete"), "tag"), "move"
+                            ),
                         ),
                         builder.module_builder.set(builder.use("done"), _i1(builder, True)),
                     ],
@@ -611,16 +678,21 @@ def _fns(builder):
                     "error_response",
                     [
                         builder.let(
-                            "ef",
-                            _call(builder, "server_error", builder.field(builder.use("m"), "body"), builder.use("t")),
+                            "server_fields",
+                            _call(
+                                builder,
+                                "server_error",
+                                builder.field(builder.use("received"), "body"),
+                                builder.use("type_byte"),
+                            ),
                         ),
-                        _call(builder, "drain", builder.use("s")),
-                        _err(builder, "server", fields=builder.use("ef")),
+                        _call(builder, "drain", builder.use("client_socket")),
+                        _error(builder, "server", fields=builder.use("server_fields")),
                     ],
                 ),
-                ("ready_for_query", [builder.module_builder.return_label("__rx")]),
+                ("ready_for_query", [builder.module_builder.return_label("__receive")]),
             ],
-            _err(builder, "protocol", type=builder.use("t")),
+            _error(builder, "protocol", type=builder.use("type_byte")),
         ),
         builder.return_(
             builder.module_builder.as_(
@@ -629,133 +701,156 @@ def _fns(builder):
                     entry("rows", builder.use("rows")),
                     entry("tag", builder.use("tag")),
                 ),
-                _lo(builder, "result"),
+                _lowered_use(builder, "result"),
             )
         ),
     )
     # close
-    fn(
+    function(
         "close",
-        ["s"],
-        ["conn"],
+        ["client_socket"],
+        ["connection"],
         "t_void",
-        _new_buf(builder, "empty"),
-        _call(builder, "send", builder.use("s"), _u8(builder, proto.FRONTEND["terminate"]), builder.use("empty")),
+        _new_buffer(builder, "empty"),
+        _call(
+            builder,
+            "send",
+            builder.use("client_socket"),
+            _u8(builder, proto.FRONTEND["terminate"]),
+            builder.use("empty"),
+        ),
     )
-    return fns
+    return functions
 
 
 def module(builder):
     top = []
-    _TG.imports(builder, top, heap=True, libs=("slice", "vec", "option", "union"))
-    top.append(builder.let("sk", builder.import_local("socket", socket.FILE)))
+    _TARGET.imports(builder, top, heap=True, libs=("slice", "vec", "option", "union"))
+    top.append(builder.let("sockets", builder.import_local("socket", socket.FILE)))
     top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
-    top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
-    top.append(builder.let("proto", builder.import_local("proto", proto.FILE)))
-    const_function_library_module(builder, top, "postgres.client", "client", client_body, "proto")
+    top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
+    top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
+    top.append(builder.let("protocol", builder.import_local("protocol", proto.FILE)))
+    const_function_library_module(builder, top, "postgres.client", "client", client_body, "protocol")
     return top
 
 
 def client_body(builder):
     """The statements of `client`'s body (the imports lowered in, the protocol set up, the types, the error, the
     functions) and the names of the record it yields."""
-    x = [builder.let(n, builder.lower(builder.use(n))) for n in IMPORTS]
+    library_statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS]
+
     # the protocol setup: its graph, codec, vecinfos, types and variant handles as host values
-    obj = lambda *path: ("obj", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))  # noqa: E731
+    def object_type(*path):
+        return ("obj", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))
+
     spec = [
-        ("graph", obj("tml", "graph")),
-        ("codec", obj("ibl", "codec")),
-        ("lists", ("map", obj("tml", "vecinfo"))),
+        ("graph", object_type("themodel_llvm", "graph")),
+        ("codec", object_type("inarybay_llvm", "codec")),
+        ("lists", ("map", object_type("themodel_llvm", "vecinfo"))),
         ("types", ("map", "type")),
-        ("variants", ("map", obj("tm", "variant"))),
+        ("variants", ("map", object_type("tm", "variant"))),
     ]
-    x += const_argument(
-        builder, "postgres.client", builder.field(builder.use("arg"), "argument"), ("rec", spec), "k", "setup"
+    library_statements += const_argument(
+        builder,
+        "postgres.client",
+        builder.field(builder.use("arg"), "argument"),
+        ("rec", spec),
+        "protocol_setup",
+        "setup",
     )
-    k = builder.use("k")
+    setup = builder.use("protocol_setup")
     for name in ["i1", "u8", "i32", "usize", "void"]:
-        x.append(builder.let("t_" + name, builder.field(builder.use("lib"), name)))
-    x.append(builder.let("err_t", builder.field(builder.use("ibl"), "error", "type")))
-    x.append(builder.let("graph", builder.field(k, "graph")))
-    x.append(builder.let("codec", builder.field(k, "codec")))
+        library_statements.append(builder.let("t_" + name, builder.field(builder.use("lib"), name)))
+    library_statements.append(
+        builder.let("reader_error_type", builder.field(builder.use("inarybay_llvm"), "error", "type"))
+    )
+    library_statements.append(builder.let("graph", builder.field(setup, "graph")))
+    library_statements.append(builder.let("codec", builder.field(setup, "codec")))
     for name in MODEL_TYPES:
-        x.append(builder.let("t_" + name, builder.call_method(builder.field(k, "types"), "get", builder.string(name))))
+        library_statements.append(
+            builder.let("t_" + name, builder.call_method(builder.field(setup, "types"), "get", builder.string(name)))
+        )
     for union, variant in VARIANTS:
-        x.append(
+        library_statements.append(
             builder.let(
-                f"v_{union}_{variant}",
-                builder.call_method(builder.field(k, "variants"), "get", builder.string(f"{union}_{variant}")),
+                f"variant_{union}_{variant}",
+                builder.call_method(builder.field(setup, "variants"), "get", builder.string(f"{union}_{variant}")),
             )
         )
     # the vecs: bytes (text and column values), the fields, the rows, the error fields
     for name, info in [
-        ("buf", builder.call_method_no_argument(builder.use("graph"), "bytes")),
-        ("fields", builder.call_method(builder.field(k, "lists"), "get", builder.string("fields"))),
-        ("rows", builder.call_method(builder.field(k, "lists"), "get", builder.string("rows"))),
-        ("error_fields", builder.call_method(builder.field(k, "lists"), "get", builder.string("error_fields"))),
+        ("buffer", builder.call_method_no_argument(builder.use("graph"), "bytes")),
+        ("fields", builder.call_method(builder.field(setup, "lists"), "get", builder.string("fields"))),
+        ("rows", builder.call_method(builder.field(setup, "lists"), "get", builder.string("rows"))),
+        ("error_fields", builder.call_method(builder.field(setup, "lists"), "get", builder.string("error_fields"))),
     ]:
-        x.append(builder.let(name + "_r", info))
+        library_statements.append(builder.let(name + "_vecinfo", info))
         for part in ["type", "ref", "new"]:
-            x.append(builder.let(f"{name}_{part}", builder.call_method_no_argument(builder.use(name + "_r"), part)))
-        x.append(builder.let(name, builder.use(name + "_type")))
+            library_statements.append(
+                builder.let(f"{name}_{part}", builder.call_method_no_argument(builder.use(name + "_vecinfo"), part))
+            )
+        library_statements.append(builder.let(name, builder.use(name + "_type")))
     for name in ["bytes", "bytes_of", "socket", "socket_ref"]:
-        x.append(builder.let(name, builder.field(builder.use("sk"), name)))
+        library_statements.append(builder.let(name, builder.field(builder.use("sockets"), name)))
     # the error
-    x.append(
+    library_statements.append(
         builder.let(
-            "ek_d",
+            "error_declaration",
             builder.call(
                 builder.field(builder.use("union"), "declare"),
-                builder.tuple(*[builder.string(k_) for k_ in ERROR_KINDS]),
+                builder.tuple(*[builder.string(kind) for kind in ERROR_KINDS]),
             ),
         )
     )
     payloads = []
     for kind, fields in ERROR_KINDS.items():
-        x.append(
+        library_statements.append(
             builder.let(
-                "ekp_" + kind,
+                "error_payload_" + kind,
                 builder.call(
                     builder.field(builder.use("lib"), "record"),
-                    builder.record(*[entry(n, builder.use(t_)) for n, t_ in fields]),
+                    builder.record(*[entry(name, builder.use(type_name)) for name, type_name in fields]),
                 ),
             )
         )
-        payloads.append(entry(kind, builder.use("ekp_" + kind)))
-    x.append(
+        payloads.append(entry(kind, builder.use("error_payload_" + kind)))
+    library_statements.append(
         builder.let(
-            "ek_i",
+            "error_implementation",
             builder.call(
                 builder.field(builder.use("union"), "impl"),
                 builder.record(
-                    entry("union", builder.field(builder.use("ek_d"), "raw")),
+                    entry("union", builder.field(builder.use("error_declaration"), "raw")),
                     entry("payloads", builder.record(*payloads)),
                 ),
             ),
         )
     )
-    x.append(builder.let("error", builder.field(builder.use("ek_i"), "type")))
+    library_statements.append(builder.let("error", builder.field(builder.use("error_implementation"), "type")))
     for kind in ERROR_KINDS:
-        x.append(
+        library_statements.append(
             builder.let(
-                "ek_" + kind,
-                builder.call(builder.field(builder.field(builder.use("ek_i"), "make"), "get"), builder.string(kind)),
+                "error_" + kind,
+                builder.call(
+                    builder.field(builder.field(builder.use("error_implementation"), "make"), "get"),
+                    builder.string(kind),
+                ),
             )
         )
     # the connection: the owned socket; a received message; a result
-    x.append(builder.let("conn", builder.use("socket")))
-    x.append(builder.let("conn_ref", builder.use("socket_ref")))
-    x.append(
+    library_statements.append(builder.let("connection", builder.use("socket")))
+    library_statements.append(builder.let("connection_ref", builder.use("socket_ref")))
+    library_statements.append(
         builder.let(
             "message",
             builder.call(
                 builder.field(builder.use("lib"), "record"),
-                builder.record(entry("type", builder.use("t_u8")), entry("body", builder.use("buf"))),
+                builder.record(entry("type", builder.use("t_u8")), entry("body", builder.use("buffer"))),
             ),
         )
     )
-    x.append(
+    library_statements.append(
         builder.let(
             "result",
             builder.call(
@@ -763,30 +858,32 @@ def client_body(builder):
                 builder.record(
                     entry("fields", builder.use("fields")),
                     entry("rows", builder.use("rows")),
-                    entry("tag", builder.use("buf")),
+                    entry("tag", builder.use("buffer")),
                 ),
             ),
         )
     )
-    fns = _fns(builder)
-    for name, params, types, ret, fbody in fns:
-        x.append(
+    functions = _functions(builder)
+    for name, parameters, types, return_type, function_body in functions:
+        library_statements.append(
             builder.let(
-                name + "_fn_t",
+                name + "_function_type",
                 builder.call(
                     builder.field(builder.use("lib"), "fn_throws"),
                     builder.record(
-                        entry("params", builder.tuple(*[builder.use(t) for t in types])),
-                        entry("ret", builder.use(ret)),
+                        entry("params", builder.tuple(*[builder.use(type_name) for type_name in types])),
+                        entry("ret", builder.use(return_type)),
                         entry("throws", builder.use("error")),
                     ),
                 ),
             )
         )
-        library_function_dependency(builder, x, "lib", name, params, builder.use(name + "_fn_t"), fbody)
-    members = ["conn", "conn_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
-    members += [f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["ref", "new"]]
-    members += ["buf", "fields", "rows", "error_fields"]
-    members += ["t_" + n for n in MODEL_TYPES] + [f"v_{u}_{v}" for u, v in VARIANTS]
-    members += [name for name, *_ in fns if name in ("connect", "query", "close")]
-    return x, members
+        library_function_dependency(
+            builder, library_statements, "lib", name, parameters, builder.use(name + "_function_type"), function_body
+        )
+    members = ["connection", "connection_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
+    members += [f"{name}_{part}" for name in ["buffer", "fields", "rows", "error_fields"] for part in ["ref", "new"]]
+    members += ["buffer", "fields", "rows", "error_fields"]
+    members += ["t_" + name for name in MODEL_TYPES] + [f"variant_{union}_{variant}" for union, variant in VARIANTS]
+    members += [name for name, *_ in functions if name in ("connect", "query", "close")]
+    return library_statements, members
