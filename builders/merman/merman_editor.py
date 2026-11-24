@@ -1,24 +1,31 @@
 """merman-editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
 editor on the llvm target (a browser app on wasm32, platform-browser.atz).
 
-A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
-ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
-(platform-browser.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
-`main.js` and starts it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds
-the editor inside it; before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after
-which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames,
-timers).
+A module whose root export is an `editor` instance is an editor merman can run in a pane. Merman opens one in
+three ways, which decide what the editor's files and document are: the module's own editor (the `editor` export of
+the module being looked at; its working directory is the module's directory), a registered input editor (merman's
+config lists the module as a language server root with `input` extensions; the pane edits one file of such an
+extension, in that file's directory), or a registered output editor (listed with `output` export types; the pane
+views the export of another module, in that module's directory). The editor's `files` hold an ES module `main.js`
+and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render (platform-browser.atz's
+`module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports `main.js` and starts
+it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds the editor inside it;
+before the pane loads a new build (of the editor, or of the export it views), and when it closes, it calls the
+wasm's `stop()`, after which the editor must have released everything it holds outside `root` (listeners on other
+targets, animation frames, timers).
 
 The imports below come from the module `merman` (pointers are byte offsets into the module's exported memory):
-`fs_read(req, path)` and `fs_write(req, path, bytes)` take a path relative to the directory of the module that
-exported the editor (the editor's working directory, where its documents are too) and answer with
-`on_fs(req, status, ptr, len)` (status 0 ok, 1 failed, 2 no memory), the host writing file bytes at what
-`alloc(len) -> ptr` returns first; `log(text)` writes to the console. File requests complete by callback because
-every server round trip in the browser is asynchronous.
+`fs_read(req, path)` and `fs_write(req, path, bytes)` take a file name in the working directory above (for an
+output editor, `fs_read` takes a `/`-separated path within the viewed export instead, and `fs_write` fails: an
+export is read only) and answer with `on_fs(req, status, ptr, len)` (status 0 ok, 1 failed, 2 no memory), the host
+writing file bytes at what `alloc(len) -> ptr` returns first; `log(text)` writes to the console. File requests
+complete by callback because every server round trip in the browser is asynchronous.
 
 A document is a file the editor serializes itself, kept in the ide's undo history. `doc_open(name, key)` opens the
-file named `name` next to the module that exported the editor, under an undo tag made of that module and `key`
-(the editor's format version), and the contents arrive by `on_doc(ptr, len)`. The editor exposes the document
+document: the file named `name` in the working directory, except for an input editor, whose document is the file
+the pane was opened on whatever `name` it gives (the pane, not the editor, knows which file that is); the undo tag
+is made of the editor's module and `key` (the editor's format version), and the contents arrive by
+`on_doc(ptr, len)`. The editor exposes the document
 through `doc_ptr() -> ptr` and `doc_len() -> len`, called in that order (`doc_ptr` takes the copy the host reads,
 `doc_len` is its length); after `doc_edit(level)`, where `level` is whatever the editor
 needs to undo or redo that change, the host records the level and reads the new contents from there. Undo and redo
