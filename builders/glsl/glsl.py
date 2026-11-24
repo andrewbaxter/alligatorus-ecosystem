@@ -2392,7 +2392,7 @@ def _define_struct(builder, out):
                         eval_type(builder),
                         lambda fail: [
                             builder.let(
-                                "field_type_option",
+                                "field_type_found",
                                 target_mb.member_type(
                                     builder,
                                     inner_field(builder, "keys"),
@@ -2401,7 +2401,7 @@ def _define_struct(builder, out):
                                 ),
                             ),
                             builder.if_only(
-                                builder.not_(builder.field(builder.use("field_type_option"), "is_some")),
+                                builder.not_(builder.field(builder.use("field_type_found"), "is_some")),
                                 fail(
                                     builder.concatenate(
                                         builder.string("glsl: "),
@@ -2411,7 +2411,7 @@ def _define_struct(builder, out):
                                     )
                                 ),
                             ),
-                            builder.let("field_type", builder.field(builder.use("field_type_option"), "value")),
+                            builder.let("field_type", builder.field(builder.use("field_type_found"), "value")),
                         ],
                     ),
                     target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
@@ -3774,7 +3774,7 @@ def _if_branch_statements(builder, code_value_variable, collector, label):
                             builder,
                             _operand_eresult(
                                 builder,
-                                builder.field(builder.use("st"), "ty", "value"),
+                                builder.field(builder.use("arms_state"), "type", "value"),
                                 builder.use(code_value_variable),
                             ),
                             fail,
@@ -3789,12 +3789,12 @@ def _if_branch_statements(builder, code_value_variable, collector, label):
                         statement_instruction_writes(
                             builder,
                             builder.concatenate(
-                                builder.field(builder.use("st"), "res"),
+                                builder.field(builder.use("arms_state"), "res"),
                                 builder.string(" = "),
                                 _glsl_value_expression(builder, builder.use("branch_value")),
                                 builder.string(";"),
                             ),
-                            builder.list_new(string_type(builder), builder.field(builder.use("st"), "res")),
+                            builder.list_new(string_type(builder), builder.field(builder.use("arms_state"), "res")),
                         ),
                     ),
                 ],
@@ -4138,8 +4138,10 @@ def _define_target(builder, out):
                         builder.use("all"),
                         declaration_instruction(
                             builder,
-                            _ir_of(builder, builder.use("mod"), builder.field(builder.use("st"), "ty", "value")),
-                            builder.field(builder.use("st"), "res"),
+                            _ir_of(
+                                builder, builder.use("mod"), builder.field(builder.use("arms_state"), "type", "value")
+                            ),
+                            builder.field(builder.use("arms_state"), "res"),
                         ),
                     ),
                     builder.foreach(
@@ -4153,8 +4155,8 @@ def _define_target(builder, out):
                                 _code_of(builder, builder.use("all")),
                                 _glsl_value_temporary(
                                     builder,
-                                    builder.field(builder.use("st"), "ty", "value"),
-                                    builder.field(builder.use("st"), "res"),
+                                    builder.field(builder.use("arms_state"), "type", "value"),
+                                    builder.field(builder.use("arms_state"), "res"),
                                 ),
                             ),
                         )

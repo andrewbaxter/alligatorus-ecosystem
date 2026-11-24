@@ -186,7 +186,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
         )
     )
     # every field is taken before any failure leaves: the errors of all of them are the call's
-    errors_name = prefix + "_ec"
+    errors_name = prefix + "_error_collector"
     out.append(gather_let(builder, errors_name))
     for name in names:
         out.append(
@@ -212,7 +212,7 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
         out.extend(part_value(builder, prefix + name) for name in names)
         return
     for name in names:
-        taken = builder.field(builder.use(prefix + name + "_o"), "value")
+        taken = builder.field(builder.use(prefix + name + "_option"), "value")
         out.append(builder.push(builder.use(codes), code_value_code(builder, taken)))
         out.append(
             builder.let(

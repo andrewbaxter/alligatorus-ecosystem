@@ -1999,7 +1999,7 @@ def _if_branch_statements(builder, code_value_name, fail):
                     builder,
                     code_value_value_type(builder, builder.use("branch_value")),
                     builder.module_builder.set(
-                        builder.field(builder.use("st"), "slot"),
+                        builder.field(builder.use("arms_state"), "slot"),
                         builder.call_method(
                             builder.use("mod"), "slot", code_value_value_type(builder, builder.use("branch_value"))
                         ),
@@ -2013,7 +2013,7 @@ def _if_branch_statements(builder, code_value_name, fail):
                         builder,
                         loc(builder),
                         _llvm_value_of(builder, builder.use("branch_value")),
-                        builder.field(builder.use("st"), "slot"),
+                        builder.field(builder.use("arms_state"), "slot"),
                     ),
                 ),
             ],
@@ -2082,7 +2082,7 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                                                     loc(builder),
                                                     builder.use("mod"),
                                                     builder.use("i1"),
-                                                    builder.use("c0"),
+                                                    builder.use("arm_condition"),
                                                 ),
                                                 code_value_type(builder),
                                             ),
@@ -2092,17 +2092,17 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                                 ],
                             ),
                             builder.if_only(
-                                builder.field(builder.use("condition_o"), "is_some"),
+                                builder.field(builder.use("condition_option"), "is_some"),
                                 append_code(
                                     builder,
                                     builder.use("out"),
-                                    code_value_code(builder, builder.field(builder.use("condition_o"), "value")),
+                                    code_value_code(builder, builder.field(builder.use("condition_option"), "value")),
                                 ),
                             ),
                             builder.let("then_label", _fresh_label(builder, builder.use("mod"))),
                             builder.let("next_label", _fresh_label(builder, builder.use("mod"))),
                             builder.if_only(
-                                builder.field(builder.use("condition_o"), "is_some"),
+                                builder.field(builder.use("condition_option"), "is_some"),
                                 push(
                                     builder,
                                     builder.use("out"),
@@ -2112,7 +2112,9 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                                         "br_conditional",
                                         builder.entry(
                                             "condition",
-                                            _llvm_value_of(builder, builder.field(builder.use("condition_o"), "value")),
+                                            _llvm_value_of(
+                                                builder, builder.field(builder.use("condition_option"), "value")
+                                            ),
                                         ),
                                         builder.entry("label_true", builder.use("then_label")),
                                         builder.entry("label_false", builder.use("next_label")),
@@ -2120,7 +2122,7 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                                 ),
                             ),
                             push(builder, builder.use("out"), _label_instruction(builder, builder.use("then_label"))),
-                            _if_branch_statements(builder, "b", arm_fail),
+                            _if_branch_statements(builder, "arm_body", arm_fail),
                             push(builder, builder.use("out"), _label_instruction(builder, builder.use("next_label"))),
                         ),
                     ),
@@ -2135,7 +2137,7 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                     *else_prelude(),
                     _if_branch_statements(
                         builder,
-                        "b",
+                        "arm_body",
                         target_mb.fail_collect(
                             builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
                         ),
@@ -2146,7 +2148,7 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
         target_mb.fail_gathered(builder, "__arm_errors", target_mb.fail_return(builder)),
         builder.if_only(builder.not_(else_is_some), target_mb.arms_no_else(builder)),
         builder.if_only(
-            builder.field(builder.use("st"), "ended"),
+            builder.field(builder.use("arms_state"), "ended"),
             return_method(
                 builder,
                 ok_code_value(
@@ -2168,8 +2170,8 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                 builder,
                 loc(builder),
                 builder.use("result"),
-                builder.field(builder.use("st"), "ty", "value"),
-                builder.field(builder.use("st"), "slot"),
+                builder.field(builder.use("arms_state"), "type", "value"),
+                builder.field(builder.use("arms_state"), "slot"),
             ),
         ),
         builder.return_(
@@ -2178,7 +2180,9 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                 code_value_of(
                     builder,
                     _code_of(builder, builder.use("out")),
-                    _llvm_value_new(builder, builder.field(builder.use("st"), "ty", "value"), builder.use("result")),
+                    _llvm_value_new(
+                        builder, builder.field(builder.use("arms_state"), "type", "value"), builder.use("result")
+                    ),
                 ),
             )
         ),
@@ -3855,7 +3859,7 @@ def _composite_type_object(builder, out):
                             builder.module_builder.eval_binding(),
                             construct(
                                 builder,
-                                "lcbinding",
+                                "llvm_composite_binding",
                                 builder.entry("ty", outer(builder)),
                                 builder.entry("parts", builder.use("part_bindings")),
                                 builder.entry(
@@ -4270,7 +4274,7 @@ def _composite_type_object(builder, out):
                     *reversed_codes(builder, builder.use("codes")),
                     builder.let("drop_codes", builder.list_new(code_type(builder), builder.use("materialized_code"))),
                     builder.foreach(
-                        builder.use("rcodes"),
+                        builder.use("reversed_codes"),
                         "reversed_code",
                         push(builder, builder.use("drop_codes"), builder.use("reversed_code")),
                     ),
@@ -8020,7 +8024,7 @@ def module(builder):
     target_mb.composite_binding(
         builder,
         inner_statements,
-        "l",
+        "llvm_",
         lambda type_, uses, place: _llvm_value_components_at(
             builder, type_, uses, builder.option_some(string_type(builder), place)
         ),
@@ -9078,7 +9082,7 @@ def module(builder):
                 builder.module_builder.as_(
                     construct(
                         builder,
-                        "lcbinding",
+                        "llvm_composite_binding",
                         builder.entry("ty", argument(builder, "ty")),
                         builder.entry("parts", builder.use("part_bindings")),
                         builder.entry("place", builder.call_method(argument(builder, "slot"), "ptr", builder.tuple())),
@@ -9652,7 +9656,7 @@ def module(builder):
                             "binding",
                             construct(
                                 builder,
-                                "lcbinding",
+                                "llvm_composite_binding",
                                 builder.entry("ty", argument(builder, "ty")),
                                 builder.entry("parts", builder.use("part_bindings")),
                                 builder.entry("place", builder.use("place_slot")),
@@ -11553,10 +11557,11 @@ def module(builder):
         "type_function_dependency",
         "llvm",
         declare_fields=(
-            builder.entry("sym", target_mb.symbol_of(builder, argument(builder, "name"), builder.use("__fid"))),
+            builder.entry("sym", target_mb.symbol_of(builder, argument(builder, "name"), builder.use("__function_id"))),
             builder.entry("strict", builder.boolean(False)),
             builder.entry(
-                "cell", target_mb.cell_new(builder, "dependency_cell", builder.use("__fid"), argument(builder, "name"))
+                "cell",
+                target_mb.cell_new(builder, "dependency_cell", builder.use("__function_id"), argument(builder, "name")),
             ),
             builder.entry("siphash_cell", argument(builder, "siphash_cell")),
             builder.entry("fails", argument(builder, "fails")),

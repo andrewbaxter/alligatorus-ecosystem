@@ -278,7 +278,7 @@ def _callable_bind(builder):
     type) and `no_argument`."""
     return [
         *[
-            builder.let(name, builder.field(builder.field(builder.use("callable_types_o"), "value"), name))
+            builder.let(name, builder.field(builder.field(builder.use("callable_types_option"), "value"), name))
             for name in CALLABLE_TYPES
         ],
         builder.let(
@@ -356,7 +356,7 @@ def _layout_macro(builder, label, fields_expression, fail):
     handle type), `layout_store` (the store constructor) and `layout_destroy` (the record's staged destroy body)."""
     return [
         builder.let(
-            "layout_cv",
+            "layout_code_value",
             target_mb.unwrap_or(
                 builder,
                 target_mb.macro_result(
@@ -534,7 +534,9 @@ def _new(builder, statements):
     parts.append(target_mb.fail_gathered(builder, "__new_errors", target_mb.fail_return(builder)))
     parts += _callable_bind(builder)
     parts += [
-        builder.let("layout_" + field_name, builder.field(builder.field(builder.use("layout_o"), "value"), field_name))
+        builder.let(
+            "layout_" + field_name, builder.field(builder.field(builder.use("layout_option"), "value"), field_name)
+        )
         for field_name in ["raw", "store", "destroy"]
     ]
     parts += _layout_rest(builder)

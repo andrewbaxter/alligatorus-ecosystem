@@ -824,7 +824,7 @@ def _declare_parts(builder):
         *const_argument(
             builder,
             label,
-            field(builder, builder.use("implemented_union_f"), "make"),
+            field(builder, builder.use("implemented_union_record_fields"), "make"),
             ("keyed", "wrapper"),
             "implemented_union_make",
         ),

@@ -462,7 +462,7 @@ def _arm_statements(builder, code_value_variable, fail):
                             builder,
                             xx(builder),
                             loc(builder),
-                            builder.field(builder.use("st"), "ty", "value"),
+                            builder.field(builder.use("arms_state"), "type", "value"),
                             builder.use(code_value_variable),
                         ),
                         fail,
@@ -475,7 +475,7 @@ def _arm_statements(builder, code_value_variable, fail):
                     _instruction(
                         builder,
                         builder.concatenate(
-                            builder.field(builder.use("st"), "res"),
+                            builder.field(builder.use("arms_state"), "res"),
                             builder.string(" = "),
                             _js_value_expr(builder, builder.use("arm_value")),
                             builder.string(";"),
@@ -489,11 +489,15 @@ def _arm_statements(builder, code_value_variable, fail):
             and_bool(
                 builder, builder.not_(valued), builder.not_(code_value_ended(builder, builder.use(code_value_variable)))
             ),
-            builder.module_builder.set(builder.field(builder.use("st"), "novalue"), target_mb.bool_true(builder)),
+            builder.module_builder.set(
+                builder.field(builder.use("arms_state"), "no_value"), target_mb.bool_true(builder)
+            ),
         ),
         builder.if_only(
             builder.not_(code_value_ended(builder, builder.use(code_value_variable))),
-            builder.module_builder.set(builder.field(builder.use("st"), "ended"), target_mb.bool_false(builder)),
+            builder.module_builder.set(
+                builder.field(builder.use("arms_state"), "ended"), target_mb.bool_false(builder)
+            ),
         ),
     )
 
@@ -737,7 +741,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
             _instruction(
                 builder,
                 builder.concatenate(
-                    builder.string("var "), builder.field(builder.use("st"), "res"), builder.string(";")
+                    builder.string("var "), builder.field(builder.use("arms_state"), "res"), builder.string(";")
                 ),
                 loc(builder),
             ),
@@ -753,8 +757,8 @@ def _arms_layout(builder, *preceding, cast_conditions):
                     _code_of(builder, builder.use("all")),
                     _js_value(
                         builder,
-                        builder.field(builder.use("st"), "ty", "value"),
-                        builder.field(builder.use("st"), "res"),
+                        builder.field(builder.use("arms_state"), "type", "value"),
+                        builder.field(builder.use("arms_state"), "res"),
                     ),
                 ),
             )
@@ -2701,7 +2705,9 @@ def _function_dependency_type(builder, out):
         declare_fields=(
             builder.entry(
                 "cell",
-                target_mb.cell_new(builder, "js_dependency_cell", builder.use("__fid"), argument(builder, "name")),
+                target_mb.cell_new(
+                    builder, "js_dependency_cell", builder.use("__function_id"), argument(builder, "name")
+                ),
             ),
         ),
         compile_body=lambda builder, field: target_mb.dependency_compile(
@@ -5476,7 +5482,7 @@ def _callee_cast(builder, type_):
         [
             target_mb.part_option(
                 builder,
-                "__aec",
+                "__argument_errors",
                 "callee",
                 code_value_type(builder),
                 lambda fail: [
@@ -6386,7 +6392,9 @@ def _try_hook(builder):
             builder,
             builder.use("all"),
             _instruction(
-                builder, _concatenate(builder, "var ", builder.field(builder.use("st"), "res"), ";"), loc(builder)
+                builder,
+                _concatenate(builder, "var ", builder.field(builder.use("arms_state"), "res"), ";"),
+                loc(builder),
             ),
         ),
         builder.foreach(
@@ -6400,8 +6408,8 @@ def _try_hook(builder):
                     _code_of(builder, builder.use("all")),
                     _js_value(
                         builder,
-                        builder.field(builder.use("st"), "ty", "value"),
-                        builder.field(builder.use("st"), "res"),
+                        builder.field(builder.use("arms_state"), "type", "value"),
+                        builder.field(builder.use("arms_state"), "res"),
                     ),
                 ),
             )

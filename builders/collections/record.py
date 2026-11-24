@@ -246,7 +246,7 @@ def record_handle(builder, statements, description):
             builder.sequence(
                 *place_lets(
                     builder,
-                    "__pl",
+                    "__place",
                     argument(builder, "value"),
                     builder.field(builder.use("found_field"), "value", "m"),
                     inner_field(builder, "layout_pointer"),
@@ -257,10 +257,10 @@ def record_handle(builder, statements, description):
                     builder.not_(
                         _field_access(builder, builder.field(builder.use("found_field"), "value", "m"), "drops")
                     ),
-                    return_method(builder, ok_code_value(builder, builder.use("__pl"))),
+                    return_method(builder, ok_code_value(builder, builder.use("__place"))),
                 ),
                 return_method(
-                    builder, _element_function(builder, "element_use_function", entry("cv", builder.use("__pl")))
+                    builder, _element_function(builder, "element_use_function", entry("cv", builder.use("__place")))
                 ),
             ),
         ),

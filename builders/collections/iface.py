@@ -458,7 +458,7 @@ def _declare(builder, statements):
             ),
             target_mb.part_option(
                 builder,
-                "__methods_ec",
+                "__methods_part_errors",
                 "method_argument_type",
                 eval_type(builder),
                 lambda fail: const_type_argument(
@@ -467,7 +467,7 @@ def _declare(builder, statements):
             ),
             target_mb.part_option(
                 builder,
-                "__methods_ec",
+                "__methods_part_errors",
                 "method_result_type",
                 eval_type(builder),
                 lambda fail: const_type_argument(
@@ -475,21 +475,21 @@ def _declare(builder, statements):
                 ),
             ),
             target_mb.part_option(
-                builder, "__methods_ec", "method_self", target_mb.string_type(builder), self_statements
+                builder, "__methods_part_errors", "method_self", target_mb.string_type(builder), self_statements
             ),
             builder.if_only(
                 builder.not_(
                     target_mb.and_bool(
                         builder,
-                        builder.field(builder.use("method_argument_type_o"), "is_some"),
+                        builder.field(builder.use("method_argument_type_option"), "is_some"),
                         target_mb.and_bool(
                             builder,
-                            builder.field(builder.use("method_result_type_o"), "is_some"),
-                            builder.field(builder.use("method_self_o"), "is_some"),
+                            builder.field(builder.use("method_result_type_option"), "is_some"),
+                            builder.field(builder.use("method_self_option"), "is_some"),
                         ),
                     )
                 ),
-                builder.module_builder.return_label("__methods_pl"),
+                builder.module_builder.return_label("__methods_part"),
             ),
             *[
                 target_mb.part_value(builder, name)

@@ -892,7 +892,7 @@ def target_hooks(builder):
                 ),
                 target_mb.fail_gathered(builder, "__try_collected", target_mb.fail_return(builder)),
                 builder.if_only(
-                    builder.field(builder.use("st"), "ended"),
+                    builder.field(builder.use("arms_state"), "ended"),
                     return_method(
                         builder,
                         ok_code_value(
@@ -921,8 +921,8 @@ def target_hooks(builder):
                         builder,
                         loc(builder),
                         builder.use("result_register"),
-                        builder.field(builder.use("st"), "ty", "value"),
-                        builder.field(builder.use("st"), "slot"),
+                        builder.field(builder.use("arms_state"), "type", "value"),
+                        builder.field(builder.use("arms_state"), "slot"),
                     ),
                 ),
                 builder.return_(
@@ -932,7 +932,9 @@ def target_hooks(builder):
                             builder,
                             llvm_ir._code_of(builder, builder.use("out")),
                             llvm_ir._llvm_value_new(
-                                builder, builder.field(builder.use("st"), "ty", "value"), builder.use("result_register")
+                                builder,
+                                builder.field(builder.use("arms_state"), "type", "value"),
+                                builder.use("result_register"),
                             ),
                         ),
                     )

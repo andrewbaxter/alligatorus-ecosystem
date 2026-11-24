@@ -1579,8 +1579,8 @@ def macro_call(builder, function_module, argument):
 def macro_type(builder, label, function_module, argument, bind):
     """Host statements binding `bind` to the type the const function `function_module` (see `macro_call`) yields."""
     return [
-        builder.let(bind + "_cv", macro_call(builder, function_module, argument)),
-        *const_type_argument(builder, label, builder.use(bind + "_cv"), bind),
+        builder.let(bind + "_code_value", macro_call(builder, function_module, argument)),
+        *const_type_argument(builder, label, builder.use(bind + "_code_value"), bind),
     ]
 
 
@@ -1599,19 +1599,19 @@ def macro_types(builder, label, function_module, argument, bind, fields, values=
     """Host statements binding `bind_<field>` to each type field `fields` and each value field `values` of the record
     the const function `function_module` (see `macro_call`) yields."""
     return [
-        builder.let(bind + "_cv", macro_call(builder, function_module, argument)),
+        builder.let(bind + "_code_value", macro_call(builder, function_module, argument)),
         *macro_fields(builder, label, bind, fields, values),
     ]
 
 
 def macro_fields(builder, label, bind, fields, values=(), fail=None):
-    """`macro_types` over the macro's result already bound to `bind + "_cv"`, its errors leaving by `fail` (the error
-    result by default): binds `bind_<field>` to each type field `fields` (every one taken before their errors leave)
-    and each value field `values`."""
+    """`macro_types` over the macro's result already bound to `bind + "_code_value"`, its errors leaving by `fail` (the
+    error result by default): binds `bind_<field>` to each type field `fields` (every one taken before their errors
+    leave) and each value field `values`."""
     fail = fail or fail_return(builder)
     collector = bind + "_error_collector"
     out = [
-        *record_fields(builder, label, builder.use(bind + "_cv"), bind + "_f", fail),
+        *record_fields(builder, label, builder.use(bind + "_code_value"), bind + "_record_fields", fail),
         gather_let(builder, collector),
     ]
     for field_name in fields:
@@ -1626,7 +1626,7 @@ def macro_fields(builder, label, bind, fields, values=(), fail=None):
                     label,
                     unwrap_or(
                         builder,
-                        builder.call_method(builder.use(bind + "_f"), "get", builder.string(field_name)),
+                        builder.call_method(builder.use(bind + "_record_fields"), "get", builder.string(field_name)),
                         field_fail,
                     ),
                     bind + "_" + field_name,
@@ -1644,7 +1644,7 @@ def macro_fields(builder, label, bind, fields, values=(), fail=None):
                     builder,
                     unwrap_or(
                         builder,
-                        builder.call_method(builder.use(bind + "_f"), "get", builder.string(field_name)),
+                        builder.call_method(builder.use(bind + "_record_fields"), "get", builder.string(field_name)),
                         fail,
                     ),
                 ),
@@ -1662,14 +1662,14 @@ def macros_deferred(builder, label, *calls):
         builder,
         code_value_type(builder),
         *[
-            (bind + "_cv", macro_result(builder, function_module, argument))
+            (bind + "_code_value", macro_result(builder, function_module, argument))
             for function_module, argument, bind, _, _ in calls
         ],
         collector="__macro_error_collector",
     )
     for _, _, bind, fields, value_fields in calls:
         if fields is None:
-            out += const_type_argument(builder, label, builder.use(bind + "_cv"), bind)
+            out += const_type_argument(builder, label, builder.use(bind + "_code_value"), bind)
         else:
             out += macro_fields(builder, label, bind, fields, value_fields)
     return out
@@ -3546,14 +3546,14 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         "c_func_declare",
         body(
             builder,
-            builder.let("__fid", fresh_unique(builder)),
+            builder.let("__function_id", fresh_unique(builder)),
             builder.return_(
                 lower_wrapper(
                     builder,
                     construct(
                         builder,
                         object_name,
-                        entry("id", builder.use("__fid")),
+                        entry("id", builder.use("__function_id")),
                         entry("name", argument(builder, "name")),
                         entry("params", argument(builder, "params")),
                         entry("ty", argument(builder, "ty")),
@@ -4291,7 +4291,7 @@ def handle_binding(builder, out, object_name, description):
     assignments through it rebind the representation and wrap again."""
     binding_type = builder.module_builder.eval_binding()
     setter_type = builder.module_builder.builtin("eval", "binding_setter")
-    setter_object = object_name + "_s"
+    setter_object = object_name + "_setter"
     define_object(
         builder,
         out,
@@ -5025,13 +5025,13 @@ def fail_gathered(builder, collector, fail):
 
 
 def part_option(builder, collector, bind, type_, statements):
-    """The statement binding `bind + "_o"` to an option of `bind`, the value of `type_` the statements
+    """The statement binding `bind + "_option"` to an option of `bind`, the value of `type_` the statements
     `statements(fail)` bind: none when they failed, their errors added to the expr_err list `collector` (`fail` is their
-    `fail_collect`). Read `(bind + "_o").value` once `fail_gathered` passed."""
+    `fail_collect`). Read `(bind + "_option").value` once `fail_gathered` passed."""
     label = bind + "_option_part"
     fail = fail_collect(builder, collector, builder.module_builder.return_to(label, builder.option_none(type_)))
     return builder.let(
-        bind + "_o",
+        bind + "_option",
         builder.module_builder.labeled(
             label,
             builder.sequence(
@@ -5044,7 +5044,7 @@ def part_option(builder, collector, bind, type_, statements):
 
 def part_value(builder, bind):
     """`bind`'s value from its `part_option` option (after `fail_gathered`)."""
-    return builder.let(bind, builder.field(builder.use(bind + "_o"), "value"))
+    return builder.let(bind, builder.field(builder.use(bind + "_option"), "value"))
 
 
 class Part:
@@ -5058,12 +5058,12 @@ class Part:
 def parts_each(builder, fail, bind, loop):
     """Statements running `loop(part)` (a loop statement whose body is `part.block(...)`, its parts failing by
     `part.fail`): when `fail` aggregates, every part runs and the errors of all of them leave by `fail` together
-    afterwards (an expr_err list `bind + "_ec"`, each part a block labeled `bind + "_pl"`); else the
+    afterwards (an expr_err list `bind + "_part_errors"`, each part a block labeled `bind + "_part"`); else the
     first failing part leaves by `fail` at once."""
     if not fail.aggregates:
         return [loop(Part(fail, builder.sequence))]
-    collector = bind + "_ec"
-    label = bind + "_pl"
+    collector = bind + "_part_errors"
+    label = bind + "_part"
     return [
         gather_let(builder, collector),
         loop(
@@ -5208,14 +5208,15 @@ def function_call_implementation(
     `operand_value_type` and reader `operand_value_of(cv)`, the conversion `operand(xx, loc, mod, ty, cv)` of an
     argument to a parameter type, `is_void(ty)`, the statements of a void call `call_void()` and `call_valued()`: the
     statements of a valued call and the value they bind; `exception_type` is the aspect's `exception_type` expression
-    (the exception the callee throws; none by default). The call's errors are gathered in the expr_err list `__aec`
-    (open before `callee` runs, so a callee that converts a value adds its errors there, by `fail_collect`, and binds
-    `fnv` in `callee_bind`, statements run once every error was gathered). A converted argument that is a tracked borrow
-    is held for the call (values.atz's `argument_aspect`): all of a call's argument borrows coexist, so two overlapping
-    ones (a mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
+    (the exception the callee throws; none by default). The call's errors are gathered in the expr_err list
+    `__argument_errors` (open before `callee` runs, so a callee that converts a value adds its errors there, by
+    `fail_collect`, and binds `fnv` in `callee_bind`, statements run once every error was gathered). A converted
+    argument that is a tracked borrow is held for the call (values.atz's `argument_aspect`): all of a call's argument
+    borrows coexist, so two overlapping ones (a mutable one and any other of a related path) are refused; the holds end
+    once the call has its arguments.
     """
     valued_statements, valued_value = call_valued()
-    argument_fail = fail_collect(builder, "__aec", builder.module_builder.return_label("__argument_part"))
+    argument_fail = fail_collect(builder, "__argument_errors", builder.module_builder.return_label("__argument_part"))
     varargs_boolean = bool_false(builder) if varargs is None else varargs
     # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
     # calls has no `host_ssa`
@@ -5250,7 +5251,7 @@ def function_call_implementation(
                     builder.let("out", instructions_new()),
                     # every argument is converted before any failure leaves: the errors of all of them (and of
                     # the callee), and of their count, are the call's
-                    gather_let(builder, "__aec"),
+                    gather_let(builder, "__argument_errors"),
                     *callee,
                     builder.let("args", builder.list_new(operand_value_type)),
                     argument_holds_let(builder),
@@ -5357,10 +5358,10 @@ def function_call_implementation(
                             builder.field(builder.use("call_argument_index"), "value"),
                             builder.field(builder.use("parameter_count"), "value"),
                         ),
-                        builder.sequence(*error_push(builder, "__aec", "too few call arguments")),
+                        builder.sequence(*error_push(builder, "__argument_errors", "too few call arguments")),
                     ),
                     argument_holds_release(builder),
-                    fail_gathered(builder, "__aec", fail_return(builder)),
+                    fail_gathered(builder, "__argument_errors", fail_return(builder)),
                     *callee_bind,
                     # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only
                     builder.foreach(
@@ -5433,16 +5434,16 @@ def ssa(builder, xx_, loc_, module, code_value):
 
 
 def arms_state(builder, *extra):
-    """The arm state of an `if`/`match`/`try` hook (`st`): whether every arm so far ended (`ended`), whether one
-    yielded a value (`has`, its type `ty`), whether one fell through without a value (`novalue`); `extra` fields are
-    the target's."""
+    """The arm state of an `if`/`match`/`try` hook (`arms_state`): whether every arm so far ended (`ended`), whether
+    one yielded a value (`has`, its type `type`), whether one fell through without a value (`no_value`); `extra` fields
+    are the target's."""
     return builder.let(
-        "st",
+        "arms_state",
         builder.record(
             entry("ended", bool_true(builder)),
             entry("has", bool_false(builder)),
-            entry("novalue", bool_false(builder)),
-            entry("ty", builder.option_type_lowered_none()),
+            entry("no_value", bool_false(builder)),
+            entry("type", builder.option_type_lowered_none()),
             *extra,
         ),
     )
@@ -5453,13 +5454,13 @@ def arms_first_valued(builder, type_expression, *extra):
     join before the hook ran, so all are of one type); the `extra` statements run then too (the arms' shared
     storage)."""
     return builder.if_only(
-        builder.not_(builder.field(builder.use("st"), "has")),
+        builder.not_(builder.field(builder.use("arms_state"), "has")),
         builder.sequence(
             *extra,
             builder.module_builder.set(
-                builder.field(builder.use("st"), "ty"), builder.option_type_lowered_some(type_expression)
+                builder.field(builder.use("arms_state"), "type"), builder.option_type_lowered_some(type_expression)
             ),
-            builder.module_builder.set(builder.field(builder.use("st"), "has"), bool_true(builder)),
+            builder.module_builder.set(builder.field(builder.use("arms_state"), "has"), bool_true(builder)),
         ),
     )
 
@@ -5477,7 +5478,9 @@ def arms_branch(builder, code_value_name, valued, valued_statements, unvalued_st
                 *unvalued_statements,
                 builder.if_only(
                     builder.not_(code_value_ended(builder, code_value)),
-                    builder.module_builder.set(builder.field(builder.use("st"), "novalue"), bool_true(builder)),
+                    builder.module_builder.set(
+                        builder.field(builder.use("arms_state"), "no_value"), bool_true(builder)
+                    ),
                 ),
             ),
         ),
@@ -5485,7 +5488,7 @@ def arms_branch(builder, code_value_name, valued, valued_statements, unvalued_st
             builder.not_(code_value_ended(builder, code_value)),
             builder.sequence(
                 *fallthrough_statements,
-                builder.module_builder.set(builder.field(builder.use("st"), "ended"), bool_false(builder)),
+                builder.module_builder.set(builder.field(builder.use("arms_state"), "ended"), bool_false(builder)),
             ),
         ),
     )
@@ -5494,10 +5497,10 @@ def arms_branch(builder, code_value_name, valued, valued_statements, unvalued_st
 def arms_no_else(builder):
     """Statement: without an else arm the arms fall through, so a valued arm leaves some arms without a value."""
     return builder.sequence(
-        builder.module_builder.set(builder.field(builder.use("st"), "ended"), bool_false(builder)),
+        builder.module_builder.set(builder.field(builder.use("arms_state"), "ended"), bool_false(builder)),
         builder.if_only(
-            builder.field(builder.use("st"), "has"),
-            builder.module_builder.set(builder.field(builder.use("st"), "novalue"), bool_true(builder)),
+            builder.field(builder.use("arms_state"), "has"),
+            builder.module_builder.set(builder.field(builder.use("arms_state"), "no_value"), bool_true(builder)),
         ),
     )
 
@@ -5508,17 +5511,17 @@ def arms_finish(builder, code, what):
     """
     return [
         builder.if_only(
-            builder.field(builder.use("st"), "ended"),
+            builder.field(builder.use("arms_state"), "ended"),
             return_method(
                 builder, ok_code_value(builder, builder.call(builder.eval_builtin("code_value_control_ended"), code))
             ),
         ),
         builder.if_only(
-            builder.not_(builder.field(builder.use("st"), "has")),
+            builder.not_(builder.field(builder.use("arms_state"), "has")),
             return_method(builder, ok_code_value(builder, code_value_no_value(builder, code))),
         ),
         builder.if_only(
-            builder.field(builder.use("st"), "novalue"),
+            builder.field(builder.use("arms_state"), "no_value"),
             return_method(
                 builder,
                 error_code_value(builder, loc(builder), what + ": some branches yield a value and some do not"),
@@ -5827,10 +5830,10 @@ def mapped(builder, label, element_type, items, var, function):
 
 
 def reversed_codes(builder, codes):
-    """Statements binding `rcodes` to the codes `codes` (a list) last first."""
+    """Statements binding `reversed_codes` to the codes `codes` (a list) last first."""
     return [
         *indexed(builder, codes, code_type(builder), "codes_by_index"),
-        builder.let("rcodes", builder.list_new(code_type(builder))),
+        builder.let("reversed_codes", builder.list_new(code_type(builder))),
         builder.let(
             "reverse_index", builder.record(builder.entry("v", builder.field(builder.use("codes_by_index_count"), "v")))
         ),
@@ -5846,7 +5849,7 @@ def reversed_codes(builder, codes):
                 ),
                 push(
                     builder,
-                    builder.use("rcodes"),
+                    builder.use("reversed_codes"),
                     builder.call_method(
                         builder.use("codes_by_index"),
                         "get",
@@ -6723,11 +6726,11 @@ def if_hook(builder, arms_body):
         argument(builder, "conditions"),
         bool_false(builder),
         lambda branch: [
-            builder.let("c0", builder.field(builder.use(branch), "condition")),
-            builder.let("b", builder.field(builder.use(branch), "body")),
+            builder.let("arm_condition", builder.field(builder.use(branch), "condition")),
+            builder.let("arm_body", builder.field(builder.use(branch), "body")),
         ],
         builder.field(argument(builder, "else"), "is_some"),
-        lambda: [builder.let("b", builder.field(argument(builder, "else"), "value"))],
+        lambda: [builder.let("arm_body", builder.field(argument(builder, "else"), "value"))],
     )
 
 
@@ -6786,11 +6789,11 @@ def match_hook(builder, arms_body):
         argument(builder, "cases"),
         builder.not_(fallback_is_some),
         lambda branch: [
-            builder.let("c0", builder.field(builder.use(branch), "test")),
-            builder.let("b", builder.field(builder.use(branch), "body")),
+            builder.let("arm_condition", builder.field(builder.use(branch), "test")),
+            builder.let("arm_body", builder.field(builder.use(branch), "body")),
         ],
         builder.not_(bool_false(builder)),
-        lambda: [builder.let("b", builder.call_method(builder.use("else_body"), "get", builder.string("else")))],
+        lambda: [builder.let("arm_body", builder.call_method(builder.use("else_body"), "get", builder.string("else")))],
     )
 
 
@@ -8726,19 +8729,19 @@ def composite_element(builder, out, object_name):
 
 
 def composite_binding(builder, out, prefix, components_of, place_type=None):
-    """The binding of a register target's composite whose components drop (`<prefix>cbinding{ty, parts}` and its setter
-    `<prefix>csetter`): each component is bound through its own type's bind aspect (`parts`, in the composite's
-    component order), so an owned component tracks its own moves. A use composes the parts' uses into the composite
-    value `components_of(ty, uses)` (the target's composite of component code values): a field reads the part's use (an
-    owned part's reference: a borrow of it), consuming the whole consumes every part. A part's setter is a handle
-    through the composite's: it reads the composite binding as it is in the context used and replaces its part in it, so
-    several parts changing through one use (a whole move) all keep their changes, and a fork's use works on the fork's
-    own binding; drop, fork and merge go part by part (the drops last first). With `place_type` the binding has a
-    `place` (the target's one slot of the composite, its parts places within it) and a use is `components_of(ty, uses,
-    place)`.
+    """The binding of a register target's composite whose components drop (`<prefix>composite_binding{ty, parts}` and
+    its setter `<prefix>composite_setter`): each component is bound through its own type's bind aspect (`parts`, in the
+    composite's component order), so an owned component tracks its own moves. A use composes the parts' uses into the
+    composite value `components_of(ty, uses)` (the target's composite of component code values): a field reads the
+    part's use (an owned part's reference: a borrow of it), consuming the whole consumes every part. A part's setter is
+    a handle through the composite's: it reads the composite binding as it is in the context used and replaces its part
+    in it, so several parts changing through one use (a whole move) all keep their changes, and a fork's use works on
+    the fork's own binding; drop, fork and merge go part by part (the drops last first). With `place_type` the binding
+    has a `place` (the target's one slot of the composite, its parts places within it) and a use is `components_of(ty,
+    uses, place)`.
     """
-    binding = prefix + "cbinding"
-    setter = prefix + "csetter"
+    binding = prefix + "composite_binding"
+    setter = prefix + "composite_setter"
     binding_type = builder.module_builder.eval_binding()
     from_type = builder.module_builder.builtin("eval", "binding_setter")
     parts_list_type = builder.list_type(binding_type)
@@ -8858,7 +8861,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                             builder.module_builder.eval_target(),
                             "seq",
                             builder.field(xx(builder), "target"),
-                            builder.record(entry("loc", loc(builder)), entry("entries", builder.use("rcodes"))),
+                            builder.record(entry("loc", loc(builder)), entry("entries", builder.use("reversed_codes"))),
                         )
                     ),
                 ),
@@ -9082,7 +9085,7 @@ def components_drop(builder, value, parts_of):
                         builder.list_new(code_type(builder), code_value_code(builder, argument(builder, "cv"))),
                     ),
                     builder.foreach(
-                        builder.use("rcodes"),
+                        builder.use("reversed_codes"),
                         "reversed_code",
                         builder.push(builder.use("drop_all_codes"), builder.use("reversed_code")),
                     ),

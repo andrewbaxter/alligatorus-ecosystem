@@ -227,7 +227,7 @@ def _macro(builder, label, library_function, staged_argument, bind, fields, valu
     context.
     """
     return [
-        builder.let(bind + "_cv", must_ok(builder, macro_result(builder, library_function, staged_argument))),
+        builder.let(bind + "_code_value", must_ok(builder, macro_result(builder, library_function, staged_argument))),
         *macro_fields(builder, label, bind, fields, values_, fail=_host_fail(builder)),
     ]
 
@@ -828,7 +828,10 @@ def _implement(builder, top):
         ),
         builder.let(
             "__make",
-            must_ok(builder, builder.call_method(builder.use("union_implemented_f"), "get", builder.string("make"))),
+            must_ok(
+                builder,
+                builder.call_method(builder.use("union_implemented_record_fields"), "get", builder.string("make")),
+            ),
         ),
         *const_argument(
             builder,
