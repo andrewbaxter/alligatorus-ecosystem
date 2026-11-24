@@ -7,7 +7,7 @@ class file.
 `class_new({name, super_name, interfaces, flags, major})` -> a class builder (names are internal names, `a/b/C`):
 - `c.field({name, desc, flags})`; `c.method({name, desc, flags})` -> a method builder; `c.source(file)` sets the
   SourceFile attribute; `c.bytes(())` -> list(ubyte) (throws jvm-classfile's codec error, `error_type`).
-A method builder `m`:
+A method builder `m` (an abstract or native method gets no Code attribute; it has no instructions):
 - `m.label(())` -> a label (an int); `m.mark(label)` places it at the current position; `m.line(n)` records the
   source line of what follows;
 - `m.op(opcode)`: an instruction without operands (`ops.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
@@ -2578,9 +2578,21 @@ def class_object(e, L, a, top):
                 a.inner("methods"),
                 "__m",
                 e.seq(
-                    e.let("__code", e.call_m(e.v("__m"), "code", e.tup())),
                     e.let("__attrs", e.list_new(a.cf_t("Attribute"))),
-                    e.push(e.v("__attrs"), _attr(e, a, "Code", e.v("__code"))),
+                    # an abstract (or native) method has no code
+                    e.if_only(
+                        e.eq(
+                            a.band(
+                                e.call_m(e.v("__m"), "flags", e.tup()),
+                                a.n(asm_tables.ACCESS["abstract"] | asm_tables.ACCESS["native"]),
+                            ),
+                            a.n(0),
+                        ),
+                        e.seq(
+                            e.let("__code", e.call_m(e.v("__m"), "code", e.tup())),
+                            e.push(e.v("__attrs"), _attr(e, a, "Code", e.v("__code"))),
+                        ),
+                    ),
                     e.push(
                         e.v("__methods"),
                         member(

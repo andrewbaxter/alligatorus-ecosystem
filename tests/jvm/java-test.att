@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java-test.atz",
+  "mode": "run",
+  "stdout": "42\n120\n",
+  "status": 0
+}
