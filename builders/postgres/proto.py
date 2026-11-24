@@ -2,8 +2,9 @@
 themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them with the
 types, as constants: `{graph, codec, types, variants, lists}` (`types` the llvm type of each model type by name,
-`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vecinfos `fields`, `error_fields` and
-`rows` of `list(Field)`, `list(ErrorField)` and `list(DataRow)`: what postgres.atz's results and errors hold).
+`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vector information objects `fields`,
+`error_fields` and `rows` of `list(Field)`, `list(ErrorField)` and `list(DataRow)`: what postgres.atz's results and
+errors hold).
 
 Every message but the startup is a type byte and a big endian i32 length counting itself and the body; the schema
 has one top-level scope per message *body* (its prefix the message's name), so a client frames: it reads the five
@@ -36,7 +37,7 @@ Every scope reads and writes (a test writes backend messages).
 
 from ..eco_mb import entry
 from ..model import inarybay, inarybay_llvm, themodel, themodel_llvm
-from ..model.gen import cf_impl
+from ..model.gen import constant_function_implementation
 from ..model.iby_mirror import Mirror
 from ..target_mb import body, const_eval_in, loc, ok_code_value, return_method, unwrap_code_value_method, xx
 
@@ -238,8 +239,8 @@ def mirror(builder):
 
 def module(builder):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
         builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)),
         builder.let("definer", builder.define()),
@@ -261,23 +262,25 @@ def module(builder):
         )
 
     def list_ref(type_name):
-        themodel = builder.use("tm")
+        themodel = builder.use("themodel")
         return builder.call(
             builder.field(themodel, "ref", "list"),
-            builder.call(builder.field(themodel, "ref", "named"), protocol_mirror.h(type_name)),
+            builder.call(builder.field(themodel, "ref", "named"), protocol_mirror.handle(type_name)),
         )
 
     lowered_statements = [
-        builder.let("tm", builder.lower(builder.use("tm"))),
-        builder.let("ib", builder.lower(builder.use("ib"))),
+        builder.let("themodel", builder.lower(builder.use("themodel"))),
+        builder.let("inarybay", builder.lower(builder.use("inarybay"))),
         *statements,
-        builder.let("protocol_graph", host("themodel_llvm", "build_h", entry("model", builder.use("protocol_m")))),
+        builder.let(
+            "protocol_graph", host("themodel_llvm", "build_host", entry("model", builder.use("protocol_model")))
+        ),
         builder.let(
             "protocol_codec",
             host(
                 "inarybay_llvm",
-                "build_h",
-                entry("schema", builder.use("protocol_s")),
+                "build_host",
+                entry("schema", builder.use("protocol_schema")),
                 entry("graph", builder.use("protocol_graph")),
             ),
         ),
@@ -306,7 +309,9 @@ def module(builder):
             "types",
             builder.record(
                 *[
-                    entry(name, builder.call_method(builder.use("protocol_graph"), "type", protocol_mirror.h(name)))
+                    entry(
+                        name, builder.call_method(builder.use("protocol_graph"), "type", protocol_mirror.handle(name))
+                    )
                     for name in [*protocol_mirror.records, *protocol_mirror.unions]
                 ]
             ),
@@ -315,14 +320,14 @@ def module(builder):
             "variants",
             builder.record(
                 *[
-                    entry(f"{union}_{variant}", builder.use(f"protocol_v_{union}_{variant}"))
+                    entry(f"{union}_{variant}", builder.use(f"protocol_variant_{union}_{variant}"))
                     for union, variants in protocol_mirror.unions.items()
                     for variant, _ in variants
                 ]
             ),
         ),
     ]
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "setup",

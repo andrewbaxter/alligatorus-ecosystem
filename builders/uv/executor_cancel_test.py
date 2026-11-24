@@ -30,8 +30,8 @@ def module(builder, mode=APP):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libs(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
+    tasks.bind_libraries(builder, kit, top)
+    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))
     # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
@@ -95,13 +95,16 @@ def module(builder, mode=APP):
         return kit.number(value, "t_i32")
 
     def pipe_stream(name, descriptor):
-        return [let(name, io.ex("pipe_new", builder.tuple())), io.ex("pipe_open", use(name), descriptor)]
+        return [
+            let(name, io.executor_call("pipe_new", builder.tuple())),
+            io.executor_call("pipe_open", use(name), descriptor),
+        ]
 
     def write(stream, text):
         """Writes the first byte of the text dependency `text` to `stream` (awaited)."""
         return builder.sequence(
-            let("__write_buffer", io.text_buf(text)),
-            io.await_op(io.ex("write", stream, use("__write_buffer"), usize(0), usize(1))),
+            let("__write_buffer", io.text_buffer(text)),
+            io.await_operation(io.executor_call("write", stream, use("__write_buffer"), usize(0), usize(1))),
         )
 
     def move(name):
@@ -113,33 +116,36 @@ def module(builder, mode=APP):
         io.print_("string_holding"),
         io.event_wait(use("event")),
     )
-    tasks.coro(builder, kit, top, "holder", ["event", "write_descriptor"], "holder_function_type", holder)
+    tasks.coroutine(builder, kit, top, "holder", ["event", "write_descriptor"], "holder_function_type", holder)
 
     user_signal_1 = kit.lower_field("uv", "sig_usr1")
     reader = builder.sequence(
         *pipe_stream("read_stream", use("read_descriptor")),
-        let("buffer", io.ex("buf_new", usize(16))),
+        let("buffer", io.executor_call("buffer_new", usize(16))),
         check(kit.equal(io.read(use("read_stream"), use("buffer"), usize(0), usize(16)), builder.number(1))),
         check(
             kit.equal(io.read(use("read_stream"), use("buffer"), usize(0), usize(16)), kit.lower_field("uv", "e_eof"))
         ),
         # Dropped while pending: their handles close, so nothing waits for them.
         builder.sequence(
-            let("dropped_sleep", io.ex("sleep", u64(60000))), let("dropped_signal", io.ex("signal", user_signal_1))
+            let("dropped_sleep", io.executor_call("sleep", u64(60000))),
+            let("dropped_signal", io.executor_call("signal", user_signal_1)),
         ),
         builder.sequence(
-            let("dropped_wait", io.ex("event_wait", use("event"))),
+            let("dropped_wait", io.executor_call("event_wait", use("event"))),
             check(kit.equal(io.event_wait(use("event")), kit.lower_field("uv", "e_busy"))),
         ),
-        io.ex("event_set", use("event")),
+        io.executor_call("event_set", use("event")),
         check(kit.equal(io.event_wait(use("event")), builder.number(0))),
         *pipe_stream("read_stream_2", use("read_descriptor_2")),
         *pipe_stream("write_stream_2", use("write_descriptor_2")),
-        builder.sequence(let("held", io.ex("read", use("read_stream_2"), use("buffer"), usize(0), usize(16)))),
+        builder.sequence(
+            let("held", io.executor_call("read", use("read_stream_2"), use("buffer"), usize(0), usize(16)))
+        ),
         *(
             [
                 # The stream moved out while a read on it is pending: a compile error.
-                let("held_again", io.ex("read", use("read_stream_2"), use("buffer"), usize(0), usize(16))),
+                let("held_again", io.executor_call("read", use("read_stream_2"), use("buffer"), usize(0), usize(16))),
                 let("stolen", move("read_stream_2")),
             ]
             if mode == ERROR_PENDING_STREAM
@@ -156,24 +162,36 @@ def module(builder, mode=APP):
         check(kit.equal(kit.call_method(use("buffer"), "at", usize(0)), builder.number(ord("y")))),
         check(
             kit.equal(
-                io.await_op(io.ex("timeout", io.ex("sleep", u64(5000)), u64(50))), kit.lower_field("uv", "e_timedout")
+                io.await_operation(io.executor_call("timeout", io.executor_call("sleep", u64(5000)), u64(50))),
+                kit.lower_field("uv", "e_timedout"),
             )
         ),
-        check(kit.equal(io.await_op(io.ex("timeout", io.ex("sleep", u64(10)), u64(1000))), builder.number(0))),
+        check(
+            kit.equal(
+                io.await_operation(io.executor_call("timeout", io.executor_call("sleep", u64(10)), u64(1000))),
+                builder.number(0),
+            )
+        ),
         # a later deadline replaces the earlier one
         check(
             kit.equal(
-                io.await_op(io.ex("timeout", io.ex("timeout", io.ex("sleep", u64(5000)), u64(2000)), u64(50))),
+                io.await_operation(
+                    io.executor_call(
+                        "timeout", io.executor_call("timeout", io.executor_call("sleep", u64(5000)), u64(2000)), u64(50)
+                    )
+                ),
                 kit.lower_field("uv", "e_timedout"),
             )
         ),
         # a write under a deadline that completes
-        let("x_text", io.text_buf("string_x")),
+        let("x_text", io.text_buffer("string_x")),
         check(
             kit.equal(
-                io.await_op(
-                    io.ex(
-                        "timeout", io.ex("write", use("write_stream_2"), use("x_text"), usize(0), usize(1)), u64(1000)
+                io.await_operation(
+                    io.executor_call(
+                        "timeout",
+                        io.executor_call("write", use("write_stream_2"), use("x_text"), usize(0), usize(1)),
+                        u64(1000),
                     )
                 ),
                 builder.number(0),
@@ -182,7 +200,7 @@ def module(builder, mode=APP):
         check(kit.equal(io.read(use("read_stream_2"), use("buffer"), usize(0), usize(16)), builder.number(1))),
         # file operations dropped while the thread pool may run them: cancelled, the file closing after them
         builder.sequence(
-            let("dot", io.text_buf("string_dot")),
+            let("dot", io.text_buffer("string_dot")),
             let(
                 "directory_file",
                 builder.match_of(
@@ -191,7 +209,7 @@ def module(builder, mode=APP):
                     None,
                     entry("file", builder.call(builder.field(use("opened"), "move"), builder.tuple())),
                     entry(
-                        "err",
+                        "error",
                         builder.sequence(
                             check(builder.boolean(False)),
                             builder.call(kit.lower_field("llvm", "trap"), builder.tuple()),
@@ -202,25 +220,27 @@ def module(builder, mode=APP):
             builder.sequence(
                 # each fills its own buffer: two operations filling one buffer at once is refused (each loans it
                 # mutably)
-                let("path_buffer", io.ex("buf_new", usize(4096))),
+                let("path_buffer", io.executor_call("buffer_new", usize(4096))),
                 let(
                     "pending_read",
-                    io.ex("fs_read", use("directory_file"), use("buffer"), usize(0), usize(16), kit.number(0, "t_i64")),
+                    io.executor_call(
+                        "fs_read", use("directory_file"), use("buffer"), usize(0), usize(16), kit.number(0, "t_i64")
+                    ),
                 ),
-                let("pending_path", io.ex("fs_realpath", use("dot"), use("path_buffer"))),
+                let("pending_path", io.executor_call("fs_realpath", use("dot"), use("path_buffer"))),
             ),
         ),
         # an open never taken closes with its operation
         builder.sequence(
-            let("dot_again", io.text_buf("string_dot")),
-            let("untaken", io.ex("fs_open", use("dot_again"), kit.lower_field("uv", "o_rdonly"), i32(0))),
+            let("dot_again", io.text_buffer("string_dot")),
+            let("untaken", io.executor_call("fs_open", use("dot_again"), kit.lower_field("uv", "o_rdonly"), i32(0))),
         ),
         # a stdout write never awaited still goes out
         builder.sequence(
-            let("unawaited_text", io.text_buf("string_unawaited")),
+            let("unawaited_text", io.text_buffer("string_unawaited")),
             let(
                 "unawaited_write",
-                io.ex(
+                io.executor_call(
                     "stdout_write",
                     use("unawaited_text"),
                     usize(0),
@@ -228,16 +248,18 @@ def module(builder, mode=APP):
                 ),
             ),
         ),
-        let("signal_watch", io.ex("signal_watch_new", user_signal_1)),
+        let("signal_watch", io.executor_call("signal_watch_new", user_signal_1)),
         kit.library_call("c_linux", "raise", user_signal_1),
         kit.library_call("c_linux", "raise", user_signal_1),
-        check(kit.equal(io.await_op(io.ex("signal_next", use("signal_watch"))), user_signal_1)),
-        check(kit.equal(io.await_op(io.ex("signal_next", use("signal_watch"))), user_signal_1)),
-        let("owned_buffer", io.ex("buf_new", usize(4))),
+        check(kit.equal(io.await_operation(io.executor_call("signal_next", use("signal_watch"))), user_signal_1)),
+        check(kit.equal(io.await_operation(io.executor_call("signal_next", use("signal_watch"))), user_signal_1)),
+        let("owned_buffer", io.executor_call("buffer_new", usize(4))),
         kit.set(kit.call_method(use("owned_buffer"), "at", usize(0)), kit.number(ord("z"), "t_u8")),
         check(
             kit.equal(
-                io.await_op(io.ex("write_own", use("write_stream_2"), move("owned_buffer"), usize(1))),
+                io.await_operation(
+                    io.executor_call("write_own", use("write_stream_2"), move("owned_buffer"), usize(1))
+                ),
                 builder.number(0),
             )
         ),
@@ -245,7 +267,7 @@ def module(builder, mode=APP):
         check(kit.equal(kit.call_method(use("buffer"), "at", usize(0)), builder.number(ord("z")))),
         io.print_("string_reader"),
     )
-    tasks.coro(
+    tasks.coroutine(
         builder,
         kit,
         top,
@@ -256,28 +278,30 @@ def module(builder, mode=APP):
     )
 
     stopper = builder.sequence(
-        io.await_op(io.ex("sleep", u64(50))),
+        io.await_operation(io.executor_call("sleep", u64(50))),
         io.print_("string_stopping"),
-        io.ex("stop", builder.tuple()),
+        io.executor_call("stop", builder.tuple()),
     )
-    tasks.coro(builder, kit, top, "stopper", ["unused"], "stopper_function_type", stopper)
+    tasks.coroutine(builder, kit, top, "stopper", ["unused"], "stopper_function_type", stopper)
     forever = builder.sequence(
         *pipe_stream("write_stream", use("descriptor")),
         let("i", i32(0)),
         kit.loop(
-            "ticks", io.await_op(io.ex("sleep", u64(20))), kit.set(use("i"), kit.add(use("i"), builder.number(1)))
+            "ticks",
+            io.await_operation(io.executor_call("sleep", u64(20))),
+            kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
     )
-    tasks.coro(builder, kit, top, "forever", ["descriptor"], "descriptor_function_type", forever)
+    tasks.coroutine(builder, kit, top, "forever", ["descriptor"], "descriptor_function_type", forever)
     end_of_file = builder.sequence(
         *pipe_stream("read_stream", use("descriptor")),
-        let("buffer", io.ex("buf_new", usize(4))),
+        let("buffer", io.executor_call("buffer_new", usize(4))),
         check(
             kit.equal(io.read(use("read_stream"), use("buffer"), usize(0), usize(4)), kit.lower_field("uv", "e_eof"))
         ),
         io.print_("string_done"),
     )
-    tasks.coro(builder, kit, top, "end_of_file", ["descriptor"], "descriptor_function_type", end_of_file)
+    tasks.coroutine(builder, kit, top, "end_of_file", ["descriptor"], "descriptor_function_type", end_of_file)
 
     def descriptor_at(i):
         return kit.call_method(use("descriptors"), "at", usize(i))
@@ -298,24 +322,24 @@ def module(builder, mode=APP):
         kit.library_call("c_linux", "pipe", descriptors_at(0)),
         kit.library_call("c_linux", "pipe", descriptors_at(2)),
         kit.library_call("c_linux", "pipe", descriptors_at(4)),
-        let("event", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "holder", io.ex("event_clone", use("event")), descriptor_at(1)),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(1))),
+        let("event", io.executor_call("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "holder", io.executor_call("event_clone", use("event")), descriptor_at(1)),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(1))),
         tasks.spawn(
             builder,
             kit,
             "reader",
-            io.ex("event_clone", use("event")),
+            io.executor_call("event_clone", use("event")),
             descriptor_at(0),
             descriptor_at(2),
             descriptor_at(3),
         ),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(0))),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(0))),
         tasks.spawn(builder, kit, "stopper", i32(0)),
         tasks.spawn(builder, kit, "forever", descriptor_at(5)),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(0))),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(0))),
         tasks.spawn(builder, kit, "end_of_file", descriptor_at(4)),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(0))),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )
     top.append(platform_let(builder))

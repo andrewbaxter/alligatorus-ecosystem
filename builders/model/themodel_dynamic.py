@@ -227,7 +227,7 @@ def _graph_object(builder, top):
                     entry(
                         "list",
                         builder.module_builder.as_(
-                            builder.list_type(type_of(builder.field(builder.use("__view"), "elem"))),
+                            builder.list_type(type_of(builder.field(builder.use("__view"), "element"))),
                             builder.module_builder.eval_type(),
                         ),
                     ),
@@ -236,7 +236,7 @@ def _graph_object(builder, top):
                         builder.module_builder.as_(
                             builder.call(
                                 builder.module_builder.types_option(),
-                                type_of(builder.field(builder.use("__view"), "elem")),
+                                type_of(builder.field(builder.use("__view"), "element")),
                             ),
                             builder.module_builder.eval_type(),
                         ),

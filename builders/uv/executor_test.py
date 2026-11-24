@@ -25,8 +25,8 @@ def module(builder, mode=APP):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libs(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
+    tasks.bind_libraries(builder, kit, top)
+    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
     top.append(builder.let("ticker_function_type", kit.function_type(["t_event", "t_i32"], "t_void")))
     top.append(builder.let("waiter_function_type", kit.function_type(["t_event"], "t_void")))
     top.append(builder.let("files_function_type", kit.function_type(["t_i32"], "t_void")))
@@ -78,7 +78,7 @@ def module(builder, mode=APP):
         return builder.module_builder.labeled(
             "__open",
             builder.sequence(
-                let("__open_buffer", io.text_buf(path)),
+                let("__open_buffer", io.text_buffer(path)),
                 builder.module_builder.return_to("__open", io.open(use("__open_buffer"), flags, i32(0o644))),
             ),
         )
@@ -93,7 +93,7 @@ def module(builder, mode=APP):
                 None,
                 entry("file", builder.call(builder.field(use("opened"), "move"), builder.tuple())),
                 entry(
-                    "err",
+                    "error",
                     builder.sequence(
                         check(builder.boolean(False)), builder.call(kit.lower_field("llvm", "trap"), builder.tuple())
                     ),
@@ -103,43 +103,45 @@ def module(builder, mode=APP):
 
     def open_status(path, flags):
         """The status of opening `path`: 0 when it opened (the file dropped at once)."""
-        return builder.match_of(open_(path, flags), "opened", None, entry("file", i32(0)), entry("err", use("opened")))
+        return builder.match_of(
+            open_(path, flags), "opened", None, entry("file", i32(0)), entry("error", use("opened"))
+        )
 
     ticker = builder.sequence(
         let("i", i32(0)),
-        let("line", io.text_buf("string_tick")),
+        let("line", io.text_buffer("string_tick")),
         kit.loop(
             "ticks",
             kit.if_(kit.equal(use("i"), use("count")), kit.break_("ticks")),
-            io.await_op(io.ex("sleep", u64(100))),
+            io.await_operation(io.executor_call("sleep", u64(100))),
             kit.set(
                 kit.call_method(use("line"), "at", usize(5)), kit.wrap(kit.add(use("i"), builder.number(48)), "t_u8")
             ),
             io.stdout_write(use("line"), usize(0), usize(7)),
-            kit.if_(kit.equal(use("i"), builder.number(0)), io.ex("event_set", use("event"))),
+            kit.if_(kit.equal(use("i"), builder.number(0)), io.executor_call("event_set", use("event"))),
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
     )
-    tasks.coro(builder, kit, top, "ticker", ["event", "count"], "ticker_function_type", ticker)
+    tasks.coroutine(builder, kit, top, "ticker", ["event", "count"], "ticker_function_type", ticker)
 
     waiter = builder.sequence(
         check(kit.equal(io.event_wait(use("event")), builder.number(0))),
         io.print_("string_woken"),
-        let("signal", io.ex("signal", kit.lower_field("uv", "sig_usr1"))),
+        let("signal", io.executor_call("signal", kit.lower_field("uv", "sig_usr1"))),
         kit.library_call("c_linux", "raise", kit.lower_field("uv", "sig_usr1")),
         check(
             kit.equal(
-                io.await_op(builder.call(builder.field(use("signal"), "move"), builder.tuple())),
+                io.await_operation(builder.call(builder.field(use("signal"), "move"), builder.tuple())),
                 kit.lower_field("uv", "sig_usr1"),
             )
         ),
         io.print_("string_signal"),
     )
-    tasks.coro(builder, kit, top, "waiter", ["event"], "waiter_function_type", waiter)
+    tasks.coroutine(builder, kit, top, "waiter", ["event"], "waiter_function_type", waiter)
 
     content_length = len("file content\n")
     files = builder.sequence(
-        io.await_op(io.ex("sleep", u64(150))),
+        io.await_operation(io.executor_call("sleep", u64(150))),
         io.print_("string_mid"),
         builder.sequence(
             must_open(
@@ -150,7 +152,7 @@ def module(builder, mode=APP):
                     kit.add(kit.lower_field("uv", "o_creat"), kit.lower_field("uv", "o_trunc")),
                 ),
             ),
-            let("content", io.text_buf("string_content")),
+            let("content", io.text_buffer("string_content")),
             let(
                 "wrote",
                 io.file_write(
@@ -164,17 +166,19 @@ def module(builder, mode=APP):
         *(
             [
                 # The buffer moved out while an operation filling it is pending: a compile error.
-                builder.let("temporary", io.ex("buf_new", usize(8))),
+                builder.let("temporary", io.executor_call("buffer_new", usize(8))),
                 builder.let(
                     "held",
-                    io.ex("fs_read", use("read_file"), use("temporary"), usize(0), usize(8), kit.number(0, "t_i64")),
+                    io.executor_call(
+                        "fs_read", use("read_file"), use("temporary"), usize(0), usize(8), kit.number(0, "t_i64")
+                    ),
                 ),
                 builder.let("stolen", builder.call(builder.field(use("temporary"), "move"), builder.tuple())),
             ]
             if mode == ERROR_PENDING
             else []
         ),
-        let("buffer", io.ex("buf_new", usize(64))),
+        let("buffer", io.executor_call("buffer_new", usize(64))),
         let("read_count", io.file_read(use("read_file"), use("buffer"), usize(0), usize(64), kit.number(0, "t_i64"))),
         check(kit.equal(use("read_count"), builder.number(content_length))),
         io.stdout_write(use("buffer"), usize(0), io.count(use("read_count"))),
@@ -192,16 +196,16 @@ def module(builder, mode=APP):
             )
         ),
     )
-    tasks.coro(builder, kit, top, "files", ["count"], "files_function_type", files)
+    tasks.coroutine(builder, kit, top, "files", ["count"], "files_function_type", files)
 
     spawns = [
-        tasks.spawn(builder, kit, "ticker", io.ex("event_clone", use("event")), i32(3)),
-        tasks.spawn(builder, kit, "waiter", io.ex("event_clone", use("event"))),
+        tasks.spawn(builder, kit, "ticker", io.executor_call("event_clone", use("event")), i32(3)),
+        tasks.spawn(builder, kit, "waiter", io.executor_call("event_clone", use("event"))),
         tasks.spawn(builder, kit, "files", i32(0)),
     ]
     if mode == ERROR_RETURN:
         top.append(builder.let("return_function_type", kit.function_type(["t_i32"], "t_i32")))
-        tasks.coro(
+        tasks.coroutine(
             builder, kit, top, "bad", ["count"], "return_function_type", builder.sequence(builder.return_(use("count")))
         )
         spawns.append(tasks.spawn(builder, kit, "bad", i32(1)))
@@ -219,7 +223,7 @@ def module(builder, mode=APP):
                 ),
             )
         )
-        tasks.coro(
+        tasks.coroutine(
             builder,
             kit,
             top,
@@ -233,7 +237,7 @@ def module(builder, mode=APP):
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
         top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("t_i32"))))
         top.append(builder.let("borrow_function_type", kit.function_type(["i32_mut"], "t_void")))
-        tasks.coro(
+        tasks.coroutine(
             builder,
             kit,
             top,
@@ -247,9 +251,9 @@ def module(builder, mode=APP):
         builder,
         kit,
         kit.set(fails(), i32(0)),
-        let("event", io.ex("event_new", builder.tuple())),
+        let("event", io.executor_call("event_new", builder.tuple())),
         *spawns,
-        let("left", io.ex("run", builder.tuple())),
+        let("left", io.executor_call("run", builder.tuple())),
         builder.module_builder.return_to("main", kit.add(use("left"), fails())),
     )
     top.append(platform_let(builder))

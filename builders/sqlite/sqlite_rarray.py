@@ -867,7 +867,7 @@ def _module_function(builder, statements, llvm):
     statements.append(
         builder.function_implementation(
             builder.use("module_definition"),
-            llvm("mod_t"),
+            llvm("module_type"),
             builder.option_type_some(
                 builder.record(
                     entry("register", builder.module_builder.eval_value()),

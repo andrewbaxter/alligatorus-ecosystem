@@ -171,7 +171,7 @@ def module(builder, mode=APP, instrumented=False):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libs(builder, kit, top)
+    tasks.bind_libraries(builder, kit, top)
     # the sink buffer's raw storage (the sink check alone reads vec's `data_key`)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
@@ -187,14 +187,14 @@ def module(builder, mode=APP, instrumented=False):
     )
     for name in LIB_NAMES + (["connection_stats"] if instrumented else []):
         top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
-    top.append(builder.let("t_stream", builder.field(builder.use("ex"), "stream")))
-    top.append(builder.let("t_span", builder.field(builder.use("ex"), "span")))
+    top.append(builder.let("t_stream", builder.field(builder.use("executor"), "stream")))
+    top.append(builder.let("t_span", builder.field(builder.use("executor"), "span")))
     top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(builder.let("serve_function_type", kit.function_type(["connection", "t_u64"], "t_void")))
     top.append(builder.let("acceptor_function_type", kit.function_type(["t_stream", "t_i32", "t_u64"], "t_void")))
     top.append(builder.let("client_function_type", kit.function_type(["t_i32", "t_u64", "t_u64", "t_u64"], "t_void")))
     top.append(builder.let("stopper_function_type", kit.function_type(["t_i32"], "t_void")))
-    top.append(builder.let("event_type", builder.field(builder.use("ex"), "event")))
+    top.append(builder.let("event_type", builder.field(builder.use("executor"), "event")))
     top.append(builder.let("sink_signal_function_type", kit.function_type(["event_type", "t_pu8"], "t_void")))
     for name, text in TEXTS:
         kit.text(top, name, text)
@@ -233,7 +233,7 @@ def module(builder, mode=APP, instrumented=False):
     response = http_glue.response
 
     def now():
-        return io.ex("now", builder.tuple())
+        return io.executor_call("now", builder.tuple())
 
     def fails():
         return kit.at(kit.global_pointer("fails"))
@@ -476,7 +476,7 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     serve = builder.sequence(
-        let("body", io.ex("buf_new", usize(BODY_MAX))),
+        let("body", io.executor_call("buffer_new", usize(BODY_MAX))),
         let("echo_buffer", library_call("bytes_new", builder.tuple())),
         *texts_let(
             "head",
@@ -506,7 +506,7 @@ def module(builder, mode=APP, instrumented=False):
             None,
         ),
     )
-    tasks.coro(builder, kit, top, "serve", ["connection", "timeout"], "serve_function_type", serve)
+    tasks.coroutine(builder, kit, top, "serve", ["connection", "timeout"], "serve_function_type", serve)
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
     acceptor = builder.sequence(
@@ -516,11 +516,11 @@ def module(builder, mode=APP, instrumented=False):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.ex("tcp_new", builder.tuple())),
+            let("tcp_stream", io.executor_call("tcp_new", builder.tuple())),
             let("status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("status"), builder.number(0)),
-                io.await_op(io.ex("sleep", u64(100))),
+                io.await_operation(io.executor_call("sleep", u64(100))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -541,7 +541,7 @@ def module(builder, mode=APP, instrumented=False):
             ),
         ),
     )
-    tasks.coro(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
+    tasks.coroutine(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
 
     # client(port, peer, timeout): the checks over one connection to the server, then one to the peer.
     def header_is(resp, name, value, check_number):
@@ -634,7 +634,7 @@ def module(builder, mode=APP, instrumented=False):
         return let("remote", awaited("connect", text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline")))
 
     def kind_of():
-        """The number of the error `err`'s kind (`ERROR_KINDS`)."""
+        """The number of the error `caught`'s kind (`ERROR_KINDS`)."""
         return builder.match_of(
             use("caught"), "__pl", None, *[entry(kind, i32(ordinal)) for ordinal, kind in enumerate(ERROR_KINDS)]
         )
@@ -731,7 +731,7 @@ def module(builder, mode=APP, instrumented=False):
                 request("string_post", "string_sink_path", headers(("string_host", "string_localhost"), *framing)),
             ),
             awaited("request_write", use("remote"), use("__sink_request"), use("deadline")),
-            io.ex("event_set", use("sink_event")),
+            io.executor_call("event_set", use("sink_event")),
             kit.set(kit.at(kit.global_pointer("sink_phase")), i32(1)),
             awaited("body_write", use("remote"), use("sink_buffer"), usize(0), usize(SINK_LENGTH), use("deadline")),
             kit.set(kit.at(kit.global_pointer("sink_phase")), i32(0)),
@@ -886,10 +886,12 @@ def module(builder, mode=APP, instrumented=False):
         ),
         # a body past what the socket takes at once (the gather write copies the rest), chunked and by length; the
         # buffer's raw storage: what `sink_signal` overwrites under the suspended write, and the client fills
-        let("sink_buffer", io.ex("buf_new", usize(SINK_LENGTH))),
+        let("sink_buffer", io.executor_call("buffer_new", usize(SINK_LENGTH))),
         let("sink_buffer_pointer", raw_data(use("sink_buffer"))),
-        let("sink_event", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "sink_signal", io.ex("event_clone", use("sink_event")), use("sink_buffer_pointer")),
+        let("sink_event", io.executor_call("event_new", builder.tuple())),
+        tasks.spawn(
+            builder, kit, "sink_signal", io.executor_call("event_clone", use("sink_event")), use("sink_buffer_pointer")
+        ),
         sink(34),
         sink(35, ("string_content_length", "string_sink_length")),
     ]
@@ -926,7 +928,10 @@ def module(builder, mode=APP, instrumented=False):
         expect_error(
             "invalid",
             52,
-            let("__connection_zero", library_call("connection_new", io.ex("tcp_new", builder.tuple()), usize(0))),
+            let(
+                "__connection_zero",
+                library_call("connection_new", io.executor_call("tcp_new", builder.tuple()), usize(0)),
+            ),
         ),
         builder.sequence(
             let("remote", awaited("connect", text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline"))),
@@ -1017,12 +1022,12 @@ def module(builder, mode=APP, instrumented=False):
             kit.set(use("sink_count"), kit.add(use("sink_count"), builder.number(1))),
         ),
     )
-    tasks.coro(
+    tasks.coroutine(
         builder, kit, top, "sink_signal", ["event", "sink_buffer_pointer"], "sink_signal_function_type", sink_signal
     )
 
     client = builder.sequence(
-        let("read_buffer", io.ex("buf_new", usize(BODY_MAX))),
+        let("read_buffer", io.executor_call("buffer_new", usize(BODY_MAX))),
         *texts_let(
             "localhost",
             "loopback",
@@ -1039,10 +1044,12 @@ def module(builder, mode=APP, instrumented=False):
         kit.if_(kit.greater(use("peer"), builder.number(0)), guarded(peer_checks, "string_peer_done", 20)),
         guarded(error_checks, "string_errors_done", 40),
     )
-    tasks.coro(builder, kit, top, "client", ["port", "peer", "dead", "timeout"], "client_function_type", client)
+    tasks.coroutine(builder, kit, top, "client", ["port", "peer", "dead", "timeout"], "client_function_type", client)
 
-    stopper = builder.sequence(io.await_op(io.ex("signal", use("signal_number"))), io.ex("stop", builder.tuple()))
-    tasks.coro(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
+    stopper = builder.sequence(
+        io.await_operation(io.executor_call("signal", use("signal_number"))), io.executor_call("stop", builder.tuple())
+    )
+    tasks.coroutine(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
 
     body = tasks.main_body(
         builder,
@@ -1052,11 +1059,13 @@ def module(builder, mode=APP, instrumented=False):
         *http_glue.environment_u64("peer", 0, 0, PORT_MAX, "string_peer_bad"),
         *http_glue.environment_u64("dead", 0, 0, PORT_MAX, "string_dead_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("listener", io.ex("tcp_new", builder.tuple())),
+        let("listener", io.executor_call("tcp_new", builder.tuple())),
         let("loopback", text("string_loopback")),
         let(
             "listen_status",
-            io.ex("tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)),
+            io.executor_call(
+                "tcp_listen", use("listener"), use("loopback"), kit.wrap(use("port"), "t_u16"), i32(BACKLOG)
+            ),
         ),
         kit.if_(
             kit.less(use("listen_status"), builder.number(0)),
@@ -1067,7 +1076,7 @@ def module(builder, mode=APP, instrumented=False):
             ),
             builder.module_builder.return_to("main", i32(1)),
         ),
-        let("bound", io.ex("tcp_port", use("listener"))),
+        let("bound", io.executor_call("tcp_port", use("listener"))),
         tasks.spawn(
             builder,
             kit,
@@ -1083,7 +1092,7 @@ def module(builder, mode=APP, instrumented=False):
         ),
         tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_term")),
         tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_int")),
-        builder.module_builder.return_to("main", io.ex("run", builder.tuple())),
+        builder.module_builder.return_to("main", io.executor_call("run", builder.tuple())),
     )
     top.append(platform_let(builder))
     top.append(

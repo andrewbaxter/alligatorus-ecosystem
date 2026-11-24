@@ -1,9 +1,9 @@
 """http.atz: low-level HTTP/1.1 connections for the llvm target on executor-uv.atz: coroutines
 (`llvm.coroutine_dependency`: awaited from an application's coroutines) reading and writing message heads through
 http-proto.atz's inarybay-llvm codec and streaming bodies by the framing the heads declare, for a server (over
-connections `ex.accept` yields) and a client (`connect`). Nothing here schedules: the application spawns its own tasks
-(`ex.task`) and awaits these. No signature holds a raw pointer: texts are byte vecs (`bytes`) borrowed or taken, a
-body's bytes a range of one.
+connections `executor.accept` yields) and a client (`connect`). Nothing here schedules: the application spawns its own
+tasks (`executor.task`) and awaits these. No signature holds a raw pointer: texts are byte vecs (`bytes`) borrowed or
+taken, a body's bytes a range of one.
 
 The constant function `library(setup)` makes the library (its types, dependencies and coroutines) over the protocol
 `setup` (http-proto.atz's `setup(())`, re-exported here) and yields it as a record of constants: a module using it
@@ -13,20 +13,20 @@ http-instrumented.atz (`FILE_INSTRUMENTED`), is the same library counting what p
 the tests import to check that cost; the library itself has no such counters.
 
 Types:
-- `connection` is a connection: a record `{stream, buf, state}` of an owned executor stream, an owned read buffer
-  (`ex.buf`, the capacity `connection_new` was given: a head longer than it is refused) and the framing state (a
-  box-llvm.atz box of a record, owned: freed with the connection); dropping a connection closes its stream.
+- `connection` is a connection: a record `{stream, buffer, state}` of an owned executor stream, an owned read buffer
+  (`executor.buffer`, the capacity `connection_new` was given: a head longer than it is refused) and the framing state
+  (a box-llvm.atz box of a record, owned: freed with the connection); dropping a connection closes its stream.
   `connection_new(tcp_stream, capacity)` makes one over a connected or accepted stream (`capacity` a usize; zero, a
   buffer no head fits, is `invalid`); `connection_ref`/`connection_mut` are lifetimes.atz's borrows of it, what the
   coroutines take.
-- `deadline` arguments (u64, always the last) are absolute executor times (`ex.now()` in milliseconds): every wait on
-  the peer inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response
+- `deadline` arguments (u64, always the last) are absolute executor times (`executor.now()` in milliseconds): every wait
+  on the peer inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response
   has one deadline across its head and body.
 - the heads are the protocol's (http-proto.atz), as the application reads and writes them: `t_Request` is
   `{method, target, version, headers}` and `t_Response` `{version, status, reason, headers}` (llvm records, owned
   through their fields; `status` a u16, 100..999 both ways, `reason` the text after it, empty when the status line has
   none). `bytes` is the owned byte vec text is (`bytes_ref`, `bytes_mut`; `bytes_new(())` an owned empty one: the
-  vec's own `push`/`extend` fill it; an executor `ex.buf` is the same vec), `headers` the owned vec of headers
+  vec's own `push`/`extend` fill it; an `executor.buffer` is the same vec), `headers` the owned vec of headers
   `t_Header` (`{name, value}`, two owned `bytes`; `headers_ref`, `headers_mut`, `headers_new`), in order, the
   headers alone: the empty line ending a head on the wire is the codec's (http-proto.atz's presented header lines),
   never in the vec. A header is read in place (`lines.at(i).name`). `request_ref`/`response_ref` are the heads'
@@ -82,36 +82,35 @@ the borrowed connection for the await):
   undecoded), running until the peer closes when that header names codings without a final `chunked`, else of its
   `Content-Length`, else (neither header) running until close (the connection then not kept).
 - `body_read(connection, buffer, at, deadline)` -> an option of a usize: the next bytes of the current body copied into
-  `buffer` (an `ex.buf`, borrowed mutably) from `at` (usize) to its end: `some` of their count (never 0), `none` once
-  the body is over (a chunked body's last chunk read and its trailers parsed and dropped), so a body is read in a loop
-  until `none`; `at` not below the buffer's length is `invalid`. A peer closing inside a declared body is `io {code:
-  uv.e_eof}`; a body running until close ends at
-  the close.
+  `buffer` (an `executor.buffer`, borrowed mutably) from `at` (usize) to its end: `some` of their count (never 0),
+  `none` once the body is over (a chunked body's last chunk read and its trailers parsed and dropped), so a body is read
+  in a loop until `none`; `at` not below the buffer's length is `invalid`. A peer closing inside a declared body is `io
+  {code: uv.e_eof}`; a body running until close ends at the close.
 - `body_discard(connection, deadline)`: the rest of the current body read and dropped (what an application not wanting a
   body, or the rest of one past its buffer, does before reading the next head).
 - `request_write(connection, message, deadline)` and `response_write(connection, message, head_only, deadline)`: the
   head (`request_ref`/`response_ref`: borrowed, the application keeps it) serialized from the borrowed message by the
-  codec's writer, the bytes it makes moving into the write (`ex.write_own`); the body framing for `body_write` is what
-  the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each
-  `body_write` one chunk, `body_end` the last; the codings before it are the application's), else `Content-Length: n`
-  (the writes must add up to `n` before `body_end`), else nothing (`head_only`, a 1xx, 204 or 304 status say so for
-  a response whatever its headers). A body running until close is not framed here: write it with `ex.write` on the
-  stream and shut it down.
+  codec's writer, the bytes it makes moving into the write (`executor.write_own`); the body framing for `body_write` is
+  what the head's headers declare: a `Transfer-Encoding` ending in `chunked` (each `body_write` one chunk, `body_end`
+  the last; the codings before it are the application's), else `Content-Length: n` (the writes must add up to `n` before
+  `body_end`), else nothing (`head_only`, a 1xx, 204 or 304 status say so for a response whatever its headers). A body
+  running until close is not framed here: write it with `executor.write` on the stream and shut it down.
 - `body_write(connection, data, at, length, deadline)`: the `length` bytes of `data` (`bytes_ref`) from `at` (both
-  usize) of the body, written in place (`ex.write_gather`: a chunk's size line, its data and CRLF as one write; what the
-  stream does not take at once is copied), so they are free once the call returns (an empty chunked write sends nothing:
-  the empty chunk ends a body). `body_end(connection, deadline)`: the body complete.
+  usize) of the body, written in place (`executor.write_gather`: a chunk's size line, its data and CRLF as one write;
+  what the stream does not take at once is copied), so they are free once the call returns (an empty chunked write sends
+  nothing: the empty chunk ends a body). `body_end(connection, deadline)`: the body complete.
 - `connect(host, port, capacity, deadline)` -> `connection`: `host` (`bytes_ref`, a name or address; one holding a NUL
-  is `io {code: uv.e_inval}`, the executor's refusal) and `port` (u16) resolved (`ex.resolve`, within the deadline),
-  each address tried in order on a fresh TCP stream until one connects (the last failure's status is the `io` error when
-  none does), the connection made with a buffer of `capacity` (usize) bytes (zero `invalid`, before resolving).
-- `shutdown(connection, deadline)`: the write side shut (`ex.shutdown`), a failure `io`. `drain(connection, deadline)`:
-  what the peer still sends read and dropped until it ends its stream (what a connection whose write side is shut does
-  before it is dropped, so the peer sees the whole response: closing with unread bytes resets the connection), with
-  whatever was buffered; a failure (the deadline among them) `io`; the connection reads nothing more.
-Heads are parsed in place: the codec reads the buffered bytes up to a head's terminator (an empty line; a chunk
-line's CRLF) as a byte slice, once, after the terminator has arrived; the search for it resumes where the previous
-one stopped, so a head arriving a byte at a time costs O(n).
+  is `io {code: uv.e_inval}`, the executor's refusal) and `port` (u16) resolved (`executor.resolve`, within the
+  deadline), each address tried in order on a fresh TCP stream until one connects (the last failure's status is the `io`
+  error when none does), the connection made with a buffer of `capacity` (usize) bytes (zero `invalid`, before
+  resolving).
+- `shutdown(connection, deadline)`: the write side shut (`executor.shutdown`), a failure `io`. `drain(connection,
+  deadline)`: what the peer still sends read and dropped until it ends its stream (what a connection whose write side is
+  shut does before it is dropped, so the peer sees the whole response: closing with unread bytes resets the connection),
+  with whatever was buffered; a failure (the deadline among them) `io`; the connection reads nothing more. Heads are
+  parsed in place: the codec reads the buffered bytes up to a head's terminator (an empty line; a chunk line's CRLF) as
+  a byte slice, once, after the terminator has arrived; the search for it resumes where the previous one stopped, so a
+  head arriving a byte at a time costs O(n).
 
 Dependencies (indices are usize, texts byte vec borrows, comparisons ASCII case-insensitive):
 `connection_keep_alive(connection)` (connection_ref -> i1), `body_done(connection)` (whether no body is left to read),
@@ -159,7 +158,7 @@ IMPORTS = [
     "themodel_llvm",
     "inarybay_llvm",
     "uv",
-    "ex",
+    "executor",
     "c",
     "values",
 ]
@@ -278,7 +277,7 @@ def lib_body(builder, instrumented):
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
         ("codec", object_type("inarybay_llvm", "codec")),
-        ("lists", ("map", object_type("themodel_llvm", "vecinfo"))),
+        ("lists", ("map", object_type("themodel_llvm", "vector_information"))),
         ("types", ("map", "type")),
         ("handles", ("map", object_type("themodel", "handle"))),
     ]
@@ -291,8 +290,8 @@ def lib_body(builder, instrumented):
     library_statements.append(let("t_pointer_void", kit.pointer_type("t_void")))
     library_statements.append(let("t_pu8", kit.pointer_type("t_u8")))
     # a byte slice (a view: what the codec reads, a gather write's range, the library's own texts compared)
-    library_statements.append(let("t_span", builder.field(use("ex"), "span")))
-    library_statements.append(let("span_of", builder.field(use("ex"), "span_of")))
+    library_statements.append(let("t_span", builder.field(use("executor"), "span")))
+    library_statements.append(let("span_of", builder.field(use("executor"), "span_of")))
     # a position that may be absent (a header's index, an error's offset), a number that may be (a decimal header)
     for name in ["usize", "u64"]:
         library_statements.append(
@@ -300,7 +299,7 @@ def lib_body(builder, instrumented):
         )
         library_statements.append(let("t_option_" + name, builder.field(use("option_" + name), "type")))
     # a gather write's ranges: a vec of spans the connection keeps (cleared and filled per write, its slice given to
-    # `ex.write_gather`: no allocation after `connection_new`)
+    # `executor.write_gather`: no allocation after `connection_new`)
     library_statements.append(let("spans_info", builder.call(builder.field(use("vec"), "type"), use("t_span"))))
     library_statements.append(let("spans_type", builder.field(use("spans_info"), "type")))
     library_statements.append(let("spans_new", builder.field(use("spans_info"), "new")))
@@ -313,7 +312,9 @@ def lib_body(builder, instrumented):
         )
     # the heads' borrows: the codec's lent root types (what its `write` takes: the message is serialized from them)
     for name in ["request", "response"]:
-        library_statements.append(let(name + "_ref", builder.call_method(use("codec"), "wval", builder.string(name))))
+        library_statements.append(
+            let(name + "_ref", builder.call_method(use("codec"), "write_value", builder.string(name)))
+        )
     for name, info in [
         ("bytes", builder.call_method_no_argument(use("graph"), "bytes")),
         ("headers", builder.call_method(builder.field(setup, "lists"), "get", builder.string("headers"))),
@@ -322,8 +323,15 @@ def lib_body(builder, instrumented):
         for part in ["type", "ref", "mut", "new"]:
             library_statements.append(let(f"{name}_{part}", builder.call_method_no_argument(use(name + "_info"), part)))
         library_statements.append(let(name, use(name + "_type")))
-    for name in ["stream", "stream_ref", "buf", "buf_mut", "addrs", "addrs_ref"]:
-        library_statements.append(let(name, builder.field(use("ex"), name)))
+    for name, export in [
+        ("stream", "stream"),
+        ("stream_ref", "stream_ref"),
+        ("buffer_type", "buffer"),
+        ("buffer_mut", "buffer_mut"),
+        ("addresses_type", "addresses"),
+        ("addresses_ref", "addresses_ref"),
+    ]:
+        library_statements.append(let(name, builder.field(use("executor"), export)))
     for name, text in TEXTS:
         kit.text(library_statements, name, text)
     # the enumerations: `<name>_t` the type, `<name>_<variant>` each constant's constructor
@@ -444,7 +452,7 @@ def lib_body(builder, instrumented):
                 builder.field(use("lib"), "record"),
                 builder.record(
                     entry("stream", use("stream")),
-                    entry("buffer", use("buf")),
+                    entry("buffer", use("buffer_type")),
                     entry("state", use("state_box_type")),
                     entry("spans", use("spans_type")),
                 ),
@@ -588,13 +596,13 @@ def lib_body(builder, instrumented):
         return kit.subtract(state_field("end"), state_field("start"))
 
     def remaining():
-        """What is left until the deadline `deadline` (an absolute executor time, `ex.now()`'s u64 milliseconds): 0
-        past it, so a wait given it times out at once."""
-        now = io.ex("now", builder.tuple())
+        """What is left until the deadline `deadline` (an absolute executor time, `executor.now()`'s u64 milliseconds):
+        0 past it, so a wait given it times out at once."""
+        now = io.executor_call("now", builder.tuple())
         return builder.if_else(kit.greater_equal(now, use("deadline")), u64(0), kit.subtract(use("deadline"), now))
 
     def timed(operation):
-        return io.ex("timeout", operation, remaining())
+        return io.executor_call("timeout", operation, remaining())
 
     def min_(first, second):
         return builder.if_else(kit.less(first, second), first, second)
@@ -650,14 +658,19 @@ def lib_body(builder, instrumented):
         )
 
     def gather_write(*spans):
-        """Statements: the byte slices `spans` written to the connection's stream as one write (`ex.write_gather`
+        """Statements: the byte slices `spans` written to the connection's stream as one write (`executor.write_gather`
         over the connection's span vec, filled anew: what the stream does not take at once is copied, so nothing is
         held past the call), a failure thrown."""
         spans_vec = builder.field(use("connection"), "spans")
         return [
             kit.call_method(spans_vec, "clear"),
             *[kit.call_method(spans_vec, "push", span) for span in spans],
-            let("__written", io.await_op(timed(io.ex("write_gather", stream(), kit.call_method(spans_vec, "slice"))))),
+            let(
+                "__written",
+                io.await_operation(
+                    timed(io.executor_call("write_gather", stream(), kit.call_method(spans_vec, "slice")))
+                ),
+            ),
             kit.if_(kit.less(use("__written"), builder.number(0)), throw("io", code=use("__written"))),
         ]
 
@@ -1067,7 +1080,7 @@ def lib_body(builder, instrumented):
             builder.module_builder.as_(
                 builder.record(
                     entry("stream", use("tcp_stream")),
-                    entry("buffer", io.ex("buf_new", use("capacity"))),
+                    entry("buffer", io.executor_call("buffer_new", use("capacity"))),
                     entry(
                         "state",
                         builder.call(
@@ -1542,7 +1555,7 @@ def lib_body(builder, instrumented):
 
     def parse(label, prefix, again, *on_value):
         """A loop parsing the message `prefix` in place from the buffered bytes: `on_value` statements over `parsed`
-        (`{value, pos}`), which leave the loop. The codec runs once, over the bytes up to the message's terminator
+        (`{value, position}`), which leave the loop. The codec runs once, over the bytes up to the message's terminator
         (an empty line's CRLF, a chunk line's CRLF: `terminator_find`, searched from where the last round stopped,
         the connection's `scan`): until it has arrived the head is read further (`more` set and the loop `again`
         next: this one, starting with `more_read`, or an enclosing one that does), so a head arriving a byte at a
@@ -1694,7 +1707,7 @@ def lib_body(builder, instrumented):
 
     def consumed():
         """Statement: the parsed head's bytes taken off the buffer (the codec's position, a usize)."""
-        return kit.set(state_field("start"), kit.add(state_field("start"), builder.field(use("parsed"), "pos")))
+        return kit.set(state_field("start"), kit.add(state_field("start"), builder.field(use("parsed"), "position")))
 
     def body_unfinished_refused():
         """Statement: a head read while the body before it is unfinished is the application's misuse (it reads or
@@ -1896,7 +1909,7 @@ def lib_body(builder, instrumented):
     coroutine(
         "body_read",
         ["connection", "buffer", "at", "deadline"],
-        ["connection_mut", "buf_mut", "t_usize", "t_u64"],
+        ["connection_mut", "buffer_mut", "t_usize", "t_u64"],
         "t_option_usize",
         # a range of no bytes could not tell bytes from the body's end
         kit.if_(kit.greater_equal(use("at"), byte_length(use("buffer"))), misuse()),
@@ -1960,9 +1973,9 @@ def lib_body(builder, instrumented):
             let("written_length", byte_length(use("written"))),
             let(
                 "__written",
-                io.await_op(
+                io.await_operation(
                     timed(
-                        io.ex(
+                        io.executor_call(
                             "write_own",
                             stream(),
                             builder.call_method_no_argument(use("written"), "move"),
@@ -2036,7 +2049,7 @@ def lib_body(builder, instrumented):
         ["connection", "deadline"],
         ["connection_mut", "t_u64"],
         "t_void",
-        let("status", io.await_op(timed(io.ex("shutdown", stream())))),
+        let("status", io.await_operation(timed(io.executor_call("shutdown", stream())))),
         kit.if_(kit.less(use("status"), builder.number(0)), throw("io", code=use("status"))),
     )
     coroutine(
@@ -2063,22 +2076,22 @@ def lib_body(builder, instrumented):
         # a buffer of no bytes could hold no head: refused before any resolving
         kit.if_(kit.equal(use("capacity"), builder.number(0)), misuse()),
         let(
-            "addrs",
+            "address_list",
             builder.match_of(
                 io.resolve(use("host"), use("port"), remaining()),
                 "resolved",
                 None,
-                entry("addrs", builder.call(builder.field(use("resolved"), "move"), builder.tuple())),
-                entry("err", throw("io", code=kit.numeric_cast(use("resolved"), "t_i64"))),
+                entry("addresses", builder.call(builder.field(use("resolved"), "move"), builder.tuple())),
+                entry("error", throw("io", code=kit.numeric_cast(use("resolved"), "t_i64"))),
             ),
         ),
-        let("count", io.ex("addrs_len", use("addrs"))),
+        let("count", io.executor_call("addresses_length", use("address_list"))),
         let("last", kit.numeric_cast(uv_constant("e_ai_noname"), "t_i64")),
         loop_index(
             "addresses",
             use("count"),
-            let("tcp_stream", io.ex("tcp_new", builder.tuple())),
-            let("status", io.tcp_connect(use("tcp_stream"), use("addrs"), use("i"), remaining())),
+            let("tcp_stream", io.executor_call("tcp_new", builder.tuple())),
+            let("status", io.tcp_connect(use("tcp_stream"), use("address_list"), use("i"), remaining())),
             kit.if_(
                 kit.equal(use("status"), builder.number(0)),
                 kit.return_(
@@ -2122,7 +2135,7 @@ def module(builder, instrumented=False):
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
-    top.append(builder.let("ex", builder.import_local("executor", "executor-uv.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
 
     top.append(builder.let("proto", builder.import_local("proto", proto.FILE)))
     label = "http_instrumented.library" if instrumented else "http.library"

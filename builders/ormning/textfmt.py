@@ -19,7 +19,7 @@ def declare(library):
     library.record(
         "float_digits", [("special", "str"), ("negative", "bool"), ("digits", ("list", "byte")), ("point", "int")]
     )
-    library.func(
+    library.function(
         "float_digits",
         "str",
         "float_digits",
@@ -27,11 +27,11 @@ def declare(library):
             builder.let("text_bytes", builder.call(module_builder.eval_str_utf8(), builder.use("arg"))),
             builder.let("text", builder.use("arg")),
             library.if_(
-                library.eq(builder.use("text"), library.s("NaN")),
-                library.ret(
-                    library.mk(
+                library.equal(builder.use("text"), library.string("NaN")),
+                library.return_value(
+                    library.make_record(
                         "float_digits",
-                        entry("special", library.s("NaN")),
+                        entry("special", library.string("NaN")),
                         entry("negative", library.false()),
                         entry("digits", builder.list_new(module_builder.types_byte())),
                         entry("point", library.int_(0)),
@@ -39,11 +39,11 @@ def declare(library):
                 ),
             ),
             library.if_(
-                library.eq(builder.use("text"), library.s("Infinity")),
-                library.ret(
-                    library.mk(
+                library.equal(builder.use("text"), library.string("Infinity")),
+                library.return_value(
+                    library.make_record(
                         "float_digits",
-                        entry("special", library.s("inf")),
+                        entry("special", library.string("inf")),
                         entry("negative", library.false()),
                         entry("digits", builder.list_new(module_builder.types_byte())),
                         entry("point", library.int_(0)),
@@ -51,11 +51,11 @@ def declare(library):
                 ),
             ),
             library.if_(
-                library.eq(builder.use("text"), library.s("-Infinity")),
-                library.ret(
-                    library.mk(
+                library.equal(builder.use("text"), library.string("-Infinity")),
+                library.return_value(
+                    library.make_record(
                         "float_digits",
-                        entry("special", library.s("inf")),
+                        entry("special", library.string("inf")),
                         entry("negative", library.true()),
                         entry("digits", builder.list_new(module_builder.types_byte())),
                         entry("point", library.int_(0)),
@@ -73,11 +73,11 @@ def declare(library):
                 builder.use("text_bytes"),
                 "byte",
                 builder.let("code", byte_to_int(builder.use("byte"))),
-                library.ifel(
+                library.if_else(
                     library.cell_value("in_exponent"),
                     [
-                        library.ifel(
-                            library.eq(builder.use("code"), character_code("-")),
+                        library.if_else(
+                            library.equal(builder.use("code"), character_code("-")),
                             [library.cell_set("exponent_negative", library.true())],
                             [
                                 library.cell_set(
@@ -91,16 +91,16 @@ def declare(library):
                         )
                     ],
                     [
-                        library.ifel(
-                            library.eq(builder.use("code"), character_code("-")),
+                        library.if_else(
+                            library.equal(builder.use("code"), character_code("-")),
                             [library.cell_set("negative", library.true())],
                             [
-                                library.ifel(
-                                    library.eq(builder.use("code"), character_code(".")),
+                                library.if_else(
+                                    library.equal(builder.use("code"), character_code(".")),
                                     [library.cell_set("seen_point", library.true())],
                                     [
-                                        library.ifel(
-                                            library.eq(builder.use("code"), character_code("E")),
+                                        library.if_else(
+                                            library.equal(builder.use("code"), character_code("E")),
                                             [library.cell_set("in_exponent", library.true())],
                                             [
                                                 library.push(builder.use("digit_bytes"), builder.use("byte")),
@@ -122,7 +122,7 @@ def declare(library):
             ),
             builder.let(
                 "exponent_value",
-                library.cond(
+                library.if_value(
                     library.cell_value("exponent_negative"),
                     library.sub(library.int_(0), library.cell_value("exponent")),
                     library.cell_value("exponent"),
@@ -136,13 +136,13 @@ def declare(library):
                     builder.sequence(
                         library.if_(
                             library.not_(
-                                library.lt(library.cell_value("start"), library.len_(builder.use("digit_bytes")))
+                                library.less(library.cell_value("start"), library.length(builder.use("digit_bytes")))
                             ),
                             builder.module_builder.return_label("leading_zeros"),
                         ),
                         library.if_(
                             library.not_(
-                                library.eq(
+                                library.equal(
                                     byte_to_int(library.get(builder.use("digit_bytes"), library.cell_value("start"))),
                                     character_code("0"),
                                 )
@@ -153,18 +153,18 @@ def declare(library):
                     )
                 ),
             ),
-            library.cell("end", library.len_(builder.use("digit_bytes"))),
+            library.cell("end", library.length(builder.use("digit_bytes"))),
             builder.module_builder.labeled(
                 "trailing_zeros",
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.cell_value("start"), library.cell_value("end"))),
+                            library.not_(library.less(library.cell_value("start"), library.cell_value("end"))),
                             builder.module_builder.return_label("trailing_zeros"),
                         ),
                         library.if_(
                             library.not_(
-                                library.eq(
+                                library.equal(
                                     byte_to_int(
                                         library.get(
                                             builder.use("digit_bytes"),
@@ -191,10 +191,10 @@ def declare(library):
                     ),
                 ),
             ),
-            library.ret(
-                library.mk(
+            library.return_value(
+                library.make_record(
                     "float_digits",
-                    entry("special", library.s("")),
+                    entry("special", library.string("")),
                     entry("negative", library.cell_value("negative")),
                     entry("digits", builder.use("digits")),
                     entry(
@@ -237,22 +237,22 @@ def declare(library):
         (`1`)."""
         digits = builder.field(float_digits, "digits")
         point = builder.field(float_digits, "point")
-        digit_count = library.len_(digits)
+        digit_count = library.length(digits)
         return builder.sequence(
-            library.ifel(
-                library.eq(digit_count, library.int_(0)),
+            library.if_else(
+                library.equal(digit_count, library.int_(0)),
                 [push_string(out, "0"), *([push_string(out, ".0")] if minimum_fraction else [])],
                 [
-                    library.ifel(
-                        library.not_(library.lt(library.int_(0), point)),
+                    library.if_else(
+                        library.not_(library.less(library.int_(0), point)),
                         [
                             push_string(out, "0."),
                             zeros_into(out, library.sub(library.int_(0), point)),
                             push_digits(out, digits, library.int_(0), digit_count),
                         ],
                         [
-                            library.ifel(
-                                library.not_(library.lt(point, digit_count)),
+                            library.if_else(
+                                library.not_(library.less(point, digit_count)),
                                 [
                                     push_digits(out, digits, library.int_(0), digit_count),
                                     zeros_into(out, library.sub(point, digit_count)),
@@ -272,11 +272,11 @@ def declare(library):
 
     def exponential(out, float_digits):
         digits = builder.field(float_digits, "digits")
-        digit_count = library.len_(digits)
+        digit_count = library.length(digits)
         return builder.sequence(
             push_digits(out, digits, library.int_(0), library.int_(1)),
             library.if_(
-                library.lt(library.int_(1), digit_count),
+                library.less(library.int_(1), digit_count),
                 push_string(out, "."),
                 push_digits(out, digits, library.int_(1), digit_count),
             ),
@@ -284,7 +284,7 @@ def declare(library):
             library.each(
                 builder.call(
                     module_builder.eval_str_utf8(),
-                    library.to_s(library.sub(builder.field(float_digits, "point"), library.int_(1))),
+                    library.to_string(library.sub(builder.field(float_digits, "point"), library.int_(1))),
                 ),
                 "exponent_character",
                 library.push(out, builder.use("exponent_character")),
@@ -297,11 +297,13 @@ def declare(library):
             return [
                 builder.let("parsed_digits", library.call("float_digits", builder.use("arg"))),
                 library.if_(
-                    library.not_(library.eq(builder.field(builder.use("parsed_digits"), "special"), library.s(""))),
-                    library.ret(
-                        library.cond(
+                    library.not_(
+                        library.equal(builder.field(builder.use("parsed_digits"), "special"), library.string(""))
+                    ),
+                    library.return_value(
+                        library.if_value(
                             builder.field(builder.use("parsed_digits"), "negative"),
-                            library.cat("-", builder.field(builder.use("parsed_digits"), "special")),
+                            library.concatenate("-", builder.field(builder.use("parsed_digits"), "special")),
                             builder.field(builder.use("parsed_digits"), "special"),
                         )
                     ),
@@ -310,15 +312,20 @@ def declare(library):
                 library.if_(builder.field(builder.use("parsed_digits"), "negative"), push_string(out, "-")),
                 *(
                     [
-                        library.ifel(
+                        library.if_else(
                             library.and_(
-                                library.lt(
-                                    library.int_(0), library.len_(builder.field(builder.use("parsed_digits"), "digits"))
+                                library.less(
+                                    library.int_(0),
+                                    library.length(builder.field(builder.use("parsed_digits"), "digits")),
                                 ),
                                 # |x| < 1e-4 is point < -3; |x| >= 1e16 is point > 16
                                 library.or_(
-                                    library.lt(builder.field(builder.use("parsed_digits"), "point"), library.int_(-3)),
-                                    library.lt(library.int_(16), builder.field(builder.use("parsed_digits"), "point")),
+                                    library.less(
+                                        builder.field(builder.use("parsed_digits"), "point"), library.int_(-3)
+                                    ),
+                                    library.less(
+                                        library.int_(16), builder.field(builder.use("parsed_digits"), "point")
+                                    ),
                                 ),
                             ),
                             [exponential(out, builder.use("parsed_digits"))],
@@ -328,24 +335,24 @@ def declare(library):
                     if debug
                     else [decimal(out, builder.use("parsed_digits"), 0)]
                 ),
-                library.ret(library.call("utf8", out)),
+                library.return_value(library.call("utf8", out)),
             ]
 
         return body
 
     # `float_display(text)`/`float_debug(text)`: Rust's `to_string()` / `{:?}` of the float whose host text is `text`
-    library.func("float_display", "str", "str", float_format(False))
-    library.func("float_debug", "str", "str", float_format(True))
+    library.function("float_display", "str", "str", float_format(False))
+    library.function("float_debug", "str", "str", float_format(True))
 
     # ---- dates: civil from days since the epoch (Howard Hinnant's algorithm)
 
     def floor_divide(dividend, divisor):
         """Floor division of longs."""
         quotient = module_builder.operator_div(dividend, divisor)
-        return library.cond(
+        return library.if_value(
             library.and_(
-                library.not_(library.eq(module_builder.operator_mod(dividend, divisor), library.long(0))),
-                library.lt(dividend, library.long(0)),
+                library.not_(library.equal(module_builder.operator_mod(dividend, divisor), library.long(0))),
+                library.less(dividend, library.long(0)),
             ),
             library.sub(quotient, library.long(1)),
             quotient,
@@ -363,7 +370,7 @@ def declare(library):
             ("millisecond", "long"),
         ],
     )
-    library.func(
+    library.function(
         "civil_of_milliseconds",
         "long",
         "civil",
@@ -445,19 +452,19 @@ def declare(library):
             ),
             builder.let(
                 "month",
-                library.cond(
-                    library.lt(builder.use("month_index"), library.long(10)),
+                library.if_value(
+                    library.less(builder.use("month_index"), library.long(10)),
                     library.add(builder.use("month_index"), library.long(3)),
                     library.sub(builder.use("month_index"), library.long(9)),
                 ),
             ),
-            library.ret(
-                library.mk(
+            library.return_value(
+                library.make_record(
                     "civil",
                     entry(
                         "year",
-                        library.cond(
-                            library.lt(builder.use("month"), library.long(3)),
+                        library.if_value(
+                            library.less(builder.use("month"), library.long(3)),
                             library.add(builder.use("march_year"), library.long(1)),
                             builder.use("march_year"),
                         ),
@@ -487,22 +494,23 @@ def declare(library):
         """`value` (a non-negative long) zero-padded to `width` digits."""
         return library.call("pad_long", builder.tuple(value, library.int_(width)))
 
-    library.func(
+    library.function(
         "pad_long",
         ("tup", "long", "int"),
         "str",
         lambda: [
-            builder.let("text", library.to_s(library.a(0))),
+            builder.let("text", library.to_string(library.argument_element(0))),
             builder.let("parts", library.new_list("str")),
             library.range_(
                 library.sub(
-                    library.a(1), library.len_(builder.call(module_builder.eval_str_utf8(), builder.use("text")))
+                    library.argument_element(1),
+                    library.length(builder.call(module_builder.eval_str_utf8(), builder.use("text"))),
                 ),
                 "padding_index",
-                library.push(builder.use("parts"), library.s("0")),
+                library.push(builder.use("parts"), library.string("0")),
             ),
             library.push(builder.use("parts"), builder.use("text")),
-            library.ret(library.join(builder.use("parts"), "")),
+            library.return_value(library.join(builder.use("parts"), "")),
         ],
     )
 
@@ -522,14 +530,14 @@ def declare(library):
         ]
 
     # `utc_milliseconds_text(ms)`: `%Y-%m-%d %H:%M:%S%.3f` of a UTC time in milliseconds since the epoch
-    library.func(
+    library.function(
         "utc_milliseconds_text",
         "long",
         "str",
         lambda: [
             builder.let("civil", library.call("civil_of_milliseconds", builder.use("arg"))),
-            library.ret(
-                library.cat(
+            library.return_value(
+                library.concatenate(
                     *date_time_parts(builder.use("civil"), " "),
                     ".",
                     pad(builder.field(builder.use("civil"), "millisecond"), 3),
@@ -539,36 +547,41 @@ def declare(library):
     )
     # `rfc3339_text((ms, offset_minutes))`: chrono's `to_rfc3339()` of the time at that offset (fraction only when
     # not whole seconds)
-    library.func(
+    library.function(
         "rfc3339_text",
         ("tup", "long", "int"),
         "str",
         lambda: [
-            builder.let("offset", module_builder.as_(library.a(1), module_builder.types_long())),
+            builder.let("offset", module_builder.as_(library.argument_element(1), module_builder.types_long())),
             builder.let(
                 "civil",
                 library.call(
                     "civil_of_milliseconds",
-                    library.add(library.a(0), module_builder.operator_mul(builder.use("offset"), library.long(60000))),
+                    library.add(
+                        library.argument_element(0),
+                        module_builder.operator_mul(builder.use("offset"), library.long(60000)),
+                    ),
                 ),
             ),
             builder.let(
                 "absolute_offset",
-                library.cond(
-                    library.lt(builder.use("offset"), library.long(0)),
+                library.if_value(
+                    library.less(builder.use("offset"), library.long(0)),
                     library.sub(library.long(0), builder.use("offset")),
                     builder.use("offset"),
                 ),
             ),
-            library.ret(
-                library.cat(
+            library.return_value(
+                library.concatenate(
                     *date_time_parts(builder.use("civil"), "T"),
-                    library.cond(
-                        library.eq(builder.field(builder.use("civil"), "millisecond"), library.long(0)),
-                        library.s(""),
-                        library.cat(".", pad(builder.field(builder.use("civil"), "millisecond"), 3)),
+                    library.if_value(
+                        library.equal(builder.field(builder.use("civil"), "millisecond"), library.long(0)),
+                        library.string(""),
+                        library.concatenate(".", pad(builder.field(builder.use("civil"), "millisecond"), 3)),
                     ),
-                    library.cond(library.lt(builder.use("offset"), library.long(0)), library.s("-"), library.s("+")),
+                    library.if_value(
+                        library.less(builder.use("offset"), library.long(0)), library.string("-"), library.string("+")
+                    ),
                     pad(module_builder.operator_div(builder.use("absolute_offset"), library.long(60)), 2),
                     ":",
                     pad(module_builder.operator_mod(builder.use("absolute_offset"), library.long(60)), 2),

@@ -5,7 +5,7 @@ from ..eco_mb import entry
 from ..target_mb import body, code_none, code_type, code_value_of, errors_type, graft, loc, object_type
 from .inarybay_dyn_code import _new_writer, _offset
 from .inarybay_dyn_gen import cell_set, codec_spec
-from .gen import cf_impl
+from .gen import constant_function_implementation
 from .iby_snip import (
     constant_call,
     snippet,
@@ -57,7 +57,7 @@ def tops(builder, library, top):
         return cell_set(builder, state, lower_use(builder, "root_key"), value)
 
     state = builder.use("__state")
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_read_top",
@@ -105,7 +105,7 @@ def tops(builder, library, top):
     )
     # the message is written into a buffer of its own (regions positioned in it are placed after the rest), then
     # to the writer
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_write_top",
@@ -147,7 +147,7 @@ def tops(builder, library, top):
     # generate_parameters((codec, scope, state, argument_code)): the procedure's parameters taken from its argument
     # record
     argument_record = graft(builder, builder.use("argument_code"))
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_parameters",
@@ -195,7 +195,7 @@ def tops(builder, library, top):
             return_code(builder, sequence_codes(builder, builder.use("codes"))),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_procedure_read",
@@ -278,7 +278,7 @@ def tops(builder, library, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_procedure_write",
@@ -976,7 +976,7 @@ def build(builder, library, top):
 
 def read_write(builder, library, top):
     """`read((codec, prefix, bytes))` -> the value and `write((codec, prefix, value))` -> the bytes."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "read",
@@ -1014,7 +1014,7 @@ def read_write(builder, library, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "write",

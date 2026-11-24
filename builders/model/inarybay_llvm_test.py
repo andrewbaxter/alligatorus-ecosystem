@@ -117,7 +117,7 @@ class Values:
             return builder.call(
                 builder.lower(builder.field(builder.use("themodel_llvm"), "make")),
                 builder.tuple(
-                    lower_use("graph_" + self.case), lower_use(f"{self.case}_v_{name}_{value.variant}"), payload
+                    lower_use("graph_" + self.case), lower_use(f"{self.case}_variant_{name}_{value.variant}"), payload
                 ),
             )
         if type_[0] == "int":
@@ -200,9 +200,9 @@ def module(builder, part="test"):
     top = app.top
     lower_use = app.lower_use
     cases = _cases()
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
-    top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
+    top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("test_setup", builder.import_local("test_setup", SETUP_FILE)))
     top.append(builder.let("setup", builder.call(builder.field(builder.use("test_setup"), "setup"), builder.tuple())))
@@ -212,18 +212,21 @@ def module(builder, part="test"):
         top.append(builder.let("graph_" + name, builder.field(setup, "graph_" + name)))
         top.append(builder.let("codec_" + name, builder.field(setup, "codec_" + name)))
         for type_name in [*mirror.records, *mirror.unions]:
-            top.append(builder.let(f"{name}_h_{type_name}", builder.field(setup, f"{name}_h_{type_name}")))
+            top.append(builder.let(f"{name}_handle_{type_name}", builder.field(setup, f"{name}_handle_{type_name}")))
             top.append(
                 builder.let(
                     f"{name}_type_{type_name}",
-                    builder.call_method(builder.use("graph_" + name), "type", builder.use(f"{name}_h_{type_name}")),
+                    builder.call_method(
+                        builder.use("graph_" + name), "type", builder.use(f"{name}_handle_{type_name}")
+                    ),
                 )
             )
         for union, variants in mirror.unions.items():
             for variant_name, _ in variants:
                 top.append(
                     builder.let(
-                        f"{name}_v_{union}_{variant_name}", builder.field(setup, f"{name}_v_{union}_{variant_name}")
+                        f"{name}_variant_{union}_{variant_name}",
+                        builder.field(setup, f"{name}_variant_{union}_{variant_name}"),
                     )
                 )
         top.append(builder.let("bytes_" + name, builder.call_method_no_argument(builder.use("graph_" + name), "bytes")))
@@ -243,7 +246,7 @@ def module(builder, part="test"):
         )
 
     def inarybay_llvm_field(name):
-        return builder.lower(builder.field(builder.use("ibl"), name))
+        return builder.lower(builder.field(builder.use("inarybay_llvm"), name))
 
     def same(binding, hex_):
         """Whether the byte vector `binding` holds the bytes of `hex_`."""
@@ -278,7 +281,7 @@ def module(builder, part="test"):
     def caught(body_, on_error):
         return module_builder.try_catch_finally(body_, ("__error", lower_use("error_type"), on_error), None)
 
-    top.append(builder.let("error_type", builder.field(builder.use("ibl"), "error", "type")))
+    top.append(builder.let("error_type", builder.field(builder.use("inarybay_llvm"), "error", "type")))
     checks = []
     for i, (case, value, hex_) in enumerate(ROUND_TRIPS):
         llvm_values = Values(builder, lower_use, case, mirrors[case])
@@ -294,7 +297,8 @@ def module(builder, part="test"):
                     builder.let(read_result, read(case, builder.use(first_bytes))),
                     check(
                         builder.equal(
-                            builder.field(builder.use(read_result), "pos"), builder.number(len(bytes.fromhex(hex_)))
+                            builder.field(builder.use(read_result), "position"),
+                            builder.number(len(bytes.fromhex(hex_))),
                         )
                     ),
                     builder.let(f"__value_2_{i}", builder.field(builder.use(read_result), "value")),
@@ -419,7 +423,11 @@ def module(builder, part="test"):
                 builder.sequence(
                     *buffer(slice_buffer, case, data),
                     builder.let(slice_result, read_view(case, slice_buffer, len(before), len(message))),
-                    check(builder.equal(builder.field(builder.use(slice_result), "pos"), builder.number(len(message)))),
+                    check(
+                        builder.equal(
+                            builder.field(builder.use(slice_result), "position"), builder.number(len(message))
+                        )
+                    ),
                     builder.let(slice_value, builder.field(builder.use(slice_result), "value")),
                     # the buffer overwritten: nothing the value holds is a view of it
                     builder.call(builder.field(builder.use(slice_buffer), "clear"), builder.tuple()),

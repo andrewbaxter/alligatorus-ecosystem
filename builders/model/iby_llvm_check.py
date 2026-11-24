@@ -37,7 +37,7 @@ from ..target_mb import (
     xx,
 )
 from . import iby_mirror, inarybay, inarybay_llvm, themodel, themodel_llvm
-from .gen import cf_impl
+from .gen import constant_function_implementation
 from .iby_mirror import Record, Variant, data_of
 
 PRIMITIVES = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "usize", "f32", "f64"]
@@ -139,10 +139,14 @@ def _primitive_lets(builder, out):
 
 
 def error_lets(builder, out):
-    """`err_t`, `ek_custom` and `ekp_custom` from the `ibl` binding."""
-    out.append(builder.let("err_t", builder.field(builder.use("ibl"), "error", "type")))
-    out.append(builder.let("ek_custom", builder.field(builder.use("ibl"), "error", "make", "custom")))
-    out.append(builder.let("ekp_custom", builder.field(builder.use("ibl"), "error", "payloads", "custom")))
+    """`type_error`, `error_kind_custom` and `error_kind_payload_custom` from the `inarybay_llvm` binding."""
+    out.append(builder.let("type_error", builder.field(builder.use("inarybay_llvm"), "error", "type")))
+    out.append(builder.let("error_kind_custom", builder.field(builder.use("inarybay_llvm"), "error", "make", "custom")))
+    out.append(
+        builder.let(
+            "error_kind_payload_custom", builder.field(builder.use("inarybay_llvm"), "error", "payloads", "custom")
+        )
+    )
 
 
 def setup_module(builder, qualifier, cases, node_functions):
@@ -150,10 +154,10 @@ def setup_module(builder, qualifier, cases, node_functions):
     body with the node functions `node_functions` (an iby_llvm_fns.LlvmFunctions, filled) and yielding the graphs,
     codecs, type handles and variant handles (constants), as inarybay_llvm_test.setup_module."""
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
-        builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)),
+        builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)),
         builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")),
         builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("values", builder.import_local("values", values.FILE)),
@@ -170,18 +174,21 @@ def setup_module(builder, qualifier, cases, node_functions):
         ),
         *node_functions.declarations,
     ]
-    block = [builder.let("tm", builder.lower(builder.use("tm"))), builder.let("ib", builder.lower(builder.use("ib")))]
+    block = [
+        builder.let("themodel", builder.lower(builder.use("themodel"))),
+        builder.let("inarybay", builder.lower(builder.use("inarybay"))),
+    ]
     xx_loc = [entry("xx", xx(builder)), entry("loc", loc(builder))]
     exports = []
     for name, build in cases.items():
         mirror = iby_mirror.Mirror(builder, name, node_functions.names)
         block += mirror.run(build)
         for binding_prefix, function_name, fields in [
-            ("graph_", "themodel_llvm", [entry("model", builder.use(name + "_m"))]),
+            ("graph_", "themodel_llvm", [entry("model", builder.use(name + "_model"))]),
             (
                 "codec_",
-                "ibl",
-                [entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))],
+                "inarybay_llvm",
+                [entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))],
             ),
         ]:
             block.append(
@@ -190,7 +197,7 @@ def setup_module(builder, qualifier, cases, node_functions):
                     unwrap_code_value_method(
                         builder,
                         builder.call(
-                            builder.lower(builder.field(builder.use(function_name), "build_h")),
+                            builder.lower(builder.field(builder.use(function_name), "build_host")),
                             builder.record(*xx_loc, *fields),
                         ),
                     ),
@@ -201,10 +208,11 @@ def setup_module(builder, qualifier, cases, node_functions):
             entry("codec_" + name, builder.use("codec_" + name)),
         ]
         exports += [
-            entry(f"{name}_h_{type_name}", mirror.h(type_name)) for type_name in [*mirror.records, *mirror.unions]
+            entry(f"{name}_handle_{type_name}", mirror.handle(type_name))
+            for type_name in [*mirror.records, *mirror.unions]
         ]
         exports += [
-            entry(f"{name}_v_{union}_{variant_name}", builder.use(f"{name}_v_{union}_{variant_name}"))
+            entry(f"{name}_variant_{union}_{variant_name}", builder.use(f"{name}_variant_{union}_{variant_name}"))
             for union, variants in mirror.unions.items()
             for variant_name, _ in variants
         ]
@@ -212,7 +220,7 @@ def setup_module(builder, qualifier, cases, node_functions):
         # convert between uses), as inarybay-llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
         # (`_shared_`) and mutable (`_mutable_`) borrow of a union that drops, the union itself (a copy) otherwise
         for union in mirror.unions:
-            union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.h(union))
+            union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.handle(union))
             drops = builder.field(
                 builder.call(
                     builder.module_builder.eval_aspect_lookup(),
@@ -235,7 +243,7 @@ def setup_module(builder, qualifier, cases, node_functions):
                     )
                 )
                 exports.append(entry(f"{name}_{part}_{union}", builder.use(f"{name}_{part}_{union}")))
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "setup",
@@ -290,9 +298,9 @@ class Suite:
                 "string_error", builder.call_method(builder.use("llvm_module"), "cstr", builder.string("error"))
             )
         )
-        top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+        top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
         top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
-        top.append(builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)))
+        top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
         top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
         top.append(builder.let("values", builder.import_local("values", values.FILE)))
         top.append(builder.let("test_setup", builder.import_local("test_setup", setup_file)))
@@ -315,18 +323,23 @@ class Suite:
             top.append(builder.let("graph_" + name, builder.field(setup, "graph_" + name)))
             top.append(builder.let("codec_" + name, builder.field(setup, "codec_" + name)))
             for type_name in [*mirror.records, *mirror.unions]:
-                top.append(builder.let(f"{name}_h_{type_name}", builder.field(setup, f"{name}_h_{type_name}")))
+                top.append(
+                    builder.let(f"{name}_handle_{type_name}", builder.field(setup, f"{name}_handle_{type_name}"))
+                )
                 top.append(
                     builder.let(
                         f"{name}_type_{type_name}",
-                        builder.call_method(builder.use("graph_" + name), "type", builder.use(f"{name}_h_{type_name}")),
+                        builder.call_method(
+                            builder.use("graph_" + name), "type", builder.use(f"{name}_handle_{type_name}")
+                        ),
                     )
                 )
             for union, variants in mirror.unions.items():
                 for variant_name, _ in variants:
                     top.append(
                         builder.let(
-                            f"{name}_v_{union}_{variant_name}", builder.field(setup, f"{name}_v_{union}_{variant_name}")
+                            f"{name}_variant_{union}_{variant_name}",
+                            builder.field(setup, f"{name}_variant_{union}_{variant_name}"),
                         )
                     )
                 for part in ["shared", "mutable"]:
@@ -668,7 +681,7 @@ class Case:
                     builder.lower(builder.field(builder.use("themodel_llvm"), "box")),
                     builder.tuple(
                         self.lower_use("graph_" + mirror.name),
-                        self.lower_use(f"{mirror.name}_h_{type_[1]}"),
+                        self.lower_use(f"{mirror.name}_handle_{type_[1]}"),
                         value_expr,
                     ),
                 )
@@ -728,7 +741,7 @@ class Case:
             builder.lower(builder.field(builder.use("themodel_llvm"), "make")),
             builder.tuple(
                 self.lower_use("graph_" + mirror.name),
-                self.lower_use(f"{mirror.name}_v_{name}_{value.variant}"),
+                self.lower_use(f"{mirror.name}_variant_{name}_{value.variant}"),
                 payload,
             ),
         )
@@ -741,7 +754,7 @@ class Case:
         if operation == "read":
             argument = builder.call(builder.field(argument, "slice"), builder.tuple())
         return builder.call(
-            builder.lower(builder.field(builder.use("ibl"), operation)),
+            builder.lower(builder.field(builder.use("inarybay_llvm"), operation)),
             builder.tuple(self.lower_use("codec_" + self.mirror.name), builder.string(prefix), argument),
         )
 
@@ -1006,7 +1019,7 @@ class Case:
                     builder.let(self.fresh("failing"), self._call(operation, prefix, argument)),
                     self.suite.check(self.false(), index),
                 ),
-                (error_binding, self.lower_use("err_t"), builder.sequence(self.suite.check(matches, index))),
+                (error_binding, self.lower_use("type_error"), builder.sequence(self.suite.check(matches, index))),
                 None,
             )
         )
@@ -1237,7 +1250,7 @@ class Case:
             return builder.sequence(*self.statements)
         return builder.module_builder.try_catch_finally(
             builder.sequence(*self.statements),
-            (self.fresh("error"), self.lower_use("err_t"), builder.sequence(self.suite.check(self.false(), None))),
+            (self.fresh("error"), self.lower_use("type_error"), builder.sequence(self.suite.check(self.false(), None))),
             None,
         )
 

@@ -25,7 +25,7 @@ in the caller's context. The ops (`operations(f)`):
     <param>                     the function's parameters
 
 No prefix starts another (`error` is a whole name), no parameter starts with one (`OPERATION_PREFIXES`), and no
-struct, enum, option or list name makes two op names equal. The core module binds each op `<op>` as `op_<op>`
+struct, enum, option or list name makes two op names equal. The core module binds each op `<op>` as `operation_<op>`
 (json.ops_module).
 
 The staged code is an expression whose value is the function's: a block (labeled `function`) ending every path with a
@@ -192,7 +192,7 @@ class Context:
 
     def operation(self, name):
         self.used.add(name)
-        return graft(self.builder, self.builder.use("op_" + name))
+        return graft(self.builder, self.builder.use("operation_" + name))
 
     # --- types and values ---
 
@@ -296,7 +296,7 @@ class Context:
     def text_lets(self):
         """The bindings of the text constants the body uses, each its op's value once (before the body)."""
         return [
-            self.builder.let(_text_local(name), graft(self.builder, self.builder.use("op_" + name)))
+            self.builder.let(_text_local(name), graft(self.builder, self.builder.use("operation_" + name)))
             for name in sorted(self.used)
             if is_text_operation(name)
         ]

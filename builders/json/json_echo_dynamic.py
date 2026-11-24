@@ -40,7 +40,9 @@ def _host(builder):
             "reader",
             builder.call(
                 builder.field(builder.field(builder.use("json_dynamic"), "reader"), "new"),
-                builder.record(builder.entry("bytes", builder.use("bytes")), builder.entry("pos", builder.int_of(0))),
+                builder.record(
+                    builder.entry("bytes", builder.use("bytes")), builder.entry("position", builder.int_of(0))
+                ),
             ),
         )
     )

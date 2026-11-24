@@ -341,7 +341,7 @@ def _tzdb_setup(builder, out):
     out.append(
         builder.call(
             builder.field(lib, "record_implementation"),
-            builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields)),
+            builder.record(entry("record", builder.use("type_tzdb")), entry("fields", fields)),
         )
     )
 
@@ -790,7 +790,7 @@ def module(builder):
             setup.append(
                 builder.call(
                     builder.field(builder.use("library"), "record_implementation"),
-                    builder.record(entry("rec", builder.use("struct_" + item.name)), entry("fields", fields)),
+                    builder.record(entry("record", builder.use("struct_" + item.name)), entry("fields", fields)),
                 )
             )
     for name, variants in kit.unions(KIT):

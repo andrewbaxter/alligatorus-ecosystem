@@ -697,7 +697,7 @@ def module(builder):
     expressions.append(
         builder.function_implementation(
             builder.use("pipewire_definition"),
-            builder.field(builder.use("llvm"), "mod_t"),
+            builder.field(builder.use("llvm"), "module_type"),
             builder.option_type_some(builder.field(builder.use("pipewire_object"), "type")),
             # a definition function: the types it builds (destructor's factories) throw their compile errors to the
             # module's top level

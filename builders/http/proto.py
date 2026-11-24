@@ -2,8 +2,8 @@
 themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them as constants,
 `{graph, codec, types, handles, lists}` (`types` the llvm type of each model type by name, `handles` each model
-type's handle by name, `lists` the vecinfo `headers` of `list(Header)`). Bodies are not here: a message body is bytes
-framed by what the head says (http.atz streams it); the chunk framing's size line is.
+type's handle by name, `lists` the vector information `headers` of `list(Header)`). Bodies are not here: a message body
+is bytes framed by what the head says (http.atz streams it); the chunk framing's size line is.
 
 Scopes (each reads and writes; strings are byte vecs, as themodel-llvm has them):
 - `request`: `Request{method, target, version, headers: list(Header)}`: the request line (three fields separated
@@ -39,9 +39,9 @@ them. The functions making text make it with the codec's byte vec constructor (i
 from ..core import values
 from ..eco_mb import entry
 from ..model import inarybay, inarybay_llvm, themodel, themodel_llvm
-from ..model.inarybay_formats import uint
+from ..model.inarybay_formats import unsigned_integer
 from ..model.inarybay_network import header_lines
-from ..model.gen import cf_impl
+from ..model.gen import constant_function_implementation
 from ..model.iby_llvm_check import error_lets
 from ..model.iby_llvm_fns import DERIVE, READ, WRITE, LlvmFunctions
 from ..model.iby_mirror import Mirror
@@ -86,7 +86,7 @@ def _status(mirror, scope):
     check."""
     node = scope.custom("status", "u16", "status_read", "status_write")
     for i in range(STATUS_DIGITS):
-        mirror.connect(uint(mirror, scope, f"status_digit_{i}", 1), node.input(f"digit_{i}"))
+        mirror.connect(unsigned_integer(mirror, scope, f"status_digit_{i}", 1), node.input(f"digit_{i}"))
     return node.output()
 
 
@@ -745,10 +745,10 @@ def functions(builder):
 
 def module(builder):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)),
-        builder.let("ibl", builder.import_local("ibl", inarybay_llvm.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
+        builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)),
+        builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)),
         builder.let("llvm", builder.import_local("llvm", themodel_llvm.LLVM_FILE)),
         builder.let("values", builder.import_local("values", values.FILE)),
     ]
@@ -778,17 +778,22 @@ def module(builder):
         )
 
     headers_ref = builder.call(
-        builder.field(builder.use("tm"), "ref", "list"),
-        builder.call(builder.field(builder.use("tm"), "ref", "named"), mirror.h("Header")),
+        builder.field(builder.use("themodel"), "ref", "list"),
+        builder.call(builder.field(builder.use("themodel"), "ref", "named"), mirror.handle("Header")),
     )
     lowered_statements = [
-        builder.let("tm", builder.lower(builder.use("tm"))),
-        builder.let("ib", builder.lower(builder.use("ib"))),
+        builder.let("themodel", builder.lower(builder.use("themodel"))),
+        builder.let("inarybay", builder.lower(builder.use("inarybay"))),
         *statements,
-        builder.let("g_http", host("tml", "build_h", entry("model", builder.use(f"{NAME}_m")))),
+        builder.let("g_http", host("themodel_llvm", "build_host", entry("model", builder.use(f"{NAME}_model")))),
         builder.let(
             "c_http",
-            host("ibl", "build_h", entry("schema", builder.use(f"{NAME}_s")), entry("graph", builder.use("g_http"))),
+            host(
+                "inarybay_llvm",
+                "build_host",
+                entry("schema", builder.use(f"{NAME}_schema")),
+                entry("graph", builder.use("g_http")),
+            ),
         ),
         builder.let("headers_r", builder.call_method(builder.use("g_http"), "list", headers_ref)),
     ]
@@ -800,14 +805,16 @@ def module(builder):
             "types",
             builder.record(
                 *[
-                    entry(name, builder.call_method(builder.use("g_http"), "type", mirror.h(name)))
+                    entry(name, builder.call_method(builder.use("g_http"), "type", mirror.handle(name)))
                     for name in [*mirror.records, *mirror.unions]
                 ]
             ),
         ),
-        entry("handles", builder.record(*[entry(name, mirror.h(name)) for name in [*mirror.records, *mirror.unions]])),
+        entry(
+            "handles", builder.record(*[entry(name, mirror.handle(name)) for name in [*mirror.records, *mirror.unions]])
+        ),
     ]
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "setup",

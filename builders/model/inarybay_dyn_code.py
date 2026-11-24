@@ -9,7 +9,7 @@ after; those are its optimizations, and give the same bytes as the buffered form
 from ..eco_mb import entry
 from ..target_mb import body, cast_value, code_type, graft, loc, record_target, unwrap_code_value_method, xx
 from .inarybay_dyn_gen import dynamic_call, cell_get, cell_set, codec_spec, throw
-from .gen import cf_impl
+from .gen import constant_function_implementation
 from .iby_snip import (
     constant_call,
     snippet,
@@ -102,7 +102,7 @@ def scopes(builder, library, top):
     def put(key_, code_value):
         return builder.call_method(builder.use("field_code_values"), "put", builder.tuple(key_, ok_result(code_value)))
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_init",
@@ -226,7 +226,7 @@ def scopes(builder, library, top):
             ),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_scope",

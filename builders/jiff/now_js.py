@@ -70,7 +70,7 @@ def declarations(builder, statements, js_object):
         [entry("resolvedOptions", _function_type(builder, [], builder.use("now_resolved_options_type")))],
     )
     constructor = builder.call(
-        _js(builder, "ctor"),
+        _js(builder, "constructor"),
         builder.record(
             entry("parameters", builder.tuple()), entry("return_type", builder.use("now_date_time_format_type"))
         ),

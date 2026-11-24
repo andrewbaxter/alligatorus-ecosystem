@@ -3,13 +3,13 @@ docs/borrows-per-target-2026-11-20.md).
 
 reference-test-lib.atz (target-blind): const functions over any argument whose type answers the aspect, calling it as
 the borrow library will: `shared_read(place)` makes a shared reference to the place `place`, keeps it (`materialize`)
-and reads it; `keep_mut(place)` the same with a mutable reference; `assign_through(place)` makes a mutable reference,
-writes the constant 7 through it while it is still the place and reads the place back.
+and reads it; `keep_mutable(place)` the same with a mutable reference; `assign_through(place)` makes a mutable
+reference, writes the constant 7 through it while it is still the place and reads the place back.
 
 reference-test.atz: an llvm test app (llvm.app.AppTest) exiting with the count of failed checks: the shared read of an
 i32 binding is its value; the assignment through a reference lands in the binding; a kept mutable reference to the i32
-binding is the binding itself (`keep_mut(integer) = 9` lands); a kept mutable reference to a pointer reaches the pointee
-(a store through `keep_mut(pointer).at(0)` is seen through `pointer`).
+binding is the binding itself (`keep_mutable(integer) = 9` lands); a kept mutable reference to a pointer reaches the
+pointee (a store through `keep_mutable(pointer).at(0)` is seen through `pointer`).
 """
 
 from .. import target_mb
@@ -31,7 +31,7 @@ from ..target_mb import (
 )
 
 LIBRARY = "library"
-FUNCTIONS = ["shared_read", "keep_mut", "assign_through"]
+FUNCTIONS = ["shared_read", "keep_mutable", "assign_through"]
 
 
 def _lower_use(builder, name):
@@ -149,7 +149,7 @@ def _library(builder):
         builder, top, "shared_read", *_read_kept(builder, builder.module_builder.eval_reference_kind_ref())
     )
     _reference_function(
-        builder, top, "keep_mut", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut())
+        builder, top, "keep_mutable", *_read_kept(builder, builder.module_builder.eval_reference_kind_mut())
     )
     _reference_function(
         builder,

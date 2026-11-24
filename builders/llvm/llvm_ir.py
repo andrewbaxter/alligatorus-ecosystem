@@ -2234,7 +2234,7 @@ def _unimplemented_panic(builder):
         builder.concatenate(
             builder.string("llvm: record "),
             _named_name(builder),
-            builder.string(" is declared but its fields are not implemented (record_impl)"),
+            builder.string(" is declared but its fields are not implemented (record_implementation)"),
         )
     )
 
@@ -3393,7 +3393,7 @@ def _composite_implementations(builder, out):
 
 
 def _composite_type_object(builder, out):
-    """`type_composite{elements, keys, held, rec}`: the target's composite, a first-class aggregate `{ T0, T1, … }`.
+    """`type_composite{elements, keys, held, record}`: the target's composite, a first-class aggregate `{ T0, T1, … }`.
     `keys` names every part in order (constkeys; a tuple's are 0..n-1); a part is a component (its type in `elements`,
     in the same order) or a constant held in the type (`held`, by key). `.name`/`.0` are the parts: an `extractvalue` of
     a register value, a place (gep) of a value in memory; it binds to one slot, is passed and returned whole, and
@@ -4137,7 +4137,9 @@ def _composite_type_object(builder, out):
                                 builder.concatenate(
                                     builder.string("record "),
                                     _named_name(builder),
-                                    builder.string(" is declared but its fields are not implemented (record_impl)"),
+                                    builder.string(
+                                        " is declared but its fields are not implemented (record_implementation)"
+                                    ),
                                 ),
                             ),
                         ),
@@ -6235,7 +6237,7 @@ def _declaration_functions(builder, y):
                     target_mb.module_must(
                         builder,
                         builder.call_method(
-                            builder.call_method(argument(builder, "module"), "m", builder.tuple()),
+                            builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                             "function",
                             builder.record(
                                 builder.entry("name", argument(builder, "name")),
@@ -10680,7 +10682,7 @@ def module(builder):
         ),
     )
     # `record_declare(name)`: a record type with an identity and no fields yet, so pointers to it may appear in its
-    # own fields; `record_implementation({rec, fields})` gives it its fields once (in canonical key order, like
+    # own fields; `record_implementation({record, fields})` gives it its fields once (in canonical key order, like
     # `record`).
     _function_definition(builder, inner_statements, "c_record_declare", string_type(builder), eval_type(builder))
     function_implementation(
@@ -10714,7 +10716,7 @@ def module(builder):
         inner_statements,
         "c_record_implementation",
         builder.record(
-            builder.entry("rec", eval_type(builder)),
+            builder.entry("record", eval_type(builder)),
             builder.entry("fields", builder.map_type(builder.module_builder.types_constkey(), eval_type(builder))),
         ),
         builder.tuple(),
@@ -10755,7 +10757,7 @@ def module(builder):
                 "declared",
                 builder.call(
                     builder.module_builder.must_reinterpret(),
-                    builder.tuple(argument(builder, "rec"), lowered_object_type(builder, "type_composite")),
+                    builder.tuple(argument(builder, "record"), lowered_object_type(builder, "type_composite")),
                 ),
             ),
             builder.call_method(
@@ -11158,7 +11160,7 @@ def module(builder):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("llvm data_dep element must be an integer type, not "),
+                        builder.string("llvm data_dependency element must be an integer type, not "),
                         type_description(builder, argument(builder, "element")),
                     ),
                 ),
@@ -11197,7 +11199,7 @@ def module(builder):
                                     builder,
                                     loc(builder),
                                     builder.concatenate(
-                                        builder.string("llvm data_dep value "),
+                                        builder.string("llvm data_dependency value "),
                                         to_string(builder, builder.use("element_value")),
                                         builder.string(" is out of range for "),
                                         type_description(builder, argument(builder, "element")),
@@ -16583,7 +16585,7 @@ def module(builder):
     ]
     definitions = []
     definitions.append(builder.entry("new", builder.field(builder.use("llvm_definition"), "func")))
-    definitions.append(builder.entry("mod_t", object_type(builder, "llvm_module")))
+    definitions.append(builder.entry("module_type", object_type(builder, "llvm_module")))
     # the SipHash key block's identity (the module object's `siphash_key`)
     definitions.append(builder.entry("siphash_key_id", builder.use("siphash_key_id")))
     definitions.append(builder.entry("host_siphash_dependency", builder.use("host_siphash_dependency")))
@@ -16753,7 +16755,8 @@ def module(builder):
     middle_statements.append(builder.let("module_object", builder.define_object(builder.use("definer"), "llvm module")))
     middle_statements.append(
         builder.object_implementation(
-            builder.use("module_object"), builder.record(builder.entry("m", builder.field(builder.use("k"), "mod_t")))
+            builder.use("module_object"),
+            builder.record(builder.entry("module", builder.field(builder.use("k"), "module_type"))),
         )
     )
     middle_statements.append(
@@ -16770,17 +16773,17 @@ def module(builder):
                 )
             ),
             builder.module_builder.option_none_type(),
-            builder.stage(builder.call_method(inner_field(builder, "m"), "render", builder.tuple())),
+            builder.stage(builder.call_method(inner_field(builder, "module"), "render", builder.tuple())),
         )
     )
     middle_statements.append(
         builder.method_implementation(
             builder.use("module_object"),
-            "m",
+            "module",
             builder.tuple(),
-            builder.option_type_some(builder.field(builder.use("k"), "mod_t")),
+            builder.option_type_some(builder.field(builder.use("k"), "module_type")),
             builder.module_builder.option_none_type(),
-            builder.stage(inner_field(builder, "m")),
+            builder.stage(inner_field(builder, "module")),
         )
     )
     middle_statements.append(
@@ -16790,7 +16793,7 @@ def module(builder):
             builder.field(builder.use("k"), "meta_t"),
             builder.option_type_none(),
             builder.module_builder.option_none_type(),
-            builder.stage(builder.call_method(inner_field(builder, "m"), "meta", builder.use("arg"))),
+            builder.stage(builder.call_method(inner_field(builder, "module"), "meta", builder.use("arg"))),
         )
     )
     middle_statements.append(
@@ -16817,7 +16820,7 @@ def module(builder):
             builder.stage(
                 _lowered_global_declaration(
                     builder,
-                    builder.call_method(inner_field(builder, "m"), "add_c_string", builder.use("arg")),
+                    builder.call_method(inner_field(builder, "module"), "add_c_string", builder.use("arg")),
                     _lowered_pointer_type(builder, builder.lower_use("u8")),
                     False,
                 )
@@ -16887,7 +16890,7 @@ def module(builder):
                     ),
                     builder.return_(
                         builder.call_method(
-                            builder.call_method(argument(builder, "module"), "m", builder.tuple()),
+                            builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                             "data",
                             builder.record(
                                 builder.entry("constant", builder.boolean(is_constant)),
@@ -16933,7 +16936,7 @@ def module(builder):
                     builder,
                     builder.return_(
                         builder.call_method(
-                            builder.call_method(argument(builder, "module"), "m", builder.tuple()),
+                            builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                             "data",
                             builder.record(
                                 builder.entry("constant", builder.boolean(is_constant)),
@@ -17011,7 +17014,7 @@ def module(builder):
                     "module_object",
                     builder.record(
                         builder.entry(
-                            "m",
+                            "module",
                             builder.call(
                                 builder.field(builder.lower_use("k"), "new"), lower_use(builder, "siphash_cell")
                             ),
@@ -17026,7 +17029,7 @@ def module(builder):
     middle_definitions.append(builder.entry("new", builder.field(builder.use("llvm_definition"), "func")))
     for factory in DATA_FACTORIES:
         middle_definitions.append(builder.entry(factory, builder.field(builder.use(factory + "_definition"), "func")))
-    middle_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
+    middle_definitions.append(builder.entry("module_type", builder.field(builder.use("module_object"), "type")))
     for name in META_EXPORTS:
         middle_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in FUNCTION_KEY_EXPORTS:
@@ -17059,7 +17062,7 @@ def module(builder):
     top_statements = []
     top_statements.append(builder.let("k", builder.lower(builder.module_builder.sequence(middle_statements))))
     exports = []
-    for name in ["new", "mod_t"]:
+    for name in ["new", "module_type"]:
         exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in META_EXPORTS:
         exports.append(builder.entry(name, builder.field(builder.use("k"), name)))

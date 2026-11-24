@@ -169,7 +169,7 @@ def _declaration(builder, native, out, declaration, declarations, body):
             builder.call(
                 builder.field(builder.use("library"), "record_implementation"),
                 builder.record(
-                    builder.entry("rec", builder.use("declaration_type_" + key)),
+                    builder.entry("record", builder.use("declaration_type_" + key)),
                     builder.entry("fields", builder.record(builder.entry("inner", declaration.inner(body)))),
                 ),
             )

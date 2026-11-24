@@ -16,8 +16,8 @@ def module(builder):
     top = []
     kit.bind(top)
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libs(builder, kit, top)
-    top.append(builder.let("t_event", builder.field(builder.use("ex"), "event")))
+    tasks.bind_libraries(builder, kit, top)
+    top.append(builder.let("t_event", builder.field(builder.use("executor"), "event")))
     top.append(builder.let("event_function_type", kit.function_type(["t_event"], "t_void")))
     top.append(builder.let("main_function_type", kit.function_type([], "t_i32")))
     top.append(
@@ -41,9 +41,9 @@ def module(builder):
 
     def holding(name, *statements):
         """A body: a buffer of 16 bytes bound as `name`, then `statements`."""
-        return builder.sequence(let(name, io.ex("buf_new", kit.number(16, "t_usize"))), *statements)
+        return builder.sequence(let(name, io.executor_call("buffer_new", kit.number(16, "t_usize"))), *statements)
 
-    tasks.coro(
+    tasks.coroutine(
         builder,
         kit,
         top,
@@ -54,30 +54,30 @@ def module(builder):
         spawned=False,
     )
     middle = holding("middle_buffer", builder.call(kit.lower_field("inner", "call"), use("event")))
-    tasks.coro(builder, kit, top, "middle", ["event"], "event_function_type", middle, spawned=False)
+    tasks.coroutine(builder, kit, top, "middle", ["event"], "event_function_type", middle, spawned=False)
     outer = holding("outer_buffer", builder.call(kit.lower_field("middle", "call"), use("event")))
-    tasks.coro(builder, kit, top, "outer", ["event"], "event_function_type", outer)
-    tasks.coro(
+    tasks.coroutine(builder, kit, top, "outer", ["event"], "event_function_type", outer)
+    tasks.coroutine(
         builder,
         kit,
         top,
         "setter",
         ["event"],
         "event_function_type",
-        builder.sequence(io.ex("event_set", use("event"))),
+        builder.sequence(io.executor_call("event_set", use("event"))),
     )
 
     body = tasks.main_body(
         builder,
         kit,
         kit.set(fails(), kit.number(0, "t_i32")),
-        let("event", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event"))),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(1))),
-        let("event_again", io.ex("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.ex("event_clone", use("event_again"))),
-        tasks.spawn(builder, kit, "setter", io.ex("event_clone", use("event_again"))),
-        count(kit.equal(io.ex("run", builder.tuple()), builder.number(0))),
+        let("event", io.executor_call("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "outer", io.executor_call("event_clone", use("event"))),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(1))),
+        let("event_again", io.executor_call("event_new", builder.tuple())),
+        tasks.spawn(builder, kit, "outer", io.executor_call("event_clone", use("event_again"))),
+        tasks.spawn(builder, kit, "setter", io.executor_call("event_clone", use("event_again"))),
+        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )
     top.append(platform_let(builder))

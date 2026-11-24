@@ -143,7 +143,7 @@ def tuple_type(builder, *types):
 
 def model_type(builder, case, name):
     """At the setup block's level: the target type of the declared type `name` of the case's model."""
-    return builder.call_method(builder.use("graph_" + case), "type", builder.use(f"{case}_h_{name}"))
+    return builder.call_method(builder.use("graph_" + case), "type", builder.use(f"{case}_handle_{name}"))
 
 
 def _make(builder, case, union, variant, payload):
@@ -152,7 +152,7 @@ def _make(builder, case, union, variant, payload):
         builder.lower(builder.field(builder.use("themodel_dynamic"), "make")),
         builder.tuple(
             builder.lower(builder.use("graph_" + case)),
-            builder.lower(builder.use(f"{case}_v_{union}_{variant}")),
+            builder.lower(builder.use(f"{case}_variant_{union}_{variant}")),
             payload,
         ),
     )
@@ -1152,9 +1152,9 @@ def setup(builder, functions):
     `function_equal_ignore_ascii_case`/`function_utf8`/`function_from_hex`) is returned. Yields (statements,
     mirrors)."""
     block = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     mirrors = {}
@@ -1166,7 +1166,7 @@ def setup(builder, functions):
         block.append(
             builder.let(
                 "graph_" + name,
-                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_m")),
+                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_model")),
             )
         )
         tails.append((name, tail))
@@ -1190,7 +1190,7 @@ def setup(builder, functions):
                 builder.call(
                     builder.field(builder.use("inarybay_dynamic"), "build"),
                     builder.record(
-                        entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))
+                        entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))
                     ),
                 ),
             )
@@ -1450,7 +1450,7 @@ class Checks:
                 builder.field(builder.use("themodel_dynamic"), "make"),
                 builder.tuple(
                     builder.field(setup, "graph_" + mirror.name),
-                    builder.field(setup, f"{mirror.name}_v_{type_[1]}_{step[1]}"),
+                    builder.field(setup, f"{mirror.name}_variant_{type_[1]}_{step[1]}"),
                     payload,
                 ),
             )

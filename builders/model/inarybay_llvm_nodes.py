@@ -45,7 +45,7 @@ from ..target_mb import (
     value_type,
     xx,
 )
-from .gen import by_constant_value, cf_impl
+from .gen import by_constant_value, constant_function_implementation
 from .iby_snip import (
     constant_call,
     snippet,
@@ -1069,13 +1069,13 @@ def node(builder, top):
             )
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder, top, "generate_node_read", body(builder, *lets("generate_node_read"), dispatch(_read_arms(builder)))
     )
-    cf_impl(
+    constant_function_implementation(
         builder, top, "generate_node_write", body(builder, *lets("generate_node_write"), dispatch(_write_arms(builder)))
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_node",
@@ -1290,7 +1290,7 @@ def _read_arms(builder):
                 return_snippet(
                     builder.let("__function_result", _function_call(builder, "function_read", "call_read")),
                     builder.module_builder.set(
-                        builder.use("__position"), builder.field(builder.use("__function_result"), "pos")
+                        builder.use("__position"), builder.field(builder.use("__function_result"), "position")
                     ),
                     builder.let("__value", builder.field(builder.use("__function_result"), "value")),
                     _port_assign(builder, "port_output", builder.use("__value"), False),
@@ -3197,9 +3197,9 @@ def _stream_arms(builder):
 def function_arguments(builder, top):
     """`generate_arguments((codec, scope, node, mode))`: the argument record of the node's function (see
     ARGUMENT_MODES): a procedure's call `(__data, __end, __position, <parameters>)` reading, `(value, <parameters>)`
-    writing; a function's `{node_context, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single
+    writing; a function's `{node_context, inputs, context, new_bytes}` and kin (`inputs`/`context` the value of a single
     port, a tuple of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot
-    (the function owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a
+    (the function owns it), a plain one copied; `new_bytes` the codec's byte vec constructor (an owner out), for a
     function making bytes or text; a custom node's `types`, `constructors` and `lists` (`model_code_values`), for a
     function making a list, an object or a union value of the model; a serial function's input `data` (at the position)
     and `length` (what remains of the region), its output `out`, the segment's buffer `__writer_inner`).
@@ -3365,7 +3365,7 @@ def function_arguments(builder, top):
         """Host statements: a custom node's `types`, `constructors` and `lists` (every one a record of constants lowered
         in, empty when the model has none): `types` the llvm type of each named type of the model by name;
         `constructors` the constructors of each union's variants, by union name then variant name (a function over the
-        payload, as `bytes_new` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port
+        payload, as `new_bytes` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port
         name (`output` the value's)."""
         code_value_result_type = builder.call(
             builder.module_builder.types_eresult(), builder.module_builder.types_code_value()
@@ -3546,7 +3546,7 @@ def function_arguments(builder, top):
         *_lend_lets(builder, "port_output", "output_type"),
     ]
     value = snippet(builder, _port_value_lent(builder, "port_output", "output_type_lent"))
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_arguments",
@@ -3582,7 +3582,7 @@ def function_arguments(builder, top):
             # a function (not a procedure's call) can make byte vecs: the codec's constructor and adopting type
             builder.if_only(
                 builder.module_builder.operator_ge(builder.use("mode"), builder.int_of(ARGUMENT_MODES["serial_read"])),
-                put("bytes_new", snippet(builder, lower_use(builder, "new_bytes"))),
+                put("new_bytes", snippet(builder, lower_use(builder, "new_bytes"))),
             ),
             mode(
                 "call_read",
@@ -3654,7 +3654,7 @@ def function_arguments(builder, top):
         ),
     )
     result = graft(builder, builder.use("result"))
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_results",
@@ -3708,7 +3708,7 @@ def function_arguments(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_spread",

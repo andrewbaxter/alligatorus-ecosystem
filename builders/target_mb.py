@@ -1552,18 +1552,20 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
 
 
 def record_implementation_const_function(builder, out, target):
-    """The const function `<target>.record_implementation({rec, fields})` over the host function
+    """The const function `<target>.record_implementation({record, fields})` over the host function
     `c_record_implementation`: gives a declared record its fields; its result is `()`. Dynamic arguments (a declaration
     and field types host code made dynamically) are served too, as the other factories' are."""
-    spec = ("record", [("rec", "type"), ("fields", ("keyed", "type"))])
+    spec = ("record", [("record", "type"), ("fields", ("keyed", "type"))])
     const_function(
         builder,
         out,
         "record_implementation_definition",
-        target + ".record_impl",
+        target + ".record_implementation",
         body(
             builder,
-            *const_argument(builder, target + ".record_impl", argument(builder, "argument"), spec, "__argument"),
+            *const_argument(
+                builder, target + ".record_implementation", argument(builder, "argument"), spec, "__argument"
+            ),
             builder.call(builder.lower(builder.use("c_record_implementation")), builder.use("__argument")),
             const_result(builder),
         ),
@@ -1794,11 +1796,11 @@ def const_function(builder, out, bind, name, body_expression, definer_name="defi
     With `result` (a `const_argument` spec of the constant the function yields) and `argument_spec` (the spec of its
     argument), the function also serves dynamic arguments (host code handing it values made dynamically: declarations,
     types built by other factories, bodies lowering them): `body_expression` then lives in the host function
-    `<name>_fn{xx, loc, argument}`. The argument is walked by `argument_spec`: when every part carries the constant
-    aspect the spec asks for, the host function runs at the caller's compile time (the constant result as before);
-    otherwise the function yields a dynamic value instead: a stage that lifts the argument into a constant, runs the
-    host function dynamically in the host, and reads the result back as host values of `result`'s shape, so the caller
-    lowers them into bodies like a definition set's.
+    `<name>_function{xx, loc, argument}`. The argument is walked by `argument_spec`: when every part carries the
+    constant aspect the spec asks for, the host function runs at the caller's compile time (the constant result as
+    before); otherwise the function yields a dynamic value instead: a stage that lifts the argument into a constant,
+    runs the host function dynamically in the host, and reads the result back as host values of `result`'s shape, so the
+    caller lowers them into bodies like a definition set's.
     """
     if result is not None:
         if argument_spec is None:

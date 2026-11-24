@@ -111,7 +111,7 @@ TEXTS = {
 }
 
 HOOKS = [
-    ("host_duplicate", "intrinsic", "", "handle_dup"),
+    ("host_duplicate", "intrinsic", "", "handle_duplicate"),
 ]
 HANDLES = []
 UI_TYPES = [

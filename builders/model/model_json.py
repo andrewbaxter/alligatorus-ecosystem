@@ -80,7 +80,7 @@ from ..target_mb import (
 )
 from ..json import json
 from . import gen, themodel
-from .gen import cf_impl
+from .gen import constant_function_implementation
 
 FILE = "model-json.atz"
 
@@ -413,7 +413,7 @@ def _write_ref(builder, ref_bind, writer, value, nested=False):
 def _generate_write(builder, top):
     """`gen_write((codec, handle, writer, value))`: the code writing the declared type's value `value` through
     `writer`."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_write",
@@ -505,7 +505,7 @@ def _write_struct(builder):
                         ),
                         _write_ref(
                             builder,
-                            "elem",
+                            "element",
                             graft(builder, builder.use("writer")),
                             builder.use("__payload"),
                             nested=True,
@@ -538,7 +538,7 @@ def _write_struct(builder):
                         builder.if_else(
                             _option(builder, "omit_none"),
                             builder.sequence(
-                                builder.let("elem", builder.field(builder.use("__view"), "elem")), omitted
+                                builder.let("element", builder.field(builder.use("__view"), "element")), omitted
                             ),
                             plain,
                         ),
@@ -638,7 +638,7 @@ def _generate_write_variant(builder, top):
         payload_write(),
     )
     adjacent_bare = adjacent()
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_write_variant",
@@ -702,7 +702,9 @@ def _generate_write_ref(builder, top):
     )
     list_write = builder.sequence(
         _writer_method(builder, writer, "array_begin", builder.tuple()),
-        builder.foreach(value, "__other", _write_ref(builder, "elem", graft(builder, writer), builder.use("__other"))),
+        builder.foreach(
+            value, "__other", _write_ref(builder, "element", graft(builder, writer), builder.use("__other"))
+        ),
         _writer_method(builder, writer, "array_end", builder.tuple()),
     )
 
@@ -743,7 +745,9 @@ def _generate_write_ref(builder, top):
             value,
             "__payload",
             None,
-            entry("some", _write_ref(builder, "elem", graft(builder, writer), builder.use("__payload"), nested=True)),
+            entry(
+                "some", _write_ref(builder, "element", graft(builder, writer), builder.use("__payload"), nested=True)
+            ),
             entry("none", _writer_method(builder, writer, "null", builder.tuple())),
         )
 
@@ -758,7 +762,7 @@ def _generate_write_ref(builder, top):
     def code(expr):
         return _return_code(builder, staged_in(builder, expr))
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_write_ref",
@@ -787,7 +791,7 @@ def _generate_write_ref(builder, top):
                 entry(
                     "list",
                     builder.sequence(
-                        builder.let("elem", builder.field(builder.use("__view"), "elem")), code(list_write)
+                        builder.let("element", builder.field(builder.use("__view"), "element")), code(list_write)
                     ),
                 ),
                 entry(
@@ -807,7 +811,7 @@ def _generate_write_ref(builder, top):
                 entry(
                     "option",
                     builder.sequence(
-                        builder.let("elem", builder.field(builder.use("__view"), "elem")),
+                        builder.let("element", builder.field(builder.use("__view"), "element")),
                         builder.if_else(builder.use("nested"), code(nested_option_write), code(option_write())),
                     ),
                 ),
@@ -854,7 +858,7 @@ def _u8_ref(builder):
 def _generate_read(builder, top):
     """`gen_read((codec, handle, parser, event))`: the code value of the declared type's value read from `parser`,
     `event` its first event."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read",
@@ -1001,7 +1005,7 @@ def _generate_read_key(builder, top):
     """`gen_read_key((codec, handle, parser, part, key_text))`: the code taking the value of the key `key_text` (its
     payload) into the partial `part`: the key's text bound, then `gen_read_key_chain((codec, handle, parser, part,
     key))` over it, a chain over the fields, the unknown key rejected or skipped."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read_key",
@@ -1062,7 +1066,7 @@ def _generate_read_key(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read_key_chain",
@@ -1137,9 +1141,9 @@ def _generate_assemble(builder, top):
         "__payload",
         None,
         entry("some", builder.use("__payload")),
-        entry("none", _operator(builder, "none", _lower_use(builder, "elem"))),
+        entry("none", _operator(builder, "none", _lower_use(builder, "element"))),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_assemble",
@@ -1179,7 +1183,7 @@ def _generate_assemble(builder, top):
                                 builder.module_builder.labeled(
                                     "__option",
                                     builder.sequence(
-                                        builder.let("elem", builder.field(builder.use("__view"), "elem")),
+                                        builder.let("element", builder.field(builder.use("__view"), "element")),
                                         builder.module_builder.return_to("__option", staged_in(builder, optional)),
                                     ),
                                 ),
@@ -1387,7 +1391,7 @@ def _variant_chain(builder, top, name, with_payload):
     else:
         arm = _constant_call(builder, "gen_read_variant_bare", _lower_use(builder, "variant_handle"))
     matches = builder.equal(graft(builder, builder.use("name")), _target_string_lower_use(builder, "variant_name"))
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         name,
@@ -1505,7 +1509,7 @@ def _generate_read_variant(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read_variant",
@@ -1530,7 +1534,7 @@ def _generate_read_variant(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read_variant_bare",
@@ -1667,7 +1671,7 @@ def _generate_read_ref(builder, top):
             "__value",
             builder.sequence(
                 builder.let("__out", _operator(builder, "list_new", _lower_use(builder, "ref"))),
-                array_loop(lambda next_event: builder.push(builder.use("__out"), read_ref("elem", next_event))),
+                array_loop(lambda next_event: builder.push(builder.use("__out"), read_ref("element", next_event))),
                 builder.module_builder.return_to("__value", builder.use("__out")),
             ),
         ),
@@ -1746,8 +1750,8 @@ def _generate_read_ref(builder, top):
     option_read = builder.match_of(
         event,
         "__other",
-        _operator(builder, "some", _lower_use(builder, "elem"), read_ref("elem", event, True)),
-        entry("null", _operator(builder, "none", _lower_use(builder, "elem"))),
+        _operator(builder, "some", _lower_use(builder, "element"), read_ref("element", event, True)),
+        entry("null", _operator(builder, "none", _lower_use(builder, "element"))),
         entry("error", _bad_json(builder, builder.use("__other"))),
     )
     nested_option_read = scalar(
@@ -1781,10 +1785,10 @@ def _generate_read_ref(builder, top):
                         _operator(
                             builder,
                             "some",
-                            _lower_use(builder, "elem"),
-                            read_ref("elem", builder.use("__event_3"), True),
+                            _lower_use(builder, "element"),
+                            read_ref("element", builder.use("__event_3"), True),
                         ),
-                        entry("null", _operator(builder, "none", _lower_use(builder, "elem"))),
+                        entry("null", _operator(builder, "none", _lower_use(builder, "element"))),
                         entry("error", _bad_json(builder, builder.use("__other"))),
                     ),
                 ),
@@ -1798,7 +1802,7 @@ def _generate_read_ref(builder, top):
     def code(expr):
         return _return_code(builder, staged_in(builder, expr))
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_read_ref",
@@ -1827,7 +1831,7 @@ def _generate_read_ref(builder, top):
                 entry(
                     "list",
                     builder.sequence(
-                        builder.let("elem", builder.field(builder.use("__view"), "elem")), code(list_read)
+                        builder.let("element", builder.field(builder.use("__view"), "element")), code(list_read)
                     ),
                 ),
                 entry(
@@ -1847,7 +1851,7 @@ def _generate_read_ref(builder, top):
                 entry(
                     "option",
                     builder.sequence(
-                        builder.let("elem", builder.field(builder.use("__view"), "elem")),
+                        builder.let("element", builder.field(builder.use("__view"), "element")),
                         builder.if_else(builder.use("nested"), code(nested_option_read), code(option_read)),
                     ),
                 ),
@@ -1911,7 +1915,7 @@ def _generate_skip(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_skip",
@@ -1937,7 +1941,7 @@ def _generate_skip(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "gen_expect_end",
@@ -2020,7 +2024,9 @@ def constant_operators(builder, top, layer, graph_type, bodies):
             )
         )
     for name in CONSTANT_OPERATORS:
-        cf_impl(builder, top, name, body(builder, *operator_arguments(builder, layer, name, graph_type), bodies[name]))
+        constant_function_implementation(
+            builder, top, name, body(builder, *operator_arguments(builder, layer, name, graph_type), bodies[name])
+        )
 
 
 def operators_record(builder, top, dynamic_operator):
@@ -2071,7 +2077,7 @@ def layer_write_read(builder, top, layer):
                 builder.call_method(builder.use("definer"), "const_func", builder.string(layer + "." + name)),
             )
         )
-        cf_impl(
+        constant_function_implementation(
             builder,
             top,
             name,
@@ -2249,7 +2255,7 @@ def _codec_object(builder, top):
 
 def _write_read(builder, top):
     """`write((codec, handle, value))` and `read((codec, handle, text))`."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "write",
@@ -2286,7 +2292,7 @@ def _write_read(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "read",

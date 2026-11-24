@@ -12,12 +12,12 @@ see nothing.
   `element_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
 - `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
   forgotten;
-- `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buf_new`) and forgetting it, the executor
+- `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buffer_new`) and forgetting it, the executor
   run to completion and torn down;
 - `libc`: a path resolved by glibc into a block it allocates (`realpath(".", NULL)`: a shared library's allocation,
   counted through the executable's `malloc`), never freed;
-- `uv`: a name resolved on libuv's thread pool (`ex.resolve`, its address list dropped), the executor run to
-  completion but not torn down: what libuv keeps until `ex.teardown` (its thread pool) stays live."""
+- `uv`: a name resolved on libuv's thread pool (`executor.resolve`, its address list dropped), the executor run to
+  completion but not torn down: what libuv keeps until `executor.teardown` (its thread pool) stays live."""
 
 from .. import target_mb
 from ..eco_mb import entry
@@ -108,33 +108,35 @@ def module(builder, route):
             forget("lost"),
         ]
     elif route == "executor":
-        tasks.bind_libs(builder, kit, top)
+        tasks.bind_libraries(builder, kit, top)
         top.append(builder.let("lose_function_type", kit.function_type(["t_i32"], "t_void")))
         io = tasks.Io(builder, kit)
-        tasks.coro(
+        tasks.coroutine(
             builder,
             kit,
             top,
             "lose",
             ["argument"],
             "lose_function_type",
-            builder.sequence(builder.let("buffer", io.ex("buf_new", kit.number(16, "t_usize"))), forget("buffer")),
+            builder.sequence(
+                builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "t_usize"))), forget("buffer")
+            ),
         )
         body = [
             tasks.spawn(builder, kit, "lose", i32(0)),
-            builder.let("left", io.ex("run", builder.tuple())),
-            io.ex("teardown", builder.tuple()),
+            builder.let("left", io.executor_call("run", builder.tuple())),
+            io.executor_call("teardown", builder.tuple()),
         ]
     elif route == "libc":
         import_("c", "libc", "libc-hosted.atz")
         kit.text(top, "dot_text", ".")
         body = [builder.let("lost", kit.library_call("c", "realpath", kit.c_string("dot_text"), kit.null("t_pu8")))]
     elif route == "uv":
-        tasks.bind_libs(builder, kit, top)
+        tasks.bind_libraries(builder, kit, top)
         kit.text(top, "host_text", "127.0.0.1")
         top.append(builder.let("look_function_type", kit.function_type(["t_i32"], "t_void")))
         io = tasks.Io(builder, kit)
-        tasks.coro(
+        tasks.coroutine(
             builder,
             kit,
             top,
@@ -142,13 +144,16 @@ def module(builder, route):
             ["argument"],
             "look_function_type",
             builder.sequence(
-                builder.let("host_buffer", io.text_buf("host_text")),
+                builder.let("host_buffer", io.text_buffer("host_text")),
                 builder.let(
                     "resolved", io.resolve(use("host_buffer"), kit.number(80, "t_u16"), kit.number(5000, "t_u64"))
                 ),
             ),
         )
-        body = [tasks.spawn(builder, kit, "look", i32(0)), builder.let("left", io.ex("run", builder.tuple()))]
+        body = [
+            tasks.spawn(builder, kit, "look", i32(0)),
+            builder.let("left", io.executor_call("run", builder.tuple())),
+        ]
     else:
         raise AssertionError(route)
     body.append(builder.return_(i32(0)))

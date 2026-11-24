@@ -25,8 +25,8 @@ done) cancels it: a sleep's or signal's handle closes, a read stops, an accept o
 request is cancelled if the thread pool has not started it; a write or shutdown runs on (the bytes are the
 operation's), and libuv's completion frees what was released. `timeout(operation, milliseconds)` gives an operation a
 deadline: past it the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same
-operation replaces the deadline. Operations that refer to nothing the caller holds are owned `op` values (awaited with
-`op_ready`/`op_take`):
+operation replaces the deadline. Operations that refer to nothing the caller holds are owned `operation` values (awaited
+with `operation_ready`/`operation_take`):
 - `sleep(milliseconds)` (0), `signal(signal_number)` (the signal, once delivered: one-shot, the default action is back
   afterwards);
 - `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(signal_number)`, owned: the signal is
@@ -41,15 +41,15 @@ operation replaces the deadline. Operations that refer to nothing the caller hol
   completes a pending write with `uv.e_canceled`; `stdout_write(buffer, at, length)` writes to fd 1 (copied; blocking
   writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
   see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
-- `fs_open(path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes; the
+- `fs_open(path, flags, mode)` (`path` a text: a borrowed byte vec, `buffer_ref`, as every text an operation takes; the
   executor copies it NUL-terminated for libuv, and one holding a NUL byte is refused with `uv.e_inval`; awaited with
-  `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `err` the status; a result not
+  `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `error` the status; a result not
   taken closes with the operation), `fs_fstat(file)` (the size of a
   regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, buffer, at, length, offset)` (copied);
 - `resolve(host, port, milliseconds)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a numeric
   address (a NUL byte in it `uv.e_inval`), and the decimal `port` (u16) as the service, stream sockets of any family,
   within `milliseconds`; awaited
-  with `resolve_ready`/`resolve_take`: a `resolved` union, `addrs` holding the owned address list or `err` the
+  with `resolve_ready`/`resolve_take`: a `resolved` union, `addresses` holding the owned address list or `error` the
   status, a `uv.e_ai_*` code when the name does not resolve, `uv.e_timedout` past the deadline (released then, the
   request is cancelled if the thread pool has not started it; a lookup already running finishes and its list is
   freed); a list not taken is freed with the operation).
@@ -74,25 +74,25 @@ an operation-owned buffer and copies into `buffer` on completion, so a cancelled
 never writes into released memory. A range `at`/`length` past a buffer's end traps (a bug, not an outcome), as does a
 libuv status the executor cannot report (a handle that fails to initialize) and `run()` called from a task.
 
-Sizes: every length, offset into a buffer, byte count and index (`at`, `length`, `buf_new`'s length, `addrs_len`,
-`tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64 (libuv's `int64_t`) and
-outcomes i64. `count(outcome)` is an outcome that is a byte count (a read's, a write's, checked non-negative first) as a
-`usize` length: the one conversion from the signed outcome (a negative one traps).
+Sizes: every length, offset into a buffer, byte count and index (`at`, `length`, `buffer_new`'s length,
+`addresses_length`, `tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64
+(libuv's `int64_t`) and outcomes i64. `count(outcome)` is an outcome that is a byte count (a read's, a write's, checked
+non-negative first) as a `usize` length: the one conversion from the signed outcome (a negative one traps).
 
 Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
 backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16) and `pipe_open(stream,
 descriptor)`, each a libuv status; dropping one closes it, its memory freed once libuv has
 closed the handle; `tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file`
 (dropping one closes the descriptor, after the last fs operation still using it, so a descriptor is never reused
-under one), `buf` (vec-llvm.atz's byte vec, `vec(u8)`: `buf_new(length)` is one of `length` zero bytes; its own `len`,
-`at(i)`, `data` and growth are the vec's) and `addrs` (what `resolve` yields, an `addrinfo` list freed when dropped;
-`addrs_len(addresses)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`, `buf_ref`
-(`buf_mut` for the pending ones filling it), `addrs_ref`); `file_fd(file)` is a file's descriptor. An `event`
-(shared-llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the same event for another
-task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the pending
-`event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
-(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is
-the loop's time in milliseconds (for deadlines).
+under one), `buffer` (vec-llvm.atz's byte vec, `vec(u8)`: `buffer_new(length)` is one of `length` zero bytes; its own
+`len`, `at(i)`, `data` and growth are the vec's) and `addresses` (what `resolve` yields, an `addrinfo` list freed when
+dropped; `addresses_length(addresses)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`,
+`buffer_ref` (`buffer_mut` for the pending ones filling it), `addresses_ref`); `file_descriptor(file)` is a file's
+descriptor. An `event` (shared-llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the
+same event for another task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the
+pending `event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
+(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is the
+loop's time in milliseconds (for deadlines).
 """
 
 from ..llvm.kit import Kit
@@ -190,13 +190,13 @@ def _span(kit, buffer, at, length):
     return kit.call("executor_buffer_span", _buffer_data(kit, buffer), _buffer_length(kit, buffer), at, length)
 
 
-# (name, parameters (name, a resource kind: stream, buf, event, addrs; `text`, a borrowed byte vec the operation copies
-# at once, so it holds no loan on it; or a type binding), the pending value's fields (field, parameter), its operation
-# from the parameters): the pending constructors. Every pending value also holds its operation, `operation`.
+# (name, parameters (name, a resource kind: stream, buffer, event, addresses; `text`, a borrowed byte vec the operation
+# copies at once, so it holds no loan on it; or a type binding), the pending value's fields (field, parameter), its
+# operation from the parameters): the pending constructors. Every pending value also holds its operation, `operation`.
 PENDING_FUNCTIONS = [
     (
         "read",
-        [("stream", "stream"), ("buffer", "buf"), ("at", "t_usize"), ("length", "t_usize")],
+        [("stream", "stream"), ("buffer", "buffer"), ("at", "t_usize"), ("length", "t_usize")],
         [("stream", "stream"), ("buffer", "buffer")],
         lambda kit, use: kit.call(
             "executor_read_start", use("stream"), _span(kit, use("buffer"), use("at"), use("length")), use("length")
@@ -204,7 +204,13 @@ PENDING_FUNCTIONS = [
     ),
     (
         "read_within",
-        [("stream", "stream"), ("buffer", "buf"), ("at", "t_usize"), ("length", "t_usize"), ("milliseconds", "t_u64")],
+        [
+            ("stream", "stream"),
+            ("buffer", "buffer"),
+            ("at", "t_usize"),
+            ("length", "t_usize"),
+            ("milliseconds", "t_u64"),
+        ],
         [("stream", "stream"), ("buffer", "buffer")],
         lambda kit, use: kit.call(
             "executor_operation_arm",
@@ -228,7 +234,7 @@ PENDING_FUNCTIONS = [
     ),
     (
         "fs_read",
-        [("file", "file_ref"), ("buffer", "buf"), ("at", "t_usize"), ("length", "t_usize"), ("offset", "t_i64")],
+        [("file", "file_ref"), ("buffer", "buffer"), ("at", "t_usize"), ("length", "t_usize"), ("offset", "t_i64")],
         [("buffer", "buffer")],
         lambda kit, use: kit.call(
             "executor_fs_read_start",
@@ -240,7 +246,7 @@ PENDING_FUNCTIONS = [
     ),
     (
         "fs_realpath",
-        [("path", "text"), ("buffer", "buf")],
+        [("path", "text"), ("buffer", "buffer")],
         [("buffer", "buffer")],
         lambda kit, use: kit.call(
             "executor_fs_realpath_start",
@@ -251,7 +257,7 @@ PENDING_FUNCTIONS = [
     ),
     (
         "tcp_connect",
-        [("stream", "stream"), ("addresses", "addrs"), ("i", "t_usize"), ("milliseconds", "t_u64")],
+        [("stream", "stream"), ("addresses", "addresses"), ("i", "t_usize"), ("milliseconds", "t_u64")],
         [("stream", "stream"), ("addresses", "addresses")],
         lambda kit, use: kit.call(
             "executor_operation_arm",
@@ -274,9 +280,9 @@ EXPORTS = [
     ("signal_watch", "signal_watch_type"),
     ("signal_watch_ref", "signal_watch_ref"),
     ("file_new", "executor_file_new"),
-    ("file_fd", "executor_file_descriptor"),
-    ("op_ready", "executor_operation_ready"),
-    ("op_take", "executor_operation_take_ref"),
+    ("file_descriptor", "executor_file_descriptor"),
+    ("operation_ready", "executor_operation_ready"),
+    ("operation_take", "executor_operation_take_ref"),
     ("now", "executor_now"),
     ("count", "executor_count"),
     ("sleep", "executor_sleep"),
@@ -288,7 +294,7 @@ EXPORTS = [
     ("tcp_listen", "executor_tcp_listen"),
     ("pipe_new", "executor_pipe_new"),
     ("pipe_open", "executor_pipe_open"),
-    ("buf_new", "executor_buffer_new"),
+    ("buffer_new", "executor_buffer_new"),
     ("write", "executor_write"),
     ("write_own", "executor_write_own"),
     ("write_gather", "executor_write_gather"),
@@ -306,20 +312,20 @@ EXPORTS = [
     ("resolve_ready", "executor_resolve_ready"),
     ("resolve_take", "executor_resolve_take"),
     ("resolved", "resolved_type"),
-    ("addrs", "addresses_type"),
-    ("addrs_ref", "addresses_ref"),
-    ("addrs_len", "executor_addresses_length"),
+    ("addresses", "addresses_type"),
+    ("addresses_ref", "addresses_ref"),
+    ("addresses_length", "executor_addresses_length"),
     ("tcp_port", "executor_tcp_port"),
     ("fs_fstat", "executor_fs_fstat"),
     ("fs_write", "executor_fs_write"),
-    ("op", "op_type"),
+    ("operation", "operation_type"),
     ("stream", "stream_type"),
     ("stream_ref", "stream_ref"),
     ("file", "file_type"),
     ("file_ref", "file_ref"),
-    ("buf", "buffer_type"),
-    ("buf_ref", "buffer_ref"),
-    ("buf_mut", "buffer_mut"),
+    ("buffer", "buffer_type"),
+    ("buffer_ref", "buffer_ref"),
+    ("buffer_mut", "buffer_mut"),
     ("event", "event_type"),
     ("event_ref", "event_ref"),
 ]
@@ -338,9 +344,9 @@ def module(builder):
     top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
     top.append(builder.let("shared", builder.import_local("shared", box.FILES[box.SHARED])))
     top.append(builder.let("t_uv_buf", builder.field(builder.use("uv"), "uv_buf")))
-    top.append(builder.let("t_p_uv_buf", builder.field(builder.use("uv"), "p_uv_buf")))
-    top.append(builder.let("t_p_sockaddr_in", builder.field(builder.use("uv"), "p_sockaddr_in")))
-    top.append(builder.let("t_p_addrinfo", builder.field(builder.use("uv"), "p_addrinfo")))
+    top.append(builder.let("t_p_uv_buf", builder.field(builder.use("uv"), "pointer_uv_buf")))
+    top.append(builder.let("t_p_sockaddr_in", builder.field(builder.use("uv"), "pointer_sockaddr_in")))
+    top.append(builder.let("t_p_addrinfo", builder.field(builder.use("uv"), "pointer_addrinfo")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     # `getsockname`'s out-parameters, a stack local: the length (first: its address is the struct's), then a block
     # any socket address fits
@@ -772,13 +778,13 @@ def module(builder):
             builder.call(kit.function_of(use("cancel"), "cancel_function_type"), use("operation")),
         ),
     )
-    owned("op", "t_p_op", call("executor_operation_release", use("self")))
+    owned("operation", "t_p_op", call("executor_operation_release", use("self")))
     kit.dependency(
         top,
         "executor_timeout",
         ["operation", "milliseconds"],
-        ["op_type", "t_u64"],
-        "op_type",
+        ["operation_type", "t_u64"],
+        "operation_type",
         call("executor_operation_arm", raw(use("operation")), use("milliseconds")),
         kit.return_(builder.call(builder.field(use("operation"), "move"), builder.tuple())),
     )
@@ -786,7 +792,7 @@ def module(builder):
         top,
         "executor_operation_ready",
         ["borrowed_operation"],
-        ["op_ref"],
+        ["operation_ref"],
         "t_i1",
         kit.return_(call("executor_operation_done", raw(use("borrowed_operation")))),
     )
@@ -794,7 +800,7 @@ def module(builder):
         top,
         "executor_operation_take_ref",
         ["borrowed_operation"],
-        ["op_ref"],
+        ["operation_ref"],
         "t_i64",
         kit.return_(call("executor_operation_take", raw(use("borrowed_operation")))),
     )
@@ -812,7 +818,7 @@ def module(builder):
     )
 
     def own_op(operation):
-        return builder.module_builder.as_(operation, kit.lower_use("own_op"))
+        return builder.module_builder.as_(operation, kit.lower_use("own_operation"))
 
     # A buffer is vec-llvm.atz's byte vec: every range into it is checked against its length. The executor reaches
     # its bytes through the vec's handle (a borrow's under value, `raw`), never past the call that borrows it but for
@@ -953,7 +959,7 @@ def module(builder):
             name,
             parameters,
             parameter_types,
-            "op_type",
+            "operation_type",
             let("operation", call("executor_operation_new", uv_call("uv_handle_size", uv_constant(kind)))),
             let("handle", operation_field(use("operation"), "request")),
             # a handle that does not initialize (a signal's pipe: no descriptor) never starts: the operation fails
@@ -1172,7 +1178,7 @@ def module(builder):
         "executor_signal_next",
         ["borrowed_watch"],
         ["signal_watch_ref"],
-        "op_type",
+        "operation_type",
         let("watch", raw(use("borrowed_watch"))),
         let("operation", call("executor_operation_new", kit.number(0, "t_usize"))),
         kit.if_(
@@ -1318,7 +1324,7 @@ def module(builder):
         "executor_write",
         ["borrowed_stream", "borrowed_buffer", "at", "length"],
         ["stream_ref", "buffer_ref", "t_usize", "t_usize"],
-        "op_type",
+        "operation_type",
         kit.return_(
             own_op(
                 call(
@@ -1339,7 +1345,7 @@ def module(builder):
         "executor_write_gather",
         ["borrowed_stream", "spans"],
         ["stream_ref", "spans_type"],
-        "op_type",
+        "operation_type",
         let("handle", stream(raw(use("borrowed_stream")), "handle")),
         let("count", kit.number(builder.field(use("spans"), "len"), "t_usize")),
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
@@ -1553,7 +1559,7 @@ def module(builder):
         "executor_stdout_raw",
         ["data", "length"],
         ["t_pu8", "t_usize"],
-        "op_type",
+        "operation_type",
         kit.set(state("out_callback"), kit.function_pointer("executor_on_stdout")),
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_fs")))),
         *copied(use("data"), use("length")),
@@ -1579,7 +1585,7 @@ def module(builder):
         "executor_stdout_write",
         ["borrowed_buffer", "at", "length"],
         ["buffer_ref", "t_usize", "t_usize"],
-        "op_type",
+        "operation_type",
         kit.return_(
             call("executor_stdout_raw", span(raw(use("borrowed_buffer")), use("at"), use("length")), use("length"))
         ),
@@ -1605,7 +1611,7 @@ def module(builder):
         "executor_write_own",
         ["borrowed_stream", "buffer", "length"],
         ["stream_ref", "buffer_type", "t_usize"],
-        "op_type",
+        "operation_type",
         let(
             "forgotten_buffer",
             target_mb.sys_forget(builder, use("buffer"), kit.lower_field("destructor", "forget_key")),
@@ -1637,7 +1643,7 @@ def module(builder):
         "executor_shutdown",
         ["borrowed_stream"],
         ["stream_ref"],
-        "op_type",
+        "operation_type",
         let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_shutdown")))),
         uv_call(
             "uv_req_set_data",
@@ -2024,7 +2030,7 @@ def module(builder):
 
     def taken(name, union_name, variant, payload, pointer_type, adopt, release_untaken):
         """The operation `name` whose result waits in the operation (`operation.context`, a pointer) until taken: the
-        union `union_name` (`variant` holding the owned result, `payload` its type; `err` the status), the owned
+        union `union_name` (`variant` holding the owned result, `payload` its type; `error` the status), the owned
         operation type `<name>_type` (released untaken, `release_untaken(pointer)` lets the result go),
         `executor_<name>_ready` and `executor_<name>_take` (the result cast to `pointer_type` and adopted as `adopt`,
         once)."""
@@ -2033,7 +2039,7 @@ def module(builder):
                 union_name + "_declaration",
                 builder.call(
                     builder.field(builder.use("union"), "declare"),
-                    builder.tuple(builder.string(variant), builder.string("err")),
+                    builder.tuple(builder.string(variant), builder.string("error")),
                 ),
             )
         )
@@ -2046,14 +2052,14 @@ def module(builder):
                         entry("union", builder.field(builder.use(union_name + "_declaration"), "raw")),
                         entry(
                             "payloads",
-                            builder.record(entry(variant, builder.use(payload)), entry("err", builder.use("t_i32"))),
+                            builder.record(entry(variant, builder.use(payload)), entry("error", builder.use("t_i32"))),
                         ),
                     ),
                 ),
             )
         )
         top.append(builder.let(union_name + "_type", builder.field(builder.use(union_name), "type")))
-        for variant_name in [variant, "err"]:
+        for variant_name in [variant, "error"]:
             top.append(
                 builder.let(
                     f"{union_name}_{variant_name}",
@@ -2105,7 +2111,7 @@ def module(builder):
             ),
             kit.return_(
                 builder.call(
-                    kit.lower_use(union_name + "_err"),
+                    kit.lower_use(union_name + "_error"),
                     kit.wrap(call("executor_operation_take", use("operation")), "t_i32"),
                 )
             ),
@@ -2353,7 +2359,7 @@ def module(builder):
             "uv_fs_fstat", loop(), operation_field(use("operation"), "request"), descriptor(), callback
         ),
         callback="executor_on_fs_stat",
-        owns="op",
+        owns="operation",
         file="file",
     )
     file_system_dependency(
@@ -2394,7 +2400,7 @@ def module(builder):
         ),
         before=copied(span(raw(use("borrowed_buffer")), use("at"), use("length")), use("length"))
         + buffer_auxiliary(kit.cast(use("copy"), "t_pu8"), use("length")),
-        owns="op",
+        owns="operation",
         file="file",
     )
     file_system_dependency(
@@ -2474,7 +2480,7 @@ def module(builder):
     taken(
         "resolve",
         "resolved",
-        "addrs",
+        "addresses",
         "addresses_type",
         "t_pointer_void",
         "own_addresses",
@@ -2617,12 +2623,12 @@ def module(builder):
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes-sys.atz")))
-    underlying = {"stream": "t_p_stream", "buf": "buffer_raw", "event": "event_raw", "addrs": "t_pointer_void"}
+    underlying = {"stream": "t_p_stream", "buffer": "buffer_raw", "event": "event_raw", "addresses": "t_pointer_void"}
     borrowed = {
         "stream": "stream_ref",
-        "buf": "buffer_mut",
+        "buffer": "buffer_mut",
         "event": "event_ref",
-        "addrs": "addresses_ref",
+        "addresses": "addresses_ref",
         "text": "buffer_ref",
     }
     for name, parameters, fields, start in PENDING_FUNCTIONS:

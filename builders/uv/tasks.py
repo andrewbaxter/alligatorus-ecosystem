@@ -17,30 +17,30 @@ REFUSALS = {
 }
 
 
-def bind_libs(builder, kit, top):
-    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
-    slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `llvm_module`)."""
+def bind_libraries(builder, kit, top):
+    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `executor`, the
+    byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
     top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
-    top.append(builder.let("ex", builder.import_local("executor", "executor-uv.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
     bind_text(builder, top)
 
 
 def bind_text(builder, top):
-    """The byte slice's constructing type as `ex_str_of`, which `Io.text_buf` reads (after `Kit.bind`)."""
-    top.append(builder.let("ex_slice", builder.import_local("slice", "slice-llvm.atz")))
+    """The byte slice's constructing type as `byte_slice_of`, which `Io.text_buffer` reads (after `Kit.bind`)."""
+    top.append(builder.let("slice_module", builder.import_local("slice", "slice-llvm.atz")))
     top.append(
         builder.let(
-            "ex_str_of",
-            builder.field(builder.call(builder.field(builder.use("ex_slice"), "type"), builder.use("t_u8")), "of"),
+            "byte_slice_of",
+            builder.field(builder.call(builder.field(builder.use("slice_module"), "type"), builder.use("t_u8")), "of"),
         )
     )
 
 
-def coro(builder, kit, top, name, parameters, function_type, body, spawned=True):
+def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=True):
     """The coroutine `name` (module `llvm_module`) over its parameter names, its type binding `function_type` and its
-    body; when `spawned`, its checked spawn (`ex.task`) as `<name>_spawn`."""
+    body; when `spawned`, its checked spawn (`executor.task`) as `<name>_spawn`."""
     top.append(
         builder.let(
             name,
@@ -60,7 +60,9 @@ def coro(builder, kit, top, name, parameters, function_type, body, spawned=True)
     )
     if spawned:
         top.append(
-            builder.let(name + "_spawn", builder.call(builder.field(builder.use("ex"), "task"), builder.use(name)))
+            builder.let(
+                name + "_spawn", builder.call(builder.field(builder.use("executor"), "task"), builder.use(name))
+            )
         )
 
 
@@ -74,11 +76,11 @@ def spawn(builder, kit, name, *arguments):
 
 def main_body(builder, kit, *statements):
     """The body of an app's `main` on the executor: `statements` in a block labeled `main` (left by `return_to("main",
-    status)`, an i32), whose values are dropped when it ends; then the executor torn down (`ex.teardown`: what
+    status)`, an i32), whose values are dropped when it ends; then the executor torn down (`executor.teardown`: what
     libuv holds released, which the heap check counts) and the status returned."""
     return builder.sequence(
         builder.let("main_status", builder.module_builder.labeled("main", builder.sequence(*statements))),
-        kit.library_call("ex", "teardown", builder.tuple()),
+        kit.library_call("executor", "teardown", builder.tuple()),
         builder.return_(builder.use("main_status")),
     )
 
@@ -90,8 +92,8 @@ class Io:
         self.builder = builder
         self.kit = kit
 
-    def ex(self, name, *arguments):
-        return self.kit.library_call("ex", name, *arguments)
+    def executor_call(self, name, *arguments):
+        return self.kit.library_call("executor", name, *arguments)
 
     def _await(self, ready, take, pending):
         builder = self.builder
@@ -103,122 +105,129 @@ class Io:
             pending,
         )
 
-    def await_op(self, op):
-        """Awaits an owned operation (an `ex.op`: `sleep`, `write`, ...; a temporary, or a binding's `.move()`): its
-        i64 result."""
+    def await_operation(self, operation):
+        """Awaits an owned operation (an `executor.operation`: `sleep`, `write`, ...; a temporary, or a binding's
+        `.move()`): its i64 result."""
         kit = self.kit
-        return self._await(kit.lower_field("ex", "op_ready"), kit.lower_field("ex", "op_take"), op)
+        return self._await(
+            kit.lower_field("executor", "operation_ready"), kit.lower_field("executor", "operation_take"), operation
+        )
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
         `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
         kit = self.kit
-        return self._await(kit.lower_field("ex", name + "_ready"), kit.lower_field("ex", name + "_take"), pending)
+        return self._await(
+            kit.lower_field("executor", name + "_ready"), kit.lower_field("executor", name + "_take"), pending
+        )
 
     def span(self, pointer, length):
-        """The `length` (usize) bytes at `pointer` (a `ptr(u8)`) as a byte slice (`ex.span`; the module binds
-        `ex_str_of`, `bind_text`)."""
+        """The `length` (usize) bytes at `pointer` (a `ptr(u8)`) as a byte slice (`executor.span`; the module binds
+        `byte_slice_of`, `bind_text`)."""
         builder = self.builder
-        return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lower_use("ex_str_of"))
+        return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lower_use("byte_slice_of"))
 
     def append(self, buffer, pointer, length):
         """Statement: the `length` bytes at `pointer` pushed onto the byte vec `buffer`."""
         return self.kit.call_method(buffer, "extend", self.span(pointer, length))
 
     def bytes_of(self, pointer, length):
-        """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `length` (usize) bytes at `pointer` (a
-        `ptr(u8)`)."""
+        """A new owned byte vec (an `executor.buffer`: the byte vec text is) of the `length` (usize) bytes at `pointer`
+        (a `ptr(u8)`)."""
         builder = self.builder
         kit = self.kit
         return builder.module_builder.labeled(
-            "__tb",
+            "__text_buffer",
             builder.sequence(
-                builder.let("__tb_b", self.ex("buf_new", kit.number(0, "t_usize"))),
-                self.append(builder.use("__tb_b"), pointer, length),
+                builder.let("__text_buffer_bytes", self.executor_call("buffer_new", kit.number(0, "t_usize"))),
+                self.append(builder.use("__text_buffer_bytes"), pointer, length),
                 builder.module_builder.return_to(
-                    "__tb", builder.call(builder.field(builder.use("__tb_b"), "move"), builder.tuple())
+                    "__text_buffer",
+                    builder.call(builder.field(builder.use("__text_buffer_bytes"), "move"), builder.tuple()),
                 ),
             ),
         )
 
-    def text_buf(self, text):
+    def text_buffer(self, text):
         """A new owned byte vec holding the bytes of the text dependency `text` (no NUL)."""
         kit = self.kit
         return self.bytes_of(kit.c_string(text), kit.c_string_length(text))
 
     def count(self, outcome):
         """The outcome (an i64) of a read or write that completed as a byte count, as a `usize` length
-        (`ex.count`: a negative outcome traps, so check for errors first)."""
-        return self.ex("count", outcome)
+        (`executor.count`: a negative outcome traps, so check for errors first)."""
+        return self.executor_call("count", outcome)
 
     def event_wait(self, event):
-        """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
-        return self.await_pending("event_wait", self.ex("event_wait", event))
+        """Waits for `event` (an `executor.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
+        return self.await_pending("event_wait", self.executor_call("event_wait", event))
 
     def open(self, path, flags, mode):
-        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `err` `uv.e_inval`): an `ex.opened`
-        union, `file` the owned file or `err` the status."""
+        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `error` `uv.e_inval`): an
+        `executor.opened` union, `file` the owned file or `error` the status."""
         kit = self.kit
         return self._await(
-            kit.lower_field("ex", "fs_open_ready"),
-            kit.lower_field("ex", "fs_open_take"),
-            self.ex("fs_open", path, flags, mode),
+            kit.lower_field("executor", "fs_open_ready"),
+            kit.lower_field("executor", "fs_open_take"),
+            self.executor_call("fs_open", path, flags, mode),
         )
 
     def resolve(self, host, port, milliseconds):
-        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `err`
-        `uv.e_inval`) and `port` (a u16) within `milliseconds` milliseconds: an `ex.resolved` union, `addrs` the owned
-        address list or `err` the status (`uv.e_timedout` past the deadline)."""
+        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `error`
+        `uv.e_inval`) and `port` (a u16) within `milliseconds` milliseconds: an `executor.resolved` union, `addresses`
+        the owned address list or `error` the status (`uv.e_timedout` past the deadline)."""
         kit = self.kit
         return self._await(
-            kit.lower_field("ex", "resolve_ready"),
-            kit.lower_field("ex", "resolve_take"),
-            self.ex("resolve", host, port, milliseconds),
+            kit.lower_field("executor", "resolve_ready"),
+            kit.lower_field("executor", "resolve_take"),
+            self.executor_call("resolve", host, port, milliseconds),
         )
 
     def tcp_connect(self, stream, addresses, i, milliseconds):
-        """Connects the fresh TCP `stream` to address `i` of `addresses` (an `ex.addrs`) within `milliseconds`
+        """Connects the fresh TCP `stream` to address `i` of `addresses` (an `executor.addresses`) within `milliseconds`
         milliseconds: 0, `uv.e_timedout` or an error."""
-        return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addresses, i, milliseconds))
+        return self.await_pending("tcp_connect", self.executor_call("tcp_connect", stream, addresses, i, milliseconds))
 
     def read(self, stream, buffer, at, length):
-        """Reads up to `length` bytes from `stream` into `buffer` (an `ex.buf`) at `at` (both usize): the byte count,
-        `uv.e_eof` or an error."""
-        return self.await_pending("read", self.ex("read", stream, buffer, at, length))
+        """Reads up to `length` bytes from `stream` into `buffer` (an `executor.buffer`) at `at` (both usize): the byte
+        count, `uv.e_eof` or an error."""
+        return self.await_pending("read", self.executor_call("read", stream, buffer, at, length))
 
     def read_within(self, stream, buffer, at, length, milliseconds):
         """`read`, or `uv.e_timedout` after `milliseconds` milliseconds."""
-        return self.await_pending("read_within", self.ex("read_within", stream, buffer, at, length, milliseconds))
+        return self.await_pending(
+            "read_within", self.executor_call("read_within", stream, buffer, at, length, milliseconds)
+        )
 
     def accept(self, listener, client):
         """Accepts a connection of `listener` into `client` (a fresh stream): 0 or an error."""
-        return self.await_pending("accept", self.ex("accept", listener, client))
+        return self.await_pending("accept", self.executor_call("accept", listener, client))
 
     def file_status(self, file):
-        return self.await_op(self.ex("fs_fstat", file))
+        return self.await_operation(self.executor_call("fs_fstat", file))
 
     def file_write(self, file, buffer, at, length, offset):
-        """Writes `length` bytes of `buffer` (an `ex.buf`) from `at` to `file` at `offset` (awaited)."""
-        return self.await_op(self.ex("fs_write", file, buffer, at, length, offset))
+        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to `file` at `offset` (awaited)."""
+        return self.await_operation(self.executor_call("fs_write", file, buffer, at, length, offset))
 
     def file_read(self, file, buffer, at, length, offset):
-        return self.await_pending("fs_read", self.ex("fs_read", file, buffer, at, length, offset))
+        return self.await_pending("fs_read", self.executor_call("fs_read", file, buffer, at, length, offset))
 
     def real_path(self, path, buffer):
         """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buffer`
         (which must hold it with its NUL): its length or an error."""
-        return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buffer))
+        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", path, buffer))
 
     def stdout_write(self, buffer, at, length):
-        """Writes `length` bytes of `buffer` (an `ex.buf`) from `at` to stdout (awaited)."""
-        return self.await_op(self.ex("stdout_write", buffer, at, length))
+        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to stdout (awaited)."""
+        return self.await_operation(self.executor_call("stdout_write", buffer, at, length))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""
         builder = self.builder
         kit = self.kit
         return builder.sequence(
-            builder.let("__printed", self.text_buf(text)),
+            builder.let("__printed", self.text_buffer(text)),
             self.stdout_write(
                 builder.use("__printed"), kit.number(0, "t_usize"), kit.number(kit.c_string_length(text), "t_usize")
             ),
@@ -334,7 +343,7 @@ class Http:
 
     def text(self, name):
         """A new owned byte vec of the text dependency `name` (no NUL)."""
-        return self.io.text_buf(name)
+        return self.io.text_buffer(name)
 
     def decimal(self, number):
         """A new owned byte vec of the decimal digits of `number` (a u64)."""

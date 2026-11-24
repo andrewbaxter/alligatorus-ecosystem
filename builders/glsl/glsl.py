@@ -4852,7 +4852,7 @@ def _declaration_functions(builder, out):
             builder.entry(
                 name,
                 (
-                    builder.call_method(argument(builder, name), "m", builder.tuple())
+                    builder.call_method(argument(builder, name), "module", builder.tuple())
                     if name == "module"
                     else argument(builder, name)
                 ),
@@ -5612,9 +5612,9 @@ def module(builder):
     core_statements.append(builder.finish(builder.use("definer")))
     definitions = []
     definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
-    definitions.append(builder.entry("mod_t", object_type(builder, "glsl_module")))
+    definitions.append(builder.entry("module_type", object_type(builder, "glsl_module")))
     definitions.append(builder.entry("function", builder.use("core_function")))
-    definitions.append(builder.entry("desc", builder.use("core_description")))
+    definitions.append(builder.entry("description", builder.use("core_description")))
     definitions.append(builder.entry("struct", builder.use("core_struct")))
     definitions.append(builder.entry("field_type", object_type(builder, "glsl_block_field")))
     definitions.append(builder.entry("field_new", builder.field(builder.use("glsl_block_field"), "new")))
@@ -5695,7 +5695,8 @@ def module(builder):
     host_statements.append(builder.let("module_object", builder.define_object(builder.use("definer"), "glsl module")))
     host_statements.append(
         builder.object_implementation(
-            builder.use("module_object"), builder.record(builder.entry("m", builder.field(builder.use("k"), "mod_t")))
+            builder.use("module_object"),
+            builder.record(builder.entry("module", builder.field(builder.use("k"), "module_type"))),
         )
     )
     host_statements.append(
@@ -5705,17 +5706,17 @@ def module(builder):
             builder.tuple(),
             builder.option_type_some(_render_type(builder)),
             builder.module_builder.option_none_type(),
-            builder.stage(builder.call_method(inner_field(builder, "m"), "render", builder.tuple())),
+            builder.stage(builder.call_method(inner_field(builder, "module"), "render", builder.tuple())),
         )
     )
     host_statements.append(
         builder.method_implementation(
             builder.use("module_object"),
-            "m",
+            "module",
             builder.tuple(),
-            builder.option_type_some(builder.field(builder.use("k"), "mod_t")),
+            builder.option_type_some(builder.field(builder.use("k"), "module_type")),
             builder.module_builder.option_none_type(),
-            builder.stage(inner_field(builder, "m")),
+            builder.stage(inner_field(builder, "module")),
         ),
     )
     host_statements.append(
@@ -5725,7 +5726,7 @@ def module(builder):
             string_type(builder),
             builder.option_type_none(),
             builder.module_builder.option_none_type(),
-            builder.stage(builder.call_method(inner_field(builder, "m"), "declaration_text", builder.use("arg"))),
+            builder.stage(builder.call_method(inner_field(builder, "module"), "declaration_text", builder.use("arg"))),
         )
     )
     _declaration_functions(builder, host_statements)
@@ -5741,7 +5742,9 @@ def module(builder):
                     builder,
                     "module_object",
                     builder.record(
-                        builder.entry("m", builder.call(builder.field(builder.lower_use("k"), "new"), builder.tuple()))
+                        builder.entry(
+                            "module", builder.call(builder.field(builder.lower_use("k"), "new"), builder.tuple())
+                        )
                     ),
                 )
             ),
@@ -5750,8 +5753,8 @@ def module(builder):
     host_statements.append(builder.finish(builder.use("definer")))
     host_definitions = []
     host_definitions.append(builder.entry("new", builder.field(builder.use("glsl_new_definition"), "func")))
-    host_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
-    for name in ["function", "desc", "struct", "field_type", "field_new"]:
+    host_definitions.append(builder.entry("module_type", builder.field(builder.use("module_object"), "type")))
+    for name in ["function", "description", "struct", "field_type", "field_new"]:
         host_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
@@ -5763,9 +5766,9 @@ def module(builder):
     exports = []
     for name in [
         "new",
-        "mod_t",
+        "module_type",
         "function",
-        "desc",
+        "description",
         "struct",
         "field_type",
         "field_new",

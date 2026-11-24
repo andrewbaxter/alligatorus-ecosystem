@@ -50,7 +50,7 @@ def module(
         *definitions,
     ]
     function_fields = [
-        entry("module", builder.field(builder.use("llvm"), "mod_t")),
+        entry("module", builder.field(builder.use("llvm"), "module_type")),
         entry("parameters", builder.list_type(string_type(builder))),
         entry("type", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),

@@ -213,7 +213,7 @@ def _formats_functions(builder, functions):
         builder.sequence(builder.return_(functions.call("crc32", context))),
     )
     # labels: the array ends with the End label
-    label_type = builder.call_method(builder.use("graph_labels"), "type", builder.use("labels_h_Label"))
+    label_type = builder.call_method(builder.use("graph_labels"), "type", builder.use("labels_handle_Label"))
     functions.late_function(
         "labels",
         "labels_is_end",
@@ -811,9 +811,9 @@ def setup(builder, functions):
     schema, the set is finished after the last schema and before the codecs are built. Yields (statements,
     mirrors)."""
     block = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
         builder.let("definer", builder.define()),
         builder.option_type_let(),
@@ -828,7 +828,7 @@ def setup(builder, functions):
         block.append(
             builder.let(
                 "graph_" + name,
-                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_m")),
+                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_model")),
             )
         )
         block += functions.late.get(name, [])
@@ -843,7 +843,7 @@ def setup(builder, functions):
                 builder.call(
                     builder.field(builder.use("inarybay_dynamic"), "build"),
                     builder.record(
-                        entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))
+                        entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))
                     ),
                 ),
             )

@@ -2992,7 +2992,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         "coroutine_function",
         body(
             builder,
-            builder.let("m", builder.call_method(argument(builder, "module"), "m", builder.tuple())),
+            builder.let("m", builder.call_method(argument(builder, "module"), "module", builder.tuple())),
             # the coroutine's functions compile into a builder of their own; the units join the module's
             builder.let("child_identity", builder.call(builder.eval_builtin("fresh_unique"), builder.tuple())),
             builder.let("child_builder", builder.call_method(llvm_module, "child", builder.use("child_identity"))),

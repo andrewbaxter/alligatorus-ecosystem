@@ -24,7 +24,7 @@ from .inarybay_dyn_code import (
     tuple_code_value,
 )
 from .inarybay_dyn_gen import dynamic_call, cell_get, cell_set, codec_spec, throw
-from .gen import by_constant_value, cf_impl
+from .gen import by_constant_value, constant_function_implementation
 from .iby_snip import (
     constant_call,
     snippet,
@@ -679,7 +679,7 @@ def read_node(builder, library, top):
             ),
         ),
     ]
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_read_node",
@@ -1786,7 +1786,7 @@ def write_node(builder, library, top):
             ),
         ),
     ]
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_write_node",
@@ -2363,7 +2363,7 @@ def stream_node(builder, library, top):
             ),
         ),
     ]
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_stream_node",
@@ -2464,7 +2464,7 @@ def function_arguments(builder, library, top):
             graft(builder, state_use),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_arguments",
@@ -2580,7 +2580,7 @@ def function_arguments(builder, library, top):
     )
     result = graft(builder, builder.use("result"))
     state = graft(builder, state_use)
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_results",

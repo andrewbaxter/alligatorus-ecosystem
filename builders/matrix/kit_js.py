@@ -5,8 +5,8 @@ are function dependencies (`function_declare`, then `function_implementation`), 
 themselves. A struct is a `js.record` (a record literal converts to it), declared first and given its fields by
 `js.record_implementation` (so an option of it, or a struct holding that option, can name it before), a union a
 `js.tagged` with a `js.variant` constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a
-`js.object` with methods (its operand value a `js.method_ref` per method), an implementation a `js.impl` (its operand
-value the `js.impl_new` constructor)."""
+`js.object` with methods (its operand value a `js.method_reference` per method), an implementation a `js.implementation`
+(its operand value the `js.implementation_new` constructor)."""
 
 from . import keys
 
@@ -87,7 +87,7 @@ def _declaration(builder, out, declaration, top_body):
             builder.call(
                 builder.field(builder.use("js"), "record_implementation"),
                 builder.record(
-                    builder.entry("rec", builder.use("declaration_type_" + key)), builder.entry("fields", fields)
+                    builder.entry("record", builder.use("declaration_type_" + key)), builder.entry("fields", fields)
                 ),
             )
         )
@@ -156,7 +156,7 @@ def _declaration(builder, out, declaration, top_body):
             builder.entry(
                 name,
                 builder.call(
-                    builder.field(builder.use("js"), "method_ref"),
+                    builder.field(builder.use("js"), "method_reference"),
                     builder.record(
                         builder.entry("object", builder.use("declaration_type_" + key)),
                         builder.entry("name", builder.string(name)),
@@ -167,8 +167,8 @@ def _declaration(builder, out, declaration, top_body):
         ]
         out.append(builder.let("declaration_" + key, builder.record(*references)))
     elif declaration.kind == "implementation":
-        # a js.impl of the interface, each method's body the case's method body (over `inner`); the operand value holds
-        # the constructor
+        # a js.implementation of the interface, each method's body the case's method body (over `inner`); the operand
+        # value holds the constructor
         inner = declaration.inner(top_body)
         implementations = [
             builder.entry(
@@ -184,7 +184,7 @@ def _declaration(builder, out, declaration, top_body):
             builder.let(
                 "declaration_type_" + key,
                 builder.call(
-                    builder.field(builder.use("js"), "impl"),
+                    builder.field(builder.use("js"), "implementation"),
                     builder.record(
                         builder.entry("name", builder.string(key)),
                         builder.entry("object", builder.use("declaration_type_" + declaration.interface)),
@@ -195,7 +195,7 @@ def _declaration(builder, out, declaration, top_body):
             )
         )
         constructor = builder.call(
-            builder.field(builder.use("js"), "impl_new"),
+            builder.field(builder.use("js"), "implementation_new"),
             builder.record(builder.entry("type", builder.use("declaration_type_" + key))),
         )
         out.append(builder.let("declaration_" + key, builder.record(builder.entry("new", constructor))))

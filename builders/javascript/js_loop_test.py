@@ -4,7 +4,7 @@ the outer block, and a function returning from inside a loop (tests/javascript/j
 loops count in the module variables `counter` and `outer_count`."""
 
 from .. import target_mb
-from .js_test_mb import log_num as _log
+from .js_test_mb import log_number as _log
 
 
 def _bytes_type(builder):
@@ -43,7 +43,7 @@ def module(builder):
     string = builder.field(builder.use("js"), "string")
     for name, js_name, type_ in [
         ("log", "console.log", _function_type(builder, [string], builder.field(builder.use("js"), "void"))),
-        ("str", "String", _function_type(builder, [number], string)),
+        ("to_string", "String", _function_type(builder, [number], string)),
     ]:
         top.append(
             builder.let(

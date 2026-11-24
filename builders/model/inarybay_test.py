@@ -6,19 +6,21 @@ from . import iby_mirror, inarybay, inarybay_cases, themodel
 
 def module(builder):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
     ]
     for name, build in inarybay_cases.CASES.items():
         mirror = iby_mirror.Mirror(builder, name)
         top += mirror.run(build)
-        top.append(builder.call(builder.field(builder.use("ib"), "validate_schema"), builder.use(name + "_s")))
+        top.append(
+            builder.call(builder.field(builder.use("inarybay"), "validate_schema"), builder.use(name + "_schema"))
+        )
         top.append(
             builder.call(
                 builder.module_builder.log(),
                 builder.concatenate(
                     builder.string(name + ":\n"),
-                    builder.call(builder.field(builder.use("ib"), "schema_text"), builder.use(name + "_s")),
+                    builder.call(builder.field(builder.use("inarybay"), "schema_text"), builder.use(name + "_schema")),
                 ),
             )
         )

@@ -344,7 +344,7 @@ def module(builder):
                     builder.let(
                         "description",
                         builder.call(
-                            builder.lower(builder.field(builder.use("glsl"), "desc")),
+                            builder.lower(builder.field(builder.use("glsl"), "description")),
                             builder.record(
                                 builder.entry("xx", argument(builder, "xx")),
                                 builder.entry("type", builder.use("field_type")),
@@ -855,7 +855,7 @@ def module(builder):
         top,
         "llvm_block",
         builder.record(
-            builder.entry("module", builder.field(builder.use("llvm"), "mod_t")),
+            builder.entry("module", builder.field(builder.use("llvm"), "module_type")),
             builder.entry("name", string_type(builder)),
             builder.entry("fields", builder.list_type(pair_type)),
         ),
@@ -875,7 +875,7 @@ def module(builder):
                     builder.entry(
                         "xx",
                         builder.call_method(
-                            builder.call_method(argument(builder, "module"), "m", builder.tuple()),
+                            builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                             "xx",
                             builder.tuple(),
                         ),
@@ -927,7 +927,7 @@ def module(builder):
         top,
         "glsl_block",
         builder.record(
-            builder.entry("module", builder.field(builder.use("glsl"), "mod_t")),
+            builder.entry("module", builder.field(builder.use("glsl"), "module_type")),
             builder.entry("name", string_type(builder)),
             builder.entry("fields", builder.list_type(pair_type)),
         ),

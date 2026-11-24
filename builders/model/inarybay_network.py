@@ -4,7 +4,7 @@ the schema refers to them (see inarybay_network_test.py: a name starting with th
 that schema's model types). The crate's `boxed` (a Rust `Box` for recursive types) has no counterpart: the inner
 port is connected directly (a model's named refs are already indirect)."""
 
-from .inarybay_formats import BIG, bits_u8, flag, length16_string, length_string, uint
+from .inarybay_formats import BIG, bits_u8, flag, length16_string, length_string, unsigned_integer
 
 
 def signed_int(mirror, scope, id_, byte_count):
@@ -16,7 +16,7 @@ def signed_int(mirror, scope, id_, byte_count):
 
 def length8_bytes(mirror, scope, id_):
     """A u8 length prefix and raw bytes."""
-    length = uint(mirror, scope, f"{id_}_len", 1)
+    length = unsigned_integer(mirror, scope, f"{id_}_len", 1)
     bytes_node = scope.serial().dynamic_bytes(id_)
     mirror.connect(length, bytes_node.len())
     return bytes_node.output()
@@ -24,7 +24,7 @@ def length8_bytes(mirror, scope, id_):
 
 def length16_bytes(mirror, scope, id_):
     """A u16 big endian length prefix and raw bytes."""
-    length = uint(mirror, scope, f"{id_}_len", 2)
+    length = unsigned_integer(mirror, scope, f"{id_}_len", 2)
     bytes_node = scope.serial().dynamic_bytes(id_)
     mirror.connect(length, bytes_node.len())
     return bytes_node.output()
@@ -50,7 +50,7 @@ def struct_variant(enum_node, id_, variant, tag):
 def u16_list(mirror, scope, id_):
     """Big endian u16s filling the rest of the (sized) scope."""
     array, element = scope.serial().remaining_array(id_)
-    element.rust_root(uint(mirror, element, f"{id_}_v", 2))
+    element.rust_root(unsigned_integer(mirror, element, f"{id_}_v", 2))
     return array.output()
 
 
@@ -95,7 +95,7 @@ def _ethernet(mirror):
     scope, object_node = _layer(mirror, "ethernet", "EthernetFrame")
     mirror.connect(scope.serial().fixed_range("dst", 6).port(), object_node.field("dst"))
     mirror.connect(scope.serial().fixed_range("src", 6).port(), object_node.field("src"))
-    mirror.connect(uint(mirror, scope, "ethertype", 2), object_node.field("ethertype"))
+    mirror.connect(unsigned_integer(mirror, scope, "ethertype", 2), object_node.field("ethertype"))
     _payload(mirror, scope, object_node, "payload")
 
 
@@ -108,7 +108,7 @@ def _vlan(mirror):
     mirror.connect(flag(mirror, scope, "dei", tci.sub(0, 1)), object_node.field("dei"))
     # 12 bits crossing the byte boundary
     mirror.connect(bits_u8(mirror, scope, "vid", tci.sub(1, 4)), object_node.field("vid"))
-    mirror.connect(uint(mirror, scope, "ethertype", 2), object_node.field("ethertype"))
+    mirror.connect(unsigned_integer(mirror, scope, "ethertype", 2), object_node.field("ethertype"))
     _payload(mirror, scope, object_node, "payload")
 
 
@@ -123,8 +123,8 @@ def _ipv4(mirror):
     byte_1 = serial.fixed_range("ip4_b1", 1).msb_first()
     mirror.connect(bits_u8(mirror, layer_scope, "ip4_dscp", byte_1.sub(0, 6)), object_node.field("dscp"))
     mirror.connect(bits_u8(mirror, layer_scope, "ip4_ecn", byte_1.sub(0, 2)), object_node.field("ecn"))
-    total_length = uint(mirror, layer_scope, "ip4_total_len", 2)
-    mirror.connect(uint(mirror, layer_scope, "ip4_ident", 2), object_node.field("ident"))
+    total_length = unsigned_integer(mirror, layer_scope, "ip4_total_len", 2)
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip4_ident", 2), object_node.field("ident"))
     flags_fragment = serial.fixed_range("ip4_ff", 2).msb_first()
     mirror.connect(flag(mirror, layer_scope, "ip4_evil", flags_fragment.sub(0, 1)), object_node.field("reserved_flag"))
     mirror.connect(flag(mirror, layer_scope, "ip4_df", flags_fragment.sub(0, 1)), object_node.field("dont_fragment"))
@@ -132,9 +132,9 @@ def _ipv4(mirror):
     mirror.connect(
         bits_u8(mirror, layer_scope, "ip4_frag", flags_fragment.sub(1, 5)), object_node.field("fragment_offset")
     )
-    mirror.connect(uint(mirror, layer_scope, "ip4_ttl", 1), object_node.field("ttl"))
-    mirror.connect(uint(mirror, layer_scope, "ip4_protocol", 1), object_node.field("protocol"))
-    mirror.connect(uint(mirror, layer_scope, "ip4_checksum", 2), object_node.field("checksum"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip4_ttl", 1), object_node.field("ttl"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip4_protocol", 1), object_node.field("protocol"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip4_checksum", 2), object_node.field("checksum"))
     mirror.connect(serial.fixed_range("ip4_src", 4).port(), object_node.field("src"))
     mirror.connect(serial.fixed_range("ip4_dst", 4).port(), object_node.field("dst"))
     options_length = header_words_to_options(mirror, layer_scope, "ip4_opts_len", ihl)
@@ -160,9 +160,9 @@ def _ipv6(mirror):
     # 8 and 20 bit fields that don't start on byte boundaries
     mirror.connect(bits_u8(mirror, layer_scope, "ip6_tc", bytes_node.sub(1, 0)), object_node.field("traffic_class"))
     mirror.connect(bits_u8(mirror, layer_scope, "ip6_flow", bytes_node.sub(2, 4)), object_node.field("flow_label"))
-    payload_length = uint(mirror, layer_scope, "ip6_payload_len", 2)
-    mirror.connect(uint(mirror, layer_scope, "ip6_next_header", 1), object_node.field("next_header"))
-    mirror.connect(uint(mirror, layer_scope, "ip6_hop_limit", 1), object_node.field("hop_limit"))
+    payload_length = unsigned_integer(mirror, layer_scope, "ip6_payload_len", 2)
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip6_next_header", 1), object_node.field("next_header"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "ip6_hop_limit", 1), object_node.field("hop_limit"))
     mirror.connect(serial.fixed_range("ip6_src", 16).port(), object_node.field("src"))
     mirror.connect(serial.fixed_range("ip6_dst", 16).port(), object_node.field("dst"))
     _sized_payload(mirror, layer_scope, object_node, "ip6_payload", payload_length)
@@ -173,11 +173,11 @@ def _arp(mirror):
     """An ARP message (ethertype 0x0806) and any bytes after it."""
     layer_scope, object_node = _layer(mirror, "arp", "Arp")
     serial = layer_scope.serial()
-    mirror.connect(uint(mirror, layer_scope, "arp_htype", 2), object_node.field("htype"))
-    mirror.connect(uint(mirror, layer_scope, "arp_ptype", 2), object_node.field("ptype"))
-    hardware_length = uint(mirror, layer_scope, "arp_hlen", 1)
-    protocol_length = uint(mirror, layer_scope, "arp_plen", 1)
-    mirror.connect(uint(mirror, layer_scope, "arp_oper", 2), object_node.field("oper"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "arp_htype", 2), object_node.field("htype"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "arp_ptype", 2), object_node.field("ptype"))
+    hardware_length = unsigned_integer(mirror, layer_scope, "arp_hlen", 1)
+    protocol_length = unsigned_integer(mirror, layer_scope, "arp_plen", 1)
+    mirror.connect(unsigned_integer(mirror, layer_scope, "arp_oper", 2), object_node.field("oper"))
     # each length drives two address fields; when writing, the two must agree
     for id_, length in [
         ("sender_hw", hardware_length),
@@ -194,10 +194,10 @@ def _arp(mirror):
 def _udp(mirror):
     """A UDP datagram (IP protocol 17): ports, checksum, the payload (the length less the 8 byte header)."""
     layer_scope, object_node = _layer(mirror, "udp", "Udp")
-    mirror.connect(uint(mirror, layer_scope, "udp_src", 2), object_node.field("src_port"))
-    mirror.connect(uint(mirror, layer_scope, "udp_dst", 2), object_node.field("dst_port"))
-    length = uint(mirror, layer_scope, "udp_len", 2)
-    mirror.connect(uint(mirror, layer_scope, "udp_checksum", 2), object_node.field("checksum"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "udp_src", 2), object_node.field("src_port"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "udp_dst", 2), object_node.field("dst_port"))
+    length = unsigned_integer(mirror, layer_scope, "udp_len", 2)
+    mirror.connect(unsigned_integer(mirror, layer_scope, "udp_checksum", 2), object_node.field("checksum"))
     _sized_payload(mirror, layer_scope, object_node, "udp_data", minus8(mirror, layer_scope, "udp_data_len", length))
 
 
@@ -205,17 +205,17 @@ def _tcp(mirror):
     """A TCP segment (IP protocol 6): the header, its options (sized by the data offset), the payload."""
     layer_scope, object_node = _layer(mirror, "tcp", "Tcp")
     serial = layer_scope.serial()
-    mirror.connect(uint(mirror, layer_scope, "tcp_src", 2), object_node.field("src_port"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_dst", 2), object_node.field("dst_port"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_seq", 4), object_node.field("seq"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_ack", 4), object_node.field("ack"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_src", 2), object_node.field("src_port"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_dst", 2), object_node.field("dst_port"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_seq", 4), object_node.field("seq"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_ack", 4), object_node.field("ack"))
     byte_12 = serial.fixed_range("tcp_b12", 1).msb_first()
     data_offset = bits_u8(mirror, layer_scope, "tcp_data_offset", byte_12.sub(0, 4))
     mirror.connect(bits_u8(mirror, layer_scope, "tcp_reserved", byte_12.sub(0, 4)), object_node.field("reserved"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_flags", 1), object_node.field("flags"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_window", 2), object_node.field("window"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_checksum", 2), object_node.field("checksum"))
-    mirror.connect(uint(mirror, layer_scope, "tcp_urgent", 2), object_node.field("urgent"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_flags", 1), object_node.field("flags"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_window", 2), object_node.field("window"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_checksum", 2), object_node.field("checksum"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "tcp_urgent", 2), object_node.field("urgent"))
     options_length = header_words_to_options(mirror, layer_scope, "tcp_opts_len", data_offset)
     options, options_scope = serial.sized("tcp_options")
     mirror.connect(options_length, options.len())
@@ -227,9 +227,9 @@ def _tcp(mirror):
 def _icmp(mirror):
     """An ICMP message (IP protocol 1)."""
     layer_scope, object_node = _layer(mirror, "icmp", "Icmp")
-    mirror.connect(uint(mirror, layer_scope, "icmp_type", 1), object_node.field("icmp_type"))
-    mirror.connect(uint(mirror, layer_scope, "icmp_code", 1), object_node.field("code"))
-    mirror.connect(uint(mirror, layer_scope, "icmp_checksum", 2), object_node.field("checksum"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "icmp_type", 1), object_node.field("icmp_type"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "icmp_code", 1), object_node.field("code"))
+    mirror.connect(unsigned_integer(mirror, layer_scope, "icmp_checksum", 2), object_node.field("checksum"))
     mirror.connect(layer_scope.serial().fixed_range("icmp_rest", 4).port(), object_node.field("rest_of_header"))
     mirror.connect(layer_scope.serial().remaining_bytes("icmp_data").output(), object_node.field("data"))
 
@@ -266,7 +266,7 @@ def _dns_name_procedure(mirror):
     next_call = part_scope.serial().call("next", name)
     mirror.connect(next_call.output(), part_object.field("next"))
     variant_scope = enum_node.variant("var_pointer", "Pointer", 3)
-    low = uint(mirror, variant_scope, "lo", 1)
+    low = unsigned_integer(mirror, variant_scope, "lo", 1)
     offset = variant_scope.custom("offset", "u16", "dns_pointer_read", "dns_pointer_write")
     mirror.connect(value, offset.input("hi"))
     mirror.connect(low, offset.input("lo"))
@@ -282,10 +282,10 @@ def dns_full(mirror):
     object_node = record_procedure.object("rr_obj", "Record")
     record_procedure.rust_root(object_node.output())
     mirror.connect(record_procedure.serial().call("rr_name", name).output(), object_node.field("name"))
-    record_type = uint(mirror, record_procedure, "rtype", 2)
-    mirror.connect(uint(mirror, record_procedure, "rclass", 2), object_node.field("class"))
-    mirror.connect(uint(mirror, record_procedure, "ttl", 4), object_node.field("ttl"))
-    record_data_length = uint(mirror, record_procedure, "rdlen", 2)
+    record_type = unsigned_integer(mirror, record_procedure, "rtype", 2)
+    mirror.connect(unsigned_integer(mirror, record_procedure, "rclass", 2), object_node.field("class"))
+    mirror.connect(unsigned_integer(mirror, record_procedure, "ttl", 4), object_node.field("ttl"))
+    record_data_length = unsigned_integer(mirror, record_procedure, "rdlen", 2)
     record_data, record_data_scope = record_procedure.serial().sized("rdata")
     mirror.connect(record_data_length, record_data.len())
     enum_node = record_data_scope.serial().enum_("rdata_enum", "RData")
@@ -300,7 +300,7 @@ def dns_full(mirror):
     variant_scope = enum_node.variant("var_ns", "Ns", 2)
     variant_scope.rust_root(variant_scope.serial().call("ns_target", name).output())
     variant_scope, mx_object = struct_variant(enum_node, "var_mx", "Mx", 15)
-    mirror.connect(uint(mirror, variant_scope, "mx_pref", 2), mx_object.field("preference"))
+    mirror.connect(unsigned_integer(mirror, variant_scope, "mx_pref", 2), mx_object.field("preference"))
     mirror.connect(variant_scope.serial().call("mx_exchange", name).output(), mx_object.field("exchange"))
     variant_scope = enum_node.variant("var_txt", "Txt", 16)
     array, element = variant_scope.serial().remaining_array("txt_strings")
@@ -312,7 +312,7 @@ def dns_full(mirror):
     serial = scope.serial()
     message = scope.object("msg", "Message")
     scope.rust_root(message.output())
-    mirror.connect(uint(mirror, scope, "id", 2), message.field("id"))
+    mirror.connect(unsigned_integer(mirror, scope, "id", 2), message.field("id"))
     flags = serial.fixed_range("flags", 2).msb_first()
     mirror.connect(flag(mirror, scope, "qr", flags.sub(0, 1)), message.field("qr"))
     mirror.connect(bits_u8(mirror, scope, "opcode", flags.sub(0, 4)), message.field("opcode"))
@@ -320,14 +320,16 @@ def dns_full(mirror):
         mirror.connect(flag(mirror, scope, flag_name, flags.sub(0, 1)), message.field(flag_name))
     mirror.connect(bits_u8(mirror, scope, "z", flags.sub(0, 3)), message.field("z"))
     mirror.connect(bits_u8(mirror, scope, "rcode", flags.sub(0, 4)), message.field("rcode"))
-    counts = [uint(mirror, scope, count_name, 2) for count_name in ["qdcount", "ancount", "nscount", "arcount"]]
+    counts = [
+        unsigned_integer(mirror, scope, count_name, 2) for count_name in ["qdcount", "ancount", "nscount", "arcount"]
+    ]
     questions, question = serial.dynamic_array("questions")
     mirror.connect(counts[0], questions.len())
     question_object = question.object("q_obj", "Question")
     question.rust_root(question_object.output())
     mirror.connect(question.serial().call("qname", name).output(), question_object.field("name"))
-    mirror.connect(uint(mirror, question, "qtype", 2), question_object.field("qtype"))
-    mirror.connect(uint(mirror, question, "qclass", 2), question_object.field("qclass"))
+    mirror.connect(unsigned_integer(mirror, question, "qtype", 2), question_object.field("qtype"))
+    mirror.connect(unsigned_integer(mirror, question, "qclass", 2), question_object.field("qclass"))
     mirror.connect(questions.output(), message.field("questions"))
     for i, section in enumerate(["answers", "authority", "additional"]):
         array, element = serial.dynamic_array(section)
@@ -354,14 +356,14 @@ def ntp(mirror):
     mirror.connect(bits_u8(mirror, scope, "li", byte_0.sub(0, 2)), object_node.field("leap"))
     mirror.connect(bits_u8(mirror, scope, "vn", byte_0.sub(0, 3)), object_node.field("version"))
     mirror.connect(bits_u8(mirror, scope, "mode", byte_0.sub(0, 3)), object_node.field("mode"))
-    mirror.connect(uint(mirror, scope, "stratum", 1), object_node.field("stratum"))
+    mirror.connect(unsigned_integer(mirror, scope, "stratum", 1), object_node.field("stratum"))
     mirror.connect(signed_int(mirror, scope, "poll", 1), object_node.field("poll"))
     mirror.connect(signed_int(mirror, scope, "precision", 1), object_node.field("precision"))
-    mirror.connect(uint(mirror, scope, "root_delay", 4), object_node.field("root_delay"))
-    mirror.connect(uint(mirror, scope, "root_dispersion", 4), object_node.field("root_dispersion"))
+    mirror.connect(unsigned_integer(mirror, scope, "root_delay", 4), object_node.field("root_delay"))
+    mirror.connect(unsigned_integer(mirror, scope, "root_dispersion", 4), object_node.field("root_dispersion"))
     mirror.connect(scope.serial().fixed_range("ref_id", 4).port(), object_node.field("ref_id"))
     for timestamp in ["ref_ts", "orig_ts", "recv_ts", "xmit_ts"]:
-        mirror.connect(uint(mirror, scope, timestamp, 8), object_node.field(timestamp))
+        mirror.connect(unsigned_integer(mirror, scope, timestamp, 8), object_node.field(timestamp))
     mirror.connect(scope.serial().remaining_bytes("extensions").output(), object_node.field("extensions"))
 
 
@@ -373,7 +375,7 @@ def dhcp(mirror):
     object_node = scope.object("msg", "DhcpMessage")
     scope.rust_root(object_node.output())
     for field_name, byte_count in [("op", 1), ("htype", 1), ("hlen", 1), ("hops", 1), ("xid", 4), ("secs", 2)]:
-        mirror.connect(uint(mirror, scope, field_name, byte_count), object_node.field(field_name))
+        mirror.connect(unsigned_integer(mirror, scope, field_name, byte_count), object_node.field(field_name))
     flags = serial.fixed_range("flags", 2).msb_first()
     mirror.connect(flag(mirror, scope, "broadcast", flags.sub(0, 1)), object_node.field("broadcast"))
     # 15 bits crossing the byte boundary
@@ -390,7 +392,7 @@ def dhcp(mirror):
         mirror.connect(serial.fixed_range(field_name, byte_count).port(), object_node.field(field_name))
     scope.const_("cookie", serial.fixed_range("cookie_bytes", 4).port(), bytes([0x63, 0x82, 0x53, 0x63]))
     options, element = serial.array_until("options")
-    code = uint(mirror, element, "code", 1)
+    code = unsigned_integer(mirror, element, "code", 1)
     enum_node = element.serial().enum_("opt", "DhcpOption")
     mirror.connect(code, enum_node.tag())
     element.rust_root(enum_node.output())
@@ -400,13 +402,15 @@ def dhcp(mirror):
     # options with a typed body: a length, then a body that must fill it
     def sized_variant(id_, name, tag, body_root):
         variant_scope = enum_node.variant(id_, name, tag)
-        length = uint(mirror, variant_scope, f"{id_}_len", 1)
+        length = unsigned_integer(mirror, variant_scope, f"{id_}_len", 1)
         body, body_scope = variant_scope.serial().sized(f"{id_}_body")
         mirror.connect(length, body.len())
         body_scope.rust_root(body_root(body_scope))
         variant_scope.rust_root(body.output())
 
-    sized_variant("var_msg_type", "MessageType", 53, lambda body_scope: uint(mirror, body_scope, "msg_type", 1))
+    sized_variant(
+        "var_msg_type", "MessageType", 53, lambda body_scope: unsigned_integer(mirror, body_scope, "msg_type", 1)
+    )
     sized_variant(
         "var_requested_ip",
         "RequestedIp",
@@ -442,45 +446,45 @@ def dhcp(mirror):
 def _client_hello(mirror, hello_scope, hello_object):
     """The ClientHello body (after the handshake header)."""
     hello_serial = hello_scope.serial()
-    mirror.connect(uint(mirror, hello_scope, "ch_version", 2), hello_object.field("version"))
+    mirror.connect(unsigned_integer(mirror, hello_scope, "ch_version", 2), hello_object.field("version"))
     mirror.connect(hello_serial.fixed_range("ch_random", 32).port(), hello_object.field("random"))
     mirror.connect(length8_bytes(mirror, hello_scope, "ch_session_id"), hello_object.field("session_id"))
-    ciphers_length = uint(mirror, hello_scope, "ch_ciphers_len", 2)
+    ciphers_length = unsigned_integer(mirror, hello_scope, "ch_ciphers_len", 2)
     ciphers, ciphers_scope = hello_serial.sized("ch_ciphers")
     mirror.connect(ciphers_length, ciphers.len())
     ciphers_scope.rust_root(u16_list(mirror, ciphers_scope, "cipher"))
     mirror.connect(ciphers.output(), hello_object.field("cipher_suites"))
     mirror.connect(length8_bytes(mirror, hello_scope, "ch_compression"), hello_object.field("compression_methods"))
-    extensions_length = uint(mirror, hello_scope, "ch_ext_len", 2)
+    extensions_length = unsigned_integer(mirror, hello_scope, "ch_ext_len", 2)
     extensions, extensions_scope = hello_serial.sized("ch_extensions")
     mirror.connect(extensions_length, extensions.len())
     array, extension = extensions_scope.serial().remaining_array("ext_list")
-    extension_type = uint(mirror, extension, "ext_type", 2)
-    extension_data_length = uint(mirror, extension, "ext_len", 2)
+    extension_type = unsigned_integer(mirror, extension, "ext_type", 2)
+    extension_data_length = unsigned_integer(mirror, extension, "ext_len", 2)
     extension_data, extension_data_scope = extension.serial().sized("ext_data")
     mirror.connect(extension_data_length, extension_data.len())
     extension_enum = extension_data_scope.serial().enum_("ext", "Extension")
     mirror.connect(extension_type, extension_enum.tag())
     extension_data_scope.rust_root(extension_enum.output())
     variant_scope = extension_enum.variant("var_sni", "ServerName", 0)
-    list_length = uint(mirror, variant_scope, "sni_list_len", 2)
+    list_length = unsigned_integer(mirror, variant_scope, "sni_list_len", 2)
     list_node, list_scope = variant_scope.serial().sized("sni_list")
     mirror.connect(list_length, list_node.len())
     names, name_scope = list_scope.serial().remaining_array("sni_names")
     name_object = name_scope.object("sni_obj", "ServerName")
     name_scope.rust_root(name_object.output())
-    mirror.connect(uint(mirror, name_scope, "sni_type", 1), name_object.field("name_type"))
+    mirror.connect(unsigned_integer(mirror, name_scope, "sni_type", 1), name_object.field("name_type"))
     mirror.connect(length16_string(mirror, name_scope, "sni_name"), name_object.field("name"))
     list_scope.rust_root(names.output())
     variant_scope.rust_root(list_node.output())
     variant_scope = extension_enum.variant("var_versions", "SupportedVersions", 43)
-    versions_length = uint(mirror, variant_scope, "versions_len", 1)
+    versions_length = unsigned_integer(mirror, variant_scope, "versions_len", 1)
     list_node, list_scope = variant_scope.serial().sized("versions")
     mirror.connect(versions_length, list_node.len())
     list_scope.rust_root(u16_list(mirror, list_scope, "version"))
     variant_scope.rust_root(list_node.output())
     variant_scope = extension_enum.variant("var_groups", "SupportedGroups", 10)
-    groups_length = uint(mirror, variant_scope, "groups_len", 2)
+    groups_length = unsigned_integer(mirror, variant_scope, "groups_len", 2)
     list_node, list_scope = variant_scope.serial().sized("groups")
     mirror.connect(groups_length, list_node.len())
     list_scope.rust_root(u16_list(mirror, list_scope, "group"))
@@ -495,26 +499,26 @@ def _server_hello(mirror, hello_scope, hello_object):
     """The ServerHello body (after the handshake header): supported_versions holds one selected version rather than
     a list, key_share one share."""
     hello_serial = hello_scope.serial()
-    mirror.connect(uint(mirror, hello_scope, "sh_version", 2), hello_object.field("version"))
+    mirror.connect(unsigned_integer(mirror, hello_scope, "sh_version", 2), hello_object.field("version"))
     mirror.connect(hello_serial.fixed_range("sh_random", 32).port(), hello_object.field("random"))
     mirror.connect(length8_bytes(mirror, hello_scope, "sh_session_id"), hello_object.field("session_id"))
-    mirror.connect(uint(mirror, hello_scope, "sh_cipher", 2), hello_object.field("cipher_suite"))
-    mirror.connect(uint(mirror, hello_scope, "sh_compression", 1), hello_object.field("compression_method"))
-    extensions_length = uint(mirror, hello_scope, "sh_ext_len", 2)
+    mirror.connect(unsigned_integer(mirror, hello_scope, "sh_cipher", 2), hello_object.field("cipher_suite"))
+    mirror.connect(unsigned_integer(mirror, hello_scope, "sh_compression", 1), hello_object.field("compression_method"))
+    extensions_length = unsigned_integer(mirror, hello_scope, "sh_ext_len", 2)
     extensions, extensions_scope = hello_serial.sized("sh_extensions")
     mirror.connect(extensions_length, extensions.len())
     array, extension = extensions_scope.serial().remaining_array("sh_ext_list")
-    extension_type = uint(mirror, extension, "sh_ext_type", 2)
-    extension_data_length = uint(mirror, extension, "sh_ext_len", 2)
+    extension_type = unsigned_integer(mirror, extension, "sh_ext_type", 2)
+    extension_data_length = unsigned_integer(mirror, extension, "sh_ext_len", 2)
     extension_data, extension_data_scope = extension.serial().sized("sh_ext_data")
     mirror.connect(extension_data_length, extension_data.len())
     extension_enum = extension_data_scope.serial().enum_("sh_ext", "ServerExtension")
     mirror.connect(extension_type, extension_enum.tag())
     extension_data_scope.rust_root(extension_enum.output())
     variant_scope = extension_enum.variant("var_selected_version", "SelectedVersion", 43)
-    variant_scope.rust_root(uint(mirror, variant_scope, "selected_version", 2))
+    variant_scope.rust_root(unsigned_integer(mirror, variant_scope, "selected_version", 2))
     variant_scope, key_share_object = struct_variant(extension_enum, "var_key_share", "KeyShare", 51)
-    mirror.connect(uint(mirror, variant_scope, "ks_group", 2), key_share_object.field("group"))
+    mirror.connect(unsigned_integer(mirror, variant_scope, "ks_group", 2), key_share_object.field("group"))
     mirror.connect(length16_bytes(mirror, variant_scope, "ks_key"), key_share_object.field("key_exchange"))
     other_variant(mirror, extension_enum, "var_other_sh_ext", "Other", "OtherExtension", "ext_type")
     extension.rust_root(extension_data.output())
@@ -528,17 +532,17 @@ def tls(mirror):
     serial = scope.serial()
     object_node = scope.object("record", "TlsRecord")
     scope.rust_root(object_node.output())
-    content_type = uint(mirror, scope, "content_type", 1)
-    mirror.connect(uint(mirror, scope, "record_version", 2), object_node.field("version"))
-    length = uint(mirror, scope, "record_len", 2)
+    content_type = unsigned_integer(mirror, scope, "content_type", 1)
+    mirror.connect(unsigned_integer(mirror, scope, "record_version", 2), object_node.field("version"))
+    length = unsigned_integer(mirror, scope, "record_len", 2)
     fragment, fragment_scope = serial.sized("fragment")
     mirror.connect(length, fragment.len())
     enum_node = fragment_scope.serial().enum_("content", "Content")
     mirror.connect(content_type, enum_node.tag())
     fragment_scope.rust_root(enum_node.output())
     variant_scope = enum_node.variant("var_handshake", "Handshake", 22)
-    handshake_type = uint(mirror, variant_scope, "hs_type", 1)
-    handshake_length = uint(mirror, variant_scope, "hs_len", 3)
+    handshake_type = unsigned_integer(mirror, variant_scope, "hs_type", 1)
+    handshake_length = unsigned_integer(mirror, variant_scope, "hs_len", 3)
     body, body_scope = variant_scope.serial().sized("hs_body")
     mirror.connect(handshake_length, body.len())
     handshake_enum = body_scope.serial().enum_("hs", "Handshake")
@@ -563,9 +567,9 @@ def http2(mirror):
     frames, frame = serial.remaining_array("frames")
     frame_object = frame.object("frame_obj", "Frame")
     frame.rust_root(frame_object.output())
-    length = uint(mirror, frame, "len", 3)
-    frame_type = uint(mirror, frame, "ftype", 1)
-    mirror.connect(uint(mirror, frame, "flags", 1), frame_object.field("flags"))
+    length = unsigned_integer(mirror, frame, "len", 3)
+    frame_type = unsigned_integer(mirror, frame, "ftype", 1)
+    mirror.connect(unsigned_integer(mirror, frame, "flags", 1), frame_object.field("flags"))
     stream_range = frame.serial().fixed_range("stream", 4).msb_first()
     mirror.connect(flag(mirror, frame, "reserved", stream_range.sub(0, 1)), frame_object.field("reserved"))
     # 31 bits
@@ -581,8 +585,8 @@ def http2(mirror):
     array, setting = variant_scope.serial().remaining_array("settings")
     setting_object = setting.object("setting_obj", "Setting")
     setting.rust_root(setting_object.output())
-    mirror.connect(uint(mirror, setting, "setting_id", 2), setting_object.field("id"))
-    mirror.connect(uint(mirror, setting, "setting_value", 4), setting_object.field("value"))
+    mirror.connect(unsigned_integer(mirror, setting, "setting_id", 2), setting_object.field("id"))
+    mirror.connect(unsigned_integer(mirror, setting, "setting_value", 4), setting_object.field("value"))
     variant_scope.rust_root(array.output())
     variant_scope = enum_node.variant("var_ping", "Ping", 6)
     variant_scope.rust_root(variant_scope.serial().fixed_range("ping_data", 8).port())
@@ -610,8 +614,8 @@ def tls_records(mirror):
     records, record = scope.serial().remaining_array("records")
     record_object = record.object("record_obj", "Record")
     record.rust_root(record_object.output())
-    mirror.connect(uint(mirror, record, "content_type", 1), record_object.field("content_type"))
-    mirror.connect(uint(mirror, record, "version", 2), record_object.field("version"))
+    mirror.connect(unsigned_integer(mirror, record, "content_type", 1), record_object.field("content_type"))
+    mirror.connect(unsigned_integer(mirror, record, "version", 2), record_object.field("version"))
     mirror.connect(length16_bytes(mirror, record, "fragment"), record_object.field("fragment"))
     mirror.connect(records.output(), object_node.field("records"))
 
@@ -623,8 +627,8 @@ def tls_handshake(mirror):
     object_node = scope.object("hs_stream", "HandshakeStream")
     scope.rust_root(object_node.output())
     messages, message = scope.serial().remaining_array("messages")
-    handshake_type = uint(mirror, message, "hs_type", 1)
-    handshake_length = uint(mirror, message, "hs_len", 3)
+    handshake_type = unsigned_integer(mirror, message, "hs_type", 1)
+    handshake_length = unsigned_integer(mirror, message, "hs_len", 3)
     body, body_scope = message.serial().sized("hs_body")
     mirror.connect(handshake_length, body.len())
     handshake_enum = body_scope.serial().enum_("hs", "Message")
@@ -635,11 +639,11 @@ def tls_handshake(mirror):
     hello_scope, hello_object = struct_variant(handshake_enum, "var_server_hello", "ServerHello", 2)
     _server_hello(mirror, hello_scope, hello_object)
     variant_scope = handshake_enum.variant("var_certificate", "Certificate", 11)
-    certificates_length = uint(mirror, variant_scope, "certs_len", 3)
+    certificates_length = unsigned_integer(mirror, variant_scope, "certs_len", 3)
     certificates, certificates_scope = variant_scope.serial().sized("certs")
     mirror.connect(certificates_length, certificates.len())
     array, cert = certificates_scope.serial().remaining_array("cert_list")
-    der_length = uint(mirror, cert, "cert_len", 3)
+    der_length = unsigned_integer(mirror, cert, "cert_len", 3)
     der_bytes = cert.serial().dynamic_bytes("cert_der")
     mirror.connect(der_length, der_bytes.len())
     cert.rust_root(der_bytes.output())
@@ -664,7 +668,7 @@ def header_lines(mirror, scope, id_):
     own: it moves the headers out and drops the end line; writing, it makes the lines of the headers lent to it and
     adds the end line)."""
     lines, element = scope.serial().array_until(f"{id_}_lines")
-    first = uint(mirror, element, f"{id_}_first", 1)
+    first = unsigned_integer(mirror, element, f"{id_}_first", 1)
     enum_node = element.serial().enum_(f"{id_}_line", "HeaderLine")
     mirror.connect(first, enum_node.tag())
     element.rust_root(enum_node.output())

@@ -1,24 +1,24 @@
 """inarybay-llvm.atz: readers and writers generated from an inarybay.atz schema for the llvm target, over the
 model's llvm data structures (themodel-llvm.atz).
 
-`build_h({xx, loc, schema, graph})` (a failing host function; `graph` the themodel-llvm graph of the model the
+`build_host({xx, loc, schema, graph})` (a failing host function; `graph` the themodel-llvm graph of the model the
 schema's objects and enums name, `xx` the context the code is made in) validates the schema and yields a codec (a
 host object: lowered into the code that uses it). A schema is records, never a constant: a module builds its schema
-and calls `build_h` in a constant function's body (themodel-llvm's `build_h` makes the graph there too) and yields
+and calls `build_host` in a constant function's body (themodel-llvm's `build_host` makes the graph there too) and yields
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
 `read`, `inarybay_read_<prefix>(__inarybay_input)` reads the scope's root from the start of its input, a byte slice
 (slice-llvm.atz's slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any
-buffer, read in place and never copied) and yields `{value, pos}` (the value and where it ended in the input, a usize).
-The value owns everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is
-a copy of its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call);
-with `write`, `inarybay_write_<prefix>(value)` writes `value` (lent: the caller's value is untouched) and yields a new
-owned byte vec; every procedure gets `inarybay_procedure_read_<id>(data, end, position_start, <parameters>)` (`end` and
-`position_start` usizes) -> `{value, pos}` and `inarybay_procedure_write_<id>(value, <parameters>)` -> a new owned byte
-vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct or
-union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
-`read((codec, prefix, input))` -> `{value, pos}` (`input` a byte slice) and `write((codec, prefix, written_value))` -> a
-new owned byte vec call them.
+buffer, read in place and never copied) and yields `{value, position}` (the value and where it ended in the input, a
+usize). The value owns everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the
+input is a copy of its bytes, and the input is free to change or go once the reader returns (no view of it outlives the
+call); with `write`, `inarybay_write_<prefix>(value)` writes `value` (lent: the caller's value is untouched) and yields
+a new owned byte vec; every procedure gets `inarybay_procedure_read_<id>(data, end, position_start, <parameters>)`
+(`end` and `position_start` usizes) -> `{value, position}` and `inarybay_procedure_write_<id>(value, <parameters>)` -> a
+new owned byte vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow
+types, a struct or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant
+functions `read((codec, prefix, input))` -> `{value, position}` (`input` a byte slice) and
+`write((codec, prefix, written_value))` -> a new owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
@@ -39,8 +39,8 @@ types.
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
 one record; `node_context` is `node_context.type` `{node, offset}` (`offset` `some` input position reading, `none`
 writing), `inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order
-when there are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the
-graph's byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
+when there are several, `()` when there are none (a written value is a borrow); every record also holds `new_bytes`, the
+graph's byte vec constructor (`new_bytes(())` is a new owned byte vec: what a function making a string or bytes yields):
 - `custom`: read `{node_context, inputs, context, types, ctors, lists}` -> the value, its inputs the function's own (a
   dropping input is moved out of its slot: the raw form the node presents, which nothing reads after it, so the
   function moves its parts into what it yields; a plain one is a copy); write `{node_context, value, context, types,
@@ -109,7 +109,7 @@ def module(builder):
             )
         )
     # the host functions are declared before any body (bodies capture the functions they lower when defined)
-    for name in ["collect", "slots_of", "build_h"]:
+    for name in ["collect", "slots_of", "build_host"]:
         top.append(
             builder.let(name + "_definition", builder.define_function(builder.use("definer"), "inarybay_llvm." + name))
         )
@@ -152,7 +152,7 @@ def module(builder):
                     ),
                 ),
                 entry("node_context", builder.record(entry("type", builder.use("type_context")))),
-                entry("build_h", builder.use("build_h")),
+                entry("build_host", builder.use("build_host")),
                 entry("read", builder.field(builder.use("read_definition"), "func")),
                 entry("write", builder.field(builder.use("write_definition"), "func")),
             )

@@ -3,7 +3,7 @@ libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz, box-llvm
 
 `build(model)` is the constant function making a finished themodel.atz model's types (`model` a constant: lowered
 into the caller's code) and yielding a graph (an object, a constant the caller lowers into the code it makes). Its
-failing host function `build_h({xx, loc, model})` does the same where a model is a host value: in a constant
+failing host function `build_host({xx, loc, model})` does the same where a model is a host value: in a constant
 function's body that makes the model (and what needs it, as inarybay-llvm.atz's codecs do). A
 struct is a declared llvm record (`record_declare`, then `record_implementation` with its fields by name: a value is
 made by casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a
@@ -37,10 +37,10 @@ On a graph `graph`:
 - `graph.model(())` is the model; `graph.type(handle)` the type of a declared type; `graph.union_of(variant)` the union
   of a variant; `graph.constructor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable
   over the payload, `()` for a variant carrying nothing); `graph.boxed(handle)`, `graph.box(handle)` as above;
-- `graph.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
+- `graph.bytes(())` the byte vec (`vector_information`) strings and bytes are;
 - `graph.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `graph.list(ref)`
-  the `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
-  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_information` of an
+  the `vector_information` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow
+  types, `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_information` of an
   option ref (`type()`, `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the
   `map_information` of a map ref (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
 - refs the model does not have (a generator's own: a list of a field's type) are made by the host functions
@@ -101,12 +101,12 @@ INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): 
 INT_TYPES.update({(False, 8): "u8", (False, 16): "u16", (False, 32): "u32", (False, 64): "u64"})
 FLOAT_TYPES = {32: "f32", 64: "f64"}
 
-FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box_of", "implement", "build_h"]
+FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box_of", "implement", "build_host"]
 
 # The collection information objects: their parts, read by accessor methods (`eval_type` parts are types the library's
 # constant function yields, `types_lower_empty` parts its constructors).
 COLLECTION_INFORMATION_OBJECTS = {
-    "vecinfo": [
+    "vector_information": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -132,8 +132,8 @@ COLLECTION_INFORMATION_OBJECTS = {
 # fields (their types are the library's constant function's argument: one lowered, several as a tuple), the library
 # (a `LIBRARIES` binding) and the information object made of the result.
 COLLECTIONS = [
-    ("list_of", "lists", "list", ["elem"], "vec", "vecinfo"),
-    ("option_of", "options", "option", ["elem"], "option", "option_information"),
+    ("list_of", "lists", "list", ["element"], "vec", "vector_information"),
+    ("option_of", "options", "option", ["element"], "option", "option_information"),
     ("map_of", "maps", "map", ["key", "value"], "map", "map_information"),
 ]
 
@@ -150,7 +150,7 @@ GRAPH_MAPS = [
     ("boxes", "types_constkey", "box_declaration"),
     ("box_constructors", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
-    ("lists", "types_string", "vecinfo"),
+    ("lists", "types_string", "vector_information"),
     ("options", "types_string", "option_information"),
     ("maps", "types_string", "map_information"),
 ]
@@ -264,7 +264,7 @@ def _graph_object(builder, top):
             builder.use("graph"),
             builder.record(
                 entry("model", _themodel(builder, "model", "type")),
-                entry("bytes", object_type(builder, "vecinfo")),
+                entry("bytes", object_type(builder, "vector_information")),
                 *[
                     entry(
                         map_name,
@@ -292,7 +292,7 @@ def _graph_object(builder, top):
         "graph",
         "bytes",
         builder.tuple(),
-        object_type(builder, "vecinfo"),
+        object_type(builder, "vector_information"),
         builder.sequence(builder.return_(_inner(builder, "bytes"))),
     )
     # the maps, for the set's host functions (an object's fields are its own)
@@ -381,7 +381,7 @@ def _graph_object(builder, top):
     # the types of the model's own refs (every one made by `build`), by ref text
     for name, map_name, result_type in [
         ("type_of", "refs", builder.module_builder.eval_type()),
-        ("list", "lists", object_type(builder, "vecinfo")),
+        ("list", "lists", object_type(builder, "vector_information")),
         ("option", "options", object_type(builder, "option_information")),
         ("map", "maps", object_type(builder, "map_information")),
     ]:
@@ -417,8 +417,8 @@ def _graph_map(builder, graph, name):
 
 
 def _part_binding(field):
-    """The binding of a collection ref's payload field's type (`elem`, `key`, `value`)."""
-    return {"elem": "__element", "key": "__key", "value": "__value"}[field]
+    """The binding of a collection ref's payload field's type (`element`, `key`, `value`)."""
+    return {"element": "__element", "key": "__key", "value": "__value"}[field]
 
 
 def _ref_arguments(builder, ref):
@@ -764,7 +764,7 @@ def _implement(builder, top):
         builder.call(
             _llvm(builder, "host_record_implementation"),
             builder.record(
-                entry("rec", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
+                entry("record", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
             ),
         ),
     ]
@@ -947,7 +947,7 @@ def _build(builder, top):
         builder,
         top,
         "themodel_llvm",
-        "build_h",
+        "build_host",
         builder.record(
             entry("xx", target_mb.xx_type(builder)),
             entry("loc", target_mb.loc_type(builder)),
@@ -967,7 +967,7 @@ def _build(builder, top):
                 builder.field(builder.use("vec"), "type"),
                 builder.lower(builder.use("__u8")),
                 "byte_vector",
-                *_information_parts("vecinfo"),
+                *_information_parts("vector_information"),
             ),
             builder.let(
                 "__graph",
@@ -975,7 +975,7 @@ def _build(builder, top):
                     builder.lower(builder.field(builder.use("graph"), "new")),
                     builder.record(
                         entry("model", argument(builder, "model")),
-                        entry("bytes", _information_new(builder, "vecinfo", "byte_vector")),
+                        entry("bytes", _information_new(builder, "vector_information", "byte_vector")),
                         *[
                             entry(
                                 map_name,
@@ -1109,7 +1109,7 @@ def _build(builder, top):
                     builder,
                     host_call_record(
                         builder,
-                        "build_h",
+                        "build_host",
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
                         entry("model", builder.use("__model")),
@@ -1297,7 +1297,7 @@ def module(builder):
             builder.record(
                 entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
                 entry("build", builder.field(builder.use("build_definition"), "func")),
-                entry("build_h", builder.use("build_h")),
+                entry("build_host", builder.use("build_host")),
                 entry("box", builder.field(builder.use("box_definition"), "func")),
                 entry("make", builder.field(builder.use("make_definition"), "func")),
                 entry("typeof", builder.field(builder.use("typeof_definition"), "func")),

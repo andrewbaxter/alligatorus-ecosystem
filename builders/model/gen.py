@@ -37,7 +37,7 @@ def gen_body(builder, name, piece, *extra):
     )
 
 
-def cf_impl(builder, out, name, body_):
+def constant_function_implementation(builder, out, name, body_):
     """The implementation of the declared constant function `name` (bound as `<name>_definition`)."""
     out.append(
         builder.call_method(

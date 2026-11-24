@@ -560,7 +560,7 @@ def _spec(builder, statements):
                 builder.field(builder.field(builder.use("json_dynamic"), "parser"), "new"),
                 builder.call(
                     builder.field(builder.field(builder.use("json_dynamic"), "reader"), "new"),
-                    builder.record(entry("bytes", builder.use("bytes")), entry("pos", builder.int_of(0))),
+                    builder.record(entry("bytes", builder.use("bytes")), entry("position", builder.int_of(0))),
                 ),
             ),
         )

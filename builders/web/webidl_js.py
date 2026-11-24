@@ -58,8 +58,8 @@ from ..target_mb import (
 from ..javascript.js import function_type
 from .webidl import INTRINSICS
 
-# The dynamic's values (`js.internal_function`/`var_fn`/`global_function` results: declared values) and types a hook
-# refers to.
+# The dynamic's values (`js.internal_function`/`variable_function`/`global_function` results: declared values) and types
+# a hook refers to.
 DYNAMIC_VALUES = [
     "handle_new",
     "handle_new_callback",
@@ -321,7 +321,7 @@ def _dynamic_statements(builder):
                     js_name,
                     js_constant_call(
                         builder,
-                        "ctor",
+                        "constructor",
                         builder.entry(
                             "parameters", builder.tuple(*[builder.use(parameter_type) for parameter_type in parameters])
                         ),
@@ -771,7 +771,7 @@ def _intrinsic_definitions(builder):
     void = builder.use("void_type")
     handle, index, pointer, length, x, y = (builder.use(n) for n in ["handle", "index", "pointer", "length", "x", "y"])
     definitions = [
-        ("handle_dup", ["handle"], [number], number, handle_new(handle_get(handle))),
+        ("handle_duplicate", ["handle"], [number], number, handle_new(handle_get(handle))),
         (
             "handle_count",
             [],
@@ -783,7 +783,7 @@ def _intrinsic_definitions(builder):
             ),
         ),
         (
-            "string_len",
+            "string_length",
             ["handle"],
             [number],
             number,
@@ -804,9 +804,9 @@ def _intrinsic_definitions(builder):
                 builder.sequence(),
             ),
         ),
-        ("seq_len", ["handle"], [number], number, builder.field(sequence_of(handle), "length")),
+        ("sequence_length", ["handle"], [number], number, builder.field(sequence_of(handle), "length")),
         (
-            "seq_get",
+            "sequence_get",
             ["handle", "index"],
             [number, number],
             number,
@@ -2585,7 +2585,7 @@ def module(builder):
     top.append(
         builder.function_implementation(
             builder.use("dynamic_definition"),
-            builder.record(builder.entry("module", builder.field(builder.use("js"), "mod_t"))),
+            builder.record(builder.entry("module", builder.field(builder.use("js"), "module_type"))),
             builder.option_type_some(_dynamic_type(builder)),
             # a definition function: its statements' compile errors are thrown to the module's top level
             builder.module_builder.option_some_type(target_mb.errors_type(builder)),
@@ -2597,7 +2597,7 @@ def module(builder):
         builder.function_implementation(
             builder.use("define_definition"),
             builder.record(
-                builder.entry("module", builder.field(builder.use("js"), "mod_t")),
+                builder.entry("module", builder.field(builder.use("js"), "module_type")),
                 builder.entry("name", builder.module_builder.types_string()),
                 builder.entry("dynamic", _dynamic_type(builder)),
             ),
