@@ -50,7 +50,8 @@ class Kit:
         return builder.call(
             self.llvm("fn"),
             builder.record(
-                entry("params", builder.tuple(*[builder.use(n) for n in parameters])), entry("ret", builder.use(result))
+                entry("parameters", builder.tuple(*[builder.use(n) for n in parameters])),
+                entry("return_type", builder.use(result)),
             ),
         )
 
@@ -59,7 +60,7 @@ class Kit:
         builder = self.builder
         field_types = [
             builder.call(
-                self.llvm("field"), builder.record(entry("key", builder.string(k)), entry("ty", builder.use(t)))
+                self.llvm("field"), builder.record(entry("key", builder.string(k)), entry("type", builder.use(t)))
             )
             for k, t in fields
         ]
@@ -132,7 +133,7 @@ class Kit:
                 name,
                 builder.call(
                     self.llvm("alloc_dep"),
-                    builder.record(entry("name", builder.string(name)), entry("ty", builder.use(type_name))),
+                    builder.record(entry("name", builder.string(name)), entry("type", builder.use(type_name))),
                 ),
             )
         )

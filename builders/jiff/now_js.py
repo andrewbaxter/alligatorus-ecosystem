@@ -18,7 +18,8 @@ def _js(builder, name):
 
 def _function_type(builder, parameters, return_type):
     return builder.call(
-        _js(builder, "fn"), builder.record(entry("params", builder.tuple(*parameters)), entry("ret", return_type))
+        _js(builder, "fn"),
+        builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)),
     )
 
 
@@ -27,7 +28,7 @@ def _global(builder, statements, bind, name, type_):
         builder.let(
             bind,
             builder.call(
-                _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("ty", type_))
+                _js(builder, "global_fn"), builder.record(entry("name", builder.string(name)), entry("type", type_))
             ),
         )
     )
@@ -69,7 +70,9 @@ def declarations(builder, statements, js_object):
     )
     constructor = builder.call(
         _js(builder, "ctor"),
-        builder.record(entry("params", builder.tuple()), entry("ret", builder.use("now_date_time_format_type"))),
+        builder.record(
+            entry("parameters", builder.tuple()), entry("return_type", builder.use("now_date_time_format_type"))
+        ),
     )
     _global(builder, statements, "now_date_time_format_new", "Intl.DateTimeFormat", constructor)
     cache_type = builder.call(

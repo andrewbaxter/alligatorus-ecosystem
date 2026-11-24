@@ -88,8 +88,8 @@ def program(builder, matrix_file, declarations, functions, statements):
         return builder.call(
             builder.field(builder.use("glsl"), "fn"),
             builder.record(
-                builder.entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-                builder.entry("ret", return_type),
+                builder.entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+                builder.entry("return_type", return_type),
             ),
         )
 
@@ -145,9 +145,9 @@ def program(builder, matrix_file, declarations, functions, statements):
             builder.call(
                 builder.field(builder.use("glsl"), "out_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("fragment_shader")),
+                    builder.entry("module", builder.use("fragment_shader")),
                     builder.entry("name", builder.string("color")),
-                    builder.entry("ty", builder.use("type_vec4")),
+                    builder.entry("type", builder.use("type_vec4")),
                 ),
             ),
         )
@@ -161,12 +161,12 @@ def program(builder, matrix_file, declarations, functions, statements):
                 builder.call(
                     builder.field(builder.use("glsl"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("fragment_shader")),
+                        builder.entry("module", builder.use("fragment_shader")),
                         builder.entry("name", builder.string(function.key)),
                         builder.entry(
-                            "params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
+                            "parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
                         ),
-                        builder.entry("ty", builder.use("function_type_" + function.key)),
+                        builder.entry("type", builder.use("function_type_" + function.key)),
                         builder.entry("body", builder.stage(code)),
                     ),
                 ),
@@ -176,10 +176,10 @@ def program(builder, matrix_file, declarations, functions, statements):
         builder.call(
             builder.field(builder.use("glsl"), "export_fn"),
             builder.record(
-                builder.entry("mod", builder.use("fragment_shader")),
+                builder.entry("module", builder.use("fragment_shader")),
                 builder.entry("name", builder.string("main")),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("main_type")),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", builder.use("main_type")),
                 builder.entry(
                     "body",
                     builder.stage(

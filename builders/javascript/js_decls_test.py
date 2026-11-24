@@ -15,7 +15,10 @@ def _js_define(builder, kind, *fields):
 
 def _function_type(builder, parameters, return_type):
     return _js_define(
-        builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+        builder,
+        "fn",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
     )
 
 
@@ -62,7 +65,7 @@ def module(builder, part):
                 builder,
                 "global_fn",
                 builder.entry("name", builder.string("console.log")),
-                builder.entry("ty", _function_type(builder, [string], _js_field(builder, "void"))),
+                builder.entry("type", _function_type(builder, [string], _js_field(builder, "void"))),
             ),
         )
     )

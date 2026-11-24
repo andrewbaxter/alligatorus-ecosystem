@@ -127,7 +127,7 @@ def _storage_view(builder, type_, parts):
         builder.record(
             entry("xx", xx(builder)),
             entry("loc", loc(builder)),
-            entry("ty", type_),
+            entry("type", type_),
             entry("cv", builder.call_method(parts, "get", builder.int_of(0))),
         ),
     )
@@ -141,7 +141,7 @@ def storage_store(builder, storage_type, code_value_option):
         builder.record(
             entry("xx", xx(builder)),
             entry("loc", loc(builder)),
-            entry("ty", storage_type),
+            entry("type", storage_type),
             entry("cv", code_value_option),
         ),
     )
@@ -151,7 +151,7 @@ def storage_type(builder, elements):
     """The storage type for the payload types `elements` (a host list), the target's `union_storage`."""
     return builder.call(
         builder.lower(builder.field(builder.use("lib"), "union_storage")),
-        builder.record(entry("xx", xx(builder)), entry("elems", elements)),
+        builder.record(entry("xx", xx(builder)), entry("elements", elements)),
     )
 
 

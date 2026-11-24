@@ -2,8 +2,8 @@
 layer beside the llvm target, and the layer owns what the platform decides about the program, the rest being the
 target's (the architecture's):
 
-- `main_fn({mod, params, ty, body})`: the C entry point, the target's `export_fn` under the symbol the platform's C
-  runtime calls (`entry`).
+- `main_fn({module, parameters, type, body})`: the C entry point, the target's `export_fn` under the symbol the
+  platform's C runtime calls (`entry`).
 - `build(render)`: the rendered IR, under the platform's target triple and its data layout (`target triple`,
   `target datalayout`: the lines the render leaves to the platform), as `app.ll`, through each of `passes` in order (a
   `(command, arguments, output)`: the command run with `arguments`, then its input file, `-o`, its output file, which is
@@ -14,7 +14,7 @@ target's (the architecture's):
   holding only its input file.
 
 A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
-`main_definitions` (statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
+`main_definitions` (statements of `main_fn`'s body, before the entry point's export, `module` its argument's)."""
 
 from .. import target_mb
 from ..eco_mb import entry
@@ -50,9 +50,9 @@ def module(
         *definitions,
     ]
     function_fields = [
-        entry("mod", builder.field(builder.use("llvm"), "mod_t")),
-        entry("params", builder.list_type(string_type(builder))),
-        entry("ty", eval_type(builder)),
+        entry("module", builder.field(builder.use("llvm"), "mod_t")),
+        entry("parameters", builder.list_type(string_type(builder))),
+        entry("type", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
     target_mb.function_definition(
@@ -75,7 +75,7 @@ def module(
                 builder.call(
                     builder.lower(builder.field(builder.use("llvm"), "export_fn")),
                     builder.record(
-                        entry("mod", argument(builder, "mod")),
+                        entry("module", argument(builder, "module")),
                         entry("name", builder.string(entry_symbol)),
                         *[entry(field_name, argument(builder, field_name)) for field_name, _ in function_fields[1:]],
                     ),

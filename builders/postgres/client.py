@@ -871,8 +871,8 @@ def client_body(builder):
                 builder.call(
                     builder.field(builder.use("lib"), "fn_throws"),
                     builder.record(
-                        entry("params", builder.tuple(*[builder.use(type_name) for type_name in types])),
-                        entry("ret", builder.use(return_type)),
+                        entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
+                        entry("return_type", builder.use(return_type)),
                         entry("throws", builder.use("error")),
                     ),
                 ),

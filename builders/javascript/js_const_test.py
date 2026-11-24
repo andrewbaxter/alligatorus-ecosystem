@@ -21,7 +21,10 @@ def _js_define(builder, kind, *fields):
 
 def _function_type(builder, parameters, return_type):
     return _js_define(
-        builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+        builder,
+        "fn",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
     )
 
 
@@ -31,8 +34,8 @@ def _function_dependency(builder, top, bind, parameters, type_, code):
         builder,
         "func_declare",
         builder.entry("name", builder.string(bind)),
-        builder.entry("params", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
-        builder.entry("ty", type_),
+        builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+        builder.entry("type", type_),
     )
     top.append(builder.let(bind, declared))
     top.append(
@@ -54,7 +57,7 @@ def _data_dependency(builder, top, bind, array, values):
         builder,
         "data_dep",
         builder.entry("name", builder.string(bind)),
-        builder.entry("ty", builder.field(_js_field(builder, array), "type")),
+        builder.entry("type", builder.field(_js_field(builder, array), "type")),
         builder.entry("values", element_list),
     )
     top.append(builder.let(bind, dependency))
@@ -109,7 +112,7 @@ def module(builder, part):
             builder.let(
                 name,
                 _js_define(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)
+                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
                 ),
             )
         )

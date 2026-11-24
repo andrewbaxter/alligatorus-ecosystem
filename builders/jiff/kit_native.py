@@ -363,7 +363,7 @@ def _tzdb_data(builder, statements):
     for _, values, elem, _ in TZDB_DATA:
         dependency = builder.record(
             entry("name", builder.string("jiff_" + values)),
-            entry("elem", builder.field(lib, elem)),
+            entry("element", builder.field(lib, elem)),
             entry("values", builder.use(values)),
         )
         statements.append(builder.let(values + "_dependency", builder.call(builder.field(lib, "data_dep"), dependency)))
@@ -667,8 +667,8 @@ def declare(builder, statements, function):
     """Declares the function dependency `function_<f>` (its body given by `impl`)."""
     declared = builder.record(
         entry("name", builder.string("jiff_" + function.name)),
-        entry("params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
-        entry("ty", builder.use("function_type_" + function.name)),
+        entry("parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
+        entry("type", builder.use("function_type_" + function.name)),
     )
     statements.append(
         builder.let(
@@ -701,8 +701,8 @@ def implementation_functions(builder, statements, body, functions, kit_functions
     for function in printers(functions):
         declared = builder.record(
             entry("name", builder.string("jiff_" + function.name + "_string")),
-            entry("params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
-            entry("ty", builder.use("function_type_public_" + function.name)),
+            entry("parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
+            entry("type", builder.use("function_type_public_" + function.name)),
         )
         statements.append(
             builder.let(
@@ -840,8 +840,8 @@ def module(builder):
     implementation_functions(builder, statements, body, own_functions(), _kit_functions(builder, body))
     declared = builder.record(
         entry("name", builder.string("jiff_text_to_string")),
-        entry("params", builder.tuple(builder.string("text"))),
-        entry("ty", builder.use("function_type_text_to_string")),
+        entry("parameters", builder.tuple(builder.string("text"))),
+        entry("type", builder.use("function_type_text_to_string")),
     )
     statements.append(
         builder.let(

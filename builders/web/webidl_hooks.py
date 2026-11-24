@@ -132,8 +132,8 @@ def _callback_triple(builder, call_type):
             builder.call(
                 builder.lower(builder.field(builder.use("target"), "h_fn")),
                 builder.record(
-                    entry("params", builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void"))),
-                    entry("ret", builder.lower_use("t_void")),
+                    entry("parameters", builder.list_new(eval_type(builder), builder.lower_use("t_pointer_void"))),
+                    entry("return_type", builder.lower_use("t_void")),
                 ),
             ),
         ),
@@ -218,7 +218,7 @@ def _option_types(builder, element, fail):
         builder,
         builder.call(
             builder.lower(builder.field(builder.use("option"), "types")),
-            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("elem", element)),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("element", element)),
         ),
         fail,
     )
@@ -319,7 +319,7 @@ def _handle_result(builder):
                 construct(
                     builder,
                     "handle_some",
-                    entry("elem", builder.use("raw")),
+                    entry("element", builder.use("raw")),
                     entry("some", builder.field(builder.use("option_types"), "some")),
                 ),
             ),
@@ -338,22 +338,24 @@ def _handle_result(builder):
 
 
 def _some_type(builder, out):
-    """`handle_some{elem, some}`: the constructor of an option over the raw handle type `elem` from a hook argument: its
-    argument converted as a hook's argument of the handle type is (an owned handle or a borrow of one as the plain
-    handle: `boundary_argument`), then option-llvm.atz's `some`."""
+    """`handle_some{element, some}`: the constructor of an option over the raw handle type `element` from a hook
+    argument: its argument converted as a hook's argument of the handle type is (an owned handle or a borrow of one as
+    the plain handle: `boundary_argument`), then option-llvm.atz's `some`."""
     define_interface(builder, out, "aspect_handle_some")
     define_object(
         builder,
         out,
         "handle_some",
         "webidl handle option constructor",
-        builder.record(entry("elem", eval_type(builder)), entry("some", builder.module_builder.eval_value())),
+        builder.record(entry("element", eval_type(builder)), entry("some", builder.module_builder.eval_value())),
     )
     self_type(
         builder,
         out,
         "handle_some",
-        builder.concatenate(builder.string("webidl some of "), type_description(builder, inner_field(builder, "elem"))),
+        builder.concatenate(
+            builder.string("webidl some of "), type_description(builder, inner_field(builder, "element"))
+        ),
         builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
         can_cast_from_self(builder),
         cast_from_self(builder),
@@ -514,7 +516,7 @@ def _global_hook(builder, out):
                     builder.record(
                         entry("module", builder.string(MODULE)),
                         entry("name", builder.string(GLOBAL)),
-                        entry("ty", builder.use("global_function_type")),
+                        entry("type", builder.use("global_function_type")),
                     ),
                 ),
             ),
@@ -755,7 +757,7 @@ def _handle_adopter(builder, name):
 def _cast_ref_types(builder, out):
     """The borrow cast: `hook_cast_borrow{import_type, name, argument_type, pointer, option, some, none, under, owned}`,
     a `cast_ref` hook (the import `import_type` named `name`, testing whether any handle's object implements the
-    interface), and `cast_borrow{option, elem}`, what its call yields (`none_variant` the option's `none` variant).
+    interface), and `cast_borrow{option, element}`, what its call yields (`none_variant` the option's `none` variant).
 
     The hook takes a borrow of any handle (a reference to an owned handle's binding, a borrow of one): the argument
     converts to `argument_type`, the shared borrow of the any handle (the pointer to a handle's place, an upcast keeping
@@ -766,10 +768,10 @@ def _cast_ref_types(builder, out):
     borrows the argument's root, so it cannot outlive the handle it was cast from. A bound `cast_borrow` borrows that
     root itself (`payload_borrow_bind`) until it drops, so `let` binds it; leaving the function, a frame or a call's
     argument hold are the payload borrow's (refused or held as the borrow is)."""
-    # The result: the option's representation and match, the `some` payload retagged as the borrow `elem`.
+    # The result: the option's representation and match, the `some` payload retagged as the borrow `element`.
     variant_type = builder.module_builder.builtin("types", "aspect_union_variant")
     define_interface(
-        builder, out, "aspect_cast_borrow", entry("option", eval_type(builder)), entry("elem", eval_type(builder))
+        builder, out, "aspect_cast_borrow", entry("option", eval_type(builder)), entry("element", eval_type(builder))
     )
     define_object(
         builder,
@@ -777,7 +779,9 @@ def _cast_ref_types(builder, out):
         "cast_borrow",
         "webidl borrow cast",
         builder.record(
-            entry("option", eval_type(builder)), entry("elem", eval_type(builder)), entry("none_variant", variant_type)
+            entry("option", eval_type(builder)),
+            entry("element", eval_type(builder)),
+            entry("none_variant", variant_type),
         ),
     )
     out.append(
@@ -785,7 +789,7 @@ def _cast_ref_types(builder, out):
             builder.use("cast_borrow"),
             object_type(builder, "aspect_cast_borrow"),
             entry("option", inner_field(builder, "option")),
-            entry("elem", inner_field(builder, "elem")),
+            entry("element", inner_field(builder, "element")),
         )
     )
     union_type = aspect_interface(builder, "union")
@@ -794,7 +798,7 @@ def _cast_ref_types(builder, out):
         out,
         "cast_borrow",
         builder.concatenate(
-            builder.string("webidl borrow cast to "), type_description(builder, inner_field(builder, "elem"))
+            builder.string("webidl borrow cast to "), type_description(builder, inner_field(builder, "element"))
         ),
         builder.module_builder.if_of(
             [
@@ -827,7 +831,7 @@ def _cast_ref_types(builder, out):
                             argument(builder, "key"),
                             builder.lower(builder.field(builder.use("values"), aspect_id_name)),
                         ),
-                        type_aspect(builder, xx(builder), inner_field(builder, "elem"), argument(builder, "key")),
+                        type_aspect(builder, xx(builder), inner_field(builder, "element"), argument(builder, "key")),
                     )
                     for aspect_id_name in ["leaves_aspect_id", "escape_aspect_id", "argument_aspect_id"]
                 ],
@@ -857,8 +861,10 @@ def _cast_ref_types(builder, out):
                         is_equal(
                             builder,
                             xx(builder),
-                            inner_field(builder, "elem"),
-                            aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_cast_borrow", "elem"),
+                            inner_field(builder, "element"),
+                            aspect_call(
+                                builder, xx(builder), argument(builder, "other"), "aspect_cast_borrow", "element"
+                            ),
                         ),
                     ),
                 )
@@ -900,7 +906,7 @@ def _cast_ref_types(builder, out):
                                     builder.string("some"), builder.module_builder.types_constkey()
                                 ),
                             ),
-                            entry("type", inner_field(builder, "elem")),
+                            entry("type", inner_field(builder, "element")),
                         ),
                     ),
                     inner_field(builder, "none_variant"),
@@ -917,7 +923,8 @@ def _cast_ref_types(builder, out):
                         return_method(
                             builder,
                             ok_code_value(
-                                builder, retag_values(builder, builder.use("extracted"), inner_field(builder, "elem"))
+                                builder,
+                                retag_values(builder, builder.use("extracted"), inner_field(builder, "element")),
                             ),
                         ),
                     ),
@@ -927,7 +934,7 @@ def _cast_ref_types(builder, out):
         )
     )
     borrows.payload_borrow_bind(
-        builder, out, "cast_borrow", inner_field(builder, "option"), inner_field(builder, "elem")
+        builder, out, "cast_borrow", inner_field(builder, "option"), inner_field(builder, "element")
     )
     define_interface(builder, out, "aspect_hook_cast_borrow")
     define_object(
@@ -1068,7 +1075,7 @@ def _cast_ref_types(builder, out):
                                 builder,
                                 "cast_borrow",
                                 entry("option", inner_field(builder, "option")),
-                                entry("elem", builder.use("element")),
+                                entry("element", builder.use("element")),
                                 # the option's `none` variant, as it is
                                 entry(
                                     "none_variant",
@@ -1152,7 +1159,8 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("target"), "fn"),
                 builder.record(
-                    entry("params", builder.tuple(builder.use("t_i32"))), entry("ret", builder.use("t_void"))
+                    entry("parameters", builder.tuple(builder.use("t_i32"))),
+                    entry("return_type", builder.use("t_void")),
                 ),
             ),
         )
@@ -1168,7 +1176,7 @@ def module(builder):
                 builder.record(
                     entry("module", builder.string(MODULE)),
                     entry("name", builder.string("release")),
-                    entry("ty", builder.use("release_type")),
+                    entry("type", builder.use("release_type")),
                 ),
             ),
         )
@@ -1181,8 +1189,8 @@ def module(builder):
                 builder.field(builder.use("target"), "func_dep"),
                 builder.record(
                     entry("name", builder.string("webidl_release")),
-                    entry("params", builder.tuple(builder.string("handle"))),
-                    entry("ty", builder.use("release_type")),
+                    entry("parameters", builder.tuple(builder.string("handle"))),
+                    entry("type", builder.use("release_type")),
                     entry(
                         "body",
                         builder.stage(builder.call(builder.lower(builder.use("release")), builder.use("handle"))),
@@ -1859,8 +1867,8 @@ def module(builder):
                                 builder.call(
                                     builder.lower(builder.field(builder.use("target"), "h_fn")),
                                     builder.record(
-                                        entry("params", builder.use("function_parameters")),
-                                        entry("ret", builder.use("callback_result_type")),
+                                        entry("parameters", builder.use("function_parameters")),
+                                        entry("return_type", builder.use("callback_result_type")),
                                     ),
                                 ),
                             ),
@@ -1994,7 +2002,8 @@ def module(builder):
                         builder.call(
                             builder.lower(builder.field(builder.use("target"), "h_fn")),
                             builder.record(
-                                entry("params", builder.use("parameters")), entry("ret", builder.use("result_type"))
+                                entry("parameters", builder.use("parameters")),
+                                entry("return_type", builder.use("result_type")),
                             ),
                         ),
                     ),
@@ -2021,7 +2030,7 @@ def module(builder):
                             builder.record(
                                 entry("module", builder.string(MODULE)),
                                 entry("name", builder.use("name")),
-                                entry("ty", builder.use("function_type")),
+                                entry("type", builder.use("function_type")),
                             ),
                         ),
                     ),
@@ -2185,7 +2194,7 @@ def module(builder):
                                         builder.record(
                                             entry("xx", xx(builder)),
                                             entry("loc", loc(builder)),
-                                            entry("elem", builder.field(builder.use("result_handle_types"), "type")),
+                                            entry("element", builder.field(builder.use("result_handle_types"), "type")),
                                         ),
                                     ),
                                     code_value_type(builder),

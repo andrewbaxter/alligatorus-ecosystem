@@ -55,12 +55,12 @@ def module(builder):
                 builder.record(
                     builder.entry("name", builder.string("callee")),
                     builder.entry(
-                        "ty",
+                        "type",
                         builder.call(
                             builder.field(builder.use("js"), "fn"),
                             builder.record(
-                                builder.entry("params", builder.tuple(builder.field(builder.use("js"), "string"))),
-                                builder.entry("ret", builder.field(builder.use("js"), "void")),
+                                builder.entry("parameters", builder.tuple(builder.field(builder.use("js"), "string"))),
+                                builder.entry("return_type", builder.field(builder.use("js"), "void")),
                             ),
                         ),
                     ),

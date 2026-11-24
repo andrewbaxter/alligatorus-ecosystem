@@ -649,7 +649,7 @@ def literal_function(builder, top):
                                             builder.field(builder.use("node"), "id"),
                                         ),
                                     ),
-                                    entry("elem", builder.lower(builder.use("type_u8"))),
+                                    entry("element", builder.lower(builder.use("type_u8"))),
                                     entry("values", builder.use("literal_values")),
                                 ),
                             ),
@@ -3196,16 +3196,16 @@ def _stream_arms(builder):
 
 def function_arguments(builder, top):
     """`generate_arguments((codec, scope, node, mode))`: the argument record of the node's function (see
-    ARGUMENT_MODES): a procedure's call `(__data, __end, __position, <params>)` reading, `(value, <params>)` writing; a
-    function's `{node_context, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a
-    tuple of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the
-    function owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function
-    making bytes or text; a custom node's `types`, `constructors` and `lists` (`model_code_values`), for a function
-    making a list, an object or a union value of the model; a serial function's input `data` (at the position) and
-    `length` (what remains of the region), its output `out`, the segment's buffer `__writer_inner`).
-    `generate_results((codec, scope, node, res))`: a writing function's result stored to the node's inputs (one value,
-    or each element of a tuple); `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a binding)
-    stored."""
+    ARGUMENT_MODES): a procedure's call `(__data, __end, __position, <parameters>)` reading, `(value, <parameters>)`
+    writing; a function's `{node_context, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single
+    port, a tuple of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot
+    (the function owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a
+    function making bytes or text; a custom node's `types`, `constructors` and `lists` (`model_code_values`), for a
+    function making a list, an object or a union value of the model; a serial function's input `data` (at the position)
+    and `length` (what remains of the region), its output `out`, the segment's buffer `__writer_inner`).
+    `generate_results((codec, scope, node, result))`: a writing function's result stored to the node's inputs (one
+    value, or each element of a tuple); `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a
+    binding) stored."""
     constkey_type = builder.module_builder.types_constkey()
 
     def put(name, code_value):

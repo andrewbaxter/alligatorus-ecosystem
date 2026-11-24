@@ -232,7 +232,7 @@ def module(builder):
                     builder.field(builder.use("llvm"), "data_dep"),
                     builder.record(
                         entry("name", builder.string("color_srgb_table")),
-                        entry("elem", builder.use("t_u8")),
+                        entry("element", builder.use("t_u8")),
                         entry("values", builder.tuple(*[builder.number(byte) for byte in _srgb_table()])),
                     ),
                 ),

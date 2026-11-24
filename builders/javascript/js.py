@@ -5,29 +5,29 @@ Types: `number` and `bigint` (js's two numeric primitives, with js's operators: 
 operators work as js defines them, `>>>` is number-only), `bool`, `string` (`+`, comparisons, `length`), `null` and
 `undefined` (their value is `() as js.null`), `void` (a function's absent result), `any` (a value of any js type,
 what a handle table holds: every js value converts into it with `as`; out of it only the named conversion
-`any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{params:
-(T, ...), ret}`, `ctor{params, ret}` (a call is `new`), `array{elem}` (`length`, `a[i]`, `push`, `iter`; a tuple
-converts to an array literal), `object{name}` (a nominal object type, identified by its name; `members{object,
-fields, methods}` declares its members, so declarations can refer to each other; `index{object, elem}`, after them,
-makes its values indexed by a number, `o.at(i)` the place `o[i]` as an array's (a typed array); a record with
-exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an
-untagged union whose members have distinct dynamic tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T, ...}` (a
-tagged union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{ty, variants}` for a named one that
-may contain itself: `variant{ty, name}` is a variant's constructor, `match` compares the tag; an
-option is the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with
-the receiver first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object,
-inner, methods}` (an implementation of an object type's methods over an inner value, each a staged body compiled to
-a function dependency; `impl_new{ty}` its constructor, the value an object literal converting to `object`).
-`global_fn{name, ty}`, `variable_fn{mod, name, ty}` and `func_fn{mod, name, params, ty, body}` define and declare
-values; `func_declare{name, params, ty}` declares a module-free function dependency whose body `func_impl{dep, body}`
+`any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{parameters:
+(T, ...), return_type}`, `ctor{parameters, return_type}` (a call is `new`), `array{element}` (`length`, `a[i]`, `push`,
+`iter`; a tuple converts to an array literal), `object{name}` (a nominal object type, identified by its name;
+`members{object, fields, methods}` declares its members, so declarations can refer to each other; `index{object,
+element}`, after them, makes its values indexed by a number, `o.at(i)` the place `o[i]` as an array's (a typed array); a
+record with exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T,
+...}` (an untagged union whose members have distinct dynamic tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T,
+...}` (a tagged union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{type, variants}` for a named
+one that may contain itself: `variant{type, name}` is a variant's constructor, `match` compares the tag; an option is
+the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with the receiver
+first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object, inner, methods}`
+(an implementation of an object type's methods over an inner value, each a staged body compiled to a function
+dependency; `impl_new{type}` its constructor, the value an object literal converting to `object`). `global_fn{name,
+type}`, `variable_fn{module, name, type}` and `func_fn{module, name, parameters, type, body}` define and declare values;
+`func_declare{name, parameters, type}` declares a module-free function dependency whose body `func_impl{dep, body}`
 gives later (so bodies can call each other and themselves), defined in a module where it is first used; `data_dep{name,
-ty, values}` is constant data as a module-free dependency, the typed array `ty` (`uint8array.type`, `int32array.type`,
-or another declared typed array object) of the integers `values`, a module-level `const` defined once in a module where
-it is first used, every use that same array. `as` converts
-losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`, `x.to_float(number)` and
-`n.trunc(bigint)` convert between the numbers. `gen_fn{mod, name, params, ty, loc, gen}` defines a function whose
-body `gen` (a callable: its function aspect) makes from the parameters, handed to it as one tuple code value: the
-shape of such a body is the generator's to decide (a library building glue over a spec builds its calls from lists).
+type, values}` is constant data as a module-free dependency, the typed array `type` (`uint8array.type`,
+`int32array.type`, or another declared typed array object) of the integers `values`, a module-level `const` defined once
+in a module where it is first used, every use that same array. `as` converts losslessly (constants, members into unions,
+anything into `any`); `b.wrap(bigint)`, `x.to_float(number)` and `n.trunc(bigint)` convert between the numbers.
+`gen_fn{module, name, parameters, type, loc, gen}` defines a function whose body `gen` (a callable: its function aspect)
+makes from the parameters, handed to it as one tuple code value: the shape of such a body is the generator's to decide
+(a library building glue over a spec builds its calls from lists).
 
 Every call and `new` lands in a fresh `var`; a binding of such a value is that variable itself (no copy), while a
 binding of any other expression copies it into a fresh `var`; operators, fields and literals are pure expressions.
@@ -211,10 +211,10 @@ def _function_definition(builder, out, name, argument_type, return_type):
 
 
 def function_type(builder, js, parameters, return_type, throws=None):
-    """For builders over the js target: `js.fn{params, ret[, throws]}` over the constant types `parameters` (a Python
-    list) and `return_type`, `js` the expression of the target's module value where the call sits (`builder.use("js")`
-    at the module level, lowered inside a body)."""
-    fields = [builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)]
+    """For builders over the js target: `js.fn{parameters, return_type[, throws]}` over the constant types `parameters`
+    (a Python list) and `return_type`, `js` the expression of the target's module value where the call sits
+    (`builder.use("js")` at the module level, lowered inside a body)."""
+    fields = [builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)]
     if throws is not None:
         fields.append(builder.entry("throws", throws))
     return builder.call(builder.field(js, "fn"), builder.record(*fields))
@@ -291,7 +291,7 @@ def _js_value(builder, type_, expr, temporary=False, place=False):
     return construct(
         builder,
         "js_value",
-        builder.entry("ty", type_),
+        builder.entry("type", type_),
         builder.entry("expr", expr),
         builder.entry("temp", temporary_expression),
         builder.entry("place", place_expression),
@@ -320,7 +320,9 @@ def _bind_implementation(builder, out, object_name):
             _concatenate(builder, "var ", name, " = ", builder.call_method(value_object, "expr", builder.tuple()), ";"),
             loc(builder),
         ),
-        lambda name: construct(builder, "js_binding", builder.entry("name", name), builder.entry("ty", outer(builder))),
+        lambda name: construct(
+            builder, "js_binding", builder.entry("name", name), builder.entry("type", outer(builder))
+        ),
     )
 
 
@@ -360,7 +362,7 @@ def _current_module_in(builder, return_inner):
             ),
             return_inner,
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
@@ -419,13 +421,13 @@ def _value_type(builder, xx_, type_):
     `data_dependency`: its values are empties) is the type it names; any other type is itself."""
     return builder.if_else(
         has_aspect(builder, xx_, type_, "aspect_global"),
-        aspect_call(builder, xx_, type_, "aspect_global", "ty"),
+        aspect_call(builder, xx_, type_, "aspect_global", "type"),
         builder.if_else(
             has_aspect(builder, xx_, type_, "function_dependency_interface"),
-            aspect_call(builder, xx_, type_, "function_dependency_interface", "ty"),
+            aspect_call(builder, xx_, type_, "function_dependency_interface", "type"),
             builder.if_else(
                 has_aspect(builder, xx_, type_, "aspect_data_dependency"),
-                aspect_call(builder, xx_, type_, "aspect_data_dependency", "ty"),
+                aspect_call(builder, xx_, type_, "aspect_data_dependency", "type"),
                 type_,
             ),
         ),
@@ -476,7 +478,7 @@ def _arm_statements(builder, code_value_variable, fail):
                     _instruction(
                         builder,
                         builder.concatenate(
-                            builder.field(builder.use("arms_state"), "res"),
+                            builder.field(builder.use("arms_state"), "result"),
                             builder.string(" = "),
                             _js_value_expr(builder, builder.use("arm_value")),
                             builder.string(";"),
@@ -541,10 +543,10 @@ def _arms_layout(builder, *preceding, cast_conditions):
     together (an arm whose first value fails types no result, so a later arm is the first valued one)."""
     return body(
         builder,
-        builder.let("mod", _current_module(builder)),
+        builder.let("module", _current_module(builder)),
         builder.let("out", _instructions_new(builder)),
         *preceding,
-        target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
+        target_mb.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
         count_let(builder, "arm_count"),
         count_loop(builder, "arm_count", builder.use("arms")),
         builder.let("arm_index", builder.record(builder.entry("value", builder.int_of(0)))),
@@ -745,7 +747,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
             _instruction(
                 builder,
                 builder.concatenate(
-                    builder.string("var "), builder.field(builder.use("arms_state"), "res"), builder.string(";")
+                    builder.string("var "), builder.field(builder.use("arms_state"), "result"), builder.string(";")
                 ),
                 loc(builder),
             ),
@@ -762,7 +764,7 @@ def _arms_layout(builder, *preceding, cast_conditions):
                     _js_value(
                         builder,
                         builder.field(builder.use("arms_state"), "type", "value"),
-                        builder.field(builder.use("arms_state"), "res"),
+                        builder.field(builder.use("arms_state"), "result"),
                     ),
                 ),
             )
@@ -807,7 +809,7 @@ def _constant_string(builder, code_value):
 
 
 def _parameter_type(builder):
-    return builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder)))
+    return builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder)))
 
 
 def _parameters_type(builder):
@@ -954,7 +956,7 @@ def _module_new_statements(builder, identity_expression):
                 builder.entry("uses", builder.list_new(lowered_object_type(builder, "js_dependency_use"))),
             ),
         ),
-        builder.let("target", construct(builder, "js_target", builder.entry("mod", builder.use("m")))),
+        builder.let("target", construct(builder, "js_target", builder.entry("module", builder.use("m")))),
         builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
             "scope",
@@ -1984,15 +1986,15 @@ def _any_type(builder, out):
 
 
 def _host_callable(builder, out, host_name, object_name):
-    """`h_fn`/`host_constructor{params, ret, throws}`: a function (constructor) type over host values."""
+    """`h_fn`/`host_constructor{parameters, return_type, throws}`: a function (constructor) type over host values."""
     target_mb.function_definition(
         builder,
         out,
         "js",
         host_name,
         builder.record(
-            builder.entry("params", builder.list_type(eval_type(builder))),
-            builder.entry("ret", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(eval_type(builder))),
+            builder.entry("return_type", eval_type(builder)),
             builder.entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
         ),
         eval_type(builder),
@@ -2008,8 +2010,8 @@ def _host_callable(builder, out, host_name, object_name):
                     builder.call(
                         builder.field(builder.lower_use("k"), object_name + "_new"),
                         builder.record(
-                            builder.entry("params", argument(builder, "params")),
-                            builder.entry("ret", argument(builder, "ret")),
+                            builder.entry("parameters", argument(builder, "parameters")),
+                            builder.entry("return_type", argument(builder, "return_type")),
                             builder.entry("throws", argument(builder, "throws")),
                         ),
                     ),
@@ -2021,8 +2023,8 @@ def _host_callable(builder, out, host_name, object_name):
 
 
 def _canonical(builder, entries, *, as_variants=False):
-    """Host statements binding `keys` (canonical order) and `elems` (their types) over the host list `entries` of
-    `{key, ty}`; `as_variants`: bind `variants`, the `{key, ty}` list in that order, instead of `elems`."""
+    """Host statements binding `keys` (canonical order) and `elements` (their types) over the host list `entries` of
+    `{key, type}`; `as_variants`: bind `variants`, the `{key, type}` list in that order, instead of `elements`."""
     out = [
         builder.let("__keys", builder.list_new(builder.module_builder.types_constkey())),
         builder.let("__type_by_key", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
@@ -2035,7 +2037,7 @@ def _canonical(builder, entries, *, as_variants=False):
                     builder.use("__type_by_key"),
                     "put",
                     builder.tuple(
-                        builder.field(builder.use("__entry"), "key"), builder.field(builder.use("__entry"), "ty")
+                        builder.field(builder.use("__entry"), "key"), builder.field(builder.use("__entry"), "type")
                     ),
                 ),
             ),
@@ -2054,7 +2056,7 @@ def _canonical(builder, entries, *, as_variants=False):
                     builder.record(
                         builder.entry("key", builder.use("__key")),
                         builder.entry(
-                            "ty", builder.call_method(builder.use("__type_by_key"), "get", builder.use("__key"))
+                            "type", builder.call_method(builder.use("__type_by_key"), "get", builder.use("__key"))
                         ),
                     ),
                 ),
@@ -2062,13 +2064,13 @@ def _canonical(builder, entries, *, as_variants=False):
         ]
     else:
         out += [
-            builder.let("elems", builder.list_new(eval_type(builder))),
+            builder.let("elements", builder.list_new(eval_type(builder))),
             builder.foreach(
                 builder.use("keys"),
                 "__key",
                 push(
                     builder,
-                    builder.use("elems"),
+                    builder.use("elements"),
                     builder.call_method(builder.use("__type_by_key"), "get", builder.use("__key")),
                 ),
             ),
@@ -2077,12 +2079,12 @@ def _canonical(builder, entries, *, as_variants=False):
 
 
 def _host_type_functions(builder, out):
-    """`h_object{name}`, `h_array{elem}`, `h_union{variants: [{key, ty}, ...]}` and `h_members{object, fields,
-    methods}` (lists of `{name, ty}`): the type factories `object`, `array`, `union` and `members` over host values
+    """`h_object{name}`, `h_array{element}`, `h_union{variants: [{key, type}, ...]}` and `h_members{object, fields,
+    methods}` (lists of `{name, type}`): the type factories `object`, `array`, `union` and `members` over host values
     (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a js.object
-    type (a library's misuse otherwise). Likewise `h_tagged{variants}`, `h_tagged_declare{name}`, `h_tagged_impl{ty,
-    variants}`, `h_record_declare{name}` and `h_record_impl{rec, fields}` (`variants`/`fields` lists of `{key, ty}`,
-    in any order: the types order them canonically, as the const factories do), and `h_variant{ty, key}`, the
+    type (a library's misuse otherwise). Likewise `h_tagged{variants}`, `h_tagged_declare{name}`, `h_tagged_impl{type,
+    variants}`, `h_record_declare{name}` and `h_record_impl{rec, fields}` (`variants`/`fields` lists of `{key, type}`,
+    in any order: the types order them canonically, as the const factories do), and `h_variant{type, key}`, the
     constructor's type (a callable type: its empty value is the constructor) of the variant `key` of a tagged union,
     which must have it."""
     _function_definition(
@@ -2138,7 +2140,7 @@ def _host_type_functions(builder, out):
         builder,
         out,
         "h_tagged_impl",
-        builder.record(builder.entry("ty", eval_type(builder)), builder.entry("variants", _variants_type(builder))),
+        builder.record(builder.entry("type", eval_type(builder)), builder.entry("variants", _variants_type(builder))),
         target_mb.empty_tuple_type(builder),
     )
     function_implementation(
@@ -2149,7 +2151,7 @@ def _host_type_functions(builder, out):
             builder,
             *_canonical(builder, argument(builder, "variants"), as_variants=True),
             builder.call_method(
-                reinterpret(builder, argument(builder, "ty"), "type_tagged"), "set_variants", builder.use("variants")
+                reinterpret(builder, argument(builder, "type"), "type_tagged"), "set_variants", builder.use("variants")
             ),
             builder.return_(builder.tuple()),
         ),
@@ -2176,7 +2178,7 @@ def _host_type_functions(builder, out):
                         builder.entry("named", builder.option_some(string_type(builder), argument(builder, "name"))),
                         builder.entry("implemented", bool_false(builder)),
                         builder.entry("keys", builder.list_new(builder.module_builder.types_constkey())),
-                        builder.entry("elems", builder.list_new(eval_type(builder))),
+                        builder.entry("elements", builder.list_new(eval_type(builder))),
                     ),
                     eval_type(builder),
                 )
@@ -2201,7 +2203,7 @@ def _host_type_functions(builder, out):
                 reinterpret(builder, argument(builder, "rec"), "type_record"),
                 "set_fields",
                 builder.record(
-                    builder.entry("keys", builder.use("keys")), builder.entry("elems", builder.use("elems"))
+                    builder.entry("keys", builder.use("keys")), builder.entry("elements", builder.use("elements"))
                 ),
             ),
             builder.return_(builder.tuple()),
@@ -2212,7 +2214,7 @@ def _host_type_functions(builder, out):
         out,
         "h_variant",
         builder.record(
-            builder.entry("ty", eval_type(builder)), builder.entry("key", builder.module_builder.types_constkey())
+            builder.entry("type", eval_type(builder)), builder.entry("key", builder.module_builder.types_constkey())
         ),
         eval_type(builder),
     )
@@ -2226,7 +2228,7 @@ def _host_type_functions(builder, out):
             builder.let("found", builder.list_new(eval_type(builder))),
             builder.foreach(
                 builder.call_method(
-                    reinterpret(builder, argument(builder, "ty"), "type_tagged"), "variants", builder.tuple()
+                    reinterpret(builder, argument(builder, "type"), "type_tagged"), "variants", builder.tuple()
                 ),
                 "variant_entry",
                 builder.sequence(
@@ -2239,10 +2241,10 @@ def _host_type_functions(builder, out):
                                 construct(
                                     builder,
                                     "type_variant",
-                                    builder.entry("ty", argument(builder, "ty")),
+                                    builder.entry("type", argument(builder, "type")),
                                     builder.entry("key", argument(builder, "key")),
                                     builder.entry("index", builder.field(builder.use("i"), "value")),
-                                    builder.entry("payload", builder.field(builder.use("variant_entry"), "ty")),
+                                    builder.entry("payload", builder.field(builder.use("variant_entry"), "type")),
                                 ),
                                 eval_type(builder),
                             ),
@@ -2293,7 +2295,7 @@ def _host_type_functions(builder, out):
         ),
     )
     _function_definition(
-        builder, out, "h_array", builder.record(builder.entry("elem", eval_type(builder))), eval_type(builder)
+        builder, out, "h_array", builder.record(builder.entry("element", eval_type(builder))), eval_type(builder)
     )
     function_implementation(
         builder,
@@ -2303,7 +2305,7 @@ def _host_type_functions(builder, out):
             builder,
             builder.return_(
                 builder.module_builder.as_(
-                    construct(builder, "type_array", builder.entry("elem", argument(builder, "elem"))),
+                    construct(builder, "type_array", builder.entry("element", argument(builder, "element"))),
                     eval_type(builder),
                 )
             ),
@@ -2354,7 +2356,7 @@ def _host_type_functions(builder, out):
                         _member_declared(
                             builder,
                             builder.field(builder.use("entry"), "name"),
-                            builder.field(builder.use("entry"), "ty"),
+                            builder.field(builder.use("entry"), "type"),
                         ),
                     ),
                 )
@@ -2419,8 +2421,9 @@ def _same_option_type(builder, left, right):
 
 
 def _callable_type(builder, out, object_name, description, marker, is_new):
-    """A js function (`type_function{params, ret}`, `ret` possibly `void`) or constructor (`type_constructor{params,
-    ret}`): a call converts each argument to its parameter's type; a constructor's call is `new`."""
+    """A js function (`type_function{parameters, return_type}`, `return_type` possibly `void`) or constructor
+    (`type_constructor{parameters, return_type}`): a call converts each argument to its parameter's type; a
+    constructor's call is `new`."""
     _js_type(
         builder,
         out,
@@ -2428,7 +2431,7 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
         builder.sequence(
             builder.let("__descriptions", builder.list_new(string_type(builder))),
             builder.foreach(
-                inner_field(builder, "params"),
+                inner_field(builder, "parameters"),
                 "__parameter",
                 push(builder, builder.use("__descriptions"), type_description(builder, builder.use("__parameter"))),
             ),
@@ -2437,7 +2440,7 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
                     builder.string(description + "("),
                     builder.join(builder.use("__descriptions"), ", "),
                     builder.string(") -> "),
-                    type_description(builder, inner_field(builder, "ret")),
+                    type_description(builder, inner_field(builder, "return_type")),
                 )
             ),
         ),
@@ -2456,8 +2459,8 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "ret"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), marker, "ret"),
+                        inner_field(builder, "return_type"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), marker, "return_type"),
                     )
                 ),
                 return_method(builder, bool_false(builder)),
@@ -2475,15 +2478,15 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
             builder.return_(
                 _same_types(
                     builder,
-                    inner_field(builder, "params"),
-                    aspect_call(builder, xx(builder), argument(builder, "other"), marker, "params"),
+                    inner_field(builder, "parameters"),
+                    aspect_call(builder, xx(builder), argument(builder, "other"), marker, "parameters"),
                 )
             ),
         ),
         builder.string_constant("function"),
         [
-            ("params", inner_field(builder, "params")),
-            ("ret", inner_field(builder, "ret")),
+            ("parameters", inner_field(builder, "parameters")),
+            ("return_type", inner_field(builder, "return_type")),
             ("throws", inner_field(builder, "throws")),
         ],
     )
@@ -2492,8 +2495,8 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
         builder,
         out,
         object_name,
-        inner_field(builder, "params"),
-        inner_field(builder, "ret"),
+        inner_field(builder, "parameters"),
+        inner_field(builder, "return_type"),
         _concatenate(
             builder,
             "new " if is_new else "",
@@ -2508,8 +2511,8 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
 
 
 def _global_type(builder, out):
-    """`js_global{name, ty}`: the type of a declaration naming the js variable or global `name` of type `ty` (its
-    values are empties: the declaration is the lowering wrapper over the type). It stands in for `ty`
+    """`js_global{name, type}`: the type of a declaration naming the js variable or global `name` of type `type` (its
+    values are empties: the declaration is the lowering wrapper over the type). It stands in for `type`
     (`_stand_in_dispatch`): used, it is that variable, a place.
     """
     self_type(
@@ -2520,9 +2523,9 @@ def _global_type(builder, out):
             builder.string("js global "),
             inner_field(builder, "name"),
             builder.string(": "),
-            type_description(builder, inner_field(builder, "ty")),
+            type_description(builder, inner_field(builder, "type")),
         ),
-        _stand_in_dispatch(builder, "aspect_global", inner_field(builder, "ty")),
+        _stand_in_dispatch(builder, "aspect_global", inner_field(builder, "type")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         body(
@@ -2532,7 +2535,7 @@ def _global_type(builder, out):
                     builder,
                     is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                     type_can_cast_from(
-                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "ty")
+                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "type")
                     ),
                 )
             ),
@@ -2552,7 +2555,7 @@ def _global_type(builder, out):
                     code_value_of(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
-                        _js_value(builder, inner_field(builder, "ty"), inner_field(builder, "name"), False, True),
+                        _js_value(builder, inner_field(builder, "type"), inner_field(builder, "name"), False, True),
                     ),
                 )
             ),
@@ -2566,8 +2569,8 @@ def _global_type(builder, out):
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "ty"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_global", "ty"),
+                        inner_field(builder, "type"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_global", "type"),
                     ),
                 )
             ),
@@ -2578,7 +2581,7 @@ def _global_type(builder, out):
             builder.use("js_global"),
             object_type(builder, "aspect_global"),
             builder.entry("name", inner_field(builder, "name")),
-            builder.entry("ty", inner_field(builder, "ty")),
+            builder.entry("type", inner_field(builder, "type")),
         )
     )
 
@@ -2587,19 +2590,19 @@ def _function_dependency_fields(builder):
     return [
         ("id", target_mb.unique_type(builder)),
         ("name", string_type(builder)),
-        ("params", builder.list_type(string_type(builder))),
-        ("ty", eval_type(builder)),
+        ("parameters", builder.list_type(string_type(builder))),
+        ("type", eval_type(builder)),
         ("cell", object_type(builder, "js_dependency_cell")),
     ]
 
 
 def _function_dependency_type(builder, out):
-    """`function_dependency{id, name, params, ty, cell}`: a function dependency (`func_declare{name, params, ty}`, given
-    its body once by `func_impl{dep, body}`, compiled then into its cell's unit, in a builder of its own), module-free:
-    its values are empties (the dependency is the lowering wrapper over the type), standing in for `ty`
+    """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`func_declare{name, parameters,
+    type}`, given its body once by `func_impl{dep, body}`, compiled then into its cell's unit, in a builder of its own),
+    module-free: its values are empties (the dependency is the lowering wrapper over the type), standing in for `type`
     (`_stand_in_dispatch`); used in a body, the builder records the cell (the assembler takes the unit from it) and it
-    is the function symbol by identity (a dependency never implemented is found at assembly); its body's compile
-    errors are the first use's.
+    is the function symbol by identity (a dependency never implemented is found at assembly); its body's compile errors
+    are the first use's.
     """
     fields = _function_dependency_fields(builder)
     define_object(
@@ -2624,9 +2627,9 @@ def _function_dependency_type(builder, out):
             builder.string("js function dependency "),
             inner_field(builder, "name"),
             builder.string(": "),
-            type_description(builder, inner_field(builder, "ty")),
+            type_description(builder, inner_field(builder, "type")),
         ),
-        _stand_in_dispatch(builder, "function_dependency_interface", inner_field(builder, "ty")),
+        _stand_in_dispatch(builder, "function_dependency_interface", inner_field(builder, "type")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         body(
@@ -2636,7 +2639,7 @@ def _function_dependency_type(builder, out):
                     builder,
                     is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                     type_can_cast_from(
-                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "ty")
+                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "type")
                     ),
                 )
             ),
@@ -2648,7 +2651,7 @@ def _function_dependency_type(builder, out):
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             # (a dependency used before it is implemented is found at assembly: `js_needs.gather`)
-            builder.let("mod", _current_module(builder)),
+            builder.let("module", _current_module(builder)),
             builder.if_only(
                 builder.not_(
                     builder.equal(
@@ -2667,7 +2670,7 @@ def _function_dependency_type(builder, out):
                 ),
             ),
             builder.call_method(
-                builder.use("mod"),
+                builder.use("module"),
                 "use_cell",
                 builder.record(builder.entry("cell", inner_field(builder, "cell")), builder.entry("loc", loc(builder))),
             ),
@@ -2681,7 +2684,7 @@ def _function_dependency_type(builder, out):
                     code_value_of(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
-                        _js_value(builder, inner_field(builder, "ty"), builder.use("symbol")),
+                        _js_value(builder, inner_field(builder, "type"), builder.use("symbol")),
                     ),
                 )
             ),
@@ -2739,18 +2742,18 @@ def _data_dependency_fields(builder):
     return [
         ("id", target_mb.unique_type(builder)),
         ("name", string_type(builder)),
-        ("ty", eval_type(builder)),
+        ("type", eval_type(builder)),
         ("values", builder.list_type(int_type(builder))),
         ("cell", object_type(builder, "js_dependency_cell")),
     ]
 
 
 def _data_dependency_type(builder, out):
-    """`data_dependency{id, name, ty, values, cell}`: constant data as a dependency (`data_dep{name, ty, values}`),
-    module-free: the typed array `ty` (an object type named after one of TYPED_ARRAYS' constructors,
+    """`data_dependency{id, name, type, values, cell}`: constant data as a dependency (`data_dep{name, type, values}`),
+    module-free: the typed array `type` (an object type named after one of TYPED_ARRAYS' constructors,
     `uint8array`/`int32array`'s types) holding the integers `values`. Its values are empties (the dependency is the
-    lowering wrapper over the type) standing in for `ty` (`_stand_in_dispatch`): used in a body, the dependency is a
-    unit of its own (its cell, like a function dependency's: one line, `const <symbol> = new <ty>([values]);`, the
+    lowering wrapper over the type) standing in for `type` (`_stand_in_dispatch`): used in a body, the dependency is a
+    unit of its own (its cell, like a function dependency's: one line, `const <symbol> = new <type>([values]);`, the
     symbol by identity), the body records the cell (the assembler renders each unit once, among the functions) and the
     use is the symbol, the same array every time (never a copy). A value out of the element type's range is the use's
     error (`host_data_dependency_initializer`, kept in the cell: every use fails with it)."""
@@ -2762,7 +2765,7 @@ def _data_dependency_type(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("values", builder.list_type(int_type(builder))),
         ),
         string_type(builder),
@@ -2787,18 +2790,18 @@ def _data_dependency_type(builder, out):
         body(
             builder,
             builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_object")),
+                builder.not_(has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_object")),
                 target_mb.fail_error(
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("js data_dep ty must be a typed array type, not "),
-                        type_description(builder, argument(builder, "ty")),
+                        builder.string("js data_dep type must be a typed array type, not "),
+                        type_description(builder, argument(builder, "type")),
                     ),
                 ),
             ),
             builder.let(
-                "type_name", aspect_call(builder, xx(builder), argument(builder, "ty"), "aspect_object", "name")
+                "type_name", aspect_call(builder, xx(builder), argument(builder, "type"), "aspect_object", "name")
             ),
             _cell(builder, "low", builder.int_of(0)),
             _cell(builder, "high", builder.int_of(0)),
@@ -2810,7 +2813,7 @@ def _data_dependency_type(builder, out):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("js data_dep ty must be a typed array type (" + known + "), not "),
+                        builder.string("js data_dep type must be a typed array type (" + known + "), not "),
                         builder.use("type_name"),
                     ),
                 ),
@@ -2878,9 +2881,9 @@ def _data_dependency_type(builder, out):
             builder.string("js data dependency "),
             inner_field(builder, "name"),
             builder.string(": "),
-            type_description(builder, inner_field(builder, "ty")),
+            type_description(builder, inner_field(builder, "type")),
         ),
-        _stand_in_dispatch(builder, "aspect_data_dependency", inner_field(builder, "ty")),
+        _stand_in_dispatch(builder, "aspect_data_dependency", inner_field(builder, "type")),
         can_cast_from_self(builder),
         cast_from_self(builder),
         body(
@@ -2890,7 +2893,7 @@ def _data_dependency_type(builder, out):
                     builder,
                     is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                     type_can_cast_from(
-                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "ty")
+                        builder, xx(builder), loc(builder), argument(builder, "dest_type"), inner_field(builder, "type")
                     ),
                 )
             ),
@@ -2901,7 +2904,7 @@ def _data_dependency_type(builder, out):
                 is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("mod", _current_module(builder)),
+            builder.let("module", _current_module(builder)),
             builder.let("cell", inner_field(builder, "cell")),
             builder.let(
                 "symbol", target_mb.symbol_of(builder, inner_field(builder, "name"), inner_field(builder, "id"), "$")
@@ -2926,7 +2929,7 @@ def _data_dependency_type(builder, out):
                                 "host_data_dependency_initializer",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
-                                builder.entry("ty", inner_field(builder, "ty")),
+                                builder.entry("type", inner_field(builder, "type")),
                                 builder.entry("values", inner_field(builder, "values")),
                             ),
                             "__errors",
@@ -3003,7 +3006,7 @@ def _data_dependency_type(builder, out):
                 ),
             ),
             builder.call_method(
-                builder.use("mod"),
+                builder.use("module"),
                 "use_cell",
                 builder.record(builder.entry("cell", builder.use("cell")), builder.entry("loc", loc(builder))),
             ),
@@ -3016,7 +3019,7 @@ def _data_dependency_type(builder, out):
                     code_value_of(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
-                        _js_value(builder, inner_field(builder, "ty"), builder.use("symbol")),
+                        _js_value(builder, inner_field(builder, "type"), builder.use("symbol")),
                     ),
                 )
             ),
@@ -3035,7 +3038,7 @@ def _data_dependency_type(builder, out):
             ),
         ),
     )
-    # `data_dep{name, ty, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body, the
+    # `data_dep{name, type, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body, the
     # array)
     _function_definition(
         builder,
@@ -3043,7 +3046,7 @@ def _data_dependency_type(builder, out):
         "c_data_dep",
         builder.record(
             builder.entry("name", string_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("values", builder.list_type(int_type(builder))),
         ),
         builder.module_builder.eval_value(),
@@ -3068,7 +3071,7 @@ def _data_dependency_type(builder, out):
                                     "data_dependency",
                                     builder.entry("id", builder.use("__identity")),
                                     builder.entry("name", argument(builder, "name")),
-                                    builder.entry("ty", argument(builder, "ty")),
+                                    builder.entry("type", argument(builder, "type")),
                                     builder.entry("values", argument(builder, "values")),
                                     builder.entry(
                                         "cell",
@@ -3099,9 +3102,9 @@ def _object_exporter(builder, out):
     """The artifact exporter of declared object types (`type_object_exporter`). An object type may refer to itself
     through its members, so it exports independently, the way the compiler's own recursive types do: the first export
     reserves the type's artifact id (kept on the type) and stores its body, any later one (a cycle back to it) is a
-    reference to that id. The body's data is `{name, fields, methods}`, each member `{name, ty}` with `ty` the member
-    type's artifact; its exporter is this exporter object. Import creates the type, registers it under its id before
-    importing the member types (so a cycle back resolves to it), then attaches the members.
+    reference to that id. The body's data is `{name, fields, methods}`, each member `{name, type}` with `type` the
+    member type's artifact; its exporter is this exporter object. Import creates the type, registers it under its id
+    before importing the member types (so a cycle back resolves to it), then attaches the members.
     """
     artifact_type = builder.module_builder.builtin("types", "artifact")
     object_type = builder.module_builder.builtin("types", "object")
@@ -3136,7 +3139,7 @@ def _object_exporter(builder, out):
                                     builder,
                                     builder.module_builder.eval_type(),
                                     "artifact_exporter",
-                                    builder.field(builder.use("member"), "ty"),
+                                    builder.field(builder.use("member"), "type"),
                                     xx(builder),
                                 ),
                             ),
@@ -3163,7 +3166,8 @@ def _object_exporter(builder, out):
                                             builder.entry("xx", xx(builder)),
                                             builder.entry("loc", loc(builder)),
                                             builder.entry(
-                                                "value", as_object(builder, builder.field(builder.use("member"), "ty"))
+                                                "value",
+                                                as_object(builder, builder.field(builder.use("member"), "type")),
                                             ),
                                         ),
                                     ),
@@ -3182,7 +3186,7 @@ def _object_exporter(builder, out):
                                             "name", json_string(builder.field(builder.use("member"), "name"))
                                         ),
                                         builder.entry(
-                                            "ty",
+                                            "type",
                                             builder.call(
                                                 builder.eval_builtin("artifact_json_encode"),
                                                 builder.use("member_artifact"),
@@ -3573,7 +3577,7 @@ def _object_exporter(builder, out):
                                                                 builder.call_method(
                                                                     builder.use("member_object"),
                                                                     "get",
-                                                                    builder.string("ty"),
+                                                                    builder.string("type"),
                                                                 ),
                                                                 "value",
                                                             ),
@@ -3630,7 +3634,7 @@ def _member_type(builder):
     return builder.record(
         builder.entry("key", builder.module_builder.types_constkey()),
         builder.entry("name", string_type(builder)),
-        builder.entry("ty", eval_type(builder)),
+        builder.entry("type", eval_type(builder)),
     )
 
 
@@ -3649,7 +3653,7 @@ def _member_declared(builder, name, type_):
                     builder.module_builder.as_(builder.use("__member_name"), builder.module_builder.types_constkey()),
                 ),
                 builder.entry("name", builder.use("__member_name")),
-                builder.entry("ty", type_),
+                builder.entry("type", type_),
             )
         ),
     )
@@ -3657,7 +3661,7 @@ def _member_declared(builder, name, type_):
 
 def _declared_type(builder):
     """A declared member as host code hands it (`h_members`): its js name and its type; the name is its key."""
-    return builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder)))
+    return builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder)))
 
 
 def _member_in(builder, members, key):
@@ -3678,7 +3682,7 @@ def _members_type(builder):
 def _variant_entry_type(builder):
     """A union's variant: its key (any constkey) and its type."""
     return builder.record(
-        builder.entry("key", builder.module_builder.types_constkey()), builder.entry("ty", eval_type(builder))
+        builder.entry("key", builder.module_builder.types_constkey()), builder.entry("type", eval_type(builder))
     )
 
 
@@ -3757,13 +3761,13 @@ def _field_implementation(builder, out, object_name, body_):
 
 
 def _tuple_elements(builder, code_value, what):
-    """Binds `elems` to the elements of the tuple value `code_value`, else returns an error (the errors of every element
-    together)."""
-    return target_mb.tuple_elements_any(builder, "js: " + what + " must be a tuple", code_value, "elems")
+    """Binds `elements` to the elements of the tuple value `code_value`, else returns an error (the errors of every
+    element together)."""
+    return target_mb.tuple_elements_any(builder, "js: " + what + " must be a tuple", code_value, "elements")
 
 
 def _record_fields(builder, label, key, fail):
-    """In a definition's body: binds `keys` (constkeys, in canonical order) and `elems` (their js types)
+    """In a definition's body: binds `keys` (constkeys, in canonical order) and `elements` (their js types)
     to the record of types of its field `key` (fields keyed by any constkeys), else leaves by `fail` (every
     field's errors together)."""
     return [
@@ -3829,13 +3833,13 @@ def _record_fields(builder, label, key, fail):
             ),
         ),
         builder.let("keys", builder.call(builder.eval_builtin("constkeys_canonical"), builder.use("names"))),
-        builder.let("elems", builder.list_new(eval_type(builder))),
+        builder.let("elements", builder.list_new(eval_type(builder))),
         builder.foreach(
             builder.use("keys"),
             "canonical_key",
             push(
                 builder,
-                builder.use("elems"),
+                builder.use("elements"),
                 builder.call_method(builder.use("by_name"), "get", builder.use("canonical_key")),
             ),
         ),
@@ -3847,7 +3851,7 @@ def _record_type(builder, out):
     by any constkeys. A value is a js Array of the fields in canonical key order, so no field has a name in the
     emitted code; `r.k` reads a field (a place); a record with exactly its keys converts to it field by field."""
     keys = inner_field(builder, "keys")
-    elems = inner_field(builder, "elems")
+    elems = inner_field(builder, "elements")
     _js_type(
         builder,
         out,
@@ -4043,7 +4047,7 @@ def _record_type(builder, out):
             target_mb.zip_lists(
                 builder,
                 elems,
-                aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_record", "elems"),
+                aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_record", "elements"),
                 "element_a",
                 "element_b",
                 eval_type(builder),
@@ -4057,7 +4061,7 @@ def _record_type(builder, out):
         builder.string_constant("object"),
         [
             ("keys", keys),
-            ("elems", elems),
+            ("elements", elems),
             ("id", inner_field(builder, "id")),
             ("nominal", builder.field(inner_field(builder, "named"), "is_some")),
         ],
@@ -4145,7 +4149,7 @@ def _record_type(builder, out):
             "set_fields",
             builder.record(
                 builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
-                builder.entry("elems", builder.list_type(eval_type(builder))),
+                builder.entry("elements", builder.list_type(eval_type(builder))),
             ),
             builder.option_type_none(),
             builder.module_builder.option_none_type(),
@@ -4162,7 +4166,7 @@ def _record_type(builder, out):
                         ),
                     ),
                     builder.module_builder.set(inner_field(builder, "keys"), argument(builder, "keys")),
-                    builder.module_builder.set(inner_field(builder, "elems"), argument(builder, "elems")),
+                    builder.module_builder.set(inner_field(builder, "elements"), argument(builder, "elements")),
                     builder.module_builder.set(
                         inner_field(builder, "implemented"),
                         builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
@@ -4221,7 +4225,7 @@ def _record_type(builder, out):
 def _array_at_type(builder, out):
     """`a.at(i)` on a js array: the bound method, its call the element `a[i]` (a place)."""
     target_mb.method_type(
-        builder, out, "type_array_at", "js array at", fields=(builder.entry("elem", eval_type(builder)),)
+        builder, out, "type_array_at", "js array at", fields=(builder.entry("element", eval_type(builder)),)
     )
     out.append(
         builder.implement_interface(
@@ -4253,7 +4257,7 @@ def _array_at_type(builder, out):
                                 ),
                                 _js_value(
                                     builder,
-                                    inner_field(builder, "elem"),
+                                    inner_field(builder, "element"),
                                     _concatenate(
                                         builder,
                                         _js_value_expr(builder, builder.use("receiver")),
@@ -4275,10 +4279,10 @@ def _array_at_type(builder, out):
 
 
 def _array_type(builder, out):
-    """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`,
+    """`js.array{element}`: a js Array of `element`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`,
     `a.pop()` (the last element, which an empty array has not: the caller's to know), and `a.iter()`, a `js.cursor` over
     it (so `foreach` works); a tuple of elements converts to an array literal."""
-    element = inner_field(builder, "elem")
+    element = inner_field(builder, "element")
     _js_type(
         builder,
         out,
@@ -4325,7 +4329,7 @@ def _array_type(builder, out):
                 target_mb.fail_return(builder),
                 "array_convert_element",
                 lambda part: builder.foreach(
-                    builder.use("elems"),
+                    builder.use("elements"),
                     "element_code_value",
                     part.block(
                         builder.let(
@@ -4370,13 +4374,13 @@ def _array_type(builder, out):
                         builder,
                         xx(builder),
                         element,
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_array", "elem"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_array", "element"),
                     ),
                 )
             ),
         ),
         builder.string_constant("object"),
-        [("elem", element)],
+        [("element", element)],
     )
     _equality_implementations(builder, out, "type_array")
     _field_implementation(
@@ -4401,7 +4405,7 @@ def _array_type(builder, out):
                                 construct(
                                     builder,
                                     "type_array_at",
-                                    builder.entry("elem", element),
+                                    builder.entry("element", element),
                                     builder.entry(
                                         "receiver",
                                         code_value_of(
@@ -4449,8 +4453,8 @@ def _array_type(builder, out):
                             construct(
                                 builder,
                                 "type_function",
-                                builder.entry("params", builder.list_new(eval_type(builder), element)),
-                                builder.entry("ret", _unit_type(builder, "type_number")),
+                                builder.entry("parameters", builder.list_new(eval_type(builder), element)),
+                                builder.entry("return_type", _unit_type(builder, "type_number")),
                                 builder.entry("throws", builder.option_none(eval_type(builder))),
                             ),
                         ),
@@ -4470,8 +4474,8 @@ def _array_type(builder, out):
                             construct(
                                 builder,
                                 "type_function",
-                                builder.entry("params", builder.list_new(eval_type(builder))),
-                                builder.entry("ret", element),
+                                builder.entry("parameters", builder.list_new(eval_type(builder))),
+                                builder.entry("return_type", element),
                                 builder.entry("throws", builder.option_none(eval_type(builder))),
                             ),
                         ),
@@ -4489,7 +4493,7 @@ def _array_type(builder, out):
                             builder.use("receiver"),
                             _form_wrap(builder, builder.string("(a => ({a: a, i: 0}))")),
                             _function_signature(
-                                builder, [], construct(builder, "type_cursor", builder.entry("elem", element))
+                                builder, [], construct(builder, "type_cursor", builder.entry("element", element))
                             ),
                         ),
                     ),
@@ -4511,16 +4515,16 @@ def _function_signature(builder, parameters, return_type):
     return construct(
         builder,
         "type_function",
-        builder.entry("params", builder.list_new(eval_type(builder), *parameters)),
-        builder.entry("ret", return_type),
+        builder.entry("parameters", builder.list_new(eval_type(builder), *parameters)),
+        builder.entry("return_type", return_type),
         builder.entry("throws", builder.option_none(eval_type(builder))),
     )
 
 
 def _cursor_type(builder, out):
-    """`js.cursor{elem}`: a cursor over a js array, `{a, i}` (the array and the count of elements stepped past),
+    """`js.cursor{element}`: a cursor over a js array, `{a, i}` (the array and the count of elements stepped past),
     the iterator protocol's `step()` (advances; whether an element was reached) and `get()` (the element reached)."""
-    element = inner_field(builder, "elem")
+    element = inner_field(builder, "element")
     _js_type(
         builder,
         out,
@@ -4540,13 +4544,13 @@ def _cursor_type(builder, out):
                         builder,
                         xx(builder),
                         element,
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_cursor", "elem"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_cursor", "element"),
                     ),
                 )
             ),
         ),
         builder.string_constant("object"),
-        [("elem", element)],
+        [("element", element)],
     )
     _field_implementation(
         builder,
@@ -4662,8 +4666,8 @@ def _method_type(builder, out):
         builder,
         out,
         "type_method",
-        aspect_call(builder, xx(builder), signature, "aspect_function", "params"),
-        aspect_call(builder, xx(builder), signature, "aspect_function", "ret"),
+        aspect_call(builder, xx(builder), signature, "aspect_function", "parameters"),
+        aspect_call(builder, xx(builder), signature, "aspect_function", "return_type"),
         builder.match_of(
             inner_field(builder, "form"),
             "form",
@@ -4812,7 +4816,7 @@ def _object_type(builder, out):
                                     builder,
                                     xx(builder),
                                     loc(builder),
-                                    builder.field(builder.use("field"), "ty"),
+                                    builder.field(builder.use("field"), "type"),
                                     target_mb.unwrap_or(
                                         builder,
                                         builder.call_method(
@@ -4904,7 +4908,7 @@ def _object_type(builder, out):
                                     construct(
                                         builder,
                                         "type_array_at",
-                                        builder.entry("elem", builder.field(builder.use("index_member"), "ty")),
+                                        builder.entry("element", builder.field(builder.use("index_member"), "type")),
                                         builder.entry(
                                             "receiver",
                                             code_value_of(
@@ -4934,7 +4938,7 @@ def _object_type(builder, out):
                                 code_value_code(builder, builder.use("receiver")),
                                 _js_value(
                                     builder,
-                                    builder.field(builder.use("field_member"), "ty"),
+                                    builder.field(builder.use("field_member"), "type"),
                                     _concatenate(
                                         builder,
                                         _js_value_expr(builder, builder.use("receiver")),
@@ -4962,7 +4966,7 @@ def _object_type(builder, out):
                                 builder,
                                 builder.use("receiver"),
                                 _form_dot(builder, builder.field(builder.use("method_member"), "name")),
-                                builder.field(builder.use("method_member"), "ty"),
+                                builder.field(builder.use("method_member"), "type"),
                             ),
                         ),
                     ),
@@ -5084,8 +5088,8 @@ def _variants_equal(builder, marker, variants, deciding_first=()):
                             is_equal(
                                 builder,
                                 xx(builder),
-                                builder.field(builder.use("variant"), "ty"),
-                                builder.field(builder.use("other_variant"), "ty"),
+                                builder.field(builder.use("variant"), "type"),
+                                builder.field(builder.use("other_variant"), "type"),
                             )
                         ),
                     ),
@@ -5099,7 +5103,7 @@ def _variants_equal(builder, marker, variants, deciding_first=()):
 
 
 def _union_aspect(builder, out, object_name, variants, test, extract):
-    """`eval.aspect_union` of the union type `object_name` over its `variants` (`{key, ty}`): `test(variant, index,
+    """`eval.aspect_union` of the union type `object_name` over its `variants` (`{key, type}`): `test(variant, index,
     base)` is the js test that the value (the expression `base`) holds the variant `variant` (at index `index`),
     `extract(variant, base)` the expression reading its value.
     """
@@ -5128,7 +5132,7 @@ def _union_aspect(builder, out, object_name, variants, test, extract):
                                 builder.eval_builtin("aspect_union_variant"),
                                 builder.record(
                                     builder.entry("key", builder.field(builder.use("__variant"), "key")),
-                                    builder.entry("type", builder.field(builder.use("__variant"), "ty")),
+                                    builder.entry("type", builder.field(builder.use("__variant"), "type")),
                                 ),
                             ),
                         ),
@@ -5174,7 +5178,7 @@ def _union_aspect(builder, out, object_name, variants, test, extract):
                                 code_value_code(builder, builder.use("base")),
                                 _js_value(
                                     builder,
-                                    builder.field(builder.use("variant"), "ty"),
+                                    builder.field(builder.use("variant"), "type"),
                                     extract(builder.use("variant"), _js_value_expr(builder, builder.use("base"))),
                                 ),
                             ),
@@ -5190,9 +5194,9 @@ def _tagged_type(builder, out):
     """`js.tagged{k: T, ...}`: a tagged union, a js object `{tag, value}`: `tag` the variant's index in canonical
     key order (a number: synthesized, like a field's name), `value` its payload (a variant without one takes
     `undefined`). Its variants are keyed by any constkeys. Its values are made by its constructors
-    (`js.variant{ty, key}`); it converts only from itself; `match` compares the tag and reads `value`.
+    (`js.variant{type, key}`); it converts only from itself; `match` compares the tag and reads `value`.
     `js.tagged_declare{name}` declares a named tagged union without variants (nominal: its identity is the
-    declaration), `js.tagged_impl{ty, variants: {k: T, ...}}` gives it its variants once, so a union may contain
+    declaration), `js.tagged_impl{type, variants: {k: T, ...}}` gives it its variants once, so a union may contain
     itself (through an array, an option, a record or another union); its constructors are made after.
     """
     variants = inner_field(builder, "variants")
@@ -5213,7 +5217,7 @@ def _tagged_type(builder, out):
                     builder.concatenate(
                         target_mb.key_string(builder, builder.field(builder.use("__variant"), "key")),
                         builder.string(": "),
-                        type_description(builder, builder.field(builder.use("__variant"), "ty")),
+                        type_description(builder, builder.field(builder.use("__variant"), "type")),
                     ),
                 ),
             ),
@@ -5304,8 +5308,8 @@ def _tagged_new(builder, named, implemented, variants):
 
 
 def _variant_type(builder, out):
-    """`type_variant{ty, key, index, payload}`: the constructor of the variant `key` (at `index` in the union's
-    variants; its payload type `payload`) of the tagged union `ty`, a callable type whose value is empty
+    """`type_variant{type, key, index, payload}`: the constructor of the variant `key` (at `index` in the union's
+    variants; its payload type `payload`) of the tagged union `type`, a callable type whose value is empty
     (`js.variant` yields its lowering wrapper): a call converts its argument to the payload and is the object literal
     `({tag: index, value: v})` (parenthesized: it may start a statement).
     """
@@ -5319,7 +5323,7 @@ def _variant_type(builder, out):
             builder.string("js variant "),
             target_mb.key_string(builder, inner_field(builder, "key")),
             builder.string(" of "),
-            type_description(builder, inner_field(builder, "ty")),
+            type_description(builder, inner_field(builder, "type")),
         ),
         body(
             builder,
@@ -5336,14 +5340,14 @@ def _variant_type(builder, out):
                         is_equal(
                             builder,
                             xx(builder),
-                            inner_field(builder, "ty"),
-                            aspect_call(builder, xx(builder), argument(builder, "other"), marker, "ty"),
+                            inner_field(builder, "type"),
+                            aspect_call(builder, xx(builder), argument(builder, "other"), marker, "type"),
                         ),
                     ),
                 )
             ),
         ),
-        [("ty", inner_field(builder, "ty")), ("key", inner_field(builder, "key"))],
+        [("type", inner_field(builder, "type")), ("key", inner_field(builder, "key"))],
         body(
             builder,
             builder.let(
@@ -5357,7 +5361,7 @@ def _variant_type(builder, out):
                         code_value_code(builder, builder.use("payload")),
                         _js_value(
                             builder,
-                            inner_field(builder, "ty"),
+                            inner_field(builder, "type"),
                             _concatenate(
                                 builder,
                                 "({tag: ",
@@ -5560,7 +5564,7 @@ def _mref_type(builder, out):
         out,
         "type_method_reference",
         builder.use("__parameters"),
-        aspect_call(builder, xx(builder), signature, "aspect_function", "ret"),
+        aspect_call(builder, xx(builder), signature, "aspect_function", "return_type"),
         _concatenate(
             builder,
             builder.call_method(builder.use("args"), "get", builder.int_of(0)),
@@ -5588,7 +5592,7 @@ def _mref_type(builder, out):
         [
             builder.let("__parameters", builder.list_new(eval_type(builder), inner_field(builder, "object"))),
             builder.foreach(
-                aspect_call(builder, xx(builder), signature, "aspect_function", "params"),
+                aspect_call(builder, xx(builder), signature, "aspect_function", "parameters"),
                 "__parameter",
                 push(builder, builder.use("__parameters"), builder.use("__parameter")),
             ),
@@ -5603,7 +5607,7 @@ def _implementation_signature(builder, inner, method_signature):
     return builder.sequence(
         builder.let("__parameters", builder.list_new(eval_type(builder), inner)),
         builder.foreach(
-            aspect_call(builder, xx(builder), method_signature, "aspect_function", "params"),
+            aspect_call(builder, xx(builder), method_signature, "aspect_function", "parameters"),
             "__parameter",
             push(builder, builder.use("__parameters"), builder.use("__parameter")),
         ),
@@ -5612,8 +5616,11 @@ def _implementation_signature(builder, inner, method_signature):
                 construct(
                     builder,
                     "type_function",
-                    builder.entry("params", builder.use("__parameters")),
-                    builder.entry("ret", aspect_call(builder, xx(builder), method_signature, "aspect_function", "ret")),
+                    builder.entry("parameters", builder.use("__parameters")),
+                    builder.entry(
+                        "return_type",
+                        aspect_call(builder, xx(builder), method_signature, "aspect_function", "return_type"),
+                    ),
                     builder.entry(
                         "throws", aspect_call(builder, xx(builder), method_signature, "aspect_function", "throws")
                     ),
@@ -5626,11 +5633,11 @@ def _implementation_signature(builder, inner, method_signature):
 
 def _implementation_type(builder, out):
     """`js.impl{name, object, inner, methods}`: an implementation of the js object type `object` (an interface:
-    its declared methods) over a value of type `inner`, `methods` a `{params, body}` per method of `object`: the
+    its declared methods) over a value of type `inner`, `methods` a `{parameters, body}` per method of `object`: the
     names of its arguments and its staged body, where `inner` and the arguments are bound. Each method is a function
     dependency over the inner value then the arguments (`<name>_<method>`, defined in a module on first use). A
     value is the object literal `({inner$: v, m(a0, ...) { return f(this.inner$, a0, ...); }, ...})` (so `x.m(...)`
-    dispatches through the object), made by its constructor (`js.impl_new{ty}`, `A.new(v)`); it converts to
+    dispatches through the object), made by its constructor (`js.impl_new{type}`, `A.new(v)`); it converts to
     `object` as is. Nominal: identified by its own id."""
     _js_type(
         builder,
@@ -5689,10 +5696,10 @@ def _implementation_type(builder, out):
 
 
 def _implementation_new_type(builder, out):
-    """`type_implementation_new{ty}`: the constructor of the implementation `ty` (`js.impl_new{ty}`), a callable type
-    whose value is empty: a call converts its argument to the inner type and is the implementation's object literal,
-    each method delegating to its function (defined in the module on first use)."""
-    implementation = inner_field(builder, "ty")
+    """`type_implementation_new{type}`: the constructor of the implementation `type` (`js.impl_new{type}`), a callable
+    type whose value is empty: a call converts its argument to the inner type and is the implementation's object
+    literal, each method delegating to its function (defined in the module on first use)."""
+    implementation = inner_field(builder, "type")
 
     def implementation_accessor(name):
         return aspect_call(builder, xx(builder), implementation, "aspect_implementation", name)
@@ -5714,13 +5721,13 @@ def _implementation_new_type(builder, out):
                         xx(builder),
                         implementation,
                         aspect_call(
-                            builder, xx(builder), argument(builder, "other"), "aspect_implementation_new", "ty"
+                            builder, xx(builder), argument(builder, "other"), "aspect_implementation_new", "type"
                         ),
                     ),
                 )
             ),
         ),
-        [("ty", implementation)],
+        [("type", implementation)],
         body(
             builder,
             builder.let(
@@ -5753,7 +5760,7 @@ def _implementation_new_type(builder, out):
                                 builder.use("object_methods"),
                                 _member_key(builder, builder.use("implementation_method")),
                             ),
-                            "ty",
+                            "type",
                         ),
                     ),
                     builder.let(
@@ -5768,7 +5775,7 @@ def _implementation_new_type(builder, out):
                                 code_none(builder, loc(builder)),
                                 builder.call(
                                     builder.eval_builtin("value_empty"),
-                                    builder.field(builder.use("implementation_method"), "ty"),
+                                    builder.field(builder.use("implementation_method"), "type"),
                                 ),
                             ),
                         ),
@@ -5776,7 +5783,9 @@ def _implementation_new_type(builder, out):
                     _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("method_function"))),
                     builder.let("parameter_names", builder.list_new(string_type(builder))),
                     builder.foreach(
-                        aspect_call(builder, xx(builder), builder.use("method_signature"), "aspect_function", "params"),
+                        aspect_call(
+                            builder, xx(builder), builder.use("method_signature"), "aspect_function", "parameters"
+                        ),
                         "__parameter",
                         push(
                             builder,
@@ -5818,7 +5827,11 @@ def _implementation_new_type(builder, out):
                                     builder,
                                     xx(builder),
                                     aspect_call(
-                                        builder, xx(builder), builder.use("method_signature"), "aspect_function", "ret"
+                                        builder,
+                                        xx(builder),
+                                        builder.use("method_signature"),
+                                        "aspect_function",
+                                        "return_type",
                                     ),
                                     "aspect_void",
                                 ),
@@ -5866,7 +5879,7 @@ def _union_type(builder, out):
                 push(
                     builder,
                     builder.use("__descriptions"),
-                    type_description(builder, builder.field(builder.use("__variant"), "ty")),
+                    type_description(builder, builder.field(builder.use("__variant"), "type")),
                 ),
             ),
             builder.return_(builder.join(builder.use("__descriptions"), " | ")),
@@ -5888,7 +5901,7 @@ def _union_type(builder, out):
                         builder,
                         xx(builder),
                         loc(builder),
-                        builder.field(builder.use("variant"), "ty"),
+                        builder.field(builder.use("variant"), "type"),
                         source_type(builder),
                     ),
                     builder.increment(builder.field(builder.use("count"), "value")),
@@ -5911,13 +5924,15 @@ def _union_type(builder, out):
                         builder,
                         xx(builder),
                         loc(builder),
-                        builder.field(builder.use("variant"), "ty"),
+                        builder.field(builder.use("variant"), "type"),
                         builder.use("value_type"),
                     ),
                     builder.sequence(
                         builder.let(
                             "member_value",
-                            _convert_to(builder, builder.field(builder.use("variant"), "ty"), argument(builder, "cv")),
+                            _convert_to(
+                                builder, builder.field(builder.use("variant"), "type"), argument(builder, "cv")
+                            ),
                         ),
                         return_method(
                             builder,
@@ -5949,7 +5964,7 @@ def _union_type(builder, out):
         "type_union",
         variants,
         lambda variant, index, base: _union_test(
-            builder, _tag(builder, xx(builder), builder.field(variant, "ty")), base
+            builder, _tag(builder, xx(builder), builder.field(variant, "type")), base
         ),
         lambda variant, base: base,
     )
@@ -6032,7 +6047,7 @@ def _exit_var(builder, key):
 
 def _label(builder, key, module_=None):
     """The label of a block's jump key (minted on first use) in `module_` (by default the target's module)."""
-    return builder.call_method(inner_field(builder, "mod") if module_ is None else module_, "label_of", key)
+    return builder.call_method(inner_field(builder, "module") if module_ is None else module_, "label_of", key)
 
 
 def _exception_transfer(builder, out, next_landing, value, module_=None):
@@ -6097,7 +6112,7 @@ def _exception_hooks(builder):
                     return_method(builder, builder.eresult_ok(code_type(builder), argument(builder, "inner"))),
                 ),
                 builder.let("destination_label", _label(builder, argument(builder, "dest"))),
-                builder.let("caught_exception", _fresh(builder, inner_field(builder, "mod"))),
+                builder.let("caught_exception", _fresh(builder, inner_field(builder, "module"))),
                 builder.let("out", _instructions_new(builder)),
                 push(builder, builder.use("out"), _instruction(builder, builder.string("try {"), loc(builder))),
                 _push_indented(builder, builder.use("inner_instructions"), builder.string_constant(""), "  "),
@@ -6280,8 +6295,8 @@ def _exception_hooks(builder):
                     construct(
                         builder,
                         "js_binding",
-                        builder.entry("name", _fresh(builder, inner_field(builder, "mod"))),
-                        builder.entry("ty", argument(builder, "type")),
+                        builder.entry("name", _fresh(builder, inner_field(builder, "module"))),
+                        builder.entry("type", argument(builder, "type")),
                     ),
                 ),
                 builder.return_(
@@ -6309,9 +6324,9 @@ def _try_hook(builder):
     catch_ = argument(builder, "catch")
     return body(
         builder,
-        builder.let("mod", inner_field(builder, "mod")),
-        builder.let("join", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
-        target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
+        builder.let("module", inner_field(builder, "module")),
+        builder.let("join", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+        target_mb.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
         builder.let("arm_out", _instructions_new(builder)),
         builder.let("try_body", argument(builder, "body")),
         # the body and the catch run before any failure leaves: their errors leave together
@@ -6404,7 +6419,7 @@ def _try_hook(builder):
             builder.use("all"),
             _instruction(
                 builder,
-                _concatenate(builder, "var ", builder.field(builder.use("arms_state"), "res"), ";"),
+                _concatenate(builder, "var ", builder.field(builder.use("arms_state"), "result"), ";"),
                 loc(builder),
             ),
         ),
@@ -6420,7 +6435,7 @@ def _try_hook(builder):
                     _js_value(
                         builder,
                         builder.field(builder.use("arms_state"), "type", "value"),
-                        builder.field(builder.use("arms_state"), "res"),
+                        builder.field(builder.use("arms_state"), "result"),
                     ),
                 ),
             )
@@ -6582,7 +6597,7 @@ def _current_module_must(builder, xx_):
             builder.module_builder.must_reinterpret(),
             builder.tuple(builder.field(xx_, "target"), lowered_object_type(builder, "js_target")),
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
@@ -6652,25 +6667,25 @@ def _definition_function(builder, out, kind):
         return builder.module_builder.as_(builder.boolean(kind == other_kind), bool_type(builder))
 
     want = {
-        "fn": ["params", "ret"],
-        "ctor": ["params", "ret"],
-        "array": ["elem"],
+        "fn": ["parameters", "return_type"],
+        "ctor": ["parameters", "return_type"],
+        "array": ["element"],
         "record": ["fields"],
         "record_declare": ["name"],
         "record_impl": ["rec", "fields"],
         "tagged_declare": ["name"],
-        "tagged_impl": ["ty", "variants"],
+        "tagged_impl": ["type", "variants"],
         "object": ["name"],
         "members": ["object", "fields", "methods"],
-        "index": ["object", "elem"],
-        "variant": ["ty", "key"],
+        "index": ["object", "element"],
+        "variant": ["type", "key"],
         "method_ref": ["object", "name"],
         "impl": ["name", "object", "inner", "methods"],
-        "impl_new": ["ty"],
+        "impl_new": ["type"],
     }
     record_binds = [
         ("keys", builder.list_type(builder.module_builder.types_constkey())),
-        ("elems", builder.list_type(eval_type(builder))),
+        ("elements", builder.list_type(eval_type(builder))),
     ]
     statements = [
         builder.let("argument_value", argument(builder, "argument")),
@@ -6788,7 +6803,7 @@ def _definition_function(builder, out, kind):
                             builder.use("variants"),
                             builder.record(
                                 builder.entry("key", builder.use("variant_key")),
-                                builder.entry("ty", builder.use("variant_type")),
+                                builder.entry("type", builder.use("variant_type")),
                             ),
                         ),
                     ),
@@ -6938,7 +6953,7 @@ def _definition_function(builder, out, kind):
                     "__function_collector",
                     "__function_parameters",
                     lambda fail: [
-                        builder.let("parameters_code_value", _definition_field(builder, "params", fail)),
+                        builder.let("parameters_code_value", _definition_field(builder, "parameters", fail)),
                         builder.let(
                             "parameter_parts",
                             target_mb.tuple_parts(
@@ -6947,7 +6962,7 @@ def _definition_function(builder, out, kind):
                         ),
                         builder.if_only(
                             builder.not_(builder.field(builder.use("parameter_parts"), "is_some")),
-                            fail("js fn/ctor params must be a tuple of types"),
+                            fail("js fn/ctor parameters must be a tuple of types"),
                         ),
                         *target_mb.parts_each(
                             builder,
@@ -6993,7 +7008,7 @@ def _definition_function(builder, out, kind):
                     "__function_return",
                     [("return_type", eval_type(builder))],
                     lambda fail: [
-                        builder.let("return_code_value", _definition_field(builder, "ret", fail)),
+                        builder.let("return_code_value", _definition_field(builder, "return_type", fail)),
                         *target_mb.const_type_argument(
                             builder, "js fn/ctor", builder.use("return_code_value"), "return_type", fail
                         ),
@@ -7065,8 +7080,8 @@ def _definition_function(builder, out, kind):
                             construct(
                                 builder,
                                 "type_function",
-                                builder.entry("params", builder.use("parameter_types")),
-                                builder.entry("ret", builder.use("return_type")),
+                                builder.entry("parameters", builder.use("parameter_types")),
+                                builder.entry("return_type", builder.use("return_type")),
                                 builder.entry("throws", builder.use("thrown_type")),
                             ),
                             eval_type(builder),
@@ -7075,8 +7090,8 @@ def _definition_function(builder, out, kind):
                             construct(
                                 builder,
                                 "type_constructor",
-                                builder.entry("params", builder.use("parameter_types")),
-                                builder.entry("ret", builder.use("return_type")),
+                                builder.entry("parameters", builder.use("parameter_types")),
+                                builder.entry("return_type", builder.use("return_type")),
                                 builder.entry("throws", builder.use("thrown_type")),
                             ),
                             eval_type(builder),
@@ -7090,7 +7105,7 @@ def _definition_function(builder, out, kind):
             ]
         elif kind == "array":
             statements += [
-                builder.let("element_code_value", _definition_field(builder, "elem")),
+                builder.let("element_code_value", _definition_field(builder, "element")),
                 *target_mb.const_type_argument(builder, "js array", builder.use("element_code_value"), "element_type"),
                 builder.if_only(
                     builder.not_(has_aspect(builder, xx(builder), builder.use("element_type"), "aspect_js_type")),
@@ -7100,14 +7115,15 @@ def _definition_function(builder, out, kind):
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("js array elem must be a js type, not "),
+                                builder.string("js array element must be a js type, not "),
                                 type_description(builder, builder.use("element_type")),
                             ),
                         ),
                     ),
                 ),
                 builder.let(
-                    "array_type", construct(builder, "type_array", builder.entry("elem", builder.use("element_type")))
+                    "array_type",
+                    construct(builder, "type_array", builder.entry("element", builder.use("element_type"))),
                 ),
                 return_method(
                     builder,
@@ -7132,7 +7148,7 @@ def _definition_function(builder, out, kind):
                         builder.entry("named", builder.option_none(string_type(builder))),
                         builder.entry("implemented", builder.not_(bool_false(builder))),
                         builder.entry("keys", builder.use("keys")),
-                        builder.entry("elems", builder.use("elems")),
+                        builder.entry("elements", builder.use("elements")),
                     ),
                 ),
                 return_method(
@@ -7158,7 +7174,7 @@ def _definition_function(builder, out, kind):
                         builder.entry("named", builder.option_some(string_type(builder), builder.use("name"))),
                         builder.entry("implemented", bool_false(builder)),
                         builder.entry("keys", builder.list_new(builder.module_builder.types_constkey())),
-                        builder.entry("elems", builder.list_new(eval_type(builder))),
+                        builder.entry("elements", builder.list_new(eval_type(builder))),
                     ),
                 ),
                 return_method(
@@ -7197,7 +7213,7 @@ def _definition_function(builder, out, kind):
             ]
         elif kind == "tagged_impl":
             statements += [
-                builder.let("tagged_code_value", _definition_field(builder, "ty")),
+                builder.let("tagged_code_value", _definition_field(builder, "type")),
                 *target_mb.const_type_argument(
                     builder, "js tagged_impl", builder.use("tagged_code_value"), "tagged_type"
                 ),
@@ -7211,7 +7227,7 @@ def _definition_function(builder, out, kind):
                     ),
                     return_method(
                         builder,
-                        error_code_value(builder, loc(builder), "js tagged_impl ty must be a js.tagged_declare type"),
+                        error_code_value(builder, loc(builder), "js tagged_impl type must be a js.tagged_declare type"),
                     ),
                 ),
                 *_record_fields(builder, "js tagged_impl", "variants", target_mb.fail_return(builder)),
@@ -7219,7 +7235,7 @@ def _definition_function(builder, out, kind):
                 target_mb.zip_lists(
                     builder,
                     builder.use("keys"),
-                    builder.use("elems"),
+                    builder.use("elements"),
                     "variant_key",
                     "variant_type",
                     eval_type(builder),
@@ -7243,7 +7259,7 @@ def _definition_function(builder, out, kind):
                             builder.use("variants"),
                             builder.record(
                                 builder.entry("key", builder.use("variant_key")),
-                                builder.entry("ty", builder.use("variant_type")),
+                                builder.entry("type", builder.use("variant_type")),
                             ),
                         ),
                     ),
@@ -7291,7 +7307,7 @@ def _definition_function(builder, out, kind):
                     reinterpret(builder, builder.use("record_type"), "type_record"),
                     "set_fields",
                     builder.record(
-                        builder.entry("keys", builder.use("keys")), builder.entry("elems", builder.use("elems"))
+                        builder.entry("keys", builder.use("keys")), builder.entry("elements", builder.use("elements"))
                     ),
                 ),
                 return_method(
@@ -7394,7 +7410,7 @@ def _definition_function(builder, out, kind):
                                     builder.record(
                                         builder.entry("key", builder.field(builder.use("member_entry"), "key")),
                                         builder.entry("name", builder.use("member_name")),
-                                        builder.entry("ty", builder.use("member_type")),
+                                        builder.entry("type", builder.use("member_type")),
                                     ),
                                 ),
                             ),
@@ -7457,7 +7473,7 @@ def _definition_function(builder, out, kind):
                     "__index_element",
                     [("element_type", eval_type(builder))],
                     lambda fail: [
-                        builder.let("element_code_value", _definition_field(builder, "elem", fail)),
+                        builder.let("element_code_value", _definition_field(builder, "element", fail)),
                         *target_mb.const_type_argument(
                             builder, "js index", builder.use("element_code_value"), "element_type", fail
                         ),
@@ -7467,7 +7483,7 @@ def _definition_function(builder, out, kind):
                             ),
                             fail(
                                 builder.concatenate(
-                                    builder.string("js index elem must be a js type, not "),
+                                    builder.string("js index element must be a js type, not "),
                                     type_description(builder, builder.use("element_type")),
                                 )
                             ),
@@ -7511,7 +7527,7 @@ def _definition_function(builder, out, kind):
                             builder.module_builder.as_(builder.string("at"), builder.module_builder.types_constkey()),
                         ),
                         builder.entry("name", builder.string("at")),
-                        builder.entry("ty", builder.use("element_type")),
+                        builder.entry("type", builder.use("element_type")),
                     ),
                 ),
                 return_method(
@@ -7572,7 +7588,9 @@ def _definition_function(builder, out, kind):
                         "type_method_reference",
                         builder.entry("object", builder.use("object_type")),
                         builder.entry("name", builder.use("name")),
-                        builder.entry("signature", builder.field(builder.use("method_found"), "value", "member", "ty")),
+                        builder.entry(
+                            "signature", builder.field(builder.use("method_found"), "value", "member", "type")
+                        ),
                     ),
                 ),
             ]
@@ -7584,7 +7602,7 @@ def _definition_function(builder, out, kind):
                 "keyed",
                 (
                     "record",
-                    [("params", ("tuple", "string", string_type(builder))), ("body", "expr")],
+                    [("parameters", ("tuple", "string", string_type(builder))), ("body", "expr")],
                 ),
             )
             implementation_parts = [
@@ -7694,15 +7712,15 @@ def _definition_function(builder, out, kind):
                             builder.if_only(
                                 builder.not_(
                                     builder.equal(
-                                        _count(builder, builder.field(builder.use("method_spec"), "params")),
+                                        _count(builder, builder.field(builder.use("method_spec"), "parameters")),
                                         _count(
                                             builder,
                                             aspect_call(
                                                 builder,
                                                 xx(builder),
-                                                builder.field(builder.use("object_method"), "ty"),
+                                                builder.field(builder.use("object_method"), "type"),
                                                 "aspect_function",
-                                                "params",
+                                                "parameters",
                                             ),
                                         ),
                                     )
@@ -7712,7 +7730,7 @@ def _definition_function(builder, out, kind):
                                         builder.string("js impl method "),
                                         builder.field(builder.use("object_method"), "name"),
                                         builder.string(" names a parameter per argument of "),
-                                        type_description(builder, builder.field(builder.use("object_method"), "ty")),
+                                        type_description(builder, builder.field(builder.use("object_method"), "type")),
                                     )
                                 ),
                             ),
@@ -7720,7 +7738,7 @@ def _definition_function(builder, out, kind):
                                 "method_parameters", builder.list_new(string_type(builder), builder.string("inner"))
                             ),
                             builder.foreach(
-                                builder.field(builder.use("method_spec"), "params"),
+                                builder.field(builder.use("method_spec"), "parameters"),
                                 "__parameter_name",
                                 push(builder, builder.use("method_parameters"), builder.use("__parameter_name")),
                             ),
@@ -7747,7 +7765,7 @@ def _definition_function(builder, out, kind):
                                 _implementation_signature(
                                     builder,
                                     builder.use("inner_type"),
-                                    builder.field(builder.use("object_method"), "ty"),
+                                    builder.field(builder.use("object_method"), "type"),
                                 ),
                             ),
                             builder.let(
@@ -7757,8 +7775,8 @@ def _definition_function(builder, out, kind):
                                     "function_dependency",
                                     builder.entry("id", builder.use("method_identity")),
                                     builder.entry("name", builder.use("method_name")),
-                                    builder.entry("params", builder.use("method_parameters")),
-                                    builder.entry("ty", builder.use("method_type")),
+                                    builder.entry("parameters", builder.use("method_parameters")),
+                                    builder.entry("type", builder.use("method_type")),
                                     builder.entry("cell", builder.use("method_cell")),
                                 ),
                             ),
@@ -7769,8 +7787,8 @@ def _definition_function(builder, out, kind):
                                 lambda field_name: {
                                     "id": builder.use("method_identity"),
                                     "name": builder.use("method_name"),
-                                    "params": builder.use("method_parameters"),
-                                    "ty": builder.use("method_type"),
+                                    "parameters": builder.use("method_parameters"),
+                                    "type": builder.use("method_type"),
                                     "body": builder.field(builder.use("method_spec"), "body"),
                                     "cell": builder.use("method_cell"),
                                 }[field_name],
@@ -7786,7 +7804,7 @@ def _definition_function(builder, out, kind):
                                     builder.entry("key", _member_key(builder, builder.use("object_method"))),
                                     builder.entry("name", builder.field(builder.use("object_method"), "name")),
                                     builder.entry(
-                                        "ty",
+                                        "type",
                                         builder.module_builder.as_(
                                             builder.use("method_dependency"), eval_type(builder)
                                         ),
@@ -7824,7 +7842,7 @@ def _definition_function(builder, out, kind):
             ]
         elif kind == "impl_new":
             statements += [
-                builder.let("type_code_value", _definition_field(builder, "ty")),
+                builder.let("type_code_value", _definition_field(builder, "type")),
                 *target_mb.const_type_argument(
                     builder, "js impl_new", builder.use("type_code_value"), "implementation_type"
                 ),
@@ -7838,7 +7856,7 @@ def _definition_function(builder, out, kind):
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("js impl_new ty must be a js.impl type, not "),
+                                builder.string("js impl_new type must be a js.impl type, not "),
                                 type_description(builder, builder.use("implementation_type")),
                             ),
                         ),
@@ -7847,7 +7865,7 @@ def _definition_function(builder, out, kind):
                 _definition_wrapper(
                     builder,
                     construct(
-                        builder, "type_implementation_new", builder.entry("ty", builder.use("implementation_type"))
+                        builder, "type_implementation_new", builder.entry("type", builder.use("implementation_type"))
                     ),
                 ),
             ]
@@ -7870,7 +7888,7 @@ def _definition_function(builder, out, kind):
                     "__variant_type",
                     [("tagged_type", eval_type(builder))],
                     lambda fail: [
-                        builder.let("type_code_value", _definition_field(builder, "ty", fail)),
+                        builder.let("type_code_value", _definition_field(builder, "type", fail)),
                         *target_mb.const_type_argument(
                             builder, "js variant", builder.use("type_code_value"), "tagged_type", fail
                         ),
@@ -7878,7 +7896,7 @@ def _definition_function(builder, out, kind):
                             builder.not_(has_aspect(builder, xx(builder), builder.use("tagged_type"), "aspect_tagged")),
                             fail(
                                 builder.concatenate(
-                                    builder.string("js variant ty must be a js.tagged type, not "),
+                                    builder.string("js variant type must be a js.tagged type, not "),
                                     type_description(builder, builder.use("tagged_type")),
                                 )
                             ),
@@ -7906,7 +7924,7 @@ def _definition_function(builder, out, kind):
                                     builder.field(builder.use("variant_search"), "found_position"),
                                     builder.field(builder.use("variant_search"), "position"),
                                 ),
-                                push(builder, builder.use("payloads"), builder.field(builder.use("variant"), "ty")),
+                                push(builder, builder.use("payloads"), builder.field(builder.use("variant"), "type")),
                             ),
                         ),
                         builder.increment(builder.field(builder.use("variant_search"), "position")),
@@ -7932,7 +7950,7 @@ def _definition_function(builder, out, kind):
                     construct(
                         builder,
                         "type_variant",
-                        builder.entry("ty", builder.use("tagged_type")),
+                        builder.entry("type", builder.use("tagged_type")),
                         builder.entry("key", builder.use("variant_key")),
                         builder.entry("index", builder.field(builder.use("variant_search"), "found_position")),
                         builder.entry(
@@ -7975,10 +7993,10 @@ def _definition_function(builder, out, kind):
 
 
 def _declaration_functions(builder, out):
-    """The declarations as host functions: `global_fn{name, ty}` (a js global of type `ty`), `variable_fn{mod, name,
-    ty}` (a module variable, declared) and `func_fn{mod, name, params, ty, body}` (a function compiled into the module);
-    each yields the lowering wrapper over `js_global` naming the symbol, so a declaration is a host value, and an empty
-    of that type (the place it names) inside a js body."""
+    """The declarations as host functions: `global_fn{name, type}` (a js global of type `type`), `variable_fn{module,
+    name, type}` (a module variable, declared) and `func_fn{module, name, parameters, type, body}` (a function compiled
+    into the module); each yields the lowering wrapper over `js_global` naming the symbol, so a declaration is a host
+    value, and an empty of that type (the place it names) inside a js body."""
     module_type = builder.field(builder.use("module_object"), "type")
 
     def wrap(name, type_):
@@ -7986,7 +8004,7 @@ def _declaration_functions(builder, out):
             builder,
             builder.call(
                 builder.field(builder.lower_use("k"), "js_global_new"),
-                builder.record(builder.entry("name", name), builder.entry("ty", type_)),
+                builder.record(builder.entry("name", name), builder.entry("type", type_)),
             ),
         )
 
@@ -7995,14 +8013,14 @@ def _declaration_functions(builder, out):
         out,
         "js",
         "global_fn",
-        builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder))),
         builder.module_builder.eval_value(),
     )
     target_mb.function_implementation(
         builder,
         out,
         "global_fn",
-        body(builder, builder.return_(wrap(argument(builder, "name"), argument(builder, "ty")))),
+        body(builder, builder.return_(wrap(argument(builder, "name"), argument(builder, "type")))),
     )
     target_mb.function_definition(
         builder,
@@ -8010,9 +8028,9 @@ def _declaration_functions(builder, out):
         "js",
         "variable_fn",
         builder.record(
-            builder.entry("mod", module_type),
+            builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
         ),
         builder.module_builder.eval_value(),
     )
@@ -8025,12 +8043,12 @@ def _declaration_functions(builder, out):
             builder.let(
                 "variable_name",
                 builder.call_method(
-                    builder.call_method(argument(builder, "mod"), "module", builder.tuple()),
+                    builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                     "variable",
                     argument(builder, "name"),
                 ),
             ),
-            builder.return_(wrap(builder.use("variable_name"), argument(builder, "ty"))),
+            builder.return_(wrap(builder.use("variable_name"), argument(builder, "type"))),
         ),
     )
     target_mb.function_definition(
@@ -8039,10 +8057,10 @@ def _declaration_functions(builder, out):
         "js",
         "func_fn",
         builder.record(
-            builder.entry("mod", module_type),
+            builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("body", builder.module_builder.types_expr()),
         ),
         builder.module_builder.eval_value(),
@@ -8059,23 +8077,23 @@ def _declaration_functions(builder, out):
                 module_must(
                     builder,
                     builder.call_method(
-                        builder.call_method(argument(builder, "mod"), "module", builder.tuple()),
+                        builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                         "function",
                         builder.record(
                             builder.entry("name", argument(builder, "name")),
-                            builder.entry("params", argument(builder, "params")),
-                            builder.entry("ty", argument(builder, "ty")),
+                            builder.entry("parameters", argument(builder, "parameters")),
+                            builder.entry("type", argument(builder, "type")),
                             builder.entry("body", argument(builder, "body")),
                         ),
                     ),
                 ),
             ),
-            builder.return_(wrap(builder.use("symbol"), argument(builder, "ty"))),
+            builder.return_(wrap(builder.use("symbol"), argument(builder, "type"))),
         ),
     )
-    # `h_fn{params, ret, throws}`: a function type from a host list of parameter types (`fn` takes a tuple: this is
-    # for host code building signatures from lists, as a library building glue over a spec does); `host_constructor` the
-    # same for a constructor's type.
+    # `h_fn{parameters, return_type, throws}`: a function type from a host list of parameter types (`fn` takes a tuple:
+    # this is for host code building signatures from lists, as a library building glue over a spec does);
+    # `host_constructor` the same for a constructor's type.
     for host_name, object_name in [("h_fn", "type_function"), ("host_constructor", "type_constructor")]:
         _host_callable(builder, out, host_name, object_name)
     target_mb.function_definition(
@@ -8084,10 +8102,10 @@ def _declaration_functions(builder, out):
         "js",
         "gen_fn",
         builder.record(
-            builder.entry("mod", module_type),
+            builder.entry("module", module_type),
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("loc", loc_type(builder)),
             builder.entry("gen", builder.module_builder.eval_value()),
         ),
@@ -8105,19 +8123,19 @@ def _declaration_functions(builder, out):
                 module_must(
                     builder,
                     builder.call_method(
-                        builder.call_method(argument(builder, "mod"), "module", builder.tuple()),
+                        builder.call_method(argument(builder, "module"), "module", builder.tuple()),
                         "function_generated",
                         builder.record(
                             builder.entry("name", argument(builder, "name")),
-                            builder.entry("params", argument(builder, "params")),
-                            builder.entry("ty", argument(builder, "ty")),
+                            builder.entry("parameters", argument(builder, "parameters")),
+                            builder.entry("type", argument(builder, "type")),
                             builder.entry("loc", argument(builder, "loc")),
                             builder.entry("gen", argument(builder, "gen")),
                         ),
                     ),
                 ),
             ),
-            builder.return_(wrap(builder.use("symbol"), argument(builder, "ty"))),
+            builder.return_(wrap(builder.use("symbol"), argument(builder, "type"))),
         ),
     )
 
@@ -8172,8 +8190,8 @@ def module(builder):
             builder,
             type_stage,
             interface_name,
-            builder.entry("params", builder.list_type(eval_type(builder))),
-            builder.entry("ret", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(eval_type(builder))),
+            builder.entry("return_type", eval_type(builder)),
             builder.entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
         )
     define_interface(
@@ -8181,7 +8199,7 @@ def module(builder):
         type_stage,
         "aspect_global",
         builder.entry("name", string_type(builder)),
-        builder.entry("ty", eval_type(builder)),
+        builder.entry("type", eval_type(builder)),
     )
     # A function dependency's cell: made when the dependency is declared, holding its unit (a `js_function`, as an
     # `eval.value`) once its body is compiled, or the body's compile errors; a body using the dependency records the
@@ -8206,14 +8224,14 @@ def module(builder):
         "aspect_data_dependency",
         *[builder.entry(field_name, field_type) for field_name, field_type in _data_dependency_fields(builder)],
     )
-    define_interface(builder, type_stage, "aspect_array", builder.entry("elem", eval_type(builder)))
-    define_interface(builder, type_stage, "aspect_cursor", builder.entry("elem", eval_type(builder)))
+    define_interface(builder, type_stage, "aspect_array", builder.entry("element", eval_type(builder)))
+    define_interface(builder, type_stage, "aspect_cursor", builder.entry("element", eval_type(builder)))
     define_interface(
         builder,
         type_stage,
         "aspect_record",
         builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
-        builder.entry("elems", builder.list_type(eval_type(builder))),
+        builder.entry("elements", builder.list_type(eval_type(builder))),
         builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("nominal", bool_type(builder)),
     )
@@ -8269,7 +8287,7 @@ def module(builder):
         builder,
         type_stage,
         "aspect_variant",
-        builder.entry("ty", eval_type(builder)),
+        builder.entry("type", eval_type(builder)),
         builder.entry("key", builder.module_builder.types_constkey()),
     )
     define_interface(
@@ -8288,7 +8306,7 @@ def module(builder):
         builder.entry("inner", eval_type(builder)),
         builder.entry("methods", _members_type(builder)),
     )
-    define_interface(builder, type_stage, "aspect_implementation_new", builder.entry("ty", eval_type(builder)))
+    define_interface(builder, type_stage, "aspect_implementation_new", builder.entry("type", eval_type(builder)))
     define_interface(builder, type_stage, "js_instruction_interface")
     define_interface(builder, type_stage, "js_label_interface")
     define_interface(builder, type_stage, "js_module_interface")
@@ -8338,7 +8356,7 @@ def module(builder):
         "js_value",
         "js value",
         builder.record(
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("expr", string_type(builder)),
             builder.entry("temp", bool_type(builder)),
             builder.entry("place", bool_type(builder)),
@@ -8473,14 +8491,14 @@ def module(builder):
     )
     # `id`: the function compile this context stands for (its builder's identity).
     define_object(
-        builder, type_stage, "js_target", "js target", builder.record(builder.entry("mod", _js_module_type(builder)))
+        builder, type_stage, "js_target", "js target", builder.record(builder.entry("module", _js_module_type(builder)))
     )
     define_object(
         builder,
         type_stage,
         "js_binding",
         "js binding",
-        builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder))),
     )
     # the same variable as a parameter slot of another type (values.atz's `retag_slot`: a borrow parameter's slot
     # viewed as its reference type's)
@@ -8494,7 +8512,7 @@ def module(builder):
                     builder,
                     "js_binding",
                     builder.entry("name", inner_field(builder, "name")),
-                    builder.entry("ty", builder.use("arg")),
+                    builder.entry("type", builder.use("arg")),
                 ),
             ),
         )
@@ -8520,8 +8538,8 @@ def module(builder):
             object_name,
             description,
             builder.record(
-                builder.entry("params", builder.list_type(eval_type(builder))),
-                builder.entry("ret", eval_type(builder)),
+                builder.entry("parameters", builder.list_type(eval_type(builder))),
+                builder.entry("return_type", eval_type(builder)),
                 builder.entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             ),
         )
@@ -8530,17 +8548,17 @@ def module(builder):
         type_stage,
         "js_global",
         "js global",
-        builder.record(builder.entry("name", string_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("name", string_type(builder)), builder.entry("type", eval_type(builder))),
     )
     define_object(
-        builder, type_stage, "type_array", "js array type", builder.record(builder.entry("elem", eval_type(builder)))
+        builder, type_stage, "type_array", "js array type", builder.record(builder.entry("element", eval_type(builder)))
     )
     define_object(
         builder,
         type_stage,
         "type_cursor",
         "js array cursor type",
-        builder.record(builder.entry("elem", eval_type(builder))),
+        builder.record(builder.entry("element", eval_type(builder))),
     )
     define_object(
         builder,
@@ -8552,7 +8570,7 @@ def module(builder):
             builder.entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
             builder.entry("implemented", bool_type(builder)),
             builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
-            builder.entry("elems", builder.list_type(eval_type(builder))),
+            builder.entry("elements", builder.list_type(eval_type(builder))),
         ),
     )
     define_object(
@@ -8605,7 +8623,7 @@ def module(builder):
         "type_variant",
         "js variant constructor",
         builder.record(
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("key", builder.module_builder.types_constkey()),
             builder.entry("index", int_type(builder)),
             builder.entry("payload", eval_type(builder)),
@@ -8640,7 +8658,7 @@ def module(builder):
         type_stage,
         "type_implementation_new",
         "js implementation constructor",
-        builder.record(builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("type", eval_type(builder))),
     )
     define_object(builder, type_stage, "js_throw", "js throw", builder.tuple())
     define_object(builder, type_stage, "js_panic", "js panic", builder.tuple())
@@ -8894,18 +8912,18 @@ def module(builder):
     accessor(builder, type_stage, "js_label", "key", builder.types_jump_key())
     accessor(builder, type_stage, "js_label", "name", string_type(builder))
     accessor(builder, type_stage, "js_value", "expr", string_type(builder))
-    accessor(builder, type_stage, "js_value", "ty", eval_type(builder))
+    accessor(builder, type_stage, "js_value", "type", eval_type(builder))
     accessor(builder, type_stage, "js_value", "temp", bool_type(builder))
     accessor(builder, type_stage, "js_value", "place", bool_type(builder))
     type_stage.append(
         builder.implement_interface(
             builder.use("js_value"),
             builder.module_builder.eval_value(),
-            builder.entry("type", inner_field(builder, "ty")),
+            builder.entry("type", inner_field(builder, "type")),
             builder.entry("artifact_exporter", target_mb.artifact_exporter_implementation(builder, "js_value")),
         )
     )
-    accessor(builder, type_stage, "js_target", "mod", _js_module_type(builder))
+    accessor(builder, type_stage, "js_target", "module", _js_module_type(builder))
     accessor(builder, type_stage, "js_module", "id", target_mb.unique_type(builder))
     accessor(builder, type_stage, "js_module", "funcs", builder.list_type(object_type(builder, "js_function")))
     accessor(builder, type_stage, "js_module", "statements", object_type(builder, "js_text"))
@@ -8958,7 +8976,7 @@ def module(builder):
                     code_value_of(
                         builder,
                         argument(builder, "code"),
-                        _js_value(builder, inner_field(builder, "ty"), inner_field(builder, "name"), place=True),
+                        _js_value(builder, inner_field(builder, "type"), inner_field(builder, "name"), place=True),
                     ),
                 ),
             ),
@@ -9076,17 +9094,17 @@ def module(builder):
             ),
         ),
     )
-    # `context({params, exception_type, loc})`: the expression context a function body is compiled in: a scope binding
-    # each parameter through its type's `initial_bind` over the parameter's variable (a `js_binding` slot: a borrow
-    # parameter is the memory library's tracked binding, a js type's its variable), this module as the target, the
-    # function's exception type. Every parameter is bound before any failure leaves: the errors of all of them.
+    # `context({parameters, exception_type, loc})`: the expression context a function body is compiled in: a scope
+    # binding each parameter through its type's `initial_bind` over the parameter's variable (a `js_binding` slot: a
+    # borrow parameter is the memory library's tracked binding, a js type's its variable), this module as the target,
+    # the function's exception type. Every parameter is bound before any failure leaves: the errors of all of them.
     method(
         builder,
         type_stage,
         "js_module",
         "context",
         builder.record(
-            builder.entry("params", _parameters_type(builder)),
+            builder.entry("parameters", _parameters_type(builder)),
             builder.entry("exception_type", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             builder.entry("loc", loc_type(builder)),
         ),
@@ -9097,7 +9115,7 @@ def module(builder):
             builder.let(
                 "target",
                 builder.module_builder.as_(
-                    construct(builder, "js_target", builder.entry("mod", outer(builder))),
+                    construct(builder, "js_target", builder.entry("module", outer(builder))),
                     builder.module_builder.eval_target(),
                 ),
             ),
@@ -9134,7 +9152,7 @@ def module(builder):
             ),
             target_mb.gather_let(builder, "__parameter_collector"),
             builder.foreach(
-                argument(builder, "params"),
+                argument(builder, "parameters"),
                 "parameter",
                 builder.module_builder.labeled(
                     "__parameter_label",
@@ -9144,7 +9162,7 @@ def module(builder):
                             aspect_lookup(
                                 builder,
                                 builder.use("parameter_context"),
-                                builder.field(builder.use("parameter"), "ty"),
+                                builder.field(builder.use("parameter"), "type"),
                                 builder.module_builder.eval_aspect_initial_bind(),
                             ),
                         ),
@@ -9157,7 +9175,7 @@ def module(builder):
                             )(
                                 builder.concatenate(
                                     builder.string("js: "),
-                                    type_description(builder, builder.field(builder.use("parameter"), "ty")),
+                                    type_description(builder, builder.field(builder.use("parameter"), "type")),
                                     builder.string(" cannot be a parameter"),
                                 )
                             ),
@@ -9185,7 +9203,9 @@ def module(builder):
                                                     builder.entry(
                                                         "name", builder.field(builder.use("parameter"), "name")
                                                     ),
-                                                    builder.entry("ty", builder.field(builder.use("parameter"), "ty")),
+                                                    builder.entry(
+                                                        "type", builder.field(builder.use("parameter"), "type")
+                                                    ),
                                                 ),
                                             ),
                                         ),
@@ -9238,7 +9258,7 @@ def module(builder):
         "js_module",
         "compile_body",
         builder.record(
-            builder.entry("params", _parameters_type(builder)),
+            builder.entry("parameters", _parameters_type(builder)),
             builder.entry("exception_type", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             builder.entry("body", builder.module_builder.types_expr()),
         ),
@@ -9253,7 +9273,7 @@ def module(builder):
                         outer(builder),
                         "context",
                         builder.record(
-                            builder.entry("params", argument(builder, "params")),
+                            builder.entry("parameters", argument(builder, "parameters")),
                             builder.entry("exception_type", argument(builder, "exception_type")),
                             builder.entry(
                                 "loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))
@@ -9286,8 +9306,8 @@ def module(builder):
             builder.return_(ok_code_value(builder, builder.use("result"))),
         ),
     )
-    # `function({name, params, ty, body})`: a function minted from `name`, compiled from its staged body (`func_at`) in
-    # a builder of its own (its needs are the unit's), its unit taken into this builder's.
+    # `function({name, parameters, type, body})`: a function minted from `name`, compiled from its staged body
+    # (`func_at`) in a builder of its own (its needs are the unit's), its unit taken into this builder's.
     method(
         builder,
         type_stage,
@@ -9295,8 +9315,8 @@ def module(builder):
         "function",
         builder.record(
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("body", builder.module_builder.types_expr()),
         ),
         eresult_string_type(builder),
@@ -9311,8 +9331,8 @@ def module(builder):
                     builder.record(
                         builder.entry("sym", builder.call_method(outer(builder), "mint", argument(builder, "name"))),
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("params", argument(builder, "params")),
-                        builder.entry("ty", argument(builder, "ty")),
+                        builder.entry("parameters", argument(builder, "parameters")),
+                        builder.entry("type", argument(builder, "type")),
                         builder.entry("body", argument(builder, "body")),
                     ),
                 ),
@@ -9325,7 +9345,8 @@ def module(builder):
             builder.return_(builder.use("result")),
         ),
     )
-    # `func_at({sym, name, params, ty, body})`: the function `sym` (minted from `name`) compiled from its staged body.
+    # `func_at({sym, name, parameters, type, body})`: the function `sym` (minted from `name`) compiled from its staged
+    # body.
     method(
         builder,
         type_stage,
@@ -9334,8 +9355,8 @@ def module(builder):
         builder.record(
             builder.entry("sym", string_type(builder)),
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("body", builder.module_builder.types_expr()),
         ),
         eresult_string_type(builder),
@@ -9349,8 +9370,8 @@ def module(builder):
                     outer(builder),
                     "typed_parameters",
                     builder.record(
-                        builder.entry("params", argument(builder, "params")),
-                        builder.entry("ty", argument(builder, "ty")),
+                        builder.entry("parameters", argument(builder, "parameters")),
+                        builder.entry("type", argument(builder, "type")),
                     ),
                 ),
             ),
@@ -9362,13 +9383,13 @@ def module(builder):
                         outer(builder),
                         "compile_body",
                         builder.record(
-                            builder.entry("params", builder.use("parameters")),
+                            builder.entry("parameters", builder.use("parameters")),
                             builder.entry(
                                 "exception_type",
                                 aspect_call(
                                     builder,
                                     builder.use("module_context"),
-                                    argument(builder, "ty"),
+                                    argument(builder, "type"),
                                     "aspect_function",
                                     "throws",
                                 ),
@@ -9386,8 +9407,8 @@ def module(builder):
                     builder.record(
                         builder.entry("symbol", argument(builder, "sym")),
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("params", argument(builder, "params")),
-                        builder.entry("ty", argument(builder, "ty")),
+                        builder.entry("parameters", argument(builder, "parameters")),
+                        builder.entry("type", argument(builder, "type")),
                         builder.entry("loc", builder.use("function_location")),
                         builder.entry("result", builder.use("result")),
                     ),
@@ -9395,14 +9416,15 @@ def module(builder):
             ),
         ),
     )
-    # `typed_parameters({params, ty})`: the parameter names paired with the function type's parameter types.
+    # `typed_parameters({parameters, type})`: the parameter names paired with the function type's parameter types.
     method(
         builder,
         type_stage,
         "js_module",
         "typed_parameters",
         builder.record(
-            builder.entry("params", builder.list_type(string_type(builder))), builder.entry("ty", eval_type(builder))
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
         ),
         _parameters_type(builder),
         builder.sequence(
@@ -9410,13 +9432,13 @@ def module(builder):
             builder.let(
                 "parameter_types",
                 aspect_call(
-                    builder, builder.use("module_context"), argument(builder, "ty"), "aspect_function", "params"
+                    builder, builder.use("module_context"), argument(builder, "type"), "aspect_function", "parameters"
                 ),
             ),
             builder.let("parameters", builder.list_new(_parameter_type(builder))),
             builder.let("parameter_index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
-                argument(builder, "params"),
+                argument(builder, "parameters"),
                 "parameter_name",
                 builder.sequence(
                     push(
@@ -9425,7 +9447,7 @@ def module(builder):
                         builder.record(
                             builder.entry("name", builder.use("parameter_name")),
                             builder.entry(
-                                "ty",
+                                "type",
                                 builder.call_method(
                                     builder.use("parameter_types"),
                                     "get",
@@ -9440,7 +9462,7 @@ def module(builder):
             builder.return_(builder.use("parameters")),
         ),
     )
-    # `function_generated({name, params, ty, loc, gen})`: a function whose body the callable `gen` makes from its
+    # `function_generated({name, parameters, type, loc, gen})`: a function whose body the callable `gen` makes from its
     # parameters: `gen` is called (its function aspect, in the function's context) with the parameters as one tuple code
     # value (each the value a reference to the parameter yields in that context: its binding's use) and yields the
     # body's code value, which the function returns as `function` returns a body's.
@@ -9451,8 +9473,8 @@ def module(builder):
         "function_generated",
         builder.record(
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("loc", loc_type(builder)),
             builder.entry("gen", builder.module_builder.eval_value()),
         ),
@@ -9467,8 +9489,8 @@ def module(builder):
                     builder.use("child"),
                     "typed_parameters",
                     builder.record(
-                        builder.entry("params", argument(builder, "params")),
-                        builder.entry("ty", argument(builder, "ty")),
+                        builder.entry("parameters", argument(builder, "parameters")),
+                        builder.entry("type", argument(builder, "type")),
                     ),
                 ),
             ),
@@ -9480,13 +9502,13 @@ def module(builder):
                         builder.use("child"),
                         "context",
                         builder.record(
-                            builder.entry("params", builder.use("parameters")),
+                            builder.entry("parameters", builder.use("parameters")),
                             builder.entry(
                                 "exception_type",
                                 aspect_call(
                                     builder,
                                     builder.use("module_context"),
-                                    argument(builder, "ty"),
+                                    argument(builder, "type"),
                                     "aspect_function",
                                     "throws",
                                 ),
@@ -9533,7 +9555,7 @@ def module(builder):
                     builder.module_builder.eval_target(),
                     "record",
                     builder.module_builder.as_(
-                        construct(builder, "js_target", builder.entry("mod", builder.use("child"))),
+                        construct(builder, "js_target", builder.entry("module", builder.use("child"))),
                         builder.module_builder.eval_target(),
                     ),
                     builder.record(
@@ -9588,8 +9610,8 @@ def module(builder):
                     builder.record(
                         builder.entry("symbol", builder.call_method(outer(builder), "mint", argument(builder, "name"))),
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("params", argument(builder, "params")),
-                        builder.entry("ty", argument(builder, "ty")),
+                        builder.entry("parameters", argument(builder, "parameters")),
+                        builder.entry("type", argument(builder, "type")),
                         builder.entry("loc", argument(builder, "loc")),
                         builder.entry("result", builder.use("result")),
                     ),
@@ -9603,9 +9625,9 @@ def module(builder):
             builder.return_(builder.use("__function_result")),
         ),
     )
-    # `function_of({symbol, name, params, ty, loc, result})`: the function `symbol` (minted from `name`) over `params`
-    # from its body's code value `result`: a result converted to the return type carries the body's code; otherwise the
-    # body's code is all.
+    # `function_of({symbol, name, parameters, type, loc, result})`: the function `symbol` (minted from `name`) over
+    # `parameters` from its body's code value `result`: a result converted to the return type carries the body's code;
+    # otherwise the body's code is all.
     method(
         builder,
         type_stage,
@@ -9614,8 +9636,8 @@ def module(builder):
         builder.record(
             builder.entry("symbol", string_type(builder)),
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("loc", loc_type(builder)),
             builder.entry("result", code_value_type(builder)),
         ),
@@ -9627,7 +9649,9 @@ def module(builder):
             builder.let("module_context", inner_field(builder, "xx", "value")),
             builder.let(
                 "return_type",
-                aspect_call(builder, builder.use("module_context"), argument(builder, "ty"), "aspect_function", "ret"),
+                aspect_call(
+                    builder, builder.use("module_context"), argument(builder, "type"), "aspect_function", "return_type"
+                ),
             ),
             builder.let("result", argument(builder, "result")),
             builder.let("out", _instructions_new(builder)),
@@ -9726,7 +9750,7 @@ def module(builder):
                     builder.string("function "),
                     builder.use("function_name"),
                     builder.string("("),
-                    builder.join(argument(builder, "params"), ", "),
+                    builder.join(argument(builder, "parameters"), ", "),
                     builder.string(") {"),
                 ),
                 builder.use("location_option"),
@@ -9814,7 +9838,7 @@ def module(builder):
                                 outer(builder),
                                 "compile_body",
                                 builder.record(
-                                    builder.entry("params", builder.list_new(_parameter_type(builder))),
+                                    builder.entry("parameters", builder.list_new(_parameter_type(builder))),
                                     builder.entry("exception_type", builder.option_none(eval_type(builder))),
                                     builder.entry("body", builder.use("arg")),
                                 ),
@@ -10090,7 +10114,9 @@ def module(builder):
                             builder,
                             builder.concatenate(
                                 builder.string("break "),
-                                builder.call_method(inner_field(builder, "mod"), "label_of", argument(builder, "dest")),
+                                builder.call_method(
+                                    inner_field(builder, "module"), "label_of", argument(builder, "dest")
+                                ),
                                 builder.string(";"),
                             ),
                             loc(builder),
@@ -10446,7 +10472,7 @@ def _typed_array(builder, top, prefix, js_name):
 
     def function_type(parameters, return_type):
         return factory_call(
-            "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+            "fn", builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
         )
 
     top.append(builder.let(prefix + "_type", factory_call("object", builder.entry("name", builder.string(js_name)))))
@@ -10468,7 +10494,7 @@ def _typed_array(builder, top, prefix, js_name):
         )
     )
     top.append(
-        factory_call("index", builder.entry("object", builder.use(prefix + "_type")), builder.entry("elem", number))
+        factory_call("index", builder.entry("object", builder.use(prefix + "_type")), builder.entry("element", number))
     )
     top.append(
         builder.let(
@@ -10478,11 +10504,11 @@ def _typed_array(builder, top, prefix, js_name):
                 builder.record(
                     builder.entry("name", builder.string(js_name)),
                     builder.entry(
-                        "ty",
+                        "type",
                         factory_call(
                             "ctor",
-                            builder.entry("params", builder.tuple(number)),
-                            builder.entry("ret", builder.use(prefix + "_type")),
+                            builder.entry("parameters", builder.tuple(number)),
+                            builder.entry("return_type", builder.use(prefix + "_type")),
                         ),
                     ),
                 ),

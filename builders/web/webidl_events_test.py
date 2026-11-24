@@ -184,7 +184,9 @@ def module(builder, error_variant=None):
             "keep",
             builder.call(
                 kit.llvm("alloc_dep"),
-                builder.record(builder.entry("name", builder.string("keep")), builder.entry("ty", use("keep_struct"))),
+                builder.record(
+                    builder.entry("name", builder.string("keep")), builder.entry("type", use("keep_struct"))
+                ),
             ),
         )
     )
@@ -202,7 +204,7 @@ def module(builder, error_variant=None):
                 builder.call(
                     kit.llvm("array"),
                     builder.record(
-                        builder.entry("elem", use("t_u8")), builder.entry("count", builder.number(capacity))
+                        builder.entry("element", use("t_u8")), builder.entry("count", builder.number(capacity))
                     ),
                 ),
             )
@@ -646,9 +648,9 @@ def module(builder, error_variant=None):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                builder.entry("mod", use("llvm_module")),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", use("start_function_type")),
+                builder.entry("module", use("llvm_module")),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", use("start_function_type")),
                 builder.entry("body", builder.stage(start)),
             ),
         )

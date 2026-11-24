@@ -154,7 +154,7 @@ def _union(builder, statements, top, name, variants):
             variant,
             builder.call(
                 _js(builder, "variant"),
-                builder.record(entry("ty", builder.use("union_type_" + name)), entry("key", builder.string(variant))),
+                builder.record(entry("type", builder.use("union_type_" + name)), entry("key", builder.string(variant))),
             ),
         )
         for variant, _ in variants
@@ -208,14 +208,15 @@ def _text_declarations(builder, statements):
         ("decoder_new", "TextDecoder", "type_decoder"),
     ]:
         constructor = builder.call(
-            _js(builder, "ctor"), builder.record(entry("params", builder.tuple()), entry("ret", builder.use(type_)))
+            _js(builder, "ctor"),
+            builder.record(entry("parameters", builder.tuple()), entry("return_type", builder.use(type_))),
         )
         statements.append(
             builder.let(
                 bind,
                 builder.call(
                     _js(builder, "global_fn"),
-                    builder.record(entry("name", builder.string(name)), entry("ty", constructor)),
+                    builder.record(entry("name", builder.string(name)), entry("type", constructor)),
                 ),
             )
         )
@@ -265,7 +266,7 @@ def _tzdb_data(builder, statements):
     for _, values, array in TZDB_DATA:
         dependency = builder.record(
             entry("name", builder.string("jiff_" + values)),
-            entry("ty", builder.field(_js(builder, array), "type")),
+            entry("type", builder.field(_js(builder, array), "type")),
             entry("values", builder.use(values)),
         )
         statements.append(builder.let(values + "_dependency", builder.call(_js(builder, "data_dep"), dependency)))
@@ -275,8 +276,8 @@ def _dependency(builder, statements, bind, name, parameter_names, type_, code):
     """The js function dependency `bind` (declared, then given the staged body `code`)."""
     declared = builder.record(
         entry("name", builder.string(name)),
-        entry("params", builder.tuple(*[builder.string(name) for name in parameter_names])),
-        entry("ty", type_),
+        entry("parameters", builder.tuple(*[builder.string(name) for name in parameter_names])),
+        entry("type", type_),
     )
     statements.append(builder.let(bind, builder.call(_js(builder, "func_declare"), declared)))
     statements.append(
@@ -364,8 +365,8 @@ def _text_to_string(builder, statements):
     decode_type = builder.call(
         _js(builder, "fn"),
         builder.record(
-            entry("params", builder.tuple(builder.use("type_text"))),
-            entry("ret", string),
+            entry("parameters", builder.tuple(builder.use("type_text"))),
+            entry("return_type", string),
             entry("throws", builder.use("type_type_error")),
         ),
     )
@@ -373,8 +374,8 @@ def _text_to_string(builder, statements):
     constructor = builder.call(
         _js(builder, "ctor"),
         builder.record(
-            entry("params", builder.tuple(string, builder.use("type_decoder_options"))),
-            entry("ret", builder.use("type_decoder_fatal")),
+            entry("parameters", builder.tuple(string, builder.use("type_decoder_options"))),
+            entry("return_type", builder.use("type_decoder_fatal")),
         ),
     )
     statements.append(
@@ -382,7 +383,7 @@ def _text_to_string(builder, statements):
             "decoder_fatal_new",
             builder.call(
                 _js(builder, "global_fn"),
-                builder.record(entry("name", builder.string("TextDecoder")), entry("ty", constructor)),
+                builder.record(entry("name", builder.string("TextDecoder")), entry("type", constructor)),
             ),
         )
     )
@@ -641,9 +642,9 @@ def module(builder):
                     _js(builder, "func_declare"),
                     builder.record(
                         entry("name", builder.string("jiff_" + function.name)),
-                        entry("params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
+                        entry("parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])),
                         entry(
-                            "ty",
+                            "type",
                             _function_type(
                                 builder, [kit.type_of(top, type_) for _, type_ in function.parameters], return_type
                             ),

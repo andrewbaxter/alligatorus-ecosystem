@@ -2,7 +2,7 @@
 wasm32 (llvm-ir-22-wasm32.atz). A module using it imports it beside the target; registry.py builds it for wasm32
 only, so a module built for another triple cannot import it.
 
-- `import_fn({module, name, ty})`: a function the host provides (a wasm import: `name` of the host module `module`),
+- `import_fn({module, name, type})`: a function the host provides (a wasm import: `name` of the host module `module`),
   an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes
   (`wasm-import-module`, `wasm-import-name`); the render of a module using it carries the `other` metadata `{type:
   "wasm-import", value: {module, name}}` once, the host functions the module's host must provide (`host_imports`).
@@ -30,7 +30,7 @@ IMPORT_METADATA_TYPE = "wasm-import"
 
 def _import_type(builder):
     return builder.record(
-        entry("module", string_type(builder)), entry("name", string_type(builder)), entry("ty", eval_type(builder))
+        entry("module", string_type(builder)), entry("name", string_type(builder)), entry("type", eval_type(builder))
     )
 
 
@@ -87,7 +87,7 @@ def module(builder):
                                 builder.string('"'),
                             ),
                         ),
-                        entry("ty", argument(builder, "ty")),
+                        entry("type", argument(builder, "type")),
                         entry("libs", builder.list_new(string_type(builder))),
                         entry(
                             "attrs",
@@ -111,7 +111,7 @@ def module(builder):
         "import_t_definition",
         "llvm_wasm32.import_t",
         builder.use("c_import_t"),
-        ("record", [("module", "string"), ("name", "string"), ("ty", "type")]),
+        ("record", [("module", "string"), ("name", "string"), ("type", "type")]),
         result="type",
     )
     target_mb.function_definition(
@@ -132,10 +132,10 @@ def module(builder):
         ),
     )
     function_fields = [
-        entry("mod", builder.field(builder.use("llvm"), "mod_t")),
+        entry("module", builder.field(builder.use("llvm"), "mod_t")),
         entry("name", string_type(builder)),
-        entry("params", builder.list_type(string_type(builder))),
-        entry("ty", eval_type(builder)),
+        entry("parameters", builder.list_type(string_type(builder))),
+        entry("type", eval_type(builder)),
         entry("body", builder.module_builder.types_expr()),
     ]
     target_mb.function_definition(
@@ -237,7 +237,7 @@ def module(builder):
     ]:
         function_type = builder.call(
             builder.field(builder.use("llvm"), "fn"),
-            builder.record(entry("params", builder.tuple(*parameters)), entry("ret", isize)),
+            builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", isize)),
         )
         statements.append(
             builder.let(
@@ -246,7 +246,7 @@ def module(builder):
                     builder.field(builder.use("llvm"), "extern_fn"),
                     builder.record(
                         entry("name", builder.string("llvm.wasm." + name.replace("_", ".") + ".i32")),
-                        entry("ty", function_type),
+                        entry("type", function_type),
                         entry("libs", builder.tuple()),
                     ),
                 ),

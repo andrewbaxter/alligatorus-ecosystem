@@ -668,8 +668,8 @@ def lib_body(builder, instrumented):
     def dependency(name, parameters, types, return_type, *statements):
         """A function dependency, throwing `error` when it is one that can fail (`THROWING`)."""
         signature = [
-            entry("params", builder.tuple(*[use(type_name) for type_name in types])),
-            entry("ret", use(return_type)),
+            entry("parameters", builder.tuple(*[use(type_name) for type_name in types])),
+            entry("return_type", use(return_type)),
         ]
         if name in THROWING:
             function_type = builder.call(
@@ -1429,15 +1429,15 @@ def lib_body(builder, instrumented):
 
     # --- coroutines ---
     def coroutine(name, parameters, types, return_type, *statements):
-        """A coroutine dependency throwing `error`, labeled `fn` (`k.ret` leaves it)."""
+        """A coroutine dependency throwing `error`, labeled `fn` (`kit.return_` leaves it)."""
         library_statements.append(
             let(
                 name + "_function_type",
                 builder.call(
                     builder.field(use("lib"), "fn_throws"),
                     builder.record(
-                        entry("params", builder.tuple(*[use(type_name) for type_name in types])),
-                        entry("ret", use(return_type)),
+                        entry("parameters", builder.tuple(*[use(type_name) for type_name in types])),
+                        entry("return_type", use(return_type)),
                         entry("throws", use("error")),
                     ),
                 ),

@@ -191,7 +191,7 @@ def module(builder):
                 llvm("field"),
                 builder.record(
                     builder.entry("key", builder.string(field.name)),
-                    builder.entry("ty", builder.use("t_" + field.type_name)),
+                    builder.entry("type", builder.use("t_" + field.type_name)),
                 ),
             )
             for field in fields

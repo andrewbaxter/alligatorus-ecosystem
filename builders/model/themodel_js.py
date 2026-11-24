@@ -107,14 +107,14 @@ def _type_map_type(builder):
 
 
 def _entry(builder, key, type_):
-    """A `{key, ty}` entry of js.atz's host forms."""
+    """A `{key, type}` entry of js.atz's host forms."""
     return builder.record(
-        entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())), entry("ty", type_)
+        entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())), entry("type", type_)
     )
 
 
 def _member(builder, name, type_):
-    return builder.record(entry("name", builder.string(name)), entry("ty", type_))
+    return builder.record(entry("name", builder.string(name)), entry("type", type_))
 
 
 def _js_function_type(builder, parameters, result_type):
@@ -122,8 +122,8 @@ def _js_function_type(builder, parameters, result_type):
     return _js_call(
         builder,
         "h_fn",
-        entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-        entry("ret", result_type),
+        entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+        entry("return_type", result_type),
         entry("throws", builder.option_none(builder.module_builder.eval_type())),
     )
 
@@ -204,12 +204,12 @@ def _new_map(builder, key_type, value_type):
                             "global_fn",
                             entry("name", builder.string("Map")),
                             entry(
-                                "ty",
+                                "type",
                                 _js_call(
                                     builder,
                                     "host_constructor",
-                                    entry("params", builder.list_new(builder.module_builder.eval_type())),
-                                    entry("ret", builder.use("__map_type")),
+                                    entry("parameters", builder.list_new(builder.module_builder.eval_type())),
+                                    entry("return_type", builder.use("__map_type")),
                                     entry("throws", builder.option_none(builder.module_builder.eval_type())),
                                 ),
                             ),
@@ -222,11 +222,11 @@ def _new_map(builder, key_type, value_type):
                             "global_fn",
                             entry("name", builder.string("Array.from")),
                             entry(
-                                "ty",
+                                "type",
                                 _js_function_type(
                                     builder,
                                     [builder.use("__map_type")],
-                                    _js_call(builder, "h_array", entry("elem", builder.use("__map_entry"))),
+                                    _js_call(builder, "h_array", entry("element", builder.use("__map_entry"))),
                                 ),
                             ),
                         ),
@@ -239,13 +239,13 @@ def _new_map(builder, key_type, value_type):
 
 def _entry_type(builder):
     return builder.record(
-        entry("key", builder.module_builder.types_constkey()), entry("ty", builder.module_builder.eval_type())
+        entry("key", builder.module_builder.types_constkey()), entry("type", builder.module_builder.eval_type())
     )
 
 
 def _member_type(builder):
     return builder.record(
-        entry("name", builder.module_builder.types_string()), entry("ty", builder.module_builder.eval_type())
+        entry("name", builder.module_builder.types_string()), entry("type", builder.module_builder.eval_type())
     )
 
 
@@ -351,7 +351,7 @@ def _graph_object(builder, top):
                     entry(
                         "list",
                         _js_call(
-                            builder, "h_array", entry("elem", type_of(builder.field(builder.use("__view"), "elem")))
+                            builder, "h_array", entry("element", type_of(builder.field(builder.use("__view"), "elem")))
                         ),
                     ),
                     entry(
@@ -567,7 +567,7 @@ def _build(builder, top):
                             builder.record(
                                 entry("name", builder.call_method_no_argument(builder.use("field"), "name")),
                                 entry(
-                                    "ty",
+                                    "type",
                                     builder.call_method(
                                         builder.use("built_graph"),
                                         "type_of",
@@ -620,7 +620,7 @@ def _build(builder, top):
                     _js_call(
                         builder,
                         "h_tagged_impl",
-                        entry("ty", builder.use("union_type")),
+                        entry("type", builder.use("union_type")),
                         entry("variants", builder.use("variant_entries")),
                     ),
                     builder.foreach(
@@ -639,7 +639,7 @@ def _build(builder, top):
                                     _js_call(
                                         builder,
                                         "h_variant",
-                                        entry("ty", builder.use("union_type")),
+                                        entry("type", builder.use("union_type")),
                                         entry(
                                             "key",
                                             builder.module_builder.as_(

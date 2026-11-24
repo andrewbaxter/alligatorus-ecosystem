@@ -92,7 +92,7 @@ def module(builder):
                     builder.record(
                         builder.entry("module", builder.field(use("editor"), "module")),
                         builder.entry("name", builder.string(name)),
-                        builder.entry("ty", builder.field(builder.field(use("editor"), "function_types"), name)),
+                        builder.entry("type", builder.field(builder.field(use("editor"), "function_types"), name)),
                     ),
                 ),
             )
@@ -150,7 +150,9 @@ def module(builder):
             "keep",
             builder.call(
                 kit.llvm("alloc_dep"),
-                builder.record(builder.entry("name", builder.string("keep")), builder.entry("ty", use("keep_struct"))),
+                builder.record(
+                    builder.entry("name", builder.string("keep")), builder.entry("type", use("keep_struct"))
+                ),
             ),
         )
     )
@@ -313,9 +315,9 @@ def module(builder):
         builder.call(
             builder.field(use("platform"), "main_fn"),
             builder.record(
-                builder.entry("mod", use("llvm_module")),
-                builder.entry("params", builder.tuple(builder.string("root_handle"))),
-                builder.entry("ty", use("function_start_type")),
+                builder.entry("module", use("llvm_module")),
+                builder.entry("parameters", builder.tuple(builder.string("root_handle"))),
+                builder.entry("type", use("function_start_type")),
                 builder.entry("body", builder.stage(builder.sequence(start))),
             ),
         )

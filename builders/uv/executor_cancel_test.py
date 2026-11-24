@@ -65,7 +65,7 @@ def module(builder, mode=APP):
             "fails",
             builder.call(
                 kit.llvm("alloc_dep"),
-                builder.record(entry("name", builder.string("fails")), entry("ty", builder.use("t_i32"))),
+                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("t_i32"))),
             ),
         )
     )
@@ -325,9 +325,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("llvm_module")),
-                    entry("params", builder.tuple()),
-                    entry("ty", use("main_fn_t")),
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_fn_t")),
                     entry("body", builder.stage(body)),
                 ),
             ),

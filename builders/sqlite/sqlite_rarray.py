@@ -744,8 +744,8 @@ def _module_function(builder, statements, llvm):
         return builder.call(
             builder.lower(llvm("fn_throws" if throws else "fn")),
             builder.record(
-                entry("params", builder.tuple(*[lowered_once(type_name) for type_name in parameters])),
-                entry("ret", lowered_once(return_type)),
+                entry("parameters", builder.tuple(*[lowered_once(type_name) for type_name in parameters])),
+                entry("return_type", lowered_once(return_type)),
                 *([entry("throws", lowered_once("t_i32"))] if throws else []),
             ),
         )
@@ -787,9 +787,9 @@ def _module_function(builder, statements, llvm):
             builder.call(
                 builder.lower(llvm("const_def")),
                 builder.record(
-                    entry("mod", builder.use("arg")),
+                    entry("module", builder.use("arg")),
                     entry("name", builder.string("rarray_module")),
-                    entry("ty", lowered_once("t_module")),
+                    entry("type", lowered_once("t_module")),
                     entry("init", initializer("agg", builder.list_new(builder.lower(llvm("init_t")), *fields))),
                 ),
             ),
@@ -907,7 +907,8 @@ def module(builder):
     for struct_name, fields in _STRUCTS:
         struct_fields = [
             builder.call(
-                llvm("field"), builder.record(entry("key", builder.string(field)), entry("ty", builder.use(field_type)))
+                llvm("field"),
+                builder.record(entry("key", builder.string(field)), entry("type", builder.use(field_type))),
             )
             for field, field_type in fields
         ]
@@ -926,13 +927,13 @@ def module(builder):
         statements.append(builder.let("t_p" + suffix, builder.call(llvm("ptr"), builder.use("t_" + struct_name))))
     module_fields = [
         builder.call(
-            llvm("field"), builder.record(entry("key", builder.string("iVersion")), entry("ty", builder.use("t_i32")))
+            llvm("field"), builder.record(entry("key", builder.string("iVersion")), entry("type", builder.use("t_i32")))
         )
     ]
     module_fields += [
         builder.call(
             llvm("field"),
-            builder.record(entry("key", builder.string(method)), entry("ty", builder.use("t_pointer_void"))),
+            builder.record(entry("key", builder.string(method)), entry("type", builder.use("t_pointer_void"))),
         )
         for method, _ in _METHODS
     ]
@@ -953,7 +954,7 @@ def module(builder):
                 name,
                 builder.call(
                     llvm("ref_fn"),
-                    builder.record(entry("ref", builder.string("null")), entry("ty", builder.use(type_name))),
+                    builder.record(entry("ref", builder.string("null")), entry("type", builder.use(type_name))),
                 ),
             )
         )
@@ -1011,8 +1012,8 @@ def module(builder):
         function_type = builder.call(
             llvm("fn"),
             builder.record(
-                entry("params", builder.tuple(*[builder.use(type_name) for type_name in types])),
-                entry("ret", builder.use(return_type)),
+                entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
+                entry("return_type", builder.use(return_type)),
             ),
         )
         statements.append(builder.let(name + "_function_type", function_type))

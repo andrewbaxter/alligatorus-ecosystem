@@ -25,7 +25,7 @@ def module(builder):
         builder.call(
             builder.field(library, "ref_fn"),
             builder.record(
-                builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("t_pointer_void"))
+                builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("t_pointer_void"))
             ),
         ),
     )
@@ -55,8 +55,8 @@ def module(builder):
                 builder.field(library, "func_declare"),
                 builder.record(
                     builder.entry("name", builder.string("node_drop")),
-                    builder.entry("params", builder.tuple(builder.string("self"))),
-                    builder.entry("ty", builder.use("drop_function_type")),
+                    builder.entry("parameters", builder.tuple(builder.string("self"))),
+                    builder.entry("type", builder.use("drop_function_type")),
                 ),
             ),
         )

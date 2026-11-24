@@ -710,7 +710,7 @@ def _box_of(builder, top):
                     "box_declare",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("elem", builder.call_method(graph, "type", handle)),
+                    entry("element", builder.call_method(graph, "type", handle)),
                 ),
             ),
             builder.call_method(
@@ -883,7 +883,7 @@ def _implement(builder, top):
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
                 entry("decl", builder.call_method(_graph_map(builder, graph, "boxes"), "get", handle_id)),
-                entry("elem", builder.call_method(graph, "type", handle)),
+                entry("element", builder.call_method(graph, "type", handle)),
             ),
         ),
         builder.call_method(

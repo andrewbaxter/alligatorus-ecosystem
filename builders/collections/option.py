@@ -1,7 +1,7 @@
 """option-llvm.atz: a value that is either `some(v)` or `none`.
 
-`option.type(elem)` yields `{type, ref, mut, some, none, of}` for a constant element type `elem` with a zero
-(values.atz's `zero_aspect`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library
+`option.type(element)` yields `{type, ref, mut, some, none, of}` for a constant element type `element` with a zero
+(values.atz's `zero_aspect`); `option.types({xx, loc, element})` is the host-function face of the same (for a library
 making options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
 some_t, none_t, of_t}` (`types_record_type`). An option is laid out as union.atz lays out a union of `some` and `none`:
 the target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the element's parts; a unit element has none)
@@ -251,7 +251,7 @@ def _variant(builder, key, type_):
 
 def _setup(builder):
     """Staged in the caller's context: the option type (`type`: the view, an owner for an owned element), its borrow
-    types and the constructor types for `elem` (made in the host body, constants here), and the constructors'
+    types and the constructor types for `element` (made in the host body, constants here), and the constructors'
     function values."""
     out = []
     out.append(builder.let("type", builder.lower(builder.use("result_type"))))
@@ -760,9 +760,9 @@ def _objects(builder, statements):
 
 
 def _type_parts(builder, fail, inner_return_type):
-    """Host statements over `elem` (a constant element type) binding the option's types and constructors: `result_type`
-    (`type`), `reference_type`, `mutable_type` (the borrow types), `view_type` (the view) and `<kind>_instance`; `fail`
-    (a `Fail`) leaves with the errors."""
+    """Host statements over `element` (a constant element type) binding the option's types and constructors:
+    `result_type` (`type`), `reference_type`, `mutable_type` (the borrow types), `view_type` (the view) and
+    `<kind>_instance`; `fail` (a `Fail`) leaves with the errors."""
     # the element type's drop and zero checks: the errors of both together
     each = fail_collect(builder, "__type_checks", builder.sequence())
     return [
@@ -948,7 +948,7 @@ def module(builder):
         ),
         argument_spec="type",
     )
-    # `option.types({xx, loc, elem})`: a host function (callable from another module's host code, like
+    # `option.types({xx, loc, element})`: a host function (callable from another module's host code, like
     # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_type, none_type, of_type}`.
     function_definition(
         builder,
@@ -956,7 +956,7 @@ def module(builder):
         "option",
         "host_types",
         builder.record(
-            entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("elem", eval_type(builder))
+            entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("element", eval_type(builder))
         ),
         _types_record_type(builder),
     )
@@ -967,7 +967,7 @@ def module(builder):
         "host_types",
         body(
             builder,
-            builder.let("element", argument(builder, "elem")),
+            builder.let("element", argument(builder, "element")),
             *_type_parts(
                 builder,
                 Fail(

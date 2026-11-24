@@ -1,10 +1,10 @@
-"""Exceptions on the llvm target, without an unwinder: a function declared to throw (`llvm.fn_throws{params, ret,
-throws}`) returns through an aggregate, its ABI result `{ i1 threw, ret, throws }` (`{ i1, throws }` for a void
-function: `host_abi_return`), and every call of such a function reads the flag (the `excheck` instruction: the flag and
-the exception value extracted from the aggregate). Inside a function, an exception in flight travels between the
-compiler's landings (the cleanups of `eval.exc_dest`, a call's exception conversion, a catch) in a slot per landing
-(`host_exception_slot`, keyed by the landing's label, so a transfer and its landing agree on the slot whichever is made
-first):
+"""Exceptions on the llvm target, without an unwinder: a function declared to throw (`llvm.fn_throws{parameters,
+return_type, throws}`) returns through an aggregate, its ABI result `{ i1 threw, return_type, throws }` (`{ i1, throws
+}` for a void function: `host_abi_return`), and every call of such a function reads the flag (the `excheck` instruction:
+the flag and the exception value extracted from the aggregate). Inside a function, an exception in flight travels
+between the compiler's landings (the cleanups of `eval.exc_dest`, a call's exception conversion, a catch) in a slot per
+landing (`host_exception_slot`, keyed by the landing's label, so a transfer and its landing agree on the slot whichever
+is made first):
 
 - `llvm.throw(v)` (`type_throw`) converts `v` to the enclosing function's exception type and transfers it to the
   exception destination: a store into the landing's slot and a branch, or, past the last landing, the `throw`
@@ -79,9 +79,9 @@ def abi_of(builder, xx_, function_type):
         "host_abi_return",
         entry("xx", xx_),
         entry(
-            "ret",
+            "return_type",
             lowered_interface_call_no_argument(
-                builder, "aspect_function", "ret", aspect_of(builder, xx_, function_type, "aspect_function")
+                builder, "aspect_function", "return_type", aspect_of(builder, xx_, function_type, "aspect_function")
             ),
         ),
         entry(
@@ -94,13 +94,15 @@ def abi_of(builder, xx_, function_type):
 
 
 def abi_result(builder, xx_, result, throws):
-    return host_call_record(builder, "host_abi_return", entry("xx", xx_), entry("ret", result), entry("throws", throws))
+    return host_call_record(
+        builder, "host_abi_return", entry("xx", xx_), entry("return_type", result), entry("throws", throws)
+    )
 
 
 def exception_slot(builder, module, label, type_):
     """Host expression: the slot (its pointer name) carrying the exception into the landing `label`."""
     return host_call_record(
-        builder, "host_exception_slot", entry("mod", module), entry("label", label), entry("ty", type_)
+        builder, "host_exception_slot", entry("module", module), entry("label", label), entry("type", type_)
     )
 
 
@@ -181,7 +183,7 @@ def host_definitions(builder, statements):
         "host_abi_return",
         builder.record(
             entry("xx", target_mb.xx_type(builder)),
-            entry("ret", eval_type(builder)),
+            entry("return_type", eval_type(builder)),
             entry("throws", optional_type(builder)),
         ),
         eval_type(builder),
@@ -194,18 +196,20 @@ def host_definitions(builder, statements):
             builder,
             builder.if_only(
                 builder.not_(builder.field(argument(builder, "throws"), "is_some")),
-                return_method(builder, argument(builder, "ret")),
+                return_method(builder, argument(builder, "return_type")),
             ),
-            builder.let("elems", builder.list_new(eval_type(builder), i1)),
+            builder.let("elements", builder.list_new(eval_type(builder), i1)),
             builder.if_only(
-                builder.not_(has_aspect(builder, argument(builder, "xx"), argument(builder, "ret"), "aspect_void")),
-                push(builder, builder.use("elems"), argument(builder, "ret")),
+                builder.not_(
+                    has_aspect(builder, argument(builder, "xx"), argument(builder, "return_type"), "aspect_void")
+                ),
+                push(builder, builder.use("elements"), argument(builder, "return_type")),
             ),
-            push(builder, builder.use("elems"), builder.field(argument(builder, "throws"), "value")),
+            push(builder, builder.use("elements"), builder.field(argument(builder, "throws"), "value")),
             builder.let("keys", builder.list_new(builder.module_builder.types_constkey())),
             target_mb.count_let(builder, "key_index"),
             builder.foreach(
-                builder.use("elems"),
+                builder.use("elements"),
                 "_",
                 builder.sequence(
                     push(
@@ -217,7 +221,9 @@ def host_definitions(builder, statements):
                 ),
             ),
             builder.return_(
-                llvm_ir._composite_type(builder, builder.use("elems"), builder.use("keys"), llvm_ir._held_new(builder))
+                llvm_ir._composite_type(
+                    builder, builder.use("elements"), builder.use("keys"), llvm_ir._held_new(builder)
+                )
             ),
         ),
     )
@@ -226,9 +232,9 @@ def host_definitions(builder, statements):
         statements,
         "host_exception_slot",
         builder.record(
-            entry("mod", llvm_ir._llvm_module_type(builder)),
+            entry("module", llvm_ir._llvm_module_type(builder)),
             entry("label", string_type(builder)),
-            entry("ty", eval_type(builder)),
+            entry("type", eval_type(builder)),
         ),
         string_type(builder),
     )
@@ -238,12 +244,12 @@ def host_definitions(builder, statements):
         "host_exception_slot",
         body(
             builder,
-            builder.let("slots", builder.call_method(argument(builder, "mod"), "exception_slots", builder.tuple())),
+            builder.let("slots", builder.call_method(argument(builder, "module"), "exception_slots", builder.tuple())),
             builder.if_only(
                 builder.call_method(builder.use("slots"), "has", argument(builder, "label")),
                 return_method(builder, builder.call_method(builder.use("slots"), "get", argument(builder, "label"))),
             ),
-            builder.let("slot", builder.call_method(argument(builder, "mod"), "slot", argument(builder, "ty"))),
+            builder.let("slot", builder.call_method(argument(builder, "module"), "slot", argument(builder, "type"))),
             builder.call_method(
                 builder.use("slots"), "put", builder.tuple(argument(builder, "label"), builder.use("slot"))
             ),
@@ -255,7 +261,7 @@ def host_definitions(builder, statements):
         statements,
         "host_guard",
         builder.record(
-            entry("mod", llvm_ir._llvm_module_type(builder)),
+            entry("module", llvm_ir._llvm_module_type(builder)),
             entry("insts", instructions_type),
             entry("label", string_type(builder)),
         ),
@@ -278,7 +284,7 @@ def host_definitions(builder, statements):
                     entry(
                         "exception_check",
                         builder.sequence(
-                            builder.let("label_continue", llvm_ir._fresh_label(builder, argument(builder, "mod"))),
+                            builder.let("label_continue", llvm_ir._fresh_label(builder, argument(builder, "module"))),
                             builder.let("exception_value", parameter_field(builder, "exception")),
                             push(
                                 builder,
@@ -291,7 +297,7 @@ def host_definitions(builder, statements):
                                         "pointer",
                                         exception_slot(
                                             builder,
-                                            argument(builder, "mod"),
+                                            argument(builder, "module"),
                                             argument(builder, "label"),
                                             llvm_ir._value_type_of(builder, builder.use("exception_value")),
                                         ),
@@ -325,7 +331,7 @@ def host_definitions(builder, statements):
         builder,
         statements,
         "host_exceptions_expand",
-        builder.record(entry("mod", llvm_ir._llvm_module_type(builder)), entry("insts", instructions_type)),
+        builder.record(entry("module", llvm_ir._llvm_module_type(builder)), entry("insts", instructions_type)),
         instructions_type,
     )
     function_implementation(
@@ -345,8 +351,8 @@ def host_definitions(builder, statements):
                     entry(
                         "exception_check",
                         builder.sequence(
-                            builder.let("label_throw", llvm_ir._fresh_label(builder, argument(builder, "mod"))),
-                            builder.let("label_continue", llvm_ir._fresh_label(builder, argument(builder, "mod"))),
+                            builder.let("label_throw", llvm_ir._fresh_label(builder, argument(builder, "module"))),
+                            builder.let("label_continue", llvm_ir._fresh_label(builder, argument(builder, "module"))),
                             push(
                                 builder,
                                 builder.use("out"),
@@ -393,7 +399,7 @@ def host_definitions(builder, statements):
             builder.return_(builder.use("out")),
         ),
     )
-    # `host_function_exits{mod, loc, insts, abi, throws, is_void}`: with `throws`, every `ret` returns `{0, value,
+    # `host_function_exits{module, loc, insts, abi, throws, is_void}`: with `throws`, every `ret` returns `{0, value,
     # undef}` and every `throw` `{1, undef, exception}` (the value at 1, the exception last) of the aggregate `abi`;
     # without, the instructions stand (a `throw` cannot occur: the body had no exception type to throw along).
     llvm_ir._function_definition(
@@ -401,7 +407,7 @@ def host_definitions(builder, statements):
         statements,
         "host_function_exits",
         builder.record(
-            entry("mod", llvm_ir._llvm_module_type(builder)),
+            entry("module", llvm_ir._llvm_module_type(builder)),
             entry("loc", target_mb.loc_type(builder)),
             entry("insts", instructions_type),
             entry("abi", eval_type(builder)),
@@ -416,8 +422,8 @@ def host_definitions(builder, statements):
             builder,
             argument(builder, "loc"),
             "insertvalue",
-            entry("res", aggregate_value(result)),
-            entry("ty", argument(builder, "abi")),
+            entry("result", aggregate_value(result)),
+            entry("type", argument(builder, "abi")),
             entry("aggregate", aggregate_option),
             entry("value", value),
             entry("index", index),
@@ -429,7 +435,7 @@ def host_definitions(builder, statements):
     def exit_statements(flag, part_option, index):
         """Statements pushing the aggregate `{flag, [part at index]}` and its `ret` onto `out`."""
         return builder.sequence(
-            builder.let("aggregate_flag", llvm_ir._fresh(builder, argument(builder, "mod"))),
+            builder.let("aggregate_flag", llvm_ir._fresh(builder, argument(builder, "module"))),
             push(
                 builder,
                 builder.use("out"),
@@ -448,7 +454,7 @@ def host_definitions(builder, statements):
                 entry(
                     "some",
                     builder.sequence(
-                        builder.let("aggregate_part", llvm_ir._fresh(builder, argument(builder, "mod"))),
+                        builder.let("aggregate_part", llvm_ir._fresh(builder, argument(builder, "module"))),
                         push(
                             builder,
                             builder.use("out"),
@@ -553,7 +559,7 @@ def type_definitions(builder, statements):
         None,
         "binding_empty_value",
         [
-            builder.let("mod", llvm_ir._current_module(builder)),
+            builder.let("module", llvm_ir._current_module(builder)),
             # the argument's conversion (to the enclosing function's exception type) and the exception destination
             # are both taken before any failure leaves
             *target_mb.deferred_method(
@@ -573,7 +579,7 @@ def type_definitions(builder, statements):
                                     builder,
                                     xx(builder),
                                     loc(builder),
-                                    builder.use("mod"),
+                                    builder.use("module"),
                                     builder.use("__type"),
                                     argument(builder, "argument"),
                                 ),
@@ -603,7 +609,7 @@ def type_definitions(builder, statements):
                 builder.use("out"),
                 builder.use("destination"),
                 llvm_ir._llvm_value_of(builder, builder.use("exception_value")),
-                builder.use("mod"),
+                builder.use("module"),
                 loc(builder),
             ),
             builder.return_(
@@ -638,7 +644,7 @@ def target_hooks(builder):
                     construct(
                         builder,
                         "parameter_slot",
-                        entry("ty", argument(builder, "type")),
+                        entry("type", argument(builder, "type")),
                         entry("ptr", builder.call_method(module, "slot", argument(builder, "type"))),
                         entry("parts", builder.list_new(target_mb.lowered_object_type(builder, "parameter_slot"))),
                     ),
@@ -783,7 +789,7 @@ def target_hooks(builder):
                             host_call_record(
                                 builder,
                                 "host_guard",
-                                entry("mod", module),
+                                entry("module", module),
                                 entry("insts", host_call(builder, "host_instructions", argument(builder, "inner"))),
                                 entry("label", label_of(argument(builder, "dest"))),
                             ),
@@ -796,9 +802,9 @@ def target_hooks(builder):
             "try_catch_finally",
             body(
                 builder,
-                builder.let("mod", module),
+                builder.let("module", module),
                 builder.let("out", llvm_ir._instructions_new(builder)),
-                builder.let("end", llvm_ir._fresh_label(builder, builder.use("mod"))),
+                builder.let("end", llvm_ir._fresh_label(builder, builder.use("module"))),
                 target_mb.arms_state(builder, entry("slot", builder.string_constant(""))),
                 # the body's and the catch's results are both checked before any failure leaves
                 target_mb.gather_let(builder, "__try_collected"),
@@ -834,7 +840,7 @@ def target_hooks(builder):
                                     builder.use("out"),
                                     llvm_ir._label_instruction(builder, builder.use("label")),
                                 ),
-                                builder.let("register", llvm_ir._fresh(builder, builder.use("mod"))),
+                                builder.let("register", llvm_ir._fresh(builder, builder.use("module"))),
                                 push(
                                     builder,
                                     builder.use("out"),
@@ -845,7 +851,7 @@ def target_hooks(builder):
                                         builder.use("exception_type"),
                                         exception_slot(
                                             builder,
-                                            builder.use("mod"),
+                                            builder.use("module"),
                                             builder.use("label"),
                                             builder.use("exception_type"),
                                         ),
@@ -913,7 +919,7 @@ def target_hooks(builder):
                     entry("none", builder.sequence()),
                 ),
                 *target_mb.arms_finish(builder, llvm_ir._code_of(builder, builder.use("out")), "try"),
-                builder.let("result_register", llvm_ir._fresh(builder, builder.use("mod"))),
+                builder.let("result_register", llvm_ir._fresh(builder, builder.use("module"))),
                 push(
                     builder,
                     builder.use("out"),

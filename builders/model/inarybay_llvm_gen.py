@@ -662,8 +662,8 @@ def build(builder, top):
         return builder.call(
             llvm_member("h_fn_throws"),
             builder.record(
-                entry("params", parameters),
-                entry("ret", result_type),
+                entry("parameters", parameters),
+                entry("return_type", result_type),
                 entry("throws", builder.lower(builder.use("type_error"))),
             ),
         )
@@ -1033,9 +1033,9 @@ def build(builder, top):
                                             builder.field(builder.use("schema_scope"), "id"),
                                         ),
                                     ),
-                                    entry("params", builder.use("reader_parameter_names")),
+                                    entry("parameters", builder.use("reader_parameter_names")),
                                     entry(
-                                        "ty",
+                                        "type",
                                         function_throws_list(
                                             builder.use("reader_parameter_types"), builder.use("type_result")
                                         ),
@@ -1059,9 +1059,9 @@ def build(builder, top):
                                             builder.field(builder.use("schema_scope"), "id"),
                                         ),
                                     ),
-                                    entry("params", builder.use("writer_parameter_names")),
+                                    entry("parameters", builder.use("writer_parameter_names")),
                                     entry(
-                                        "ty",
+                                        "type",
                                         function_throws_list(
                                             builder.use("writer_parameter_types"), builder.use("bytes_type")
                                         ),

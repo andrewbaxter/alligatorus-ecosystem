@@ -54,8 +54,8 @@ def _function_type(builder, llvm, parameter_types, result_type):
     return builder.call(
         builder.field(llvm, "fn"),
         builder.record(
-            builder.entry("params", builder.tuple(*[builder.use(p) for p in parameter_types])),
-            builder.entry("ret", builder.use(result_type)),
+            builder.entry("parameters", builder.tuple(*[builder.use(p) for p in parameter_types])),
+            builder.entry("return_type", builder.use(result_type)),
         ),
     )
 
@@ -123,7 +123,7 @@ def module(builder, mode=APP):
             "asm_fn",
             builder.entry("text", builder.string(text)),
             builder.entry("constraints", builder.string(constraints)),
-            builder.entry("ty", builder.use(function_type)),
+            builder.entry("type", builder.use(function_type)),
             builder.entry(
                 "indirect", builder.list_new(builder.module_builder.types_int(), *[builder.int_of(i) for i in indirect])
             ),
@@ -133,9 +133,9 @@ def module(builder, mode=APP):
         declare(
             name,
             "global_def",
-            builder.entry("mod", builder.use("llvm_module")),
+            builder.entry("module", builder.use("llvm_module")),
             builder.entry("name", builder.string(name)),
-            builder.entry("ty", builder.use(type_name)),
+            builder.entry("type", builder.use(type_name)),
             builder.entry("init", initializer_value),
         )
 
@@ -172,9 +172,9 @@ def module(builder, mode=APP):
     declare(
         "table",
         "const_list",
-        builder.entry("mod", builder.use("llvm_module")),
+        builder.entry("module", builder.use("llvm_module")),
         builder.entry("name", builder.string("table")),
-        builder.entry("elem", builder.use("t_f80")),
+        builder.entry("element", builder.use("t_f80")),
         builder.entry(
             "values",
             initializer("floats", builder.list_new(builder.types_double(), *[builder.number(v) for v in LIST])),

@@ -611,7 +611,9 @@ def module(builder):
                 builder.call(
                     builder.lower(builder.field(builder.use("option"), "types")),
                     builder.record(
-                        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("elem", builder.use("type_value"))
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("element", builder.use("type_value")),
                     ),
                 ),
                 code_value_type(builder),

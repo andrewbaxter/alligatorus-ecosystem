@@ -150,7 +150,7 @@ _PW_BUFFER_FIELDS = [
 
 def _field(builder, llvm, name, type_):
     return builder.call(
-        llvm("field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("ty", type_))
+        llvm("field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("type", type_))
     )
 
 
@@ -168,7 +168,7 @@ def _struct_of(builder, llvm, name, fields):
 def _host_field(builder, llvm, name, type_):
     """A field in host code (the host function: its type may be made at the host's runtime)."""
     return builder.call(
-        llvm("h_field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("ty", type_))
+        llvm("h_field"), builder.record(builder.entry("key", builder.string(name)), builder.entry("type", type_))
     )
 
 
@@ -269,7 +269,9 @@ def _pod_build(builder, body, name, pod_object):
 
 
 def byte_array_type(builder, llvm, count):
-    return builder.call(llvm("array"), builder.record(builder.entry("elem", llvm("u8")), builder.entry("count", count)))
+    return builder.call(
+        llvm("array"), builder.record(builder.entry("element", llvm("u8")), builder.entry("count", count))
+    )
 
 
 _Global = namedtuple("_Global", ["name", "global_name", "init"])
@@ -350,7 +352,7 @@ def module(builder):
             builder.call(
                 llvm("array"),
                 builder.record(
-                    builder.entry("elem", builder.use("t_pointer_void")), builder.entry("count", builder.number(1))
+                    builder.entry("element", builder.use("t_pointer_void")), builder.entry("count", builder.number(1))
                 ),
             ),
         )
@@ -500,10 +502,10 @@ def module(builder):
                     llvm_lowered("h_fn"),
                     builder.record(
                         builder.entry(
-                            "params",
+                            "parameters",
                             builder.list_new(builder.module_builder.eval_type(), builder.lower_use("t_pointer_void")),
                         ),
-                        builder.entry("ret", builder.call(llvm_lowered("h_ptr"), builder.use("arg"))),
+                        builder.entry("return_type", builder.call(llvm_lowered("h_ptr"), builder.use("arg"))),
                     ),
                 )
             ),
@@ -521,14 +523,14 @@ def module(builder):
                     llvm_lowered("h_fn"),
                     builder.record(
                         builder.entry(
-                            "params",
+                            "parameters",
                             builder.list_new(
                                 builder.module_builder.eval_type(),
                                 builder.lower_use("t_pointer_void"),
                                 builder.call(llvm_lowered("h_ptr"), builder.use("arg")),
                             ),
                         ),
-                        builder.entry("ret", builder.lower_use("t_i32")),
+                        builder.entry("return_type", builder.lower_use("t_i32")),
                     ),
                 )
             ),
@@ -641,9 +643,9 @@ def module(builder):
                 builder.call(
                     builder.lower(llvm("const_list")),
                     builder.record(
-                        builder.entry("mod", builder.use("arg")),
+                        builder.entry("module", builder.use("arg")),
                         builder.entry("name", builder.string(global_.global_name)),
-                        builder.entry("elem", builder.lower(llvm("u8"))),
+                        builder.entry("element", builder.lower(llvm("u8"))),
                         builder.entry(
                             "values",
                             builder.call(
@@ -664,9 +666,9 @@ def module(builder):
                 builder.call(
                     builder.lower(llvm("const_list")),
                     builder.record(
-                        builder.entry("mod", builder.use("arg")),
+                        builder.entry("module", builder.use("arg")),
                         builder.entry("name", builder.string(global_.global_name)),
-                        builder.entry("elem", builder.lower_use("t_pointer_void")),
+                        builder.entry("element", builder.lower_use("t_pointer_void")),
                         builder.entry(
                             "values",
                             builder.call(

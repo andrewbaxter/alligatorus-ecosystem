@@ -42,9 +42,9 @@ def app_main(builder, kit, top, imports, body, extra=()):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", builder.use("llvm_module")),
-                    entry("params", builder.tuple()),
-                    entry("ty", builder.use("main_fn_t")),
+                    entry("module", builder.use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", builder.use("main_fn_t")),
                     entry(
                         "body",
                         builder.stage(

@@ -70,8 +70,8 @@ def module(builder, error_step=None):
                 builder.field(library, "func_dep"),
                 builder.record(
                     entry("name", builder.string("block_destroy")),
-                    entry("params", builder.tuple(builder.string("context"))),
-                    entry("ty", builder.use("unary_function_type")),
+                    entry("parameters", builder.tuple(builder.string("context"))),
+                    entry("type", builder.use("unary_function_type")),
                     entry(
                         "body",
                         builder.stage(

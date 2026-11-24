@@ -104,7 +104,7 @@ def vtable(builder, name, entry_type, keys):
     host's `ptr(void)` (the entry type)."""
     return builder.call(
         builder.lower(builder.field(builder.use("lib"), "fnptr_dep_keys")),
-        builder.record(entry("name", builder.string(name)), entry("elem", entry_type), entry("keys", keys)),
+        builder.record(entry("name", builder.string(name)), entry("element", entry_type), entry("keys", keys)),
     )
 
 
@@ -563,8 +563,10 @@ def _declare(builder, statements):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
                     entry("name", builder.string("interface_destroy")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("pair"))),
-                    entry("ty", builder.use("destroy_type")),
+                    entry(
+                        "parameters", builder.list_new(builder.module_builder.types_string(), builder.string("pair"))
+                    ),
+                    entry("type", builder.use("destroy_type")),
                     entry(
                         "body",
                         builder.stage(
@@ -792,9 +794,11 @@ def _implement(builder, statements):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
                     entry("name", builder.string("implementation_destroy")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("self"))),
                     entry(
-                        "ty",
+                        "parameters", builder.list_new(builder.module_builder.types_string(), builder.string("self"))
+                    ),
+                    entry(
+                        "type",
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),
@@ -829,7 +833,7 @@ def _implement(builder, statements):
         """The key of the function `wrapper` (a lowering wrapper: the method as the implementation's host code holds
         it)."""
         return target_mb.library_call_method(
-            builder, "lib", "fn_key", entry("ty", target_mb.wrapper_type(builder, wrapper))
+            builder, "lib", "fn_key", entry("type", target_mb.wrapper_type(builder, wrapper))
         )
 
     def key_function(key):
@@ -981,8 +985,10 @@ def _implement(builder, statements):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
                     entry("name", builder.string("upcast")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("object"))),
-                    entry("ty", builder.use("upcast_type")),
+                    entry(
+                        "parameters", builder.list_new(builder.module_builder.types_string(), builder.string("object"))
+                    ),
+                    entry("type", builder.use("upcast_type")),
                     entry(
                         "body",
                         builder.if_else(

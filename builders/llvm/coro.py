@@ -1,4 +1,4 @@
-"""Coroutines on the llvm target: `llvm.coro_fn{mod, name, params, ty, body}` compiles the body once, like any
+"""Coroutines on the llvm target: `llvm.coro_fn{module, name, parameters, type, body}` compiles the body once, like any
 function, then splits its instruction list at every `suspend` into a state machine over a frame:
 
 - `suspend` (`llvm.suspend`, a callable) is one instruction in the body's list, numbered (its state); `await` (an
@@ -10,8 +10,8 @@ function, then splits its instruction list at every `suspend` into a state machi
   register defined in one block and used in another reachable from it through a suspension (stored at its
   definition, reloaded at each use outside its block) or read by the drop glue below, and the result; the other
   slots are the `resume` function's own allocas;
-- `<sym>.init(ptr frame, params...)` stores the parameters into their frame slots and the state 0;
-- `<sym>.new(params...) -> frame` is a frame by value, `init`ed: a frame never resumed holds only its parameters
+- `<sym>.init(ptr frame, parameters...)` stores the parameters into their frame slots and the state 0;
+- `<sym>.new(parameters...) -> frame` is a frame by value, `init`ed: a frame never resumed holds only its parameters
   and its state, so it moves freely (a binding of it, a parameter, the heap); once resumed it may address itself
   (an escaped slot), so it stays where it is until it is finished or destroyed;
 - `<sym>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the
@@ -27,7 +27,7 @@ function, then splits its instruction list at every `suspend` into a state machi
 - `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is
   then at -2, so a result is read once.
 
-`llvm.coro_dep{name, params, ty, body}` is the same coroutine as dependencies, for a library: the body compiles at
+`llvm.coro_dep{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body compiles at
 the definition into a builder of its own, and each of the five functions is a function dependency over the unit
 `<symbol>.<part>` (its cell), so a module using any of them links it, as a `func_dep` (`dependency_definitions`). An
 aggregate parameter's part places (addresses over its slot, made with the parameter stores) are made again in `resume`
@@ -306,7 +306,7 @@ def host_definitions(builder, statements):
         ),
     )
     none = builder.option_none(_llvm_value_type(builder))
-    some = builder.option_some(_llvm_value_type(builder), parameter_field(builder, "res"))
+    some = builder.option_some(_llvm_value_type(builder), parameter_field(builder, "result"))
     function_implementation(
         builder,
         statements,
@@ -338,8 +338,8 @@ def host_definitions(builder, statements):
                     entry("insertvalue", some),
                     entry("extractvalue", some),
                     entry("float_constrained", some),
-                    entry("call", parameter_field(builder, "res")),
-                    entry("asm", parameter_field(builder, "res")),
+                    entry("call", parameter_field(builder, "result")),
+                    entry("asm", parameter_field(builder, "result")),
                 )
             ),
         ),
@@ -355,7 +355,7 @@ def host_definitions(builder, statements):
         return construct(
             builder,
             "llvm_value",
-            entry("ty", llvm_ir._value_type_of(builder, value)),
+            entry("type", llvm_ir._value_type_of(builder, value)),
             entry(
                 "source",
                 builder.match_of(
@@ -430,7 +430,7 @@ def host_definitions(builder, statements):
                         "binary_operator",
                         rebuilt(
                             "binary_operator",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("operator", parameter_field(builder, "operator")),
                             entry("left", substitute_value(parameter_field(builder, "left"))),
                             entry("right", substitute_value(parameter_field(builder, "right"))),
@@ -440,7 +440,7 @@ def host_definitions(builder, statements):
                         "compare",
                         rebuilt(
                             "compare",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("operator", parameter_field(builder, "operator")),
                             entry("left", substitute_value(parameter_field(builder, "left"))),
                             entry("right", substitute_value(parameter_field(builder, "right"))),
@@ -450,7 +450,7 @@ def host_definitions(builder, statements):
                         "unary_operator",
                         rebuilt(
                             "unary_operator",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("operator", parameter_field(builder, "operator")),
                             entry("operand", substitute_value(parameter_field(builder, "operand"))),
                         ),
@@ -459,7 +459,7 @@ def host_definitions(builder, statements):
                         "convert",
                         rebuilt(
                             "convert",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("operator", parameter_field(builder, "operator")),
                             entry("operand", substitute_value(parameter_field(builder, "operand"))),
                             entry("to", parameter_field(builder, "to")),
@@ -469,7 +469,7 @@ def host_definitions(builder, statements):
                         "load",
                         rebuilt(
                             "load",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
                         ),
                     ),
@@ -485,7 +485,7 @@ def host_definitions(builder, statements):
                         "getelementptr",
                         rebuilt(
                             "getelementptr",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("base", parameter_field(builder, "base")),
                             entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
                             entry(
@@ -505,8 +505,8 @@ def host_definitions(builder, statements):
                         "insertvalue",
                         rebuilt(
                             "insertvalue",
-                            entry("res", parameter_field(builder, "res")),
-                            entry("ty", parameter_field(builder, "ty")),
+                            entry("result", parameter_field(builder, "result")),
+                            entry("type", parameter_field(builder, "type")),
                             entry("aggregate", substitute_option(parameter_field(builder, "aggregate"), "aggregate")),
                             entry("value", substitute_value(parameter_field(builder, "value"))),
                             entry("index", parameter_field(builder, "index")),
@@ -516,7 +516,7 @@ def host_definitions(builder, statements):
                         "extractvalue",
                         rebuilt(
                             "extractvalue",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("aggregate", substitute_value(parameter_field(builder, "aggregate"))),
                             entry("index", parameter_field(builder, "index")),
                         ),
@@ -525,7 +525,7 @@ def host_definitions(builder, statements):
                         "call",
                         rebuilt(
                             "call",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("function", substitute_value(parameter_field(builder, "function"))),
                             entry(
                                 "arguments",
@@ -544,9 +544,9 @@ def host_definitions(builder, statements):
                         "float_constrained",
                         rebuilt(
                             "float_constrained",
-                            entry("res", parameter_field(builder, "res")),
+                            entry("result", parameter_field(builder, "result")),
                             entry("name", parameter_field(builder, "name")),
-                            entry("ret", parameter_field(builder, "ret")),
+                            entry("return_type", parameter_field(builder, "return_type")),
                             entry(
                                 "arguments",
                                 mapped(
@@ -565,8 +565,8 @@ def host_definitions(builder, statements):
                         "asm",
                         rebuilt(
                             "asm",
-                            entry("res", parameter_field(builder, "res")),
-                            entry("ret", parameter_field(builder, "ret")),
+                            entry("result", parameter_field(builder, "result")),
+                            entry("return_type", parameter_field(builder, "return_type")),
                             entry("callee", parameter_field(builder, "callee")),
                             entry(
                                 "arguments",
@@ -646,7 +646,7 @@ def callee_function_type(builder, callee):
     symbol) or a function dependency."""
     return builder.if_else(
         has_aspect(builder, xx(builder), callee, "type_function_dependency_interface"),
-        aspect_call(builder, xx(builder), callee, "type_function_dependency_interface", "ty"),
+        aspect_call(builder, xx(builder), callee, "type_function_dependency_interface", "type"),
         aspect_call(builder, xx(builder), callee, "aspect_global", "base"),
     )
 
@@ -666,10 +666,10 @@ def type_definitions(builder, statements):
         """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
         instruction, numbered, with `glue` (a code) its drop glue."""
         return [
-            builder.let("mod", llvm_ir._current_module(builder)),
-            builder.let("state_number", builder.call_method(builder.use("mod"), "fresh_number", builder.tuple())),
+            builder.let("module", llvm_ir._current_module(builder)),
+            builder.let("state_number", builder.call_method(builder.use("module"), "fresh_number", builder.tuple())),
             builder.call_method(
-                builder.call_method(builder.use("mod"), "suspends", builder.tuple()),
+                builder.call_method(builder.use("module"), "suspends", builder.tuple()),
                 "put",
                 builder.tuple(to_string(builder, builder.use("state_number")), glue),
             ),
@@ -879,7 +879,7 @@ def type_definitions(builder, statements):
                     lowered_interface_call_no_argument(
                         builder,
                         "aspect_function",
-                        "params",
+                        "parameters",
                         aspect_of(
                             builder,
                             xx(builder),
@@ -1027,7 +1027,7 @@ def type_definitions(builder, statements):
                 lowered_interface_call_no_argument(
                     builder,
                     "aspect_function",
-                    "params",
+                    "parameters",
                     aspect_of(
                         builder,
                         xx(builder),
@@ -1036,10 +1036,10 @@ def type_definitions(builder, statements):
                     ),
                 ),
             ),
-            builder.let("elems", builder.list_new(target_mb.code_value_type(builder))),
+            builder.let("elements", builder.list_new(target_mb.code_value_type(builder))),
             builder.if_else(
                 builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(1)),
-                builder.push(builder.use("elems"), argument(builder, "argument")),
+                builder.push(builder.use("elements"), argument(builder, "argument")),
                 builder.sequence(
                     builder.let(
                         "tuple_parts",
@@ -1053,7 +1053,7 @@ def type_definitions(builder, statements):
                             builder.match_eresult(
                                 builder.use("part_result"),
                                 "__part",
-                                builder.push(builder.use("elems"), builder.use("__part")),
+                                builder.push(builder.use("elements"), builder.use("__part")),
                                 builder.sequence(),
                             ),
                         ),
@@ -1063,7 +1063,7 @@ def type_definitions(builder, statements):
             target_mb.gather_let(builder, "__escape_errors"),
             count_let(builder, "element_index"),
             builder.foreach(
-                builder.use("elems"),
+                builder.use("elements"),
                 "element",
                 builder.sequence(
                     builder.if_only(
@@ -1322,9 +1322,9 @@ def function_type(builder, parameters, result, throws):
     return construct(
         builder,
         "type_function",
-        entry("params", parameters),
-        entry("ret", result),
-        entry("varargs", builder.boolean(False)),
+        entry("parameters", parameters),
+        entry("return_type", result),
+        entry("variadic", builder.boolean(False)),
         entry("throws", throws),
     )
 
@@ -1353,7 +1353,7 @@ def split_tail(builder, ok_type):
             loc_,
             "getelementptr",
             entry(
-                "res",
+                "result",
                 llvm_ir._llvm_value_new(
                     builder, construct(builder, "type_pointer", entry("pointee", pointee)), register
                 ),
@@ -1383,7 +1383,7 @@ def split_tail(builder, ok_type):
             builder,
             loc_,
             "compare",
-            entry("res", value_i1(register)),
+            entry("result", value_i1(register)),
             entry("operator", builder.string("icmp eq")),
             entry("left", left),
             entry("right", right),
@@ -1439,7 +1439,7 @@ def split_tail(builder, ok_type):
             builder,
             "llvm_field",
             entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
-            entry("ty", type_),
+            entry("type", type_),
         )
 
     def kind(instruction):
@@ -1525,7 +1525,7 @@ def split_tail(builder, ok_type):
             "define_fn",
             builder.record(
                 entry("name", name),
-                entry("ret", result),
+                entry("return_type", result),
                 entry("sig", signature),
                 entry("insts", instructions),
                 entry("allocas", allocas),
@@ -1685,12 +1685,12 @@ def split_tail(builder, ok_type):
                         map_put(
                             builder.use("slot_types"),
                             builder.use("slot_name"),
-                            builder.call_method(builder.use("slot_entry"), "ty", builder.tuple()),
+                            builder.call_method(builder.use("slot_entry"), "type", builder.tuple()),
                         ),
                         builder.if_only(
                             builder.module_builder.operator_lt(
                                 builder.module_builder.operator_sub(counter("slot_index"), counter("sstart")),
-                                builder.field(argument(builder, "params"), "len"),
+                                builder.field(argument(builder, "parameters"), "len"),
                             ),
                             push(builder, builder.use("parameter_slots"), builder.use("slot_name")),
                         ),
@@ -2144,7 +2144,7 @@ def split_tail(builder, ok_type):
                         builder,
                         "function_slot",
                         entry("name", builder.use("slot_name")),
-                        entry("ty", map_get(builder.use("slot_types"), builder.use("slot_name"))),
+                        entry("type", map_get(builder.use("slot_types"), builder.use("slot_name"))),
                     ),
                 ),
             ),
@@ -2361,7 +2361,7 @@ def split_tail(builder, ok_type):
             host_call_record(
                 builder,
                 "host_function_exits",
-                entry("mod", llvm_module),
+                entry("module", llvm_module),
                 entry("loc", loc_),
                 entry("insts", builder.use("resume_instructions")),
                 entry("abi", builder.use("resume_abi")),
@@ -2637,7 +2637,7 @@ def split_tail(builder, ok_type):
                 builder,
                 loc_,
                 "call",
-                entry("res", builder.option_none(llvm_value_type)),
+                entry("result", builder.option_none(llvm_value_type)),
                 entry(
                     "function",
                     llvm_ir._llvm_value_new(
@@ -2676,7 +2676,7 @@ def split_tail(builder, ok_type):
                     builder,
                     "function_slot",
                     entry("name", builder.string(NEW_FRAME)),
-                    entry("ty", builder.use("frame_t")),
+                    entry("type", builder.use("frame_t")),
                 ),
             ),
         ),
@@ -2761,12 +2761,12 @@ def coroutine_result_type(builder):
 
 
 def dependency_definitions(builder, statements):
-    """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
-    library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
-    into a builder of the dependency's identity (`siphash_cell` the module's SipHash cell, as `func_dep`), split as
-    `coro_at` splits it; each of its five functions is a function dependency (`type_function_dependency`) over its own
-    cell holding that unit, named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them
-    (a spawn, an await, a frame allocation) links that unit and, through its needs, the frame type. The result is
+    """`c_coro_dep{name, parameters, type, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what
+    a library module defines where an application's module defines a `coro_fn`. The body compiles at the definition into
+    a builder of the dependency's identity (`siphash_cell` the module's SipHash cell, as `func_dep`), split as `coro_at`
+    splits it; each of its five functions is a function dependency (`type_function_dependency`) over its own cell
+    holding that unit, named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a
+    spawn, an await, a frame allocation) links that unit and, through its needs, the frame type. The result is
     `coro_fn`'s record (`coroutine_result_type`); the body's compile errors are the module's (`fn_module_throws`)."""
     llvm_ir._function_definition(
         builder,
@@ -2774,8 +2774,8 @@ def dependency_definitions(builder, statements):
         "c_coro_dep",
         builder.record(
             entry("name", string_type(builder)),
-            entry("params", builder.list_type(string_type(builder))),
-            entry("ty", eval_type(builder)),
+            entry("parameters", builder.list_type(string_type(builder))),
+            entry("type", eval_type(builder)),
             entry("body", builder.module_builder.types_expr()),
             entry("siphash_cell", object_type(builder, "dependency_cell")),
             entry("fails", object_type(builder, "failed_dependencies")),
@@ -2826,8 +2826,8 @@ def dependency_definitions(builder, statements):
                     entry("id", builder.use(identity_name)),
                     entry("name", part_name(part)),
                     entry("sym", part_symbol(part)),
-                    entry("params", parameters),
-                    entry("ty", builder.field(builder.use("split"), part + "_type")),
+                    entry("parameters", parameters),
+                    entry("type", builder.field(builder.use("split"), part + "_type")),
                     entry("strict", builder.boolean(False)),
                     entry("cell", builder.use(cell_name)),
                     entry("siphash_cell", argument(builder, "siphash_cell")),
@@ -2859,7 +2859,7 @@ def dependency_definitions(builder, statements):
                         "coro_at",
                         builder.record(
                             entry("sym", builder.use("sym")),
-                            *[entry(f, argument(builder, f)) for f in ["name", "params", "ty", "body"]],
+                            *[entry(f, argument(builder, f)) for f in ["name", "parameters", "type", "body"]],
                         ),
                     ),
                 ),
@@ -2874,7 +2874,7 @@ def dependency_definitions(builder, statements):
             builder.let("frame_parameters", builder.list_new(string_type(builder), builder.string("fr"))),
             builder.let("init_parameters", builder.list_new(string_type(builder), builder.string("fr"))),
             builder.foreach(
-                argument(builder, "params"),
+                argument(builder, "parameters"),
                 "parameter_name",
                 push(builder, builder.use("init_parameters"), builder.use("parameter_name")),
             ),
@@ -2882,7 +2882,7 @@ def dependency_definitions(builder, statements):
             *dependency_of("resume", builder.use("frame_parameters")),
             *dependency_of("destroy", builder.use("frame_parameters")),
             *dependency_of("result", builder.use("frame_parameters")),
-            *dependency_of("new", argument(builder, "params")),
+            *dependency_of("new", argument(builder, "parameters")),
             builder.return_(
                 builder.record(
                     entry("frame_t", builder.field(builder.use("split"), "frame_t")),
@@ -2938,10 +2938,10 @@ def dependency_definitions(builder, statements):
 
 
 def outer_stage_definitions(builder, statements, exported, module_type):
-    """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
-    await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
-    bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is where
-    its body is (what a library checking a coroutine it takes reports errors at)."""
+    """`llvm.suspend` and `llvm.coro_fn{module, name, parameters, type, body}` → `{frame_t, init, resume, destroy,
+    result, await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other
+    coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is
+    where its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
     statements.append(
         builder.let("suspend", lower_wrapper(builder, lowered_type_instance(builder, "type_suspend", builder.tuple())))
@@ -2952,10 +2952,10 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         "llvm",
         "coro_fn",
         builder.record(
-            entry("mod", module_type),
+            entry("module", module_type),
             entry("name", string_type(builder)),
-            entry("params", builder.list_type(string_type(builder))),
-            entry("ty", eval_type(builder)),
+            entry("parameters", builder.list_type(string_type(builder))),
+            entry("type", eval_type(builder)),
             entry("body", builder.module_builder.types_expr()),
         ),
         coroutine_result_type(builder),
@@ -2990,7 +2990,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         "coro_fn",
         body(
             builder,
-            builder.let("m", builder.call_method(argument(builder, "mod"), "m", builder.tuple())),
+            builder.let("m", builder.call_method(argument(builder, "module"), "m", builder.tuple())),
             # the coroutine's functions compile into a builder of their own; the units join the module's
             builder.let("child_identity", builder.call(builder.eval_builtin("fresh_unique"), builder.tuple())),
             builder.let("child_builder", builder.call_method(llvm_module, "child", builder.use("child_identity"))),
@@ -3006,7 +3006,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                                 "sym",
                                 builder.call_method(builder.use("child_builder"), "mint", argument(builder, "name")),
                             ),
-                            *[entry(f, argument(builder, f)) for f in ["name", "params", "ty", "body"]],
+                            *[entry(f, argument(builder, f)) for f in ["name", "parameters", "type", "body"]],
                         ),
                     ),
                 ),

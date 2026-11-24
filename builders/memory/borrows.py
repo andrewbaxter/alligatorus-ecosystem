@@ -4858,8 +4858,8 @@ def _payload_borrow_binding(builder, inner, state, ids):
         builder,
         "payload_borrow_binding",
         entry("inner", inner),
-        entry("ty", inner_field(builder, "ty")),
-        entry("elem", inner_field(builder, "elem")),
+        entry("type", inner_field(builder, "type")),
+        entry("element", inner_field(builder, "element")),
         entry("state", state),
         entry("id", inner_field(builder, "id")),
         entry("ids", ids),
@@ -4868,12 +4868,12 @@ def _payload_borrow_binding(builder, inner, state, ids):
 
 def _payload_borrow_binding_implementation(builder, out):
     """The payload borrow binding `payload_borrow_binding` (`payload_borrow_bind`): loading it yields the bound value as
-    its type, whose payload (read by `match`) is the borrow `elem` with its origin, so binding the payload borrows that
-    root again; dropping it ends the borrows it registered on the root (nothing of the value drops: a borrow owns
+    its type, whose payload (read by `match`) is the borrow `element` with its origin, so binding the payload borrows
+    that root again; dropping it ends the borrows it registered on the root (nothing of the value drops: a borrow owns
     nothing). The binding is no root: what is read through it carries the payload's origin."""
 
     def element_origin():
-        return borrow_type_field(builder, inner_field(builder, "elem"), "origin")
+        return borrow_type_field(builder, inner_field(builder, "element"), "origin")
 
     out.append(
         builder.implement_interface(
@@ -4899,14 +4899,14 @@ def _payload_borrow_binding_implementation(builder, out):
                                     builder,
                                     "payload_borrow_setter",
                                     entry("setter", argument(builder, "setter")),
-                                    entry("ty", inner_field(builder, "ty")),
-                                    entry("elem", inner_field(builder, "elem")),
+                                    entry("type", inner_field(builder, "type")),
+                                    entry("element", inner_field(builder, "element")),
                                     entry("id", inner_field(builder, "id")),
                                     entry("ids", inner_field(builder, "ids")),
                                 ),
                                 argument(builder, "code"),
                             ),
-                            inner_field(builder, "ty"),
+                            inner_field(builder, "type"),
                         )
                     ),
                 ),
@@ -4922,7 +4922,7 @@ def _payload_borrow_binding_implementation(builder, out):
                             inner_field(builder, "state"),
                             builder.concatenate(
                                 builder.string("dropped ("),
-                                type_description(builder, inner_field(builder, "ty")),
+                                type_description(builder, inner_field(builder, "type")),
                                 builder.string(")"),
                             ),
                             code_type(builder),
@@ -5037,8 +5037,8 @@ def payload_borrow_bind(builder, out, object_name, under, element):
             builder,
             "payload_borrow_binding",
             entry("inner", inner),
-            entry("ty", outer(builder)),
-            entry("elem", element),
+            entry("type", outer(builder)),
+            entry("element", element),
             entry("state", builder.call_method(tr(builder), "state_new", builder.tuple())),
             entry("id", builder.use("id")),
             entry("ids", ids),
@@ -5554,11 +5554,11 @@ def definitions(builder, out):
             )
         )
     # The binding of a value whose payload is a borrow (an option of one, a union with one as a payload: a borrow
-    # cast's result): `ty` the value's type, `elem` the payload's borrow type (its origin the borrowed root), `ids`
+    # cast's result): `type` the value's type, `element` the payload's borrow type (its origin the borrowed root), `ids`
     # the borrows the binding registered on that root (`payload_borrow_bind`).
     payload_borrow_fields = [
-        entry("ty", eval_type(builder)),
-        entry("elem", eval_type(builder)),
+        entry("type", eval_type(builder)),
+        entry("element", eval_type(builder)),
         entry("id", int_type(builder)),
         entry("ids", builder.list_type(int_type(builder))),
     ]
@@ -5745,7 +5745,10 @@ LEVELED_SPECIFICATION = ("record", [("level", "int"), ("type", "type")])
 
 
 def CALL_OF_SPECIFICATION(builder):
-    return ("record", [("dep", "wrapper"), ("params", ("tuple", "type", eval_type(builder))), ("ret", "type")])
+    return (
+        "record",
+        [("dep", "wrapper"), ("parameters", ("tuple", "type", eval_type(builder))), ("return_type", "type")],
+    )
 
 
 def function_builder(builder, out):
@@ -5754,11 +5757,11 @@ def function_builder(builder, out):
     `lifetimes.input({level, type})` is the borrow type `type` as an input of the function at `level` (each
     parameter its own, in order), `lifetimes.output({level, type})` the same as its output (at the level after the
     inputs); either yields `type` itself when it is not a borrow type. The function is defined with those types (the
-    target's `func_dep`), and `lifetimes.call_of({dep, params, ret})` is the callable over it (`dep` the function's
-    lowering wrapper, as the target's `func_dep` yields it; `params`, `ret` its parameter and result types as made
-    above): a constant callable (its lowering wrapper; the function in a body). All three serve dynamic arguments
-    too (a dependency is a host value), as the targets' factories do. Levels need no set to qualify them: a level
-    never leaves the body of its function, so every level in a body is that function's own.
+    target's `func_dep`), and `lifetimes.call_of({dep, parameters, return_type})` is the callable over it (`dep` the
+    function's lowering wrapper, as the target's `func_dep` yields it; `parameters`, `return_type` its parameter and
+    result types as made above): a constant callable (its lowering wrapper; the function in a body). All three serve
+    dynamic arguments too (a dependency is a host value), as the targets' factories do. Levels need no set to qualify
+    them: a level never leaves the body of its function, so every level in a body is that function's own.
 
     In the body, a parameter's references carry its level, as does everything reached from them (fields, elements,
     `match`, reborrows); converting to the output checks the level (`_borrow_type_implementation`'s cast): the result
@@ -5781,8 +5784,8 @@ def function_builder(builder, out):
         "lifetime function",
         builder.record(
             entry("dep", builder.module_builder.eval_value()),
-            entry("params", builder.list_type(eval_type(builder))),
-            entry("ret", eval_type(builder)),
+            entry("parameters", builder.list_type(eval_type(builder))),
+            entry("return_type", eval_type(builder)),
         ),
     )
     out.append(
@@ -5831,7 +5834,7 @@ def function_builder(builder, out):
                 body(
                     builder,
                     # the arguments: the one argument itself for one parameter, else the tuple's parts
-                    builder.let("count", builder.field(inner_field(builder, "params"), "len")),
+                    builder.let("count", builder.field(inner_field(builder, "parameters"), "len")),
                     builder.let("argument_values", builder.list_new(code_value_type(builder))),
                     builder.if_else(
                         builder.equal(builder.use("count"), builder.int_of(1)),
@@ -5892,7 +5895,7 @@ def function_builder(builder, out):
                     # related path) are refused; the holds end once the call has its arguments
                     target_mb.argument_holds_let(builder),
                     builder.foreach(
-                        inner_field(builder, "params"),
+                        inner_field(builder, "parameters"),
                         "pt",
                         builder.sequence(
                             builder.let(
@@ -6067,11 +6070,13 @@ def function_builder(builder, out):
                     builder.if_only(
                         or_bool(
                             builder,
-                            has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_interface"),
+                            has_aspect(builder, xx(builder), inner_field(builder, "return_type"), "loans_interface"),
                             and_bool(
                                 builder,
-                                is_borrow_type(builder, inner_field(builder, "ret")),
-                                is_output(builder, borrow_type_field(builder, inner_field(builder, "ret"), "level")),
+                                is_borrow_type(builder, inner_field(builder, "return_type")),
+                                is_output(
+                                    builder, borrow_type_field(builder, inner_field(builder, "return_type"), "level")
+                                ),
                             ),
                         ),
                         builder.sequence(
@@ -6116,7 +6121,7 @@ def function_builder(builder, out):
                     ),
                     # a result of a type holding loans holds the borrowed arguments'
                     builder.if_only(
-                        has_aspect(builder, xx(builder), inner_field(builder, "ret"), "loans_interface"),
+                        has_aspect(builder, xx(builder), inner_field(builder, "return_type"), "loans_interface"),
                         return_method(
                             builder,
                             ok_code_value(
@@ -6132,7 +6137,7 @@ def function_builder(builder, out):
                                             aspect_lookup(
                                                 builder,
                                                 xx(builder),
-                                                inner_field(builder, "ret"),
+                                                inner_field(builder, "return_type"),
                                                 lowered_object_type(builder, "loans_interface"),
                                             ),
                                             "value",
@@ -6149,8 +6154,10 @@ def function_builder(builder, out):
                         builder.not_(
                             and_bool(
                                 builder,
-                                is_borrow_type(builder, inner_field(builder, "ret")),
-                                is_output(builder, borrow_type_field(builder, inner_field(builder, "ret"), "level")),
+                                is_borrow_type(builder, inner_field(builder, "return_type")),
+                                is_output(
+                                    builder, borrow_type_field(builder, inner_field(builder, "return_type"), "level")
+                                ),
                             )
                         ),
                         return_method(builder, ok_code_value(builder, builder.use("result"))),
@@ -6163,9 +6170,9 @@ def function_builder(builder, out):
                                 builder.use("result"),
                                 borrow_type(
                                     builder,
-                                    borrow_type_field(builder, inner_field(builder, "ret"), "kind"),
-                                    borrow_type_field(builder, inner_field(builder, "ret"), "under"),
-                                    borrow_type_field(builder, inner_field(builder, "ret"), "owned"),
+                                    borrow_type_field(builder, inner_field(builder, "return_type"), "kind"),
+                                    borrow_type_field(builder, inner_field(builder, "return_type"), "under"),
+                                    borrow_type_field(builder, inner_field(builder, "return_type"), "owned"),
                                     builder.boolean(True),
                                     no_origin(builder),
                                     empty_path(builder),
@@ -6284,8 +6291,8 @@ def function_builder(builder, out):
                         builder,
                         "borrowing_function",
                         entry("dep", builder.field(builder.use("__argument"), "dep")),
-                        entry("params", builder.field(builder.use("__argument"), "params")),
-                        entry("ret", builder.field(builder.use("__argument"), "ret")),
+                        entry("parameters", builder.field(builder.use("__argument"), "parameters")),
+                        entry("return_type", builder.field(builder.use("__argument"), "return_type")),
                     ),
                 ),
             ),

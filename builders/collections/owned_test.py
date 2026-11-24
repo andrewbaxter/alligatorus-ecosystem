@@ -38,11 +38,13 @@ def module(builder, mode=APP):
             "main_fn_t",
             builder.call(
                 builder.field(library, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
-    count_argument = builder.entry("ty", builder.use("t_i32"))
+    count_argument = builder.entry("type", builder.use("t_i32"))
     top.append(builder.let("t_pi32", builder.call(builder.field(library, "ptr"), builder.use("t_i32"))))
     top.append(builder.let("ptr_cast", builder.field(library, "ptr_cast")))
     top.append(
@@ -51,8 +53,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("ret", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
+                    builder.entry("return_type", builder.use("t_void")),
                 ),
             ),
         )
@@ -87,8 +89,8 @@ def module(builder, mode=APP):
                 builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
-                    builder.entry("params", builder.tuple(builder.string("pointer"))),
-                    builder.entry("ty", builder.use("destroy_function_type")),
+                    builder.entry("parameters", builder.tuple(builder.string("pointer"))),
+                    builder.entry("type", builder.use("destroy_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(
@@ -134,8 +136,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("block_type"))),
-                    builder.entry("ret", builder.use("block_type")),
+                    builder.entry("parameters", builder.tuple(builder.use("block_type"))),
+                    builder.entry("return_type", builder.use("block_type")),
                 ),
             ),
         )
@@ -171,8 +173,8 @@ def module(builder, mode=APP):
                 builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("renew")),
-                    builder.entry("params", builder.tuple(builder.string("old"))),
-                    builder.entry("ty", builder.use("renew_function_type")),
+                    builder.entry("parameters", builder.tuple(builder.string("old"))),
+                    builder.entry("type", builder.use("renew_function_type")),
                     builder.entry("body", builder.stage(block())),
                 ),
             ),
@@ -274,10 +276,10 @@ def module(builder, mode=APP):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("llvm_module")),
+                        builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
-                        builder.entry("params", builder.tuple()),
-                        builder.entry("ty", builder.use("main_fn_t")),
+                        builder.entry("parameters", builder.tuple()),
+                        builder.entry("type", builder.use("main_fn_t")),
                         builder.entry("body", builder.stage(builder.sequence(bad, builder.return_(cell())))),
                     ),
                 ),
@@ -302,9 +304,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(builder.sequence(body, builder.return_(cell())))),
                 ),
             ),

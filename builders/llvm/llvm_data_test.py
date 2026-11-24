@@ -22,14 +22,14 @@ def module(builder):
 
     def data(factory, name, type_, initializer_value):
         key = "values" if factory.endswith("_list") else "init"
-        slot = "elem" if factory.endswith("_list") else "ty"
+        slot = "element" if factory.endswith("_list") else "type"
         top.append(
             builder.let(
                 name,
                 builder.call(
                     llvm(factory),
                     builder.record(
-                        builder.entry("mod", builder.use("llvm_module")),
+                        builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string(name)),
                         builder.entry(slot, type_),
                         builder.entry(key, initializer_value),
@@ -53,7 +53,9 @@ def module(builder):
             "array_3_t",
             builder.call(
                 llvm("array"),
-                builder.record(builder.entry("elem", builder.use("t_i32")), builder.entry("count", builder.number(3))),
+                builder.record(
+                    builder.entry("element", builder.use("t_i32")), builder.entry("count", builder.number(3))
+                ),
             ),
         )
     )
@@ -71,14 +73,14 @@ def module(builder):
                                 llvm("field"),
                                 builder.record(
                                     builder.entry("key", builder.string("number")),
-                                    builder.entry("ty", builder.use("t_i32")),
+                                    builder.entry("type", builder.use("t_i32")),
                                 ),
                             ),
                             builder.call(
                                 llvm("field"),
                                 builder.record(
                                     builder.entry("key", builder.string("pointer")),
-                                    builder.entry("ty", builder.use("pointer_i32")),
+                                    builder.entry("type", builder.use("pointer_i32")),
                                 ),
                             ),
                         ),
@@ -92,7 +94,9 @@ def module(builder):
             "main_fn_t",
             builder.call(
                 llvm("fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -102,7 +106,7 @@ def module(builder):
             builder.call(
                 llvm("ref_fn"),
                 builder.record(
-                    builder.entry("ref", builder.string("null")), builder.entry("ty", builder.use("pointer_i32"))
+                    builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("pointer_i32"))
                 ),
             ),
         )
@@ -208,9 +212,9 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

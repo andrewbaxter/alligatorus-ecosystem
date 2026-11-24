@@ -34,8 +34,8 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("glsl"), "fn"),
                 builder.record(
-                    entry("params", builder.list_new(builder.module_builder.eval_type())),
-                    entry("ret", builder.field(builder.use("glsl"), "void")),
+                    entry("parameters", builder.list_new(builder.module_builder.eval_type())),
+                    entry("return_type", builder.field(builder.use("glsl"), "void")),
                 ),
             ),
         )
@@ -77,9 +77,9 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("glsl"), kind),
                     builder.record(
-                        entry("mod", builder.use(shader)),
+                        entry("module", builder.use(shader)),
                         entry("name", builder.string(glsl_name)),
-                        entry("ty", builder.field(builder.use("glsl"), type_)),
+                        entry("type", builder.field(builder.use("glsl"), type_)),
                     ),
                 ),
             )
@@ -136,10 +136,10 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("glsl"), "export_fn"),
                 builder.record(
-                    entry("mod", builder.use(shader)),
+                    entry("module", builder.use(shader)),
                     entry("name", builder.string("main")),
-                    entry("params", builder.tuple()),
-                    entry("ty", builder.use("main_type")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", builder.use("main_type")),
                     entry("body", builder.stage(body)),
                 ),
             )

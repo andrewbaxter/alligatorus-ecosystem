@@ -81,8 +81,8 @@ def top(builder, statements):
     statements.append(builder.let("vector_system", builder.import_local("vector_system", vec.FILE_SYS)))
     statements.append(builder.let("vector_data_key", builder.field(builder.use("vector_system"), "data_key")))
     dependency("jiff_c_string_tz", "cstr_dep", entry("text", builder.string("TZ")))
-    dependency("jiff_cache_registered", "alloc_dep", entry("ty", builder.field(library, "i8")))
-    dependency("jiff_cache", "alloc_dep", entry("ty", builder.use("type_cache")))
+    dependency("jiff_cache_registered", "alloc_dep", entry("type", builder.field(library, "i8")))
+    dependency("jiff_cache", "alloc_dep", entry("type", builder.use("type_cache")))
     statements.append(builder.let("type_void", builder.field(library, "void")))
 
 

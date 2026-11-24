@@ -1013,9 +1013,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("llvm_module")),
-                    entry("params", builder.tuple()),
-                    entry("ty", use("main_fn_t")),
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_fn_t")),
                     entry("body", builder.stage(body)),
                 ),
             ),

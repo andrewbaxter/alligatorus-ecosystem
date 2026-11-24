@@ -569,7 +569,7 @@ def _new(builder, statements):
                 builder.record(
                     entry("name", builder.string("closure_call")),
                     entry(
-                        "params",
+                        "parameters",
                         builder.if_else(
                             builder.use("no_argument"),
                             builder.list_new(builder.module_builder.types_string(), builder.string("self")),
@@ -578,7 +578,7 @@ def _new(builder, statements):
                             ),
                         ),
                     ),
-                    entry("ty", builder.use("call_type")),
+                    entry("type", builder.use("call_type")),
                     entry(
                         "body",
                         builder.call(
@@ -717,8 +717,10 @@ def _of(builder, statements):
                 builder.lower(builder.field(builder.use("lib"), "h_func_dep")),
                 builder.record(
                     entry("name", builder.string("closure_noop")),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("object"))),
-                    entry("ty", builder.use("noop_type")),
+                    entry(
+                        "parameters", builder.list_new(builder.module_builder.types_string(), builder.string("object"))
+                    ),
+                    entry("type", builder.use("noop_type")),
                     entry("body", builder.stage(builder.sequence())),
                 ),
             ),

@@ -469,7 +469,7 @@ class Suite:
                     builder.field(builder.use("llvm"), "data_dep"),
                     builder.record(
                         entry("name", builder.string(name)),
-                        entry("elem", builder.use("t_u8")),
+                        entry("element", builder.use("t_u8")),
                         entry("values", builder.use(name + "_values")),
                     ),
                 ),

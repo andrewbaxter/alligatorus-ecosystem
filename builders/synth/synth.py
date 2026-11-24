@@ -94,9 +94,9 @@ def _global(builder, context, bind, name, type_, initializer):
         builder.call(
             builder.field(top("llvm"), "global_def"),
             builder.record(
-                builder.entry("mod", top("llvm_module")),
+                builder.entry("module", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
-                builder.entry("ty", _type(builder, top, type_)),
+                builder.entry("type", _type(builder, top, type_)),
                 builder.entry("init", _initializer(builder, "zero") if initializer is None else initializer),
             ),
         ),
@@ -119,25 +119,27 @@ def _function(builder, context, name, parameter_names, parameter_types, return_t
             builder.use("llvm"),
             "fn",
             builder.record(
-                builder.entry("params", builder.tuple(*types)), builder.entry("ret", _type(builder, setup, return_type))
+                builder.entry("parameters", builder.tuple(*types)),
+                builder.entry("return_type", _type(builder, setup, return_type)),
             ),
         ),
     )
     fields = [
-        builder.entry("params", builder.tuple(*names)),
-        builder.entry("ty", top(name + "_function_type")),
+        builder.entry("parameters", builder.tuple(*names)),
+        builder.entry("type", top(name + "_function_type")),
         builder.entry("body", builder.stage(body)),
     ]
     # `main` is the app's C entry point, its platform's; the others are the module's own functions
     defined = (
         builder.call(
-            builder.field(top("platform"), "main_fn"), builder.record(builder.entry("mod", top("llvm_module")), *fields)
+            builder.field(top("platform"), "main_fn"),
+            builder.record(builder.entry("module", top("llvm_module")), *fields),
         )
         if name == "main"
         else builder.call(
             builder.field(top("llvm"), "func_fn"),
             builder.record(
-                builder.entry("mod", top("llvm_module")), builder.entry("name", builder.string(name)), *fields
+                builder.entry("module", top("llvm_module")), builder.entry("name", builder.string(name)), *fields
             ),
         )
     )
@@ -173,9 +175,9 @@ def _events(builder, context, bind, name, process):
         builder.call(
             builder.field(top("llvm"), "const_def"),
             builder.record(
-                builder.entry("mod", top("llvm_module")),
+                builder.entry("module", top("llvm_module")),
                 builder.entry("name", builder.string(name)),
-                builder.entry("ty", top("t_events")),
+                builder.entry("type", top("t_events")),
                 builder.entry(
                     "init",
                     _initializer(builder, "agg", builder.list_new(builder.field(top("llvm"), "init_t"), *fields)),
@@ -356,7 +358,7 @@ def module(builder, mode):
                     builder.record(
                         builder.entry("libs", builder.tuple(builder.string(pipewire.LIBRARY))),
                         builder.entry("name", builder.string("pw_stream_" + op + "_buffer")),
-                        builder.entry("ty", _references_top(builder)(op + "_" + stream + "_function_type")),
+                        builder.entry("type", _references_top(builder)(op + "_" + stream + "_function_type")),
                     ),
                 ),
             )
@@ -385,7 +387,7 @@ def module(builder, mode):
                     builder.field(_references_top(builder)("llvm"), "ref_fn"),
                     builder.record(
                         builder.entry("ref", builder.string("null")),
-                        builder.entry("ty", _references_top(builder)("global_type_" + kind + "_" + stream)),
+                        builder.entry("type", _references_top(builder)("global_type_" + kind + "_" + stream)),
                     ),
                 ),
             )
@@ -432,7 +434,8 @@ def module(builder, mode):
         builder.call(
             builder.field(_references_top(builder)("llvm"), "alloc_dep"),
             builder.record(
-                builder.entry("name", builder.string("global_streams")), builder.entry("ty", builder.use("cell_struct"))
+                builder.entry("name", builder.string("global_streams")),
+                builder.entry("type", builder.use("cell_struct")),
             ),
         ),
     )

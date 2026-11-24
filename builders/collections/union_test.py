@@ -528,7 +528,7 @@ def _owned_union_lets(builder, top, library):
     eat_lets(builder, top, library, "owned_union_type")
     array_type = builder.call(
         builder.field(builder.use(library), "array"),
-        builder.record(builder.entry("elem", builder.use("t_i32")), builder.entry("count", builder.number(2))),
+        builder.record(builder.entry("element", builder.use("t_i32")), builder.entry("count", builder.number(2))),
     )
     _union(builder, top, "array_union", ("array",), [("array", array_type)])
     top.append(builder.let("owned_union_ref", builder.field(builder.use("owned_union"), "ref")))

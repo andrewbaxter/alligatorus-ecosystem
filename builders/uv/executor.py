@@ -351,7 +351,7 @@ def module(builder):
             "t_socket_address_block",
             builder.call(
                 builder.field(builder.use("llvm"), "array"),
-                builder.record(entry("elem", builder.use("t_u8")), entry("count", builder.number(SOCKADDR_STORAGE))),
+                builder.record(entry("element", builder.use("t_u8")), entry("count", builder.number(SOCKADDR_STORAGE))),
             ),
         )
     )
@@ -2706,12 +2706,12 @@ def module(builder):
                     builder.record(
                         entry("dep", use("executor_" + name)),
                         entry(
-                            "params",
+                            "parameters",
                             builder.tuple(
                                 *[use(parameter_type(parameter_name, kind)) for parameter_name, kind in parameters]
                             ),
                         ),
-                        entry("ret", use(prefix)),
+                        entry("return_type", use(prefix)),
                     ),
                 ),
             )
@@ -2801,21 +2801,21 @@ def module(builder):
                             builder.record(
                                 entry("name", builder.string("spawn")),
                                 entry(
-                                    "params",
+                                    "parameters",
                                     builder.list_new(builder.module_builder.types_string(), builder.string("frame")),
                                 ),
                                 entry(
-                                    "ty",
+                                    "type",
                                     builder.call(
                                         lowered_llvm("h_fn"),
                                         builder.record(
                                             entry(
-                                                "params",
+                                                "parameters",
                                                 builder.list_new(
                                                     builder.module_builder.eval_type(), argument_field("frame_t")
                                                 ),
                                             ),
-                                            entry("ret", builder.lower(builder.use("t_void"))),
+                                            entry("return_type", builder.lower(builder.use("t_void"))),
                                         ),
                                     ),
                                 ),

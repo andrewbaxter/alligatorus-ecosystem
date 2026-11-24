@@ -27,7 +27,7 @@ ERROR_MODES = ["twice", "outlive", "plain_mut", "plain_ref", "plain_record", "pl
 def _function_type(builder, parameters, result):
     return builder.call(
         builder.field(builder.use("llvm"), "fn"),
-        builder.record(entry("params", builder.tuple(*parameters)), entry("ret", result)),
+        builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", result)),
     )
 
 

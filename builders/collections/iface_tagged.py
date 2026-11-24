@@ -921,11 +921,11 @@ def _declare_parts(builder):
                                 ),
                             ),
                             entry(
-                                "params",
+                                "parameters",
                                 builder.list_new(builder.module_builder.types_string(), builder.string("union_value")),
                             ),
                             entry(
-                                "ty",
+                                "type",
                                 function_type_of(
                                     builder,
                                     builder.lower(builder.use("lib")),

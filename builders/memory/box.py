@@ -1,9 +1,9 @@
 """box-llvm.atz / shared-llvm.atz / cell-llvm.atz: one value of any type on the heap, owned (`box`), counted
 (`shared`) or borrow-checked dynamically (`cell`), from this builder.
 
-`box.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have
+`box.type(element)` yields `{type, ref, mut, new}` for a constant element type `element` (which must have
 values.atz's `size` and `alignment` aspects and may not be a borrow type):
-- `new(value)` allocates a block for one `elem` (an allocation that fails traps), puts `value` in it (moving it: an
+- `new(value)` allocates a block for one `element` (an allocation that fails traps), puts `value` in it (moving it: an
 owned
   temporary or binding) and yields the owner (destructor.atz's owning constructor: nothing adopts at the call site,
   and nothing else makes a box);
@@ -13,25 +13,26 @@ owned
 - dropping the owner drops the element (when its type drops) and frees the block.
 Neither the adopting type nor the unowned handle type is exported: no pointer becomes a box (or a shared owner) but
 through `new` (or `clone`), so the block is always one this module allocated and initialized.
-`shared.type(elem)` yields `{type, ref, mut, new, clone, count}`: the block holds a count (i32, single-threaded)
+`shared.type(element)` yields `{type, ref, mut, new, clone, count}`: the block holds a count (i32, single-threaded)
 before the element, at the element's alignment; `new(value)` is as a box's with the count one; `clone(reference)`, over
 a borrow of a shared value, counts one more and yields another owner; `count(reference)` is the number of owners (an
 i32, rusqlite's `Rc::strong_count`); `get()` is the element's shared in-place use whatever the receiver (owners share
 it); dropping an owner counts one less and, at zero, drops the element and frees the block. A sys layer handing an owner
 to C gives it up with destructor-sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting
 the pointer as `destructor.owner_parts(type).own` (its drop releases that count).
-The functions (`box_<elem>_new`, `_element`, `_free`; shared's `shared_<elem>_new`, `_element`, `_release`, `_clone`,
-`_count`) are dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
+The functions (`box_<element>_new`, `_element`, `_free`; shared's `shared_<element>_new`, `_element`, `_release`,
+`_clone`, `_count`) are dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes
+from libc.
 
 A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
-functions `h_declare({xx, loc, elem})` and `h_define({xx, loc, decl, elem})` split `type(elem)` in two.
+functions `h_declare({xx, loc, element})` and `h_define({xx, loc, decl, element})` split `type(element)` in two.
 `h_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it yields
 a `box_declaration` (exported as `bdecl.type`) whose `type()`, `ref()`, `mut()` (and shared's `clone()`/`count()`, a
-cell's guards) are `type(elem)`'s, the dependencies whose bodies read the layout (`_element`, `_free`/`_release`)
-declared only, with no level floor. `h_define` once the element is complete (`elem` the declared element or the type
+cell's guards) are `type(element)`'s, the dependencies whose bodies read the layout (`_element`, `_free`/`_release`)
+declared only, with no level floor. `h_define` once the element is complete (`element` the declared element or the type
 over it the element is in the end: an owned union over its declared view, whose drop the box's drop runs; `get()` reads
 the declared element) checks it (no borrow part, a size and an alignment, no lifetime levels), gives those dependencies
-their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the complete element. `type(elem)`
+their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the complete element. `type(element)`
 is `h_declare` with the element's floor followed by `h_define` over the same type.
 """
 
@@ -144,8 +145,8 @@ def _element_place(builder, block):
 
 
 def _element_body(builder, variant):
-    """element(block) -> ptr(elem): the element's address, `offset` bytes into the block (a count before it in a shared
-    one)."""
+    """element(block) -> ptr(element): the element's address, `offset` bytes into the block (a count before it in a
+    shared one)."""
     cast = lower_times(builder, builder.use("ptr_cast"), BODY_HOST)
     element_pointer = lower_times(builder, builder.use("element_pointer"), BODY_HOST)
     if variant == BOX:
@@ -402,21 +403,21 @@ def _declared(builder, name, suffix, parameters, function_type):
         builder.record(
             entry("name", builder.concatenate(builder.use(name), builder.string("_" + suffix))),
             entry(
-                "params",
+                "parameters",
                 builder.list_new(
                     builder.module_builder.types_string(),
                     *[builder.string(parameter_name) for parameter_name in parameters],
                 ),
             ),
-            entry("ty", function_type),
+            entry("type", function_type),
         ),
     )
 
 
 def _declaration_parts(builder, variant):
-    """The `box_declaration` object's parts (name, type): what `type(elem)` yields but `new`, and what `h_define` reads
-    (the owned type's adopting type `own`, the declared element `element` and its pointer `element_pointer`, the floor
-    it was declared with, the dependency name prefix and the two declared dependencies)."""
+    """The `box_declaration` object's parts (name, type): what `type(element)` yields but `new`, and what `h_define`
+    reads (the owned type's adopting type `own`, the declared element `element` and its pointer `element_pointer`, the
+    floor it was declared with, the dependency name prefix and the two declared dependencies)."""
     value_type = builder.module_builder.eval_value()
     parts = [(field, eval_type(builder)) for field in ["type", "ref", "mut", "own", "element", "element_pointer"]]
     parts += [
@@ -554,14 +555,14 @@ def _declare(builder, variant, label):
 
 
 def _define(builder, target, variant, label):
-    """The body of `h_define({xx, loc, decl, elem})`: the element checks (no borrow part, a size and an alignment, no
+    """The body of `h_define({xx, loc, decl, element})`: the element checks (no borrow part, a size and an alignment, no
     level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s dependency;
     yields `new`, the owning constructor."""
     fail = _failing(builder)
     declaration = builder.use("declaration")
     out = [
         builder.let("declaration", argument(builder, "decl")),
-        builder.let("element", argument(builder, "elem")),
+        builder.let("element", argument(builder, "element")),
         *_lowered(builder),
     ]
     # the element type's borrow, size, alignment and floor checks: all errors together
@@ -804,8 +805,8 @@ def _guards(builder, label, fail):
                             builder.field(builder.use("lifetimes"), "call_of"),
                             builder.record(
                                 entry("dep", builder.lower(builder.use(guard + "_dependency"))),
-                                entry("params", builder.tuple(builder.lower(builder.use("cell_input")))),
-                                entry("ret", builder.lower(builder.use(guard + "_type"))),
+                                entry("parameters", builder.tuple(builder.lower(builder.use("cell_input")))),
+                                entry("return_type", builder.lower(builder.use(guard + "_type"))),
                             ),
                         ),
                     ),
@@ -862,7 +863,7 @@ def module(builder, variant=BOX):
         out,
         variant,
         "h_declare",
-        builder.record(*xx_loc_fields, entry("elem", eval_type(builder))),
+        builder.record(*xx_loc_fields, entry("element", eval_type(builder))),
         object_type(builder, "box_declaration"),
         builder.sequence(
             builder.return_(
@@ -871,7 +872,7 @@ def module(builder, variant=BOX):
                     "host_declare_with_floor",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("element", argument(builder, "elem")),
+                    entry("element", argument(builder, "element")),
                     entry("floor", floor_none(builder)),
                 )
             )
@@ -884,7 +885,7 @@ def module(builder, variant=BOX):
         variant,
         "h_define",
         builder.record(
-            *xx_loc_fields, entry("decl", object_type(builder, "box_declaration")), entry("elem", eval_type(builder))
+            *xx_loc_fields, entry("decl", object_type(builder, "box_declaration")), entry("element", eval_type(builder))
         ),
         builder.module_builder.eval_value(),
         _define(builder, target, variant, label),
@@ -941,7 +942,7 @@ def module(builder, variant=BOX):
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
                     entry("decl", builder.use("__declaration")),
-                    entry("elem", builder.use("element")),
+                    entry("element", builder.use("element")),
                 ),
                 code_value_type(builder),
             ),

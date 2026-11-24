@@ -27,7 +27,10 @@ def _js_define(builder, kind, *fields):
 
 def _function_type(builder, parameters, return_type):
     return _js_define(
-        builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)
+        builder,
+        "fn",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
     )
 
 
@@ -49,7 +52,7 @@ def module(builder):
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
     top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
     number, string = _js_field(builder, "number"), _js_field(builder, "string")
-    top.append(builder.let("numbers", _js_define(builder, "array", builder.entry("elem", number))))
+    top.append(builder.let("numbers", _js_define(builder, "array", builder.entry("element", number))))
     top.append(builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))))
     top.append(
         builder.let(
@@ -121,7 +124,7 @@ def module(builder):
     )
     top.append(
         _js_define(
-            builder, "index", builder.entry("object", builder.use("uint8_array_type")), builder.entry("elem", number)
+            builder, "index", builder.entry("object", builder.use("uint8_array_type")), builder.entry("element", number)
         )
     )
     top.append(
@@ -133,13 +136,13 @@ def module(builder):
         _js_define(
             builder,
             "tagged_impl",
-            builder.entry("ty", builder.use("expression_type")),
+            builder.entry("type", builder.use("expression_type")),
             builder.entry(
                 "variants",
                 builder.record(
                     builder.entry("literal", number),
                     builder.entry(
-                        "add", _js_define(builder, "array", builder.entry("elem", builder.use("expression_type")))
+                        "add", _js_define(builder, "array", builder.entry("element", builder.use("expression_type")))
                     ),
                 ),
             ),
@@ -147,7 +150,7 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "expressions_type", _js_define(builder, "array", builder.entry("elem", builder.use("expression_type")))
+            "expressions_type", _js_define(builder, "array", builder.entry("element", builder.use("expression_type")))
         )
     )
     for variant_key in ["literal", "add"]:
@@ -157,7 +160,7 @@ def module(builder):
                 _js_define(
                     builder,
                     "variant",
-                    builder.entry("ty", builder.use("expression_type")),
+                    builder.entry("type", builder.use("expression_type")),
                     builder.entry("key", builder.string(variant_key)),
                 ),
             )
@@ -169,8 +172,8 @@ def module(builder):
             _js_define(
                 builder,
                 "ctor",
-                builder.entry("params", builder.tuple(number)),
-                builder.entry("ret", builder.use("uint8_array_type")),
+                builder.entry("parameters", builder.tuple(number)),
+                builder.entry("return_type", builder.use("uint8_array_type")),
             ),
         ),
         ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
@@ -180,7 +183,10 @@ def module(builder):
             "map_new",
             "Map",
             _js_define(
-                builder, "ctor", builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("map_type"))
+                builder,
+                "ctor",
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("return_type", builder.use("map_type")),
             ),
         ),
     ]:
@@ -188,7 +194,7 @@ def module(builder):
             builder.let(
                 name,
                 _js_define(
-                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)
+                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
                 ),
             )
         )
@@ -198,9 +204,9 @@ def module(builder):
             _js_define(
                 builder,
                 "variable_fn",
-                builder.entry("mod", builder.use("js_module")),
+                builder.entry("module", builder.use("js_module")),
                 builder.entry("name", builder.string("total")),
-                builder.entry("ty", number),
+                builder.entry("type", number),
             ),
         )
     )

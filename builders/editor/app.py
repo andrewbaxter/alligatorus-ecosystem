@@ -178,7 +178,7 @@ class App:
                         builder.record(
                             entry("module", builder.field(builder.use("editor"), "module")),
                             entry("name", builder.string(name)),
-                            entry("ty", builder.use(name + "_type")),
+                            entry("type", builder.use(name + "_type")),
                         ),
                     ),
                 )
@@ -215,7 +215,9 @@ class App:
                 "app_cell",
                 builder.call(
                     builder.field(builder.use("llvm"), "alloc_dep"),
-                    builder.record(entry("name", builder.string("app_cell")), entry("ty", builder.use("cell_struct"))),
+                    builder.record(
+                        entry("name", builder.string("app_cell")), entry("type", builder.use("cell_struct"))
+                    ),
                 ),
             )
         )
@@ -318,7 +320,7 @@ class App:
             builder.call(
                 builder.field(builder.use("wasm32"), "export_host_fn"),
                 builder.record(
-                    entry("mod", builder.use("llvm_module")),
+                    entry("module", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
                     *self._function_fields(parameters, function_type, body_),
                 ),
@@ -332,7 +334,8 @@ class App:
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", builder.use("llvm_module")), *self._function_fields(parameters, function_type, body_)
+                    entry("module", builder.use("llvm_module")),
+                    *self._function_fields(parameters, function_type, body_),
                 ),
             )
         )
@@ -340,8 +343,8 @@ class App:
     def _function_fields(self, parameters, function_type, body_):
         builder = self.builder
         return [
-            entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
-            entry("ty", builder.use(function_type)),
+            entry("parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
+            entry("type", builder.use(function_type)),
             entry("body", builder.stage(self.kit.function_body([body_]))),
         ]
 

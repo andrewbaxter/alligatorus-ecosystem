@@ -63,7 +63,7 @@ def _js_factory(builder, kind, *fields):
 
 
 def _function_type(builder, parameters, return_type, throws=None):
-    fields = [entry("params", builder.tuple(*parameters)), entry("ret", return_type)]
+    fields = [entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)]
     if throws is not None:
         fields.append(entry("throws", throws))
     return _js_factory(builder, "fn", *fields)
@@ -120,7 +120,7 @@ def _declarations(builder, top):
             entry("methods", builder.record()),
         )
     )
-    top.append(builder.let("numbers_type", _js_factory(builder, "array", entry("elem", number))))
+    top.append(builder.let("numbers_type", _js_factory(builder, "array", entry("element", number))))
     uint8_array_type = builder.field(builder.use("js"), "uint8array", "type")
     for bind, name, type_ in [
         ("bigint_of", "BigInt", _function_type(builder, [string], bigint, builder.use("syntax_error_type"))),
@@ -138,7 +138,7 @@ def _declarations(builder, top):
     ]:
         top.append(
             builder.let(
-                bind, _js_factory(builder, "global_fn", entry("name", builder.string(name)), entry("ty", type_))
+                bind, _js_factory(builder, "global_fn", entry("name", builder.string(name)), entry("type", type_))
             )
         )
     writer_type = builder.field(builder.use("json_js"), "writer", "type")
@@ -151,8 +151,8 @@ def _declarations(builder, top):
                     builder,
                     "func_declare",
                     entry("name", builder.string("model_json_" + name)),
-                    entry("params", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
-                    entry("ty", type_),
+                    entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+                    entry("type", type_),
                 ),
             )
         )
@@ -347,7 +347,7 @@ def _variant_call(builder, type_, key, payload):
     variant_type = builder.call(
         builder.lower(_js(builder, "h_variant")),
         builder.record(
-            entry("ty", type_),
+            entry("type", type_),
             entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
         ),
     )
@@ -360,7 +360,7 @@ def _option_type(builder):
     def option_variant(key, type_):
         return builder.record(
             entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
-            entry("ty", type_),
+            entry("type", type_),
         )
 
     return builder.call(
@@ -371,7 +371,7 @@ def _option_type(builder):
                 builder.list_new(
                     builder.record(
                         entry("key", builder.module_builder.types_constkey()),
-                        entry("ty", builder.module_builder.eval_type()),
+                        entry("type", builder.module_builder.eval_type()),
                     ),
                     option_variant("some", builder.call_method(builder.use("graph"), "type_of", builder.use("ref"))),
                     option_variant(
@@ -462,8 +462,8 @@ def _build(builder, top):
     def function_type(parameters, return_type):
         return js_host_call(
             "h_fn",
-            entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-            entry("ret", return_type),
+            entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+            entry("return_type", return_type),
             entry(
                 "throws",
                 builder.option_some(
@@ -490,10 +490,10 @@ def _build(builder, top):
                 ),
             ),
             entry(
-                "params",
+                "parameters",
                 builder.list_new(_string_type(builder), *[builder.string(parameter) for parameter in parameters]),
             ),
-            entry("ty", type_),
+            entry("type", type_),
         )
 
     writer_type = builder.module_builder.as_(
@@ -507,9 +507,11 @@ def _build(builder, top):
     )
     undefined = js_type_value("undefined")
     entry_type = builder.record(
-        entry("key", builder.module_builder.types_constkey()), entry("ty", builder.module_builder.eval_type())
+        entry("key", builder.module_builder.types_constkey()), entry("type", builder.module_builder.eval_type())
     )
-    member_type = builder.record(entry("name", _string_type(builder)), entry("ty", builder.module_builder.eval_type()))
+    member_type = builder.record(
+        entry("name", _string_type(builder)), entry("type", builder.module_builder.eval_type())
+    )
 
     def option_of(type_):
         return js_host_call(
@@ -523,14 +525,14 @@ def _build(builder, top):
                             "key",
                             builder.module_builder.as_(builder.string("some"), builder.module_builder.types_constkey()),
                         ),
-                        entry("ty", type_),
+                        entry("type", type_),
                     ),
                     builder.record(
                         entry(
                             "key",
                             builder.module_builder.as_(builder.string("none"), builder.module_builder.types_constkey()),
                         ),
-                        entry("ty", undefined),
+                        entry("type", undefined),
                     ),
                 ),
             ),
@@ -620,7 +622,7 @@ def _build(builder, top):
                                                 "name", builder.call_method_no_argument(builder.use("field"), "name")
                                             ),
                                             entry(
-                                                "ty",
+                                                "type",
                                                 option_of(
                                                     builder.call_method(
                                                         builder.use("graph"),

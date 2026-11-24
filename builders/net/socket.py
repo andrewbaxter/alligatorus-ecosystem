@@ -541,7 +541,7 @@ def module(builder):
                 name,
                 builder.call(
                     llvm("ref_fn"),
-                    builder.record(entry("ref", builder.string("null")), entry("ty", builder.use(type_))),
+                    builder.record(entry("ref", builder.string("null")), entry("type", builder.use(type_))),
                 ),
             )
         )
@@ -566,8 +566,8 @@ def module(builder):
         function_type = builder.call(
             llvm("fn_throws"),
             builder.record(
-                entry("params", builder.tuple(*[builder.use(type_name) for type_name in types])),
-                entry("ret", builder.use(result_type)),
+                entry("parameters", builder.tuple(*[builder.use(type_name) for type_name in types])),
+                entry("return_type", builder.use(result_type)),
                 entry("throws", builder.use("t_i32")),
             ),
         )

@@ -169,7 +169,7 @@ class _Target(TargetLlvm):
                     lower_times(builder, builder.field(builder.use("lib"), "ref_fn"), depth),
                     builder.record(
                         entry("ref", builder.string("null")),
-                        entry("ty", lower_times(builder, builder.use("pointer_u8"), depth)),
+                        entry("type", lower_times(builder, builder.use("pointer_u8"), depth)),
                     ),
                 ),
             )
@@ -640,7 +640,7 @@ def _function_type(builder, parameters, return_type, depth):
     if depth == 0:
         return builder.call(
             builder.field(builder.use("lib"), "fn"),
-            builder.record(entry("params", builder.tuple(*parameters)), entry("ret", return_type)),
+            builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)),
         )
     return function_type_of(builder, lower_times(builder, builder.use("lib"), depth), parameters, return_type)
 

@@ -44,7 +44,9 @@ def module(builder):
             "start_function_type",
             builder.call(
                 builder.field(builder.use("target"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_void"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_void"))
+                ),
             ),
         )
     )
@@ -69,9 +71,9 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("start_function_type")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("start_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(

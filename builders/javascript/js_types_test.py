@@ -41,7 +41,9 @@ def _log(builder, label, text):
 def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
+        builder.record(
+            builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+        ),
     )
 
 
@@ -60,7 +62,7 @@ def module(builder):
                 builder.field(builder.use("js"), "global_fn"),
                 builder.record(
                     builder.entry("name", builder.string("console.log")),
-                    builder.entry("ty", _function_type(builder, [js_field("string")], js_field("void"))),
+                    builder.entry("type", _function_type(builder, [js_field("string")], js_field("void"))),
                 ),
             ),
         )
@@ -73,7 +75,7 @@ def module(builder):
                     builder.field(builder.use("js"), "global_fn"),
                     builder.record(
                         builder.entry("name", builder.string("String")),
-                        builder.entry("ty", _function_type(builder, [js_field(kind)], js_field("string"))),
+                        builder.entry("type", _function_type(builder, [js_field(kind)], js_field("string"))),
                     ),
                 ),
             )
@@ -85,13 +87,14 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("js"), "func_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("js_module")),
+                    builder.entry("module", builder.use("js_module")),
                     builder.entry("name", builder.string("clamp")),
                     builder.entry(
-                        "params", builder.tuple(builder.string("value"), builder.string("low"), builder.string("high"))
+                        "parameters",
+                        builder.tuple(builder.string("value"), builder.string("low"), builder.string("high")),
                     ),
                     builder.entry(
-                        "ty",
+                        "type",
                         _function_type(
                             builder, [js_field("number"), js_field("number"), js_field("number")], js_field("number")
                         ),

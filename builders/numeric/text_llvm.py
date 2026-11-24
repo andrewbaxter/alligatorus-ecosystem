@@ -114,7 +114,7 @@ def module(builder):
             "t_big_integer",
             builder.call(
                 kit.llvm("array"),
-                builder.record(entry("elem", builder.use("t_u32")), entry("count", builder.number(1 + LIMBS))),
+                builder.record(entry("element", builder.use("t_u32")), entry("count", builder.number(1 + LIMBS))),
             ),
         )
     )
@@ -123,7 +123,7 @@ def module(builder):
             "t_digits",
             builder.call(
                 kit.llvm("array"),
-                builder.record(entry("elem", builder.use("t_u8")), entry("count", builder.number(DIGITS))),
+                builder.record(entry("element", builder.use("t_u8")), entry("count", builder.number(DIGITS))),
             ),
         )
     )

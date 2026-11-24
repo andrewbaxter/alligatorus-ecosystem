@@ -78,21 +78,22 @@ class _JsExpressions:
         builder = self.builder
         return self.call(
             "fn",
-            builder.entry("params", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
-            builder.entry("ret", self.type_(return_type)),
+            builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
+            builder.entry("return_type", self.type_(return_type)),
         )
 
     def constructor_type(self, parameters, return_type):
         builder = self.builder
         return self.call(
             "ctor",
-            builder.entry("params", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
-            builder.entry("ret", self.type_(return_type)),
+            builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
+            builder.entry("return_type", self.type_(return_type)),
         )
 
 
 def _object(builder, js, top, name, bind, fields, methods):
-    """A declared js object type `bind` named `name`: `fields` and `methods` (name, params, result) by js type name."""
+    """A declared js object type `bind` named `name`: `fields` and `methods` (name, parameters, result) by js type
+    name."""
     DECLARED.append(bind)
     top.append(builder.let(bind, js.call("object", builder.entry("name", builder.string(name)))))
     top.append(
@@ -118,7 +119,9 @@ def _object(builder, js, top, name, bind, fields, methods):
 def _global(builder, js, top, bind, name, type_):
     DECLARED.append(bind)
     top.append(
-        builder.let(bind, js.call("global_fn", builder.entry("name", builder.string(name)), builder.entry("ty", type_)))
+        builder.let(
+            bind, js.call("global_fn", builder.entry("name", builder.string(name)), builder.entry("type", type_))
+        )
     )
 
 
@@ -136,8 +139,8 @@ def _platform(builder, js, top):
 
 
 def _implementation(builder, js, top, bind, name, interface, inner, methods):
-    """A js implementation `bind` of the object type `interface` over `inner`, `methods` (name, params, staged body);
-    its constructor is `<bind>_make`."""
+    """A js implementation `bind` of the object type `interface` over `inner`, `methods` (name, parameters, staged
+    body); its constructor is `<bind>_make`."""
     top.append(
         builder.let(
             bind,
@@ -154,7 +157,7 @@ def _implementation(builder, js, top, bind, name, interface, inner, methods):
                                 method,
                                 builder.record(
                                     builder.entry(
-                                        "params",
+                                        "parameters",
                                         builder.tuple(*[builder.string(parameter) for parameter in parameters]),
                                     ),
                                     builder.entry("body", builder.stage(body)),
@@ -167,7 +170,7 @@ def _implementation(builder, js, top, bind, name, interface, inner, methods):
             ),
         )
     )
-    top.append(builder.let(bind + "_make", js.call("impl_new", builder.entry("ty", builder.use(bind)))))
+    top.append(builder.let(bind + "_make", js.call("impl_new", builder.entry("type", builder.use(bind)))))
 
 
 def _lowered(builder, name):
@@ -274,7 +277,7 @@ def _events(builder, js, top):
                 "event_" + kind,
                 js.call(
                     "variant",
-                    builder.entry("ty", builder.use("event_type")),
+                    builder.entry("type", builder.use("event_type")),
                     builder.entry("key", builder.string(kind)),
                 ),
             )
@@ -291,8 +294,8 @@ def _dependency(builder, js, top, bind, name, parameters, type_, body_, block=Tr
             js.call(
                 "func_declare",
                 builder.entry("name", builder.string(name)),
-                builder.entry("params", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
-                builder.entry("ty", type_),
+                builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+                builder.entry("type", type_),
             ),
         )
     )

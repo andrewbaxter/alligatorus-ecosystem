@@ -37,10 +37,10 @@ def module(builder):
             builder.call(
                 builder.field(use("wasm32"), "export_host_fn"),
                 builder.record(
-                    builder.entry("mod", use("llvm_module")),
+                    builder.entry("module", use("llvm_module")),
                     builder.entry("name", builder.string("pair_of")),
-                    builder.entry("params", builder.list_new(builder.module_builder.types_string())),
-                    builder.entry("ty", use("pair_fn_t")),
+                    builder.entry("parameters", builder.list_new(builder.module_builder.types_string())),
+                    builder.entry("type", use("pair_fn_t")),
                     builder.entry(
                         "body",
                         builder.stage(

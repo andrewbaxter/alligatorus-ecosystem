@@ -120,7 +120,12 @@ def module(builder):
             js_factory(
                 "global_fn",
                 entry("name", builder.string("console.log")),
-                entry("ty", js_factory("fn", entry("params", builder.tuple(string)), entry("ret", js_field("void")))),
+                entry(
+                    "type",
+                    js_factory(
+                        "fn", entry("parameters", builder.tuple(string)), entry("return_type", js_field("void"))
+                    ),
+                ),
             ),
         )
     )
@@ -129,7 +134,7 @@ def module(builder):
             top.append(
                 builder.let(
                     name + "_" + variant_tag,
-                    js_factory("variant", entry("ty", constant(type_key)), entry("key", builder.string(variant_tag))),
+                    js_factory("variant", entry("type", constant(type_key)), entry("key", builder.string(variant_tag))),
                 )
             )
 

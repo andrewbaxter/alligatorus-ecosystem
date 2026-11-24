@@ -2380,7 +2380,7 @@ def stream_node(builder, library, top):
 def function_arguments(builder, library, top):
     """`generate_arguments((codec, scope, node, state, io, mode))`: the argument record of the node's function (see
     ARGUMENT_MODES): `{node_context, inputs, context}` and kin, `inputs`/`context` the value of a single port, a tuple
-    of several, `()` for none; a procedure call's `{reader, offset, <params>}` or `{writer, value, <params>}`.
+    of several, `()` for none; a procedure call's `{reader, offset, <parameters>}` or `{writer, value, <parameters>}`.
     `generate_results((codec, scope, node, state, result))`: a write function's result stored to the node's inputs (one
     value, or a tuple stored in the node's result slot first, each input then taking its element)."""
     constkey_type = builder.module_builder.types_constkey()

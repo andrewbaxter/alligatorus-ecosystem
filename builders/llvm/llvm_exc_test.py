@@ -34,10 +34,10 @@ def module(builder, mode=APP):
                     builder.field(builder.use("llvm"), "fn_throws"),
                     builder.record(
                         builder.entry(
-                            "params",
+                            "parameters",
                             builder.tuple(*[builder.use(parameter_name) for parameter_name in parameter_types]),
                         ),
-                        builder.entry("ret", builder.use(result_type)),
+                        builder.entry("return_type", builder.use(result_type)),
                         builder.entry("throws", builder.use(throws)),
                     ),
                 ),
@@ -48,7 +48,9 @@ def module(builder, mode=APP):
             "main_fn_t",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -91,7 +93,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("drops")), builder.entry("ty", builder.use("t_i32"))
+                    builder.entry("name", builder.string("drops")), builder.entry("type", builder.use("t_i32"))
                 ),
             ),
         )
@@ -133,9 +135,10 @@ def module(builder, mode=APP):
                 builder.field(builder.use("llvm"), "fn_throws"),
                 builder.record(
                     builder.entry(
-                        "params", builder.tuple(builder.field(builder.use("token_types"), "type"), builder.use("t_i32"))
+                        "parameters",
+                        builder.tuple(builder.field(builder.use("token_types"), "type"), builder.use("t_i32")),
                     ),
-                    builder.entry("ret", builder.use("t_i32")),
+                    builder.entry("return_type", builder.use("t_i32")),
                     builder.entry("throws", builder.use("t_i32")),
                 ),
             ),
@@ -248,8 +251,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "fn_throws"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("labels_record_type"), builder.use("t_i32"))),
-                    builder.entry("ret", builder.use("t_i32")),
+                    builder.entry("parameters", builder.tuple(builder.use("labels_record_type"), builder.use("t_i32"))),
+                    builder.entry("return_type", builder.use("t_i32")),
                     builder.entry("throws", builder.use("t_i32")),
                 ),
             ),
@@ -338,8 +341,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "fn_throws"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("union_vector_type"), builder.use("t_i32"))),
-                    builder.entry("ret", builder.use("t_i32")),
+                    builder.entry("parameters", builder.tuple(builder.use("union_vector_type"), builder.use("t_i32"))),
+                    builder.entry("return_type", builder.use("t_i32")),
                     builder.entry("throws", builder.use("t_i32")),
                 ),
             ),
@@ -354,8 +357,8 @@ def module(builder, mode=APP):
                 builder.call(
                     builder.field(builder.use("llvm"), "fn_throws"),
                     builder.record(
-                        builder.entry("params", builder.tuple(builder.use("t_i32"))),
-                        builder.entry("ret", builder.use("t_i32")),
+                        builder.entry("parameters", builder.tuple(builder.use("t_i32"))),
+                        builder.entry("return_type", builder.use("t_i32")),
                         builder.entry("throws", builder.use(throws)),
                     ),
                 ),
@@ -368,7 +371,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("llvm"), "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("finally_runs")), builder.entry("ty", builder.use("t_i32"))
+                    builder.entry("name", builder.string("finally_runs")), builder.entry("type", builder.use("t_i32"))
                 ),
             ),
         )
@@ -1061,9 +1064,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

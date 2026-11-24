@@ -338,9 +338,9 @@ def define_flow(builder, out, function_definition):
         out,
         "host_flow_outline",
         builder.record(
-            builder.entry("mod", module_type),
+            builder.entry("module", module_type),
             builder.entry("instructions", instructions_type(builder)),
-            builder.entry("params", instructions_type(builder)),
+            builder.entry("parameters", instructions_type(builder)),
             builder.entry("at", int_type(builder)),
         ),
         instructions_type(builder),
@@ -350,9 +350,9 @@ def define_flow(builder, out, function_definition):
         out,
         "host_resolve",
         builder.record(
-            builder.entry("mod", module_type),
+            builder.entry("module", module_type),
             builder.entry("instructions", instructions_type(builder)),
-            builder.entry("params", instructions_type(builder)),
+            builder.entry("parameters", instructions_type(builder)),
             builder.entry("end", _end_type(builder)),
         ),
         instructions_type(builder),
@@ -1350,9 +1350,9 @@ def define_flow(builder, out, function_definition):
                             host_call_record(
                                 builder,
                                 "host_flow_outline",
-                                builder.entry("mod", argument(builder, "mod")),
+                                builder.entry("module", argument(builder, "module")),
                                 builder.entry("instructions", _cell_value(builder, "current")),
-                                builder.entry("params", argument(builder, "params")),
+                                builder.entry("parameters", argument(builder, "parameters")),
                                 builder.entry("at", builder.use("land_index")),
                             ),
                         ),
@@ -1531,7 +1531,7 @@ def _define_outline(builder, out):
                 ),
             ),
             builder.let(
-                "function_name", builder.call_method(argument(builder, "mod"), "mint", builder.string("block"))
+                "function_name", builder.call_method(argument(builder, "module"), "mint", builder.string("block"))
             ),
             # The function's body: its own exits return its value (or 0, the caller branching on the label it
             # left by), the others store theirs and return their label's index.
@@ -1670,7 +1670,7 @@ def _define_outline(builder, out):
             ),
             builder.let("candidates", instructions_new(builder)),
             builder.foreach(
-                argument(builder, "params"),
+                argument(builder, "parameters"),
                 "parameter",
                 push(builder, builder.use("candidates"), builder.use("parameter")),
             ),
@@ -1754,7 +1754,7 @@ def _define_outline(builder, out):
                 push(builder, builder.use("lines"), builder.use("line")),
             ),
             push(builder, builder.use("lines"), builder.string("}")),
-            builder.call_method(argument(builder, "mod"), "function_text", builder.join(builder.use("lines"), "\n")),
+            builder.call_method(argument(builder, "module"), "function_text", builder.join(builder.use("lines"), "\n")),
             # The call replacing the body.
             builder.let(
                 "call",
@@ -1770,7 +1770,7 @@ def _define_outline(builder, out):
                 builder.use("multiple"),
                 builder.sequence(
                     builder.let(
-                        "left_variable", builder.call_method(argument(builder, "mod"), "fresh", builder.tuple())
+                        "left_variable", builder.call_method(argument(builder, "module"), "fresh", builder.tuple())
                     ),
                     push(
                         builder,

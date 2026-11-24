@@ -61,7 +61,7 @@ def module(builder):
                 builder.field(builder.use("llvm"), "data_dep"),
                 builder.record(
                     entry("name", builder.string("png_crc_table")),
-                    entry("elem", builder.use("t_i32")),
+                    entry("element", builder.use("t_i32")),
                     entry(
                         "values",
                         builder.tuple(

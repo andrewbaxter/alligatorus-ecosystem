@@ -35,7 +35,9 @@ def module(builder, mode):
             "main_function_type",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -45,8 +47,8 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ret", builder.field(builder.use("llvm"), "void")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
                 ),
             ),
         )
@@ -98,14 +100,14 @@ def module(builder, mode):
                 builder.field(builder.use("llvm"), "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("use_reference")),
-                    builder.entry("params", builder.tuple(builder.string("reference"))),
+                    builder.entry("parameters", builder.tuple(builder.string("reference"))),
                     builder.entry(
-                        "ty",
+                        "type",
                         builder.call(
                             builder.field(builder.use("llvm"), "fn"),
                             builder.record(
-                                builder.entry("params", builder.tuple(builder.use("level_1"))),
-                                builder.entry("ret", builder.field(builder.use("llvm"), "void")),
+                                builder.entry("parameters", builder.tuple(builder.use("level_1"))),
+                                builder.entry("return_type", builder.field(builder.use("llvm"), "void")),
                             ),
                         ),
                     ),
@@ -245,9 +247,9 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("platform"), "main_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("llvm_module")),
-                        builder.entry("params", builder.tuple()),
-                        builder.entry("ty", builder.use("main_function_type")),
+                        builder.entry("module", builder.use("llvm_module")),
+                        builder.entry("parameters", builder.tuple()),
+                        builder.entry("type", builder.use("main_function_type")),
                         builder.entry("body", builder.stage(body)),
                     ),
                 ),
@@ -288,7 +290,9 @@ def module(builder, mode):
             # the level reference to `owner`, an owner of the function's own, is the function's result
             function_type = builder.call(
                 builder.field(builder.use("llvm"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("level_0"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("level_0"))
+                ),
             )
             body = builder.sequence(
                 builder.let("owner", builder.module_builder.as_(malloc(16), _lower_use(builder, "own"))),
@@ -300,10 +304,10 @@ def module(builder, mode):
                 builder.call(
                     builder.field(builder.use("llvm"), "func_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("llvm_module")),
+                        builder.entry("module", builder.use("llvm_module")),
                         builder.entry("name", builder.string("bad")),
-                        builder.entry("params", builder.tuple()),
-                        builder.entry("ty", function_type),
+                        builder.entry("parameters", builder.tuple()),
+                        builder.entry("type", function_type),
                         builder.entry("body", builder.stage(body)),
                     ),
                 ),

@@ -39,7 +39,9 @@ def _native(builder, now_file):
     ]
     entry_type = builder.call(
         builder.field(use("library"), "fn"),
-        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(use("library"), "i32"))),
+        builder.record(
+            entry("parameters", builder.tuple()), entry("return_type", builder.field(use("library"), "i32"))
+        ),
     )
     setup.append(builder.let("type_entry", entry_type))
     setup.append(
@@ -97,9 +99,9 @@ def _native(builder, now_file):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                entry("mod", use("target_module")),
-                entry("params", builder.tuple()),
-                entry("ty", use("type_entry")),
+                entry("module", use("target_module")),
+                entry("parameters", builder.tuple()),
+                entry("type", use("type_entry")),
                 entry("body", builder.stage(builder.sequence(*main_statements))),
             ),
         )
@@ -121,14 +123,14 @@ def _js(builder, now_file):
     statements.append(builder.let("target_module", builder.call(js_field("new"), builder.tuple())))
     write_type = builder.call(
         js_field("fn"),
-        builder.record(entry("params", builder.tuple(js_field("string"))), entry("ret", js_field("void"))),
+        builder.record(entry("parameters", builder.tuple(js_field("string"))), entry("return_type", js_field("void"))),
     )
     statements.append(
         builder.let(
             "write",
             builder.call(
                 js_field("global_fn"),
-                builder.record(entry("name", builder.string("process.stdout.write")), entry("ty", write_type)),
+                builder.record(entry("name", builder.string("process.stdout.write")), entry("type", write_type)),
             ),
         )
     )

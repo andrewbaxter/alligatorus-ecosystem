@@ -61,7 +61,9 @@ def module(builder, mode):
             "main_function_type",
             builder.call(
                 builder.field(library, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("type_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
+                ),
             ),
         )
     )
@@ -71,7 +73,8 @@ def module(builder, mode):
             builder.call(
                 builder.field(library, "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("type_i32"))
+                    builder.entry("name", builder.string("destroy_count")),
+                    builder.entry("type", builder.use("type_i32")),
                 ),
             ),
         )
@@ -257,8 +260,8 @@ def module(builder, mode):
                 builder.call(
                     builder.field(library, "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(builder.use("level_0"))),
-                        builder.entry("ret", builder.use("type_i32")),
+                        builder.entry("parameters", builder.tuple(builder.use("level_0"))),
+                        builder.entry("return_type", builder.use("type_i32")),
                     ),
                 ),
             )
@@ -401,9 +404,9 @@ def module(builder, mode):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_function_type")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry(
                         "body", builder.stage(builder.sequence(builder.sequence(*uses), builder.return_(cell())))
                     ),

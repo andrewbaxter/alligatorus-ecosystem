@@ -64,14 +64,16 @@ ERROR_MODES = [
 def _function_type(builder, parameters, result):
     return builder.call(
         builder.field(builder.use("llvm"), "fn"),
-        builder.record(entry("params", builder.tuple(*parameters)), entry("ret", result)),
+        builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", result)),
     )
 
 
 def _function_throws_type(builder, parameters, result, throws):
     return builder.call(
         builder.field(builder.use("llvm"), "fn_throws"),
-        builder.record(entry("params", builder.tuple(*parameters)), entry("ret", result), entry("throws", throws)),
+        builder.record(
+            entry("parameters", builder.tuple(*parameters)), entry("return_type", result), entry("throws", throws)
+        ),
     )
 
 

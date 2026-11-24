@@ -47,10 +47,12 @@ def coro(builder, kit, top, name, parameters, function_type, body, spawned=True)
             builder.call(
                 kit.llvm("coro_fn"),
                 builder.record(
-                    entry("mod", builder.use("llvm_module")),
+                    entry("module", builder.use("llvm_module")),
                     entry("name", builder.string(name)),
-                    entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
-                    entry("ty", builder.use(function_type)),
+                    entry(
+                        "parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                    ),
+                    entry("type", builder.use(function_type)),
                     entry("body", builder.stage(body)),
                 ),
             ),

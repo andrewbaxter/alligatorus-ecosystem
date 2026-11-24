@@ -1322,7 +1322,7 @@ def module(builder, with_values):
             "null_pointer",
             builder.call(
                 builder.field(builder.use("lib"), "ref_fn"),
-                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pointer_void"))),
+                builder.record(entry("ref", builder.string("null")), entry("type", builder.use("pointer_void"))),
             ),
         )
     )
@@ -1359,8 +1359,10 @@ def module(builder, with_values):
                 builder.call(
                     builder.field(builder.use("lib"), "fn"),
                     builder.record(
-                        entry("params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
-                        entry("ret", builder.use(return_type)),
+                        entry(
+                            "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
+                        ),
+                        entry("return_type", builder.use(return_type)),
                     ),
                 ),
             )
@@ -1545,8 +1547,8 @@ def module(builder, with_values):
         return builder.call(
             builder.lower(builder.field(builder.use("lib"), "h_fn")),
             builder.record(
-                entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-                entry("ret", return_type),
+                entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+                entry("return_type", return_type),
             ),
         )
 

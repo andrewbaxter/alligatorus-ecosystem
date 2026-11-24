@@ -54,7 +54,9 @@ class Body:
 def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
+        builder.record(
+            builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+        ),
     )
 
 
@@ -109,7 +111,7 @@ def _declaration(builder, out, declaration, top_body):
                 builder.call(
                     builder.field(builder.use("js"), "variant"),
                     builder.record(
-                        builder.entry("ty", builder.use("declaration_type_" + key)),
+                        builder.entry("type", builder.use("declaration_type_" + key)),
                         builder.entry("key", keys.key_expression(builder, variant)),
                     ),
                 ),
@@ -172,7 +174,7 @@ def _declaration(builder, out, declaration, top_body):
             builder.entry(
                 name,
                 builder.record(
-                    builder.entry("params", builder.tuple()),
+                    builder.entry("parameters", builder.tuple()),
                     builder.entry("body", builder.stage(builder.sequence(builder.return_(call(Body(builder)))))),
                 ),
             )
@@ -194,7 +196,7 @@ def _declaration(builder, out, declaration, top_body):
         )
         constructor = builder.call(
             builder.field(builder.use("js"), "impl_new"),
-            builder.record(builder.entry("ty", builder.use("declaration_type_" + key))),
+            builder.record(builder.entry("type", builder.use("declaration_type_" + key))),
         )
         out.append(builder.let("declaration_" + key, builder.record(builder.entry("new", constructor))))
     else:
@@ -215,7 +217,7 @@ def program(builder, matrix_file, declarations, functions, statements):
                 builder.field(builder.use("js"), "global_fn"),
                 builder.record(
                     builder.entry("name", builder.string("process.exit")),
-                    builder.entry("ty", _function_type(builder, [_type(builder, "number")], _type(builder, "void"))),
+                    builder.entry("type", _function_type(builder, [_type(builder, "number")], _type(builder, "void"))),
                 ),
             ),
         )
@@ -247,9 +249,9 @@ def program(builder, matrix_file, declarations, functions, statements):
                     builder.record(
                         builder.entry("name", builder.string(function.key)),
                         builder.entry(
-                            "params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
+                            "parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
                         ),
-                        builder.entry("ty", _function_type(builder, parameters, return_type)),
+                        builder.entry("type", _function_type(builder, parameters, return_type)),
                     ),
                 ),
             )

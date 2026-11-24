@@ -293,8 +293,8 @@ def _destroy_lets(builder, top, library, count_argument):
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("ret", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
+                    builder.entry("return_type", builder.use("t_void")),
                 ),
             ),
         )
@@ -328,8 +328,8 @@ def _destroy_lets(builder, top, library, count_argument):
                 builder.field(library, "func_dep"),
                 builder.record(
                     builder.entry("name", builder.string("destroy")),
-                    builder.entry("params", builder.tuple(builder.string("pointer"))),
-                    builder.entry("ty", builder.use("destroy_function_type")),
+                    builder.entry("parameters", builder.tuple(builder.string("pointer"))),
+                    builder.entry("type", builder.use("destroy_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(
@@ -452,7 +452,7 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
         builder.let("t_pointer_void", builder.call(builder.field(builder.use("llvm"), "ptr"), builder.use("t_void")))
     )
     lets(builder, top, "llvm")
-    _destroy_lets(builder, top, builder.use("llvm"), builder.entry("ty", builder.use("t_i32")))
+    _destroy_lets(builder, top, builder.use("llvm"), builder.entry("type", builder.use("t_i32")))
     name, parameter, type_name, body_of = function
     for function_type_name, parameter_names, result in [
         ("main_fn_t", [], "t_i32"),
@@ -465,10 +465,10 @@ def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
                     builder.field(builder.use("llvm"), "fn"),
                     builder.record(
                         builder.entry(
-                            "params",
+                            "parameters",
                             builder.tuple(*[builder.use(parameter_name) for parameter_name in parameter_names]),
                         ),
-                        builder.entry("ret", builder.use(result)),
+                        builder.entry("return_type", builder.use(result)),
                     ),
                 ),
             )

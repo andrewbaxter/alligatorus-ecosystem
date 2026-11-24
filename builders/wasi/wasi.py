@@ -907,9 +907,9 @@ def module(builder):
                                     builder.call(
                                         _target_field(builder, "h_fn"),
                                         builder.record(
-                                            entry("params", builder.use("parameters")),
+                                            entry("parameters", builder.use("parameters")),
                                             entry(
-                                                "ret",
+                                                "return_type",
                                                 builder.if_else(
                                                     builder.field(builder.use("result"), "value", "is_some"),
                                                     builder.field(builder.use("result"), "value", "value"),

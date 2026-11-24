@@ -87,7 +87,7 @@ def _lets(builder, out, sizes):
                 f"t_scratch_a{words}",
                 builder.call(
                     builder.field(builder.use("llvm"), "array"),
-                    builder.record(entry("elem", builder.use("t_i64")), entry("count", builder.number(words))),
+                    builder.record(entry("element", builder.use("t_i64")), entry("count", builder.number(words))),
                 ),
             )
         )

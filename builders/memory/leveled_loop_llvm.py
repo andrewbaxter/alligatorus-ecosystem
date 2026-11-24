@@ -153,7 +153,7 @@ def module(builder, mode=INLINE):
                     "floor_type",
                     builder.call(
                         kit.llvm("array"),
-                        builder.record(entry("elem", use("level_0")), entry("count", builder.number(2))),
+                        builder.record(entry("element", use("level_0")), entry("count", builder.number(2))),
                     ),
                 )
             )
@@ -203,9 +203,9 @@ def module(builder, mode=INLINE):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    entry("mod", use("llvm_module")),
-                    entry("params", builder.tuple()),
-                    entry("ty", use("main_function_type")),
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),

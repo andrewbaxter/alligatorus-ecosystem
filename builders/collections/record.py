@@ -1225,7 +1225,7 @@ def module_lets(builder, statements, target):
             "null_pointer",
             builder.call(
                 builder.field(builder.use("lib"), "ref_fn"),
-                builder.record(entry("ref", builder.string("null")), entry("ty", builder.use("pointer_void"))),
+                builder.record(entry("ref", builder.string("null")), entry("type", builder.use("pointer_void"))),
             ),
         )
     )
@@ -1350,9 +1350,11 @@ def _over(builder, statements):
                             identifier_of(builder, type_description(builder, builder.use("record_handle_type"))),
                         ),
                     ),
-                    entry("params", builder.list_new(builder.module_builder.types_string(), builder.string("self"))),
                     entry(
-                        "ty",
+                        "parameters", builder.list_new(builder.module_builder.types_string(), builder.string("self"))
+                    ),
+                    entry(
+                        "type",
                         function_type_of(
                             builder,
                             builder.lower(builder.use("lib")),

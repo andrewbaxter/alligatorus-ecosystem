@@ -22,7 +22,12 @@ def _def(builder, kind, *fields):
 
 
 def _fn(builder, parameters, return_type):
-    return _def(builder, "fn", builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type))
+    return _def(
+        builder,
+        "fn",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
+    )
 
 
 def _bytes_t(builder):
@@ -56,7 +61,9 @@ def module(builder, kind):
         top.append(
             builder.let(
                 name,
-                _def(builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)),
+                _def(
+                    builder, "global_fn", builder.entry("name", builder.string(js_name)), builder.entry("type", type_)
+                ),
             )
         )
     shared_read, keep_mutable, assign_through = [

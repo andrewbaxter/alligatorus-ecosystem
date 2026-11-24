@@ -46,8 +46,8 @@ def shader_setup(builder):
             builder.call(
                 builder.field(builder.use("glsl"), "fn"),
                 builder.record(
-                    builder.entry("params", builder.list_new(builder.module_builder.eval_type())),
-                    builder.entry("ret", builder.field(builder.use("glsl"), "void")),
+                    builder.entry("parameters", builder.list_new(builder.module_builder.eval_type())),
+                    builder.entry("return_type", builder.field(builder.use("glsl"), "void")),
                 ),
             ),
         )
@@ -244,9 +244,9 @@ def shaders(builder, out):
             builder.call(
                 builder.field(builder.use("glsl"), "out_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("fragment_shader")),
+                    builder.entry("module", builder.use("fragment_shader")),
                     builder.entry("name", builder.string("color")),
-                    builder.entry("ty", builder.field(builder.use("glsl"), "vec4")),
+                    builder.entry("type", builder.field(builder.use("glsl"), "vec4")),
                 ),
             ),
         )
@@ -255,10 +255,10 @@ def shaders(builder, out):
         builder.call(
             builder.field(builder.use("glsl"), "export_fn"),
             builder.record(
-                builder.entry("mod", builder.use("vertex_shader")),
+                builder.entry("module", builder.use("vertex_shader")),
                 builder.entry("name", builder.string("main")),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("main_type")),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", builder.use("main_type")),
                 builder.entry("body", vertex_body),
             ),
         )
@@ -267,10 +267,10 @@ def shaders(builder, out):
         builder.call(
             builder.field(builder.use("glsl"), "export_fn"),
             builder.record(
-                builder.entry("mod", builder.use("fragment_shader")),
+                builder.entry("module", builder.use("fragment_shader")),
                 builder.entry("name", builder.string("main")),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("main_type")),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", builder.use("main_type")),
                 builder.entry("body", fragment_body),
             ),
         )
@@ -396,7 +396,7 @@ def module(builder):
                 builder.call(
                     builder.field(use("uniforms"), function),
                     builder.record(
-                        builder.entry("mod", use(module_)),
+                        builder.entry("module", use(module_)),
                         builder.entry("name", builder.string(BLOCK)),
                         builder.entry("fields", block_fields(builder)),
                     ),
@@ -465,7 +465,9 @@ def module(builder):
             "cell",
             builder.call(
                 kit.llvm("alloc_dep"),
-                builder.record(builder.entry("name", builder.string("cell")), builder.entry("ty", use("cell_struct"))),
+                builder.record(
+                    builder.entry("name", builder.string("cell")), builder.entry("type", use("cell_struct"))
+                ),
             ),
         )
     )
@@ -704,9 +706,9 @@ def module(builder):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                builder.entry("mod", use("llvm_module")),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", use("start_function_type")),
+                builder.entry("module", use("llvm_module")),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", use("start_function_type")),
                 builder.entry("body", builder.stage(start)),
             ),
         )

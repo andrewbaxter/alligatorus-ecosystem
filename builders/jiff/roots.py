@@ -84,7 +84,7 @@ def _chunk_functions(builder, statements, library_function, type_, bodies):
     for i, code in enumerate(bodies):
         name = "cases_" + str(i)
         declared = builder.record(
-            entry("name", builder.string("jiff_" + name)), entry("params", builder.tuple()), entry("ty", type_())
+            entry("name", builder.string("jiff_" + name)), entry("parameters", builder.tuple()), entry("type", type_())
         )
         statements.append(builder.let(name, builder.call(library_function("func_declare"), declared)))
         statements.append(
@@ -302,7 +302,8 @@ def native(builder, area):
             builder.call(
                 builder.field(builder.use("library"), "fn"),
                 builder.record(
-                    entry("params", builder.tuple()), entry("ret", builder.field(builder.use("library"), "i32"))
+                    entry("parameters", builder.tuple()),
+                    entry("return_type", builder.field(builder.use("library"), "i32")),
                 ),
             ),
         )
@@ -348,7 +349,7 @@ def native(builder, area):
         values = builder.tuple(*[builder.number(byte) for byte in spec.FIXTURES[name]])
         dependency = builder.record(
             entry("name", builder.string("jiff_fixture_" + name)),
-            entry("elem", builder.field(builder.use("library"), "u8")),
+            entry("element", builder.field(builder.use("library"), "u8")),
             entry("values", values),
         )
         module_statements.append(
@@ -385,9 +386,9 @@ def native(builder, area):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                entry("mod", builder.use("target_module")),
-                entry("params", builder.tuple()),
-                entry("ty", builder.field(builder.use("setup"), "type_entry")),
+                entry("module", builder.use("target_module")),
+                entry("parameters", builder.tuple()),
+                entry("type", builder.field(builder.use("setup"), "type_entry")),
                 entry("body", builder.stage(builder.sequence(*statements))),
             ),
         )
@@ -470,8 +471,8 @@ def js(builder, area):
     exit_type = builder.call(
         builder.field(builder.use("js"), "fn"),
         builder.record(
-            entry("params", builder.tuple(builder.field(builder.use("js"), "number"))),
-            entry("ret", builder.field(builder.use("js"), "void")),
+            entry("parameters", builder.tuple(builder.field(builder.use("js"), "number"))),
+            entry("return_type", builder.field(builder.use("js"), "void")),
         ),
     )
     module_statements.append(
@@ -479,13 +480,15 @@ def js(builder, area):
             "exit",
             builder.call(
                 builder.field(builder.use("js"), "global_fn"),
-                builder.record(entry("name", builder.string("process.exit")), entry("ty", exit_type)),
+                builder.record(entry("name", builder.string("process.exit")), entry("type", exit_type)),
             ),
         )
     )
     chunk_type = builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(entry("params", builder.tuple()), entry("ret", builder.field(builder.use("js"), "void"))),
+        builder.record(
+            entry("parameters", builder.tuple()), entry("return_type", builder.field(builder.use("js"), "void"))
+        ),
     )
     module_statements.append(builder.let("type_chunk", chunk_type))
     body = JsBody(builder)
@@ -500,17 +503,17 @@ def js(builder, area):
             builder.field(builder.use("js"), "fn"),
             builder.record(
                 entry(
-                    "params",
+                    "parameters",
                     builder.tuple(
                         builder.field(builder.use("js"), "string"), builder.field(builder.use("js"), "string")
                     ),
                 ),
-                entry("ret", builder.field(builder.field(builder.use("js"), "uint8array"), "type")),
+                entry("return_type", builder.field(builder.field(builder.use("js"), "uint8array"), "type")),
             ),
         )
         buffer_from = builder.call(
             builder.field(builder.use("js"), "global_fn"),
-            builder.record(entry("name", builder.string("Buffer.from")), entry("ty", from_type)),
+            builder.record(entry("name", builder.string("Buffer.from")), entry("type", from_type)),
         )
         module_statements.append(builder.let("buffer_from", buffer_from))
 

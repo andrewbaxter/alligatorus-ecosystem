@@ -49,7 +49,7 @@ def module(builder):
             builder.field(builder.use("llvm"), "data_dep"),
             builder.record(
                 builder.entry("name", builder.string("pixels")),
-                builder.entry("elem", builder.use("t_u8")),
+                builder.entry("element", builder.use("t_u8")),
                 builder.entry(
                     "values",
                     builder.list_new(builder.module_builder.types_int(), *[builder.number(byte) for byte in PIXELS]),

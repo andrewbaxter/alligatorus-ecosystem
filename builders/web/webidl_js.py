@@ -1,10 +1,10 @@
 """webidl-js.atz: the JS side of WebIDL bindings, built on the js target (js-es2020.atz): the dynamic (a handle table
 with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
 assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm
-module, the function implementing it. `dynamic({mod})` declares the dynamic in the js module and yields its values and
-types (`dynamic_type`); `define({mod, name, dynamic})` yields the function (a declared value, `js.gen_fn`'s) for the
-import `name`: `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its signature
-(`webidl.signature_name`).
+module, the function implementing it. `dynamic({module})` declares the dynamic in the js module and yields its values
+and types (`dynamic_type`); `define({module, name, dynamic})` yields the function (a declared value, `js.gen_fn`'s) for
+the import `name`: `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its
+signature (`webidl.signature_name`).
 
 A member hook's body depends on the signature (how many parameters, what each converts to), so it is not a staged
 expression but a generator (`member_hook`, a callable type): called by `js.gen_fn` with the parameters as one tuple code
@@ -101,8 +101,8 @@ def _host_function_type(builder, parameters, return_type, throws):
     return js_constant_call(
         builder,
         "h_fn",
-        builder.entry("params", parameters),
-        builder.entry("ret", return_type),
+        builder.entry("parameters", parameters),
+        builder.entry("return_type", return_type),
         builder.entry("throws", throws),
     )
 
@@ -114,16 +114,16 @@ def _object_type(builder, name):
 
 def member_type(builder):
     return builder.record(
-        builder.entry("name", builder.module_builder.types_string()), builder.entry("ty", eval_type(builder))
+        builder.entry("name", builder.module_builder.types_string()), builder.entry("type", eval_type(builder))
     )
 
 
 def members_of(builder, pairs):
-    """A host list of `{name, ty}` from `(name, type)` pairs (names are host strings)."""
+    """A host list of `{name, type}` from `(name, type)` pairs (names are host strings)."""
     return builder.list_new(
         member_type(builder),
         *[
-            builder.record(builder.entry("name", builder.string(name)), builder.entry("ty", type_))
+            builder.record(builder.entry("name", builder.string(name)), builder.entry("type", type_))
             for name, type_ in pairs
         ],
     )
@@ -147,7 +147,7 @@ def _members(builder, object_type, fields, methods):
 
 def _global(builder, name, type_):
     return js_constant_call(
-        builder, "global_fn", builder.entry("name", builder.string(name)), builder.entry("ty", type_)
+        builder, "global_fn", builder.entry("name", builder.string(name)), builder.entry("type", type_)
     )
 
 
@@ -155,9 +155,9 @@ def _variable(builder, name, type_):
     return js_constant_call(
         builder,
         "variable_fn",
-        builder.entry("mod", builder.use("js_module")),
+        builder.entry("module", builder.use("js_module")),
         builder.entry("name", builder.string(name)),
-        builder.entry("ty", type_),
+        builder.entry("type", type_),
     )
 
 
@@ -210,9 +210,9 @@ def _member_name(builder, signature):
 
 
 def _dynamic_statements(builder):
-    """The host statements of `dynamic({mod})`."""
+    """The host statements of `dynamic({module})`."""
     statements = []
-    statements.append(builder.let("js_module", builder.field(builder.use("arg"), "mod")))
+    statements.append(builder.let("js_module", builder.field(builder.use("arg"), "module")))
     for name in [
         "any",
         "number",
@@ -240,19 +240,20 @@ def _dynamic_statements(builder):
         statements.append(builder.let(name, _object_type(builder, js_name)))
     statements.append(
         builder.let(
-            "any_array_type", js_constant_call(builder, "array", builder.entry("elem", builder.use("any_type")))
+            "any_array_type", js_constant_call(builder, "array", builder.entry("element", builder.use("any_type")))
         )
     )
     statements.append(
         builder.let(
-            "number_array_type", js_constant_call(builder, "array", builder.entry("elem", builder.use("number_type")))
+            "number_array_type",
+            js_constant_call(builder, "array", builder.entry("element", builder.use("number_type"))),
         )
     )
     # a callback's cell: one number, the object pointer its trampoline is called with, -1 once the handle is released
     statements.append(
         builder.let(
             "cell_array_type",
-            js_constant_call(builder, "array", builder.entry("elem", builder.use("number_array_type"))),
+            js_constant_call(builder, "array", builder.entry("element", builder.use("number_array_type"))),
         )
     )
     number, string, void = builder.use("number_type"), builder.use("string_type"), builder.use("void_type")
@@ -321,9 +322,9 @@ def _dynamic_statements(builder):
                         builder,
                         "ctor",
                         builder.entry(
-                            "params", builder.tuple(*[builder.use(parameter_type) for parameter_type in parameters])
+                            "parameters", builder.tuple(*[builder.use(parameter_type) for parameter_type in parameters])
                         ),
-                        builder.entry("ret", builder.use(return_type)),
+                        builder.entry("return_type", builder.use(return_type)),
                     ),
                 ),
             )
@@ -2087,7 +2088,7 @@ def _absent_able_type(builder, base, optional, nullable):
                 builder.list_new(
                     builder.record(
                         builder.entry("key", builder.module_builder.types_constkey()),
-                        builder.entry("ty", eval_type(builder)),
+                        builder.entry("type", eval_type(builder)),
                     ),
                     *[
                         builder.record(
@@ -2097,7 +2098,7 @@ def _absent_able_type(builder, base, optional, nullable):
                                     builder.string(key), builder.module_builder.types_constkey()
                                 ),
                             ),
-                            builder.entry("ty", type_),
+                            builder.entry("type", type_),
                         )
                         for key, type_ in pairs
                     ],
@@ -2206,7 +2207,7 @@ def _hook_return_type(builder):
                             builder,
                             "array",
                             builder.entry(
-                                "elem",
+                                "element",
                                 js_constant_call(
                                     builder,
                                     "union",
@@ -2218,7 +2219,7 @@ def _hook_return_type(builder):
                         eval_type(builder),
                     ),
                     builder.module_builder.as_(
-                        js_constant_call(builder, "array", builder.entry("elem", builder.use("number_type"))),
+                        js_constant_call(builder, "array", builder.entry("element", builder.use("number_type"))),
                         eval_type(builder),
                     ),
                 ),
@@ -2238,10 +2239,10 @@ def _generated_function(builder, name, parameters, type_, generator_object):
     return js_constant_call(
         builder,
         "gen_fn",
-        builder.entry("mod", builder.use("js_module")),
+        builder.entry("module", builder.use("js_module")),
         builder.entry("name", name),
-        builder.entry("params", parameters),
-        builder.entry("ty", type_),
+        builder.entry("parameters", parameters),
+        builder.entry("type", type_),
         builder.entry("loc", _some_loc(builder)),
         builder.entry(
             "gen",
@@ -2253,9 +2254,9 @@ def _generated_function(builder, name, parameters, type_, generator_object):
 
 
 def _define_statements(builder):
-    """The host statements of `define({mod, name, dynamic})`."""
+    """The host statements of `define({module, name, dynamic})`."""
     statements = []
-    statements.append(builder.let("js_module", builder.field(builder.use("arg"), "mod")))
+    statements.append(builder.let("js_module", builder.field(builder.use("arg"), "module")))
     for name in [
         "any",
         "number",
@@ -2583,7 +2584,7 @@ def module(builder):
     top.append(
         builder.function_implementation(
             builder.use("dynamic_definition"),
-            builder.record(builder.entry("mod", builder.field(builder.use("js"), "mod_t"))),
+            builder.record(builder.entry("module", builder.field(builder.use("js"), "mod_t"))),
             builder.option_type_some(_dynamic_type(builder)),
             # a definition function: its statements' compile errors are thrown to the module's top level
             builder.module_builder.option_some_type(target_mb.errors_type(builder)),
@@ -2595,7 +2596,7 @@ def module(builder):
         builder.function_implementation(
             builder.use("define_definition"),
             builder.record(
-                builder.entry("mod", builder.field(builder.use("js"), "mod_t")),
+                builder.entry("module", builder.field(builder.use("js"), "mod_t")),
                 builder.entry("name", builder.module_builder.types_string()),
                 builder.entry("dynamic", _dynamic_type(builder)),
             ),

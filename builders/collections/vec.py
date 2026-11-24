@@ -1,13 +1,13 @@
 """vec-llvm.atz: growable arrays on a heap.
 
-`vec.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have values.atz's
+`vec.type(element)` yields `{type, ref, mut, new}` for a constant element type `element` (which must have values.atz's
 `size` aspect):
 - a vec is a pointer to a header of three pointer-sized cells: the data pointer, the length and the capacity (both
   `usize`, the triple's: llvm-arch.atz);
 - `new()` yields an empty owned vec (destructor.atz) whose drop frees the data and the header: the only way a vec
   is made (the adopting type and the unowned handle type are not exported, so no pointer becomes a vec);
 - on a vec value: `len`, `cap` are read-only places (readonly.atz: assigning one is a compile error, so the header
-  cannot be desynchronized from the heap), and so is the raw storage (ptr(elem), whose places are plain places of
+  cannot be desynchronized from the heap), and so is the raw storage (ptr(element), whose places are plain places of
   the element type), reached by the sys-only key `data_key` the implementation module vec-llvm-sys.atz exports
   (`v.[data_key]`: the sys layers alone, registry.py `SYS_IMPORTERS`; a plain `.data` is no field); `at(i)` is the
   element's in-place use (bounds-checked through slice.atz's `slice_index`: an index out of range traps); `push(x)`,
@@ -155,7 +155,7 @@ class _Target(TargetLlvm):
                 builder.call(
                     builder.lower(builder.field(builder.use("lib"), "ref_fn")),
                     builder.record(
-                        entry("ref", builder.string("null")), entry("ty", builder.lower(builder.use("pointer_void")))
+                        entry("ref", builder.string("null")), entry("type", builder.lower(builder.use("pointer_void")))
                     ),
                 ),
             )
@@ -811,7 +811,7 @@ FIELDS = [
 
 
 def _dependencies(builder, target, out):
-    """In the const function's host body: the dependencies for `elem` (constants from here on)."""
+    """In the const function's host body: the dependencies for `element` (constants from here on)."""
     for local_name, suffix, function_type_name, parameters, body_maker in HOST_DEPENDENCIES:
         type_ = (
             builder.use(function_type_name)
@@ -1202,8 +1202,10 @@ def module(builder, variant="public"):
                 builder.call(
                     builder.field(builder.use("lib"), "fn"),
                     builder.record(
-                        entry("params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
-                        entry("ret", builder.use(return_type)),
+                        entry(
+                            "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
+                        ),
+                        entry("return_type", builder.use(return_type)),
                     ),
                 ),
             )

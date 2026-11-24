@@ -145,7 +145,7 @@ class HeapCheck:
                 name,
                 builder.call(
                     self.llvm("alloc_dep"),
-                    builder.record(entry("name", builder.string(name)), entry("ty", type_expression)),
+                    builder.record(entry("name", builder.string(name)), entry("type", type_expression)),
                 ),
             )
         )
@@ -184,15 +184,15 @@ class HeapCheck:
             builder.call(
                 builder.lower(self.llvm("export_fn")),
                 builder.record(
-                    entry("mod", argument(builder, "mod")),
+                    entry("module", argument(builder, "module")),
                     entry("name", builder.string(name)),
                     entry(
-                        "params",
+                        "parameters",
                         builder.list_new(
                             string_type(builder), *[builder.string(parameter_name) for parameter_name in parameters]
                         ),
                     ),
-                    entry("ty", builder.lower(builder.use(type_name))),
+                    entry("type", builder.lower(builder.use(type_name))),
                     entry("body", builder.stage(body)),
                 ),
             )

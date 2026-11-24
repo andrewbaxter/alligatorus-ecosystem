@@ -391,7 +391,7 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("llvm"), "alloc_dep"),
                 builder.record(
-                    entry("name", builder.string("ui_frame")), entry("ty", builder.use("frame_cell_struct"))
+                    entry("name", builder.string("ui_frame")), entry("type", builder.use("frame_cell_struct"))
                 ),
             ),
         )

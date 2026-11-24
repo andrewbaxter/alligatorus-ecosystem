@@ -29,7 +29,7 @@ def module(builder):
                     builder.record(
                         builder.entry("module", builder.field(builder.use("wasi"), "module")),
                         builder.entry("name", builder.string(name)),
-                        builder.entry("ty", builder.field(builder.use("wasi"), name + "_t")),
+                        builder.entry("type", builder.field(builder.use("wasi"), name + "_t")),
                     ),
                 ),
             )
@@ -60,9 +60,9 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

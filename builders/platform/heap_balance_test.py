@@ -61,9 +61,9 @@ def module(builder, variant):
             builder.call(
                 builder.field(use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", use("main_fn_t")),
+                    builder.entry("module", use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", use("main_fn_t")),
                     builder.entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),

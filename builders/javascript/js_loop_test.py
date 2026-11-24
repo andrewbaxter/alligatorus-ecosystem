@@ -18,7 +18,9 @@ def _utf8(builder, text):
 def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("js"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
+        builder.record(
+            builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+        ),
     )
 
 
@@ -48,7 +50,7 @@ def module(builder):
                 name,
                 builder.call(
                     builder.field(builder.use("js"), "global_fn"),
-                    builder.record(builder.entry("name", builder.string(js_name)), builder.entry("ty", type_)),
+                    builder.record(builder.entry("name", builder.string(js_name)), builder.entry("type", type_)),
                 ),
             )
         )
@@ -59,9 +61,9 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("js"), "variable_fn"),
                     builder.record(
-                        builder.entry("mod", builder.use("js_module")),
+                        builder.entry("module", builder.use("js_module")),
                         builder.entry("name", builder.string(variable)),
-                        builder.entry("ty", number),
+                        builder.entry("type", number),
                     ),
                 ),
             )
@@ -73,10 +75,10 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("js"), "func_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("js_module")),
+                    builder.entry("module", builder.use("js_module")),
                     builder.entry("name", builder.string("drain")),
-                    builder.entry("params", builder.tuple(builder.string("limit"))),
-                    builder.entry("ty", _function_type(builder, [number], number)),
+                    builder.entry("parameters", builder.tuple(builder.string("limit"))),
+                    builder.entry("type", _function_type(builder, [number], number)),
                     builder.entry(
                         "body",
                         builder.stage(

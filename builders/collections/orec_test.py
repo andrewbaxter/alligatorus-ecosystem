@@ -196,7 +196,9 @@ def module(builder, mode=APP):
             "main_fn_t",
             builder.call(
                 builder.field(library, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -206,8 +208,8 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "fn"),
                 builder.record(
-                    builder.entry("params", builder.tuple(builder.use("t_pointer_void"))),
-                    builder.entry("ret", builder.use("t_void")),
+                    builder.entry("parameters", builder.tuple(builder.use("t_pointer_void"))),
+                    builder.entry("return_type", builder.use("t_void")),
                 ),
             ),
         )
@@ -218,7 +220,7 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(library, "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string("destroy_count")), builder.entry("ty", builder.use("t_i32"))
+                    builder.entry("name", builder.string("destroy_count")), builder.entry("type", builder.use("t_i32"))
                 ),
             ),
         )
@@ -1613,9 +1615,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry(
                         "body", builder.stage(builder.sequence(*statements, builder.return_(builder.use("fails"))))
                     ),

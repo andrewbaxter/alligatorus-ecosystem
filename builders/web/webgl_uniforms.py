@@ -1,10 +1,10 @@
 """webgl-uniforms.atz: std140 uniform blocks laid out in memory on the llvm target (an `alloc_dep` block of u32
 cells) and declared in glsl.
 
-`llvm_block {mod, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target code
-`block.<field> = ...` stores a scalar, vector or matrix field, `block.<field>.<i>` is a component's place,
-`block.pointer` the block's address and `block.size` its byte size (for `bufferData`). `glsl_block {mod, name, fields}`
-declares the same block in a shader (std140)."""
+`llvm_block {module, name, fields}` lays the block out and yields the lowering wrapper over the block type: in target
+code `block.<field> = ...` stores a scalar, vector or matrix field, `block.<field>.<i>` is a component's place,
+`block.pointer` the block's address and `block.size` its byte size (for `bufferData`). `glsl_block {module, name,
+fields}` declares the same block in a shader (std140)."""
 
 from .. import target_mb
 from ..core import values
@@ -189,7 +189,7 @@ def module(builder):
         "std140 field",
         builder.record(
             builder.entry("key", builder.module_builder.types_constkey()),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("offset", int_type(builder)),
             builder.entry("kind", string_type(builder)),
             builder.entry("dimension", int_type(builder)),
@@ -200,7 +200,7 @@ def module(builder):
     target_mb.accessor(builder, out, "uniform_field", "kind", string_type(builder))
     for field in ["offset", "dimension"]:
         target_mb.accessor(builder, out, "uniform_field", field, int_type(builder))
-    target_mb.accessor(builder, out, "uniform_field", "ty", eval_type(builder))
+    target_mb.accessor(builder, out, "uniform_field", "type", eval_type(builder))
     target_mb.accessor(builder, out, "uniform_field", "matrix", bool_type(builder))
     target_mb.marker_type(
         builder,
@@ -347,7 +347,7 @@ def module(builder):
                             builder.lower(builder.field(builder.use("glsl"), "desc")),
                             builder.record(
                                 builder.entry("xx", argument(builder, "xx")),
-                                builder.entry("ty", builder.use("field_type")),
+                                builder.entry("type", builder.use("field_type")),
                             ),
                         ),
                     ),
@@ -396,7 +396,7 @@ def module(builder):
                             builder,
                             "uniform_field",
                             builder.entry("key", builder.module_builder.field(builder.use("pair"), builder.number(0))),
-                            builder.entry("ty", builder.use("field_type")),
+                            builder.entry("type", builder.use("field_type")),
                             builder.entry("offset", builder.use("offset")),
                             builder.entry("kind", builder.field(builder.use("description"), "kind")),
                             builder.entry("dimension", builder.use("dimension")),
@@ -855,7 +855,7 @@ def module(builder):
         top,
         "llvm_block",
         builder.record(
-            builder.entry("mod", builder.field(builder.use("llvm"), "mod_t")),
+            builder.entry("module", builder.field(builder.use("llvm"), "mod_t")),
             builder.entry("name", string_type(builder)),
             builder.entry("fields", builder.list_type(pair_type)),
         ),
@@ -875,7 +875,9 @@ def module(builder):
                     builder.entry(
                         "xx",
                         builder.call_method(
-                            builder.call_method(argument(builder, "mod"), "m", builder.tuple()), "xx", builder.tuple()
+                            builder.call_method(argument(builder, "module"), "m", builder.tuple()),
+                            "xx",
+                            builder.tuple(),
                         ),
                     ),
                     builder.entry("fields", argument(builder, "fields")),
@@ -888,11 +890,11 @@ def module(builder):
                     builder.record(
                         builder.entry("name", argument(builder, "name")),
                         builder.entry(
-                            "ty",
+                            "type",
                             builder.call(
                                 builder.lower(builder.field(builder.use("llvm"), "h_array")),
                                 builder.record(
-                                    builder.entry("elem", builder.lower_use("t_u32")),
+                                    builder.entry("element", builder.lower_use("t_u32")),
                                     builder.entry(
                                         "count",
                                         builder.module_builder.operator_div(
@@ -925,7 +927,7 @@ def module(builder):
         top,
         "glsl_block",
         builder.record(
-            builder.entry("mod", builder.field(builder.use("glsl"), "mod_t")),
+            builder.entry("module", builder.field(builder.use("glsl"), "mod_t")),
             builder.entry("name", string_type(builder)),
             builder.entry("fields", builder.list_type(pair_type)),
         ),
@@ -941,7 +943,7 @@ def module(builder):
                 builder.call(
                     builder.lower(builder.field(builder.use("glsl"), "uniform_block_fn")),
                     builder.record(
-                        builder.entry("mod", argument(builder, "mod")),
+                        builder.entry("module", argument(builder, "module")),
                         builder.entry("name", argument(builder, "name")),
                         builder.entry("layout", builder.string("std140")),
                         builder.entry("fields", argument(builder, "fields")),

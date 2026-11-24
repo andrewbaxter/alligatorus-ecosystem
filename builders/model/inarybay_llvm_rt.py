@@ -224,7 +224,7 @@ def types(builder, top):
                             builder.call(
                                 builder.field(builder.use("lib"), "field"),
                                 builder.record(
-                                    entry("key", builder.string("word")), entry("ty", builder.use("type_i64"))
+                                    entry("key", builder.string("word")), entry("type", builder.use("type_i64"))
                                 ),
                             )
                         ),

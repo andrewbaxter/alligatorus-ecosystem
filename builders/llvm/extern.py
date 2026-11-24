@@ -35,7 +35,8 @@ class Extern:
         return builder.call(
             llvm("fn_varargs" if self.variadic else "fn"),
             builder.record(
-                entry("params", builder.tuple(*parameter_types)), entry("ret", builder.use("t_" + self.result))
+                entry("parameters", builder.tuple(*parameter_types)),
+                entry("return_type", builder.use("t_" + self.result)),
             ),
         )
 
@@ -45,7 +46,7 @@ class Extern:
             extern_function,
             builder.record(
                 entry("name", builder.string(self.name)),
-                entry("ty", function_type),
+                entry("type", function_type),
                 entry("libs", builder.tuple(*library_expressions)),
             ),
         )

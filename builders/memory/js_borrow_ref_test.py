@@ -77,11 +77,11 @@ def module(builder, kind):
         (
             "map_new",
             "Map",
-            _def(builder, "ctor", entry("params", builder.tuple()), entry("ret", builder.use("map_type"))),
+            _def(builder, "ctor", entry("parameters", builder.tuple()), entry("return_type", builder.use("map_type"))),
         ),
     ]:
         top.append(
-            builder.let(name, _def(builder, "global_fn", entry("name", builder.string(js_name)), entry("ty", type_)))
+            builder.let(name, _def(builder, "global_fn", entry("name", builder.string(js_name)), entry("type", type_)))
         )
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
     for name, under in [
@@ -159,13 +159,14 @@ def module(builder, kind):
                 _def(
                     builder,
                     "func_fn",
-                    entry("mod", builder.use("js_module")),
+                    entry("module", builder.use("js_module")),
                     entry("name", builder.string(name)),
                     entry(
-                        "params", builder.tuple(*[builder.string(parameter_name) for parameter_name, _ in parameters])
+                        "parameters",
+                        builder.tuple(*[builder.string(parameter_name) for parameter_name, _ in parameters]),
                     ),
                     entry(
-                        "ty",
+                        "type",
                         _fn(
                             builder,
                             [builder.use(parameter_type) for _, parameter_type in parameters],
@@ -246,10 +247,10 @@ def module(builder, kind):
                     _def(
                         builder,
                         "gen_fn",
-                        entry("mod", builder.use("js_module")),
+                        entry("module", builder.use("js_module")),
                         entry("name", builder.string(name)),
-                        entry("params", builder.tuple(builder.string("borrow"), builder.string("replacement"))),
-                        entry("ty", _fn(builder, [builder.use("point_mutable"), builder.use("number")], void)),
+                        entry("parameters", builder.tuple(builder.string("borrow"), builder.string("replacement"))),
+                        entry("type", _fn(builder, [builder.use("point_mutable"), builder.use("number")], void)),
                         entry("loc", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))),
                         entry(
                             "gen",

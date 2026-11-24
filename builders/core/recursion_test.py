@@ -20,8 +20,8 @@ def module(builder):
                     builder.field(llvm, "func_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
-                        builder.entry("params", builder.tuple(builder.string("number"))),
-                        builder.entry("ty", builder.use("i32_function_type")),
+                        builder.entry("parameters", builder.tuple(builder.string("number"))),
+                        builder.entry("type", builder.use("i32_function_type")),
                     ),
                 ),
             )

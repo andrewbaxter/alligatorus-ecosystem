@@ -374,8 +374,8 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("lib"), "fn"),
                     builder.record(
-                        entry("params", builder.tuple(*[builder.use("usize") for _ in range(count)])),
-                        entry("ret", builder.use("usize")),
+                        entry("parameters", builder.tuple(*[builder.use("usize") for _ in range(count)])),
+                        entry("return_type", builder.use("usize")),
                     ),
                 ),
             )

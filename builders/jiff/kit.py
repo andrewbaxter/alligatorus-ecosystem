@@ -33,7 +33,7 @@ def function_type(builder, library, parameter_types, return_type):
     `fn` (llvm `library`, js `js`)."""
     return builder.call(
         builder.field(builder.use(library), "fn"),
-        builder.record(entry("params", builder.tuple(*parameter_types)), entry("ret", return_type)),
+        builder.record(entry("parameters", builder.tuple(*parameter_types)), entry("return_type", return_type)),
     )
 
 

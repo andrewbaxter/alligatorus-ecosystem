@@ -12,7 +12,7 @@ from collections import namedtuple
 from . import keys
 
 # `library_file`: the target module's file; `module_binding`: its module value's binding; `entry(builder, fields)`: the
-# entry function's definition from its record fields (`mod`, `params`, `ty`, `body`), `entry_return` its return
+# entry function's definition from its record fields (`module`, `parameters`, `type`, `body`), `entry_return` its return
 # primitive; `primitives`: every primitive the kit binds; `libraries`: the module file of each declaration kind a
 # library provides (`option`, `union`, `interface`); `fail(builder, body, index)`: the
 # failure report; `exit_ok(builder, body)`: the entry's last statements; `imports(builder, top)`: module-level imports
@@ -194,7 +194,9 @@ def _declaration(builder, native, out, declaration, declarations, body):
 def _function_type(builder, parameters, return_type):
     return builder.call(
         builder.field(builder.use("library"), "fn"),
-        builder.record(builder.entry("params", builder.tuple(*parameters)), builder.entry("ret", return_type)),
+        builder.record(
+            builder.entry("parameters", builder.tuple(*parameters)), builder.entry("return_type", return_type)
+        ),
     )
 
 
@@ -237,8 +239,8 @@ def _implementations_top(builder, top, declarations, body):
                     builder,
                     "declare",
                     builder.entry("name", builder.string(key + "_new")),
-                    builder.entry("params", builder.tuple(builder.string("inner"))),
-                    builder.entry("ty", builder.use("function_type_new_" + key)),
+                    builder.entry("parameters", builder.tuple(builder.string("inner"))),
+                    builder.entry("type", builder.use("function_type_new_" + key)),
                 ),
             )
         )
@@ -266,8 +268,8 @@ def _implementations_top(builder, top, declarations, body):
                         builder,
                         "declare",
                         builder.entry("name", builder.string(key + "_" + name)),
-                        builder.entry("params", builder.tuple(builder.string("self"))),
-                        builder.entry("ty", builder.use("function_type_" + key + "_" + name)),
+                        builder.entry("parameters", builder.tuple(builder.string("self"))),
+                        builder.entry("type", builder.use("function_type_" + key + "_" + name)),
                     ),
                 )
             )
@@ -394,9 +396,9 @@ def program(native, builder, matrix_file, declarations, functions, statements):
                     builder.record(
                         builder.entry("name", builder.string(function.key)),
                         builder.entry(
-                            "params", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
+                            "parameters", builder.tuple(*[builder.string(name) for name, _ in function.parameters])
                         ),
-                        builder.entry("ty", builder.use("function_type_" + function.key)),
+                        builder.entry("type", builder.use("function_type_" + function.key)),
                     ),
                 ),
             )
@@ -421,9 +423,9 @@ def program(native, builder, matrix_file, declarations, functions, statements):
         native.entry(
             builder,
             [
-                builder.entry("mod", builder.use(native.module_binding)),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use("entry_function_type")),
+                builder.entry("module", builder.use(native.module_binding)),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", builder.use("entry_function_type")),
                 builder.entry(
                     "body", builder.stage(builder.sequence(*statements(body), *native.exit_ok(builder, body)))
                 ),

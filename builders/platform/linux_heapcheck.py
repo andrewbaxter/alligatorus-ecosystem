@@ -45,7 +45,7 @@ def module(builder, triple):
         builder.call(
             heap_check.llvm("array"),
             builder.record(
-                builder.entry("elem", builder.use("t_i64")), builder.entry("count", builder.number(MUTEX_WORDS))
+                builder.entry("element", builder.use("t_i64")), builder.entry("count", builder.number(MUTEX_WORDS))
             ),
         ),
     )

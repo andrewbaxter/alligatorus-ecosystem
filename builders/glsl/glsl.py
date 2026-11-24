@@ -254,7 +254,7 @@ def _glsl_value_new(builder, type_, expression):
     return construct(
         builder,
         "glsl_value",
-        builder.entry("ty", type_),
+        builder.entry("type", type_),
         builder.entry("expr", expression),
         builder.entry("temp", builder.boolean(False)),
     )
@@ -265,7 +265,7 @@ def _glsl_value_temporary(builder, type_, name):
     return construct(
         builder,
         "glsl_value",
-        builder.entry("ty", type_),
+        builder.entry("type", type_),
         builder.entry("expr", name),
         builder.entry("temp", builder.boolean(True)),
     )
@@ -299,7 +299,7 @@ def _operand(builder, xx_, loc_, type_, code_value):
         "host_operand",
         builder.entry("xx", xx_),
         builder.entry("loc", loc_),
-        builder.entry("ty", type_),
+        builder.entry("type", type_),
         builder.entry("cv", code_value),
     )
 
@@ -325,7 +325,7 @@ def _ir_of(builder, module_, type_):
 
 
 def _description_of(builder, xx_, type_):
-    return host_call_record(builder, "host_description", builder.entry("xx", xx_), builder.entry("ty", type_))
+    return host_call_record(builder, "host_description", builder.entry("xx", xx_), builder.entry("type", type_))
 
 
 def _type_of(builder, description):
@@ -360,7 +360,7 @@ def _unary(builder, operator_text):
         builder,
         "host_unary_operator",
         operator_text,
-        builder.entry("ty", outer(builder)),
+        builder.entry("type", outer(builder)),
         builder.entry("operand", argument(builder, "base")),
     )
 
@@ -533,9 +533,9 @@ def _define_arithmetic(builder, out):
                 host_call_record(
                     builder,
                     "host_statement",
-                    builder.entry("mod", argument(builder, "mod")),
+                    builder.entry("module", argument(builder, "module")),
                     builder.entry("out", builder.use("out")),
-                    builder.entry("ty", builder.use("result_type")),
+                    builder.entry("type", builder.use("result_type")),
                     builder.entry(
                         "expr",
                         builder.concatenate(
@@ -579,9 +579,9 @@ def _define_arithmetic(builder, out):
                     host_call_record(
                         builder,
                         "host_statement",
-                        builder.entry("mod", argument(builder, "mod")),
+                        builder.entry("module", argument(builder, "module")),
                         builder.entry("out", builder.use("out")),
-                        builder.entry("ty", argument(builder, "self")),
+                        builder.entry("type", argument(builder, "self")),
                         builder.entry(
                             "expr",
                             builder.concatenate(
@@ -595,7 +595,7 @@ def _define_arithmetic(builder, out):
                     ),
                 ),
             ),
-            builder.let("result", _fresh(builder, argument(builder, "mod"))),
+            builder.let("result", _fresh(builder, argument(builder, "module"))),
             push(
                 builder,
                 builder.use("out"),
@@ -676,9 +676,9 @@ def _define_arithmetic(builder, out):
                 host_call_record(
                     builder,
                     "host_statement",
-                    builder.entry("mod", argument(builder, "mod")),
+                    builder.entry("module", argument(builder, "module")),
                     builder.entry("out", builder.use("out")),
-                    builder.entry("ty", argument(builder, "self")),
+                    builder.entry("type", argument(builder, "self")),
                     builder.entry(
                         "expr",
                         builder.concatenate(
@@ -719,9 +719,11 @@ def _define_arithmetic(builder, out):
                 host_call_record(
                     builder,
                     "host_statement",
-                    builder.entry("mod", argument(builder, "mod")),
+                    builder.entry("module", argument(builder, "module")),
                     builder.entry("out", builder.use("out")),
-                    builder.entry("ty", builder.module_builder.as_(_scalar_type(builder, "bool"), eval_type(builder))),
+                    builder.entry(
+                        "type", builder.module_builder.as_(_scalar_type(builder, "bool"), eval_type(builder))
+                    ),
                     builder.entry(
                         "expr",
                         builder.concatenate(
@@ -745,16 +747,16 @@ def _define_arithmetic(builder, out):
             builder.let("out", instructions_new(builder)),
             builder.let(
                 "operand_value",
-                _operand(builder, xx(builder), loc(builder), argument(builder, "ty"), argument(builder, "operand")),
+                _operand(builder, xx(builder), loc(builder), argument(builder, "type"), argument(builder, "operand")),
             ),
             _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("operand_value"))),
             builder.return_(
                 host_call_record(
                     builder,
                     "host_statement",
-                    builder.entry("mod", argument(builder, "mod")),
+                    builder.entry("module", argument(builder, "module")),
                     builder.entry("out", builder.use("out")),
-                    builder.entry("ty", argument(builder, "ty")),
+                    builder.entry("type", argument(builder, "type")),
                     builder.entry(
                         "expr",
                         builder.concatenate(
@@ -771,9 +773,9 @@ def _define_arithmetic(builder, out):
         "host_construct",
         body(
             builder,
-            builder.let("mod", argument(builder, "mod")),
-            builder.let("type_description", _description_of(builder, xx(builder), argument(builder, "ty"))),
-            builder.let("elems", _elements(builder, argument(builder, "argument"))),
+            builder.let("module", argument(builder, "module")),
+            builder.let("type_description", _description_of(builder, xx(builder), argument(builder, "type"))),
+            builder.let("elements", _elements(builder, argument(builder, "argument"))),
             builder.let("out", instructions_new(builder)),
             # the tuple's own code first (a literal's parts arrive code-free, their code hoisted into the literal's)
             _append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
@@ -792,7 +794,7 @@ def _define_arithmetic(builder, out):
             builder.let("convert_index", builder.record(builder.entry("value", builder.int_of(0)))),
             # Every argument checked and converted first; its errors, and the others', thrown together.
             builder.foreach(
-                builder.use("elems"),
+                builder.use("elements"),
                 "element",
                 builder.sequence(
                     builder.if_else(
@@ -872,7 +874,7 @@ def _define_arithmetic(builder, out):
                                             loc(builder),
                                             builder.concatenate(
                                                 builder.string("glsl: "),
-                                                type_description(builder, argument(builder, "ty")),
+                                                type_description(builder, argument(builder, "type")),
                                                 builder.string(" constructs from "),
                                                 builder.field(builder.use("type_description"), "kind"),
                                                 builder.string(" components, not "),
@@ -906,7 +908,7 @@ def _define_arithmetic(builder, out):
             fail_if_any(builder, builder.use("__error_collector")),
             builder.let("gather_index", builder.record(builder.entry("value", builder.int_of(0)))),
             builder.foreach(
-                builder.use("elems"),
+                builder.use("elements"),
                 "_",
                 builder.sequence(
                     builder.let("index_key", to_string(builder, builder.field(builder.use("gather_index"), "value"))),
@@ -944,7 +946,7 @@ def _define_arithmetic(builder, out):
                                 builder,
                                 "host_components",
                                 builder.entry("xx", xx(builder)),
-                                builder.entry("ty", builder.use("element_type")),
+                                builder.entry("type", builder.use("element_type")),
                             ),
                         ),
                     ),
@@ -958,7 +960,7 @@ def _define_arithmetic(builder, out):
                     builder,
                     "host_components",
                     builder.entry("xx", xx(builder)),
-                    builder.entry("ty", argument(builder, "ty")),
+                    builder.entry("type", argument(builder, "type")),
                 ),
             ),
             builder.let("count", builder.field(builder.use("state"), "count")),
@@ -990,7 +992,7 @@ def _define_arithmetic(builder, out):
                     loc(builder),
                     builder.concatenate(
                         builder.string("glsl: "),
-                        type_description(builder, argument(builder, "ty")),
+                        type_description(builder, argument(builder, "type")),
                         builder.string(" constructor needs "),
                         to_string(builder, builder.use("want")),
                         builder.string(" components but got "),
@@ -1002,13 +1004,13 @@ def _define_arithmetic(builder, out):
                 host_call_record(
                     builder,
                     "host_statement",
-                    builder.entry("mod", builder.use("mod")),
+                    builder.entry("module", builder.use("module")),
                     builder.entry("out", builder.use("out")),
-                    builder.entry("ty", argument(builder, "ty")),
+                    builder.entry("type", argument(builder, "type")),
                     builder.entry(
                         "expr",
                         builder.concatenate(
-                            _ir_of(builder, builder.use("mod"), argument(builder, "ty")),
+                            _ir_of(builder, builder.use("module"), argument(builder, "type")),
                             builder.string("("),
                             builder.join(builder.use("expressions"), ", "),
                             builder.string(")"),
@@ -1046,7 +1048,7 @@ def _bind_implementation(builder, out, object_name):
             _glsl_value_expression(builder, value),
         ),
         lambda name: construct(
-            builder, "glsl_binding", builder.entry("ty", outer(builder)), builder.entry("name", name)
+            builder, "glsl_binding", builder.entry("type", outer(builder)), builder.entry("name", name)
         ),
     )
 
@@ -1116,7 +1118,7 @@ def _construct(builder, code_value):
         builder,
         "host_construct",
         _current_module(builder),
-        builder.entry("ty", outer(builder)),
+        builder.entry("type", outer(builder)),
         builder.entry("argument", code_value),
     )
 
@@ -1266,9 +1268,9 @@ def _conversion_methods(builder, out):
                                 host_call_record(
                                     builder,
                                     "host_statement",
-                                    builder.entry("mod", _current_module(builder)),
+                                    builder.entry("module", _current_module(builder)),
                                     builder.entry("out", builder.use("out")),
-                                    builder.entry("ty", target_type),
+                                    builder.entry("type", target_type),
                                     builder.entry(
                                         "expr",
                                         builder.concatenate(
@@ -1748,7 +1750,7 @@ def _define_types(builder, out):
                         "host_unsigned_shift_right",
                         builder.entry("xx", xx(builder)),
                         builder.entry("loc", loc(builder)),
-                        builder.entry("mod", _current_module(builder)),
+                        builder.entry("module", _current_module(builder)),
                         builder.entry("self", outer(builder)),
                         builder.entry("left", argument(builder, "base")),
                         builder.entry("right", argument(builder, "reference")),
@@ -2119,7 +2121,7 @@ def _struct_record(builder, out):
     """`type_struct`'s record view: its field types by key, and the fields of a value (code-less reads of its
     members)."""
     keys = inner_field(builder, "keys")
-    elements = inner_field(builder, "elems")
+    elements = inner_field(builder, "elements")
     out.append(
         builder.implement_interface(
             builder.use("type_struct"),
@@ -2226,7 +2228,7 @@ def _define_struct(builder, out):
                                 target_mb.member_type(
                                     builder,
                                     inner_field(builder, "keys"),
-                                    inner_field(builder, "elems"),
+                                    inner_field(builder, "elements"),
                                     builder.field(builder.use("entry"), "key"),
                                 ),
                                 "is_some",
@@ -2251,7 +2253,7 @@ def _define_struct(builder, out):
                 is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("mod", _current_module(builder)),
+            builder.let("module", _current_module(builder)),
             builder.let(
                 "record_fields",
                 target_mb.composite_parts(builder, argument(builder, "cv"), "record"),
@@ -2267,7 +2269,7 @@ def _define_struct(builder, out):
                 lambda part: target_mb.zip_lists(
                     builder,
                     inner_field(builder, "keys"),
-                    inner_field(builder, "elems"),
+                    inner_field(builder, "elements"),
                     "field_key",
                     "field_type",
                     eval_type(builder),
@@ -2305,13 +2307,13 @@ def _define_struct(builder, out):
                     host_call_record(
                         builder,
                         "host_statement",
-                        builder.entry("mod", builder.use("mod")),
+                        builder.entry("module", builder.use("module")),
                         builder.entry("out", builder.use("out")),
-                        builder.entry("ty", outer(builder)),
+                        builder.entry("type", outer(builder)),
                         builder.entry(
                             "expr",
                             builder.concatenate(
-                                _ir_of(builder, builder.use("mod"), outer(builder)),
+                                _ir_of(builder, builder.use("module"), outer(builder)),
                                 builder.string("("),
                                 builder.join(builder.use("expressions"), ", "),
                                 builder.string(")"),
@@ -2356,7 +2358,7 @@ def _define_struct(builder, out):
             builder.entry("id", inner_field(builder, "id")),
             builder.entry("name", inner_field(builder, "name")),
             builder.entry("keys", inner_field(builder, "keys")),
-            builder.entry("elems", inner_field(builder, "elems")),
+            builder.entry("elements", inner_field(builder, "elements")),
         )
     )
     _bind_implementation(builder, out, "type_struct")
@@ -2397,7 +2399,7 @@ def _define_struct(builder, out):
                                 target_mb.member_type(
                                     builder,
                                     inner_field(builder, "keys"),
-                                    inner_field(builder, "elems"),
+                                    inner_field(builder, "elements"),
                                     builder.use("key"),
                                 ),
                             ),
@@ -2468,11 +2470,11 @@ def _define_references(builder, out):
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "ret"),
+                        inner_field(builder, "return_type"),
                         lowered_interface_call_no_argument(
                             builder,
                             "aspect_function_type",
-                            "ret",
+                            "return_type",
                             aspect_of(builder, xx(builder), argument(builder, "other"), "aspect_function_type"),
                         ),
                     )
@@ -2485,7 +2487,7 @@ def _define_references(builder, out):
                 lowered_interface_call_no_argument(
                     builder,
                     "aspect_function_type",
-                    "params",
+                    "parameters",
                     aspect_of(builder, xx(builder), argument(builder, "other"), "aspect_function_type"),
                 ),
                 "parameter",
@@ -2506,7 +2508,7 @@ def _define_references(builder, out):
                 builder.record(builder.entry("index", builder.int_of(0)), builder.entry("same", builder.int_of(1))),
             ),
             builder.foreach(
-                inner_field(builder, "params"),
+                inner_field(builder, "parameters"),
                 "parameter",
                 builder.sequence(
                     builder.if_only(
@@ -2555,8 +2557,8 @@ def _define_references(builder, out):
         builder.implement_interface(
             builder.use("type_function"),
             object_type(builder, "aspect_function_type"),
-            builder.entry("params", inner_field(builder, "params")),
-            builder.entry("ret", inner_field(builder, "ret")),
+            builder.entry("parameters", inner_field(builder, "parameters")),
+            builder.entry("return_type", inner_field(builder, "return_type")),
         )
     )
     out.append(
@@ -2593,11 +2595,11 @@ def _define_references(builder, out):
                         "__call_arguments",
                         builder.sequence(
                             count_let(builder, "parameter_count"),
-                            count_loop(builder, "parameter_count", inner_field(builder, "params")),
+                            count_loop(builder, "parameter_count", inner_field(builder, "parameters")),
                             # one parameter takes the argument itself (a tuple-viewed value too); more take its
                             # elements
                             builder.let(
-                                "elems",
+                                "elements",
                                 builder.if_else(
                                     builder.equal(
                                         builder.field(builder.use("parameter_count"), "value"), number(builder, 1)
@@ -2634,7 +2636,7 @@ def _define_references(builder, out):
                                 ),
                             ),
                             count_let(builder, "element_count"),
-                            count_loop(builder, "element_count", builder.use("elems")),
+                            count_loop(builder, "element_count", builder.use("elements")),
                             builder.if_only(
                                 builder.not_(
                                     builder.equal(
@@ -2656,7 +2658,7 @@ def _define_references(builder, out):
                             builder.let("parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
                             builder.let("parameter_index", builder.record(builder.entry("value", builder.int_of(0)))),
                             builder.foreach(
-                                inner_field(builder, "params"),
+                                inner_field(builder, "parameters"),
                                 "parameter",
                                 builder.sequence(
                                     builder.call_method(
@@ -2672,7 +2674,7 @@ def _define_references(builder, out):
                             ),
                             builder.let("index", builder.record(builder.entry("value", builder.int_of(0)))),
                             builder.foreach(
-                                builder.use("elems"),
+                                builder.use("elements"),
                                 "element",
                                 builder.sequence(
                                     builder.module_builder.labeled(
@@ -2729,7 +2731,7 @@ def _define_references(builder, out):
                         ),
                     ),
                     builder.if_only(
-                        has_aspect(builder, xx(builder), inner_field(builder, "ret"), "aspect_void"),
+                        has_aspect(builder, xx(builder), inner_field(builder, "return_type"), "aspect_void"),
                         builder.sequence(
                             push(
                                 builder,
@@ -2752,9 +2754,9 @@ def _define_references(builder, out):
                             host_call_record(
                                 builder,
                                 "host_statement",
-                                builder.entry("mod", _current_module(builder)),
+                                builder.entry("module", _current_module(builder)),
                                 builder.entry("out", builder.use("out")),
-                                builder.entry("ty", inner_field(builder, "ret")),
+                                builder.entry("type", inner_field(builder, "return_type")),
                                 builder.entry("expr", builder.use("call")),
                             ),
                         )
@@ -3105,7 +3107,7 @@ def _define_references(builder, out):
                                         builder,
                                         builder.call_method(
                                             builder.field(builder.use("found_field"), "value", "member"),
-                                            "ty",
+                                            "type",
                                             builder.tuple(),
                                         ),
                                         builder.concatenate(
@@ -3212,7 +3214,7 @@ def _define_module(builder, out):
                 return_method(
                     builder,
                     host_call_record(
-                        builder, "host_ir", builder.entry("xx", context), builder.entry("ty", builder.use("arg"))
+                        builder, "host_ir", builder.entry("xx", context), builder.entry("type", builder.use("arg"))
                     ),
                 ),
             ),
@@ -3226,7 +3228,7 @@ def _define_module(builder, out):
                         target_mb.zip_lists(
                             builder,
                             aspect_call(builder, context, builder.use("arg"), "aspect_struct", "keys"),
-                            aspect_call(builder, context, builder.use("arg"), "aspect_struct", "elems"),
+                            aspect_call(builder, context, builder.use("arg"), "aspect_struct", "elements"),
                             "field_key",
                             "field_type",
                             eval_type(builder),
@@ -3400,7 +3402,7 @@ def _define_module(builder, out):
                             _ir_of(
                                 builder,
                                 outer(builder),
-                                builder.call_method(builder.use("field"), "ty", builder.tuple()),
+                                builder.call_method(builder.use("field"), "type", builder.tuple()),
                             ),
                             builder.string(" f"),
                             to_string(builder, builder.field(builder.use("field_index"), "value")),
@@ -3426,8 +3428,8 @@ def _define_module(builder, out):
         "function",
         builder.record(
             builder.entry("name", string_type(builder)),
-            builder.entry("params", builder.list_type(string_type(builder))),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("parameters", builder.list_type(string_type(builder))),
+            builder.entry("type", eval_type(builder)),
             builder.entry("body", builder.module_builder.types_expr()),
             builder.entry("public", bool_type(builder)),
         ),
@@ -3450,21 +3452,25 @@ def _define_module(builder, out):
                 aspect_call(
                     builder,
                     inner_field(builder, "xx", "value"),
-                    argument(builder, "ty"),
+                    argument(builder, "type"),
                     "aspect_function_type",
-                    "params",
+                    "parameters",
                 ),
             ),
             builder.let(
                 "return_type",
                 aspect_call(
-                    builder, inner_field(builder, "xx", "value"), argument(builder, "ty"), "aspect_function_type", "ret"
+                    builder,
+                    inner_field(builder, "xx", "value"),
+                    argument(builder, "type"),
+                    "aspect_function_type",
+                    "return_type",
                 ),
             ),
             builder.let("parameter_names", builder.map_new(string_type(builder), string_type(builder))),
             builder.let("name_index", builder.record(builder.entry("i", builder.int_of(0)))),
             builder.foreach(
-                argument(builder, "params"),
+                argument(builder, "parameters"),
                 "parameter_name",
                 builder.sequence(
                     builder.call_method(
@@ -3525,7 +3531,7 @@ def _define_module(builder, out):
                             construct(
                                 builder,
                                 "glsl_binding",
-                                builder.entry("ty", builder.use("parameter_type")),
+                                builder.entry("type", builder.use("parameter_type")),
                                 builder.entry("name", builder.use("parameter_symbol")),
                             ),
                         ),
@@ -3547,7 +3553,7 @@ def _define_module(builder, out):
                     ),
                 ),
             ),
-            builder.let("target", construct(builder, "glsl_target", builder.entry("mod", outer(builder)))),
+            builder.let("target", construct(builder, "glsl_target", builder.entry("module", outer(builder)))),
             builder.let(
                 "context",
                 builder.call(
@@ -3662,9 +3668,9 @@ def _define_module(builder, out):
                 host_call_record(
                     builder,
                     "host_resolve",
-                    builder.entry("mod", outer(builder)),
+                    builder.entry("module", outer(builder)),
                     builder.entry("instructions", builder.use("body_instructions")),
-                    builder.entry("params", builder.use("parameter_declarations")),
+                    builder.entry("parameters", builder.use("parameter_declarations")),
                     builder.entry(
                         "end",
                         builder.if_else(
@@ -3792,12 +3798,12 @@ def _if_branch_statements(builder, code_value_variable, collector, label):
                         statement_instruction_writes(
                             builder,
                             builder.concatenate(
-                                builder.field(builder.use("arms_state"), "res"),
+                                builder.field(builder.use("arms_state"), "result"),
                                 builder.string(" = "),
                                 _glsl_value_expression(builder, builder.use("branch_value")),
                                 builder.string(";"),
                             ),
-                            builder.list_new(string_type(builder), builder.field(builder.use("arms_state"), "res")),
+                            builder.list_new(string_type(builder), builder.field(builder.use("arms_state"), "result")),
                         ),
                     ),
                 ],
@@ -3877,7 +3883,9 @@ def _define_target(builder, out):
                             lowered_object_type(builder, "glsl_instruction"),
                             exit_instruction(
                                 builder,
-                                builder.call_method(inner_field(builder, "mod"), "label_of", argument(builder, "dest")),
+                                builder.call_method(
+                                    inner_field(builder, "module"), "label_of", argument(builder, "dest")
+                                ),
                                 builder.option_none(string_type(builder)),
                             ),
                         ),
@@ -3890,7 +3898,8 @@ def _define_target(builder, out):
                 body(
                     builder,
                     builder.let(
-                        "label", builder.call_method(inner_field(builder, "mod"), "label_of", argument(builder, "dest"))
+                        "label",
+                        builder.call_method(inner_field(builder, "module"), "label_of", argument(builder, "dest")),
                     ),
                     builder.let(
                         "code",
@@ -3910,7 +3919,9 @@ def _define_target(builder, out):
                                             builder.option_some(
                                                 string_type(builder),
                                                 _ir_of(
-                                                    builder, inner_field(builder, "mod"), builder.use("argument_type")
+                                                    builder,
+                                                    inner_field(builder, "module"),
+                                                    builder.use("argument_type"),
                                                 ),
                                             ),
                                         ),
@@ -3990,7 +4001,7 @@ def _define_target(builder, out):
                         builder.use("out"),
                         exit_instruction(
                             builder,
-                            builder.call_method(inner_field(builder, "mod"), "label_of", argument(builder, "dest")),
+                            builder.call_method(inner_field(builder, "module"), "label_of", argument(builder, "dest")),
                             builder.if_else(
                                 builder.field(argument(builder, "argument"), "is_some"),
                                 builder.option_some(
@@ -4041,9 +4052,9 @@ def _define_target(builder, out):
                 "if",
                 body(
                     builder,
-                    builder.let("mod", _current_module(builder)),
+                    builder.let("module", _current_module(builder)),
                     builder.let("out", instructions_new(builder)),
-                    target_mb.arms_state(builder, builder.entry("res", _fresh(builder, builder.use("mod")))),
+                    target_mb.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
                     count_let(builder, "condition_count"),
                     count_loop(builder, "condition_count", argument(builder, "conditions")),
                     builder.let("condition_index", builder.record(builder.entry("value", builder.int_of(0)))),
@@ -4142,9 +4153,11 @@ def _define_target(builder, out):
                         declaration_instruction(
                             builder,
                             _ir_of(
-                                builder, builder.use("mod"), builder.field(builder.use("arms_state"), "type", "value")
+                                builder,
+                                builder.use("module"),
+                                builder.field(builder.use("arms_state"), "type", "value"),
                             ),
-                            builder.field(builder.use("arms_state"), "res"),
+                            builder.field(builder.use("arms_state"), "result"),
                         ),
                     ),
                     builder.foreach(
@@ -4159,7 +4172,7 @@ def _define_target(builder, out):
                                 _glsl_value_temporary(
                                     builder,
                                     builder.field(builder.use("arms_state"), "type", "value"),
-                                    builder.field(builder.use("arms_state"), "res"),
+                                    builder.field(builder.use("arms_state"), "result"),
                                 ),
                             ),
                         )
@@ -4457,7 +4470,7 @@ def _define_hooks(builder, out):
                                                                 "value",
                                                             ),
                                                         ),
-                                                        builder.entry("ty", builder.use("field_type")),
+                                                        builder.entry("type", builder.use("field_type")),
                                                     ),
                                                 ),
                                             ),
@@ -4489,20 +4502,22 @@ def _definition_functions(builder, out):
         return target_mb.lower_wrapper(builder, construct(builder, object_name, *fields))
 
     def module_context():
-        return builder.call_method(argument(builder, "mod"), "xx", builder.tuple())
+        return builder.call_method(argument(builder, "module"), "xx", builder.tuple())
 
     def variable_ok(sampler):
         ok = or_bool(
             builder,
-            has_aspect(builder, builder.use("context"), argument(builder, "ty"), "aspect_scalar"),
+            has_aspect(builder, builder.use("context"), argument(builder, "type"), "aspect_scalar"),
             or_bool(
                 builder,
-                has_aspect(builder, builder.use("context"), argument(builder, "ty"), "aspect_vector"),
-                has_aspect(builder, builder.use("context"), argument(builder, "ty"), "aspect_matrix"),
+                has_aspect(builder, builder.use("context"), argument(builder, "type"), "aspect_vector"),
+                has_aspect(builder, builder.use("context"), argument(builder, "type"), "aspect_matrix"),
             ),
         )
         return (
-            or_bool(builder, ok, has_aspect(builder, builder.use("context"), argument(builder, "ty"), "aspect_sampler"))
+            or_bool(
+                builder, ok, has_aspect(builder, builder.use("context"), argument(builder, "type"), "aspect_sampler")
+            )
             if sampler
             else ok
         )
@@ -4564,9 +4579,9 @@ def _definition_functions(builder, out):
             out,
             "core_" + kind,
             builder.record(
-                builder.entry("mod", _glsl_module_type(builder)),
+                builder.entry("module", _glsl_module_type(builder)),
                 builder.entry("name", string_type(builder)),
-                builder.entry("ty", eval_type(builder)),
+                builder.entry("type", eval_type(builder)),
             ),
             builder.module_builder.eval_value(),
         )
@@ -4582,19 +4597,19 @@ def _definition_functions(builder, out):
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("glsl: a variable cannot have type "),
-                            type_description(builder, argument(builder, "ty")),
+                            type_description(builder, argument(builder, "type")),
                         )
                     ),
                 ),
                 builder.call_method(
-                    argument(builder, "mod"),
+                    argument(builder, "module"),
                     "declare",
                     builder.record(
                         builder.entry(
                             "text",
                             builder.concatenate(
                                 builder.string(prefix),
-                                _ir_of(builder, argument(builder, "mod"), argument(builder, "ty")),
+                                _ir_of(builder, argument(builder, "module"), argument(builder, "type")),
                                 builder.string(" "),
                                 argument(builder, "name"),
                                 builder.string(";"),
@@ -4607,7 +4622,7 @@ def _definition_functions(builder, out):
                     wrap(
                         "type_global",
                         builder.entry("name", argument(builder, "name")),
-                        builder.entry("base", argument(builder, "ty")),
+                        builder.entry("base", argument(builder, "type")),
                     )
                 ),
             ),
@@ -4617,7 +4632,7 @@ def _definition_functions(builder, out):
         out,
         "core_uniform_block_fn",
         builder.record(
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("layout", string_type(builder)),
             builder.entry("fields", builder.list_type(pair_type)),
@@ -4667,7 +4682,7 @@ def _definition_functions(builder, out):
                             builder,
                             "glsl_block_field",
                             builder.entry("key", builder.module_builder.field(builder.use("pair"), builder.number(0))),
-                            builder.entry("ty", builder.use("field_type")),
+                            builder.entry("type", builder.use("field_type")),
                         ),
                     ),
                 ),
@@ -4675,7 +4690,7 @@ def _definition_functions(builder, out):
             builder.let(
                 "ref",
                 builder.call_method(
-                    argument(builder, "mod"),
+                    argument(builder, "module"),
                     "block",
                     builder.record(
                         builder.entry("name", argument(builder, "name")),
@@ -4700,10 +4715,10 @@ def _definition_functions(builder, out):
             out,
             "core_" + kind,
             builder.record(
-                builder.entry("mod", _glsl_module_type(builder)),
+                builder.entry("module", _glsl_module_type(builder)),
                 builder.entry("name", string_type(builder)),
-                builder.entry("params", builder.list_type(string_type(builder))),
-                builder.entry("ty", eval_type(builder)),
+                builder.entry("parameters", builder.list_type(string_type(builder))),
+                builder.entry("type", eval_type(builder)),
                 builder.entry("body", builder.module_builder.types_expr()),
             ),
             builder.module_builder.eval_value(),
@@ -4718,23 +4733,23 @@ def _definition_functions(builder, out):
                 builder.let("context", module_context()),
                 builder.if_only(
                     builder.not_(
-                        has_aspect(builder, builder.use("context"), argument(builder, "ty"), "aspect_function_type")
+                        has_aspect(builder, builder.use("context"), argument(builder, "type"), "aspect_function_type")
                     ),
                     builder.module_builder.panic(
                         builder.concatenate(
-                            builder.string("glsl ty must be a function type, not "),
-                            type_description(builder, argument(builder, "ty")),
+                            builder.string("glsl type must be a function type, not "),
+                            type_description(builder, argument(builder, "type")),
                         )
                     ),
                 ),
                 count_let(builder, "name_count"),
-                count_loop(builder, "name_count", argument(builder, "params")),
+                count_loop(builder, "name_count", argument(builder, "parameters")),
                 count_let(builder, "type_count"),
                 count_loop(
                     builder,
                     "type_count",
                     aspect_call(
-                        builder, builder.use("context"), argument(builder, "ty"), "aspect_function_type", "params"
+                        builder, builder.use("context"), argument(builder, "type"), "aspect_function_type", "parameters"
                     ),
                 ),
                 builder.if_only(
@@ -4759,12 +4774,12 @@ def _definition_functions(builder, out):
                     target_mb.module_must(
                         builder,
                         builder.call_method(
-                            argument(builder, "mod"),
+                            argument(builder, "module"),
                             "function",
                             builder.record(
                                 builder.entry("name", argument(builder, "name")),
-                                builder.entry("params", argument(builder, "params")),
-                                builder.entry("ty", argument(builder, "ty")),
+                                builder.entry("parameters", argument(builder, "parameters")),
+                                builder.entry("type", argument(builder, "type")),
                                 builder.entry("body", argument(builder, "body")),
                                 builder.entry("public", builder.boolean(public)),
                             ),
@@ -4775,7 +4790,7 @@ def _definition_functions(builder, out):
                     wrap(
                         "type_global",
                         builder.entry("name", builder.use("symbol")),
-                        builder.entry("base", argument(builder, "ty")),
+                        builder.entry("base", argument(builder, "type")),
                     )
                 ),
             ),
@@ -4789,13 +4804,13 @@ def _declaration_functions(builder, out):
     pair_type = builder.module_builder.tuple_of(builder.module_builder.types_constkey(), eval_type(builder))
     for kind, fields in [
         ("gl_fn", [("name", string_type(builder))]),
-        ("in_fn", [("mod", module_type), ("name", string_type(builder)), ("ty", eval_type(builder))]),
-        ("out_fn", [("mod", module_type), ("name", string_type(builder)), ("ty", eval_type(builder))]),
-        ("uniform_fn", [("mod", module_type), ("name", string_type(builder)), ("ty", eval_type(builder))]),
+        ("in_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
+        ("out_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
+        ("uniform_fn", [("module", module_type), ("name", string_type(builder)), ("type", eval_type(builder))]),
         (
             "uniform_block_fn",
             [
-                ("mod", module_type),
+                ("module", module_type),
                 ("name", string_type(builder)),
                 ("layout", string_type(builder)),
                 ("fields", builder.list_type(pair_type)),
@@ -4804,20 +4819,20 @@ def _declaration_functions(builder, out):
         (
             "func_fn",
             [
-                ("mod", module_type),
+                ("module", module_type),
                 ("name", string_type(builder)),
-                ("params", builder.list_type(string_type(builder))),
-                ("ty", eval_type(builder)),
+                ("parameters", builder.list_type(string_type(builder))),
+                ("type", eval_type(builder)),
                 ("body", builder.module_builder.types_expr()),
             ],
         ),
         (
             "export_fn",
             [
-                ("mod", module_type),
+                ("module", module_type),
                 ("name", string_type(builder)),
-                ("params", builder.list_type(string_type(builder))),
-                ("ty", eval_type(builder)),
+                ("parameters", builder.list_type(string_type(builder))),
+                ("type", eval_type(builder)),
                 ("body", builder.module_builder.types_expr()),
             ],
         ),
@@ -4838,7 +4853,7 @@ def _declaration_functions(builder, out):
                 name,
                 (
                     builder.call_method(argument(builder, name), "m", builder.tuple())
-                    if name == "mod"
+                    if name == "module"
                     else argument(builder, name)
                 ),
             )
@@ -5070,8 +5085,8 @@ def _define_builtins(builder, out):
                 "call",
                 body(
                     builder,
-                    builder.let("mod", _current_module(builder)),
-                    builder.let("elems", _elements_unwrapped(builder, argument(builder, "argument"))),
+                    builder.let("module", _current_module(builder)),
+                    builder.let("elements", _elements_unwrapped(builder, argument(builder, "argument"))),
                     builder.let(
                         "descriptors", builder.list_new(lowered_object_type(builder, "argument_descriptor_union"))
                     ),
@@ -5081,7 +5096,7 @@ def _define_builtins(builder, out):
                         target_mb.fail_return(builder),
                         "builtin_descriptor",
                         lambda part: builder.foreach(
-                            builder.use("elems"),
+                            builder.use("elements"),
                             "element",
                             part.block(
                                 builder.if_only(
@@ -5338,7 +5353,7 @@ def _define_builtins(builder, out):
                                     builder.sequence(
                                         builder.let("j", builder.record(builder.entry("value", builder.int_of(1)))),
                                         builder.foreach(
-                                            builder.use("elems"),
+                                            builder.use("elements"),
                                             "element",
                                             builder.sequence(
                                                 builder.if_only(
@@ -5388,9 +5403,9 @@ def _define_builtins(builder, out):
                             host_call_record(
                                 builder,
                                 "host_statement",
-                                builder.entry("mod", builder.use("mod")),
+                                builder.entry("module", builder.use("module")),
                                 builder.entry("out", builder.use("out")),
-                                builder.entry("ty", builder.field(builder.use("return_type"), "value", "value")),
+                                builder.entry("type", builder.field(builder.use("return_type"), "value", "value")),
                                 builder.entry(
                                     "expr",
                                     builder.concatenate(
@@ -5451,7 +5466,8 @@ def module(builder):
         core_statements,
         "core_function",
         builder.record(
-            builder.entry("params", builder.list_type(eval_type(builder))), builder.entry("ret", eval_type(builder))
+            builder.entry("parameters", builder.list_type(eval_type(builder))),
+            builder.entry("return_type", eval_type(builder)),
         ),
         eval_type(builder),
     )
@@ -5465,8 +5481,8 @@ def module(builder):
                 construct(
                     builder,
                     "type_function",
-                    builder.entry("params", argument(builder, "params")),
-                    builder.entry("ret", argument(builder, "ret")),
+                    builder.entry("parameters", argument(builder, "parameters")),
+                    builder.entry("return_type", argument(builder, "return_type")),
                 )
             ),
         ),
@@ -5494,13 +5510,13 @@ def module(builder):
                 push(builder, builder.use("names"), builder.field(builder.use("entry"), "key")),
             ),
             builder.let("keys", builder.call(builder.eval_builtin("constkeys_canonical"), builder.use("names"))),
-            builder.let("elems", builder.list_new(eval_type(builder))),
+            builder.let("elements", builder.list_new(eval_type(builder))),
             builder.foreach(
                 builder.use("keys"),
                 "key",
                 push(
                     builder,
-                    builder.use("elems"),
+                    builder.use("elements"),
                     builder.call_method(argument(builder, "fields"), "get", builder.use("key")),
                 ),
             ),
@@ -5511,7 +5527,7 @@ def module(builder):
                     builder.entry("id", target_mb.fresh_unique(builder)),
                     builder.entry("name", argument(builder, "name")),
                     builder.entry("keys", builder.use("keys")),
-                    builder.entry("elems", builder.use("elems")),
+                    builder.entry("elements", builder.use("elements")),
                 )
             ),
         ),
@@ -5520,14 +5536,14 @@ def module(builder):
         builder,
         core_statements,
         "core_description",
-        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         _description_type(builder),
     )
     function_implementation(
         builder,
         core_statements,
         "core_description",
-        body(builder, builder.return_(_description_of(builder, xx(builder), argument(builder, "ty")))),
+        body(builder, builder.return_(_description_of(builder, xx(builder), argument(builder, "type")))),
     )
     core_statements.append(builder.let("glsl_new_definition", builder.define_function(builder.use("definer"), "glsl")))
     core_statements.append(
@@ -5552,7 +5568,7 @@ def module(builder):
                         ),
                     ),
                     builder.let(
-                        "target", construct(builder, "glsl_target", builder.entry("mod", builder.use("new_module")))
+                        "target", construct(builder, "glsl_target", builder.entry("module", builder.use("new_module")))
                     ),
                     builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
                     builder.let(
@@ -5770,11 +5786,11 @@ def _define_data(builder, out):
         "glsl_block_field",
         "glsl block field",
         builder.record(
-            builder.entry("key", builder.module_builder.types_constkey()), builder.entry("ty", eval_type(builder))
+            builder.entry("key", builder.module_builder.types_constkey()), builder.entry("type", eval_type(builder))
         ),
     )
     accessor(builder, out, "glsl_block_field", "key", builder.module_builder.types_constkey())
-    accessor(builder, out, "glsl_block_field", "ty", eval_type(builder))
+    accessor(builder, out, "glsl_block_field", "type", eval_type(builder))
     define_interface(builder, out, "aspect_glsl_type", builder.entry("ir", string_type(builder)))
     define_interface(builder, out, "aspect_scalar", builder.entry("kind", string_type(builder)))
     define_interface(
@@ -5794,14 +5810,14 @@ def _define_data(builder, out):
         builder.entry("id", target_mb.unique_type(builder)),
         builder.entry("name", string_type(builder)),
         builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
-        builder.entry("elems", builder.list_type(eval_type(builder))),
+        builder.entry("elements", builder.list_type(eval_type(builder))),
     )
     define_interface(
         builder,
         out,
         "aspect_function_type",
-        builder.entry("params", builder.list_type(eval_type(builder))),
-        builder.entry("ret", eval_type(builder)),
+        builder.entry("parameters", builder.list_type(eval_type(builder))),
+        builder.entry("return_type", eval_type(builder)),
     )
     define_interface(
         builder,
@@ -5877,7 +5893,7 @@ def _define_data(builder, out):
         "glsl_value",
         "glsl value",
         builder.record(
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("expr", string_type(builder)),
             builder.entry("temp", bool_type(builder)),
         ),
@@ -5891,7 +5907,7 @@ def _define_data(builder, out):
                 construct(
                     builder,
                     "glsl_value",
-                    builder.entry("ty", builder.use("arg")),
+                    builder.entry("type", builder.use("arg")),
                     builder.entry("expr", inner_field(builder, "expr")),
                     builder.entry("temp", inner_field(builder, "temp")),
                 ),
@@ -5899,13 +5915,13 @@ def _define_data(builder, out):
         )
     )
     accessor(builder, out, "glsl_value", "expr", string_type(builder))
-    accessor(builder, out, "glsl_value", "ty", eval_type(builder))
+    accessor(builder, out, "glsl_value", "type", eval_type(builder))
     accessor(builder, out, "glsl_value", "temp", bool_type(builder))
     out.append(
         builder.implement_interface(
             builder.use("glsl_value"),
             builder.module_builder.eval_value(),
-            builder.entry("type", inner_field(builder, "ty")),
+            builder.entry("type", inner_field(builder, "type")),
             builder.entry("artifact_exporter", target_mb.artifact_exporter_implementation(builder, "glsl_value")),
         )
     )
@@ -5931,15 +5947,15 @@ def _define_data(builder, out):
         ),
     )
     define_object(
-        builder, out, "glsl_target", "glsl target", builder.record(builder.entry("mod", _glsl_module_type(builder)))
+        builder, out, "glsl_target", "glsl target", builder.record(builder.entry("module", _glsl_module_type(builder)))
     )
-    accessor(builder, out, "glsl_target", "mod", _glsl_module_type(builder))
+    accessor(builder, out, "glsl_target", "module", _glsl_module_type(builder))
     define_object(
         builder,
         out,
         "glsl_binding",
         "glsl binding",
-        builder.record(builder.entry("ty", eval_type(builder)), builder.entry("name", string_type(builder))),
+        builder.record(builder.entry("type", eval_type(builder)), builder.entry("name", string_type(builder))),
     )
     out.append(
         builder.implement_interface(
@@ -5952,7 +5968,7 @@ def _define_data(builder, out):
                     code_value_of(
                         builder,
                         argument(builder, "code"),
-                        _glsl_value_new(builder, inner_field(builder, "ty"), inner_field(builder, "name")),
+                        _glsl_value_new(builder, inner_field(builder, "type"), inner_field(builder, "name")),
                     ),
                 ),
             ),
@@ -5986,7 +6002,7 @@ def _define_data(builder, out):
             builder.entry("id", target_mb.unique_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("keys", builder.list_type(builder.module_builder.types_constkey())),
-            builder.entry("elems", builder.list_type(eval_type(builder))),
+            builder.entry("elements", builder.list_type(eval_type(builder))),
         ),
     )
     define_object(
@@ -5995,7 +6011,8 @@ def _define_data(builder, out):
         "type_function",
         "glsl function type",
         builder.record(
-            builder.entry("params", builder.list_type(eval_type(builder))), builder.entry("ret", eval_type(builder))
+            builder.entry("parameters", builder.list_type(eval_type(builder))),
+            builder.entry("return_type", eval_type(builder)),
         ),
     )
     define_object(
@@ -6067,14 +6084,14 @@ def _define_helpers(builder, out):
         builder,
         out,
         "host_ir",
-        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         string_type(builder),
     )
     _function_definition(
         builder,
         out,
         "host_description",
-        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         _description_type(builder),
     )
     _function_definition(builder, out, "host_type_of", _description_type(builder), eval_type(builder))
@@ -6088,7 +6105,7 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("cv", code_value_type(builder)),
         ),
         code_value_type(builder),
@@ -6106,9 +6123,9 @@ def _define_helpers(builder, out):
         out,
         "host_statement",
         builder.record(
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("out", instructions_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("expr", string_type(builder)),
         ),
         code_value_type(builder),
@@ -6120,7 +6137,7 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("operator", string_type(builder)),
             builder.entry("self", eval_type(builder)),
             builder.entry("left", code_value_type(builder)),
@@ -6136,7 +6153,7 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("self", eval_type(builder)),
             builder.entry("left", code_value_type(builder)),
             builder.entry("right", code_value_type(builder)),
@@ -6151,7 +6168,7 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("operator", string_type(builder)),
             builder.entry("self", eval_type(builder)),
             builder.entry("left", code_value_type(builder)),
@@ -6167,7 +6184,7 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("operator", string_type(builder)),
             builder.entry("self", eval_type(builder)),
             builder.entry("left", code_value_type(builder)),
@@ -6183,9 +6200,9 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
             builder.entry("operator", string_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("operand", code_value_type(builder)),
         ),
         code_value_type(builder),
@@ -6205,8 +6222,8 @@ def _define_helpers(builder, out):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("mod", _glsl_module_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("module", _glsl_module_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("argument", code_value_type(builder)),
         ),
         code_value_type(builder),
@@ -6216,7 +6233,7 @@ def _define_helpers(builder, out):
         builder,
         out,
         "host_components",
-        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         int_type(builder),
     )
     _function_definition(
@@ -6355,14 +6372,14 @@ def _define_helpers(builder, out):
             builder.let(
                 "type_aspect",
                 aspect_lookup(
-                    builder, xx(builder), argument(builder, "ty"), lowered_object_type(builder, "aspect_glsl_type")
+                    builder, xx(builder), argument(builder, "type"), lowered_object_type(builder, "aspect_glsl_type")
                 ),
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use("type_aspect"), "is_some")),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("glsl: not a glsl type: "), type_description(builder, argument(builder, "ty"))
+                        builder.string("glsl: not a glsl type: "), type_description(builder, argument(builder, "type"))
                     )
                 ),
             ),
@@ -6383,12 +6400,13 @@ def _define_helpers(builder, out):
         body(
             builder,
             builder.if_only(
-                has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_scalar"),
+                has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_scalar"),
                 return_method(
                     builder,
                     builder.record(
                         builder.entry(
-                            "kind", aspect_call(builder, xx(builder), argument(builder, "ty"), "aspect_scalar", "kind")
+                            "kind",
+                            aspect_call(builder, xx(builder), argument(builder, "type"), "aspect_scalar", "kind"),
                         ),
                         builder.entry("n", builder.int_of(1)),
                         builder.entry("mat", bool_false(builder)),
@@ -6396,35 +6414,36 @@ def _define_helpers(builder, out):
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_vector"),
+                has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_vector"),
                 return_method(
                     builder,
                     builder.record(
                         builder.entry(
-                            "kind", aspect_call(builder, xx(builder), argument(builder, "ty"), "aspect_vector", "kind")
+                            "kind",
+                            aspect_call(builder, xx(builder), argument(builder, "type"), "aspect_vector", "kind"),
                         ),
                         builder.entry(
-                            "n", aspect_call(builder, xx(builder), argument(builder, "ty"), "aspect_vector", "n")
+                            "n", aspect_call(builder, xx(builder), argument(builder, "type"), "aspect_vector", "n")
                         ),
                         builder.entry("mat", bool_false(builder)),
                     ),
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_matrix"),
+                has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_matrix"),
                 return_method(
                     builder,
                     builder.record(
                         builder.entry("kind", builder.string_constant("float")),
                         builder.entry(
-                            "n", aspect_call(builder, xx(builder), argument(builder, "ty"), "aspect_matrix", "n")
+                            "n", aspect_call(builder, xx(builder), argument(builder, "type"), "aspect_matrix", "n")
                         ),
                         builder.entry("mat", builder.module_builder.as_(builder.boolean(True), bool_type(builder))),
                     ),
                 ),
             ),
             builder.if_only(
-                has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_sampler"),
+                has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_sampler"),
                 return_method(
                     builder,
                     builder.record(
@@ -6436,7 +6455,7 @@ def _define_helpers(builder, out):
             ),
             # A struct is one component of its own kind: no operator or constructor mixes it with numbers.
             builder.if_only(
-                has_aspect(builder, xx(builder), argument(builder, "ty"), "aspect_struct"),
+                has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_struct"),
                 return_method(
                     builder,
                     builder.record(
@@ -6448,7 +6467,8 @@ def _define_helpers(builder, out):
             ),
             builder.module_builder.panic(
                 builder.concatenate(
-                    builder.string("glsl: type has no components: "), type_description(builder, argument(builder, "ty"))
+                    builder.string("glsl: type has no components: "),
+                    type_description(builder, argument(builder, "type")),
                 )
             ),
         ),
@@ -6659,7 +6679,7 @@ def _define_helpers(builder, out):
             builder.return_(
                 must_ok(
                     builder,
-                    cast_value(builder, xx(builder), loc(builder), argument(builder, "ty"), argument(builder, "cv")),
+                    cast_value(builder, xx(builder), loc(builder), argument(builder, "type"), argument(builder, "cv")),
                 )
             ),
         ),
@@ -6700,13 +6720,13 @@ def _define_helpers(builder, out):
         "host_statement",
         body(
             builder,
-            builder.let("r", _fresh(builder, argument(builder, "mod"))),
+            builder.let("r", _fresh(builder, argument(builder, "module"))),
             push(
                 builder,
                 argument(builder, "out"),
                 declaration_instruction(
                     builder,
-                    _ir_of(builder, argument(builder, "mod"), argument(builder, "ty")),
+                    _ir_of(builder, argument(builder, "module"), argument(builder, "type")),
                     builder.use("r"),
                     argument(builder, "expr"),
                 ),
@@ -6715,7 +6735,7 @@ def _define_helpers(builder, out):
                 code_value_of(
                     builder,
                     _code_of(builder, argument(builder, "out")),
-                    _glsl_value_temporary(builder, argument(builder, "ty"), builder.use("r")),
+                    _glsl_value_temporary(builder, argument(builder, "type"), builder.use("r")),
                 )
             ),
         ),
@@ -6750,7 +6770,7 @@ def _define_helpers(builder, out):
         "host_components",
         body(
             builder,
-            builder.let("descriptor", _description_of(builder, xx(builder), argument(builder, "ty"))),
+            builder.let("descriptor", _description_of(builder, xx(builder), argument(builder, "type"))),
             builder.return_(
                 builder.if_else(
                     builder.field(builder.use("descriptor"), "mat"),

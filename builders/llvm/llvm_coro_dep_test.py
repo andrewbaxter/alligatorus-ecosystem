@@ -25,12 +25,14 @@ def _function_type(builder, llvm, parameter_types, result_type, throws=None):
     if throws is None:
         return builder.call(
             builder.field(llvm, "fn"),
-            builder.record(entry("params", builder.tuple(*parameter_types)), entry("ret", result_type)),
+            builder.record(entry("parameters", builder.tuple(*parameter_types)), entry("return_type", result_type)),
         )
     return builder.call(
         builder.field(llvm, "fn_throws"),
         builder.record(
-            entry("params", builder.tuple(*parameter_types)), entry("ret", result_type), entry("throws", throws)
+            entry("parameters", builder.tuple(*parameter_types)),
+            entry("return_type", result_type),
+            entry("throws", throws),
         ),
     )
 
@@ -46,7 +48,7 @@ def _library(builder):
             "drops",
             builder.call(
                 builder.field(builder.use("llvm"), "alloc_dep"),
-                builder.record(entry("name", builder.string("drops")), entry("ty", builder.use("t_i32"))),
+                builder.record(entry("name", builder.string("drops")), entry("type", builder.use("t_i32"))),
             ),
         )
     )

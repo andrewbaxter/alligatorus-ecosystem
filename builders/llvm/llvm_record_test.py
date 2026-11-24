@@ -43,8 +43,8 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("llvm"), "fn"),
                     builder.record(
-                        builder.entry("params", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
-                        builder.entry("ret", builder.use(result_type)),
+                        builder.entry("parameters", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
+                        builder.entry("return_type", builder.use(result_type)),
                     ),
                 ),
             )
@@ -61,8 +61,8 @@ def module(builder):
                     builder.field(builder.use("llvm"), "func_declare"),
                     builder.record(
                         builder.entry("name", builder.string(name)),
-                        builder.entry("params", builder.tuple(builder.string(parameter))),
-                        builder.entry("ty", builder.use(function_type)),
+                        builder.entry("parameters", builder.tuple(builder.string(parameter))),
+                        builder.entry("type", builder.use(function_type)),
                     ),
                 ),
             )
@@ -182,9 +182,9 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_fn_t")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_fn_t")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

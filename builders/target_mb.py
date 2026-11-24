@@ -527,13 +527,13 @@ def lower_times(builder, expr, depth):
 
 
 def function_type_of(builder, library, parameters, result_type):
-    """`library.h_fn({params, ret})` in host code, for a target module `library` (an expression at the right depth) and
-    host type expressions."""
+    """`library.h_fn({parameters, return_type})` in host code, for a target module `library` (an expression at the right
+    depth) and host type expressions."""
     return builder.call(
         builder.field(library, "h_fn"),
         builder.record(
-            entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-            entry("ret", result_type),
+            entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+            entry("return_type", result_type),
         ),
     )
 
@@ -3507,7 +3507,7 @@ def dependency_type(
 
 
 def dependency_declare_implementation(builder, out, object_name, target, declare_fields, compile_body, declare_args=()):
-    """The host functions `c_func_declare{name, params, ty}` (the function dependency `object_name` without its
+    """The host functions `c_func_declare{name, parameters, type}` (the function dependency `object_name` without its
     body, as its lowering wrapper) and `c_func_impl{dep, body}` (its body given once, compiled then
     into the dependency's cell; the completed dependency, `dep` the wrapper; a second body is an error at it). A
     dependency used while unimplemented is found at assembly. `declare_fields` are the target's further fields of the
@@ -3537,8 +3537,8 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         "c_func_declare",
         builder.record(
             entry("name", string_type(builder)),
-            entry("params", builder.list_type(string_type(builder))),
-            entry("ty", eval_type(builder)),
+            entry("parameters", builder.list_type(string_type(builder))),
+            entry("type", eval_type(builder)),
             *[entry(argument_name, argument_type) for argument_name, argument_type in declare_args],
         ),
         builder.module_builder.eval_value(),
@@ -3558,8 +3558,8 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
                         object_name,
                         entry("id", builder.use("__function_id")),
                         entry("name", argument(builder, "name")),
-                        entry("params", argument(builder, "params")),
-                        entry("ty", argument(builder, "ty")),
+                        entry("parameters", argument(builder, "parameters")),
+                        entry("type", argument(builder, "type")),
                         *declare_fields,
                     ),
                 )
@@ -5117,7 +5117,7 @@ def function_result_check(builder, xx_, loc_, result, fail):
 def call_arguments(builder, parameters, varargs, receiver):
     """Host statements of a callable type's `call`: the parameter types `parameters` indexed in `call_parameter_types`
     (`parameter_count` their count), the call's argument split into `argument_elements`: the one argument itself when
-    there is one parameter (and no varargs), else the elements of the argument tuple; with `receiver` (a method
+    there is one parameter (and no variadic), else the elements of the argument tuple; with `receiver` (a method
     reference: its argument is the flat tuple of the receiver and the arguments, the receiver its first parameter)
     always the elements; `call_argument_index.value` counts the elements converted so far.
     """
@@ -5203,13 +5203,13 @@ def function_call_implementation(
 ):
     """The `function` aspect of a callable target type `object_name`: the call's argument (one element, or a tuple of
     them; with `receiver`, a method reference's: always the tuple of the receiver and the arguments) converted to
-    `parameters` (`call_arguments`), the rest as they are when `varargs` (a bool expression; none: the target
+    `parameters` (`call_arguments`), the rest as they are when `variadic` (a bool expression; none: the target
     has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
     `return_type`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
     `boundary`: the callee is foreign (`boundary_argument`). The target supplies its instruction list
     (`instructions_new`, `append_code`, `code_of`), its module (`current_module`), its operand value type
-    `operand_value_type` and reader `operand_value_of(cv)`, the conversion `operand(xx, loc, mod, ty, cv)` of an
-    argument to a parameter type, `is_void(ty)`, the statements of a void call `call_void()` and `call_valued()`: the
+    `operand_value_type` and reader `operand_value_of(cv)`, the conversion `operand(xx, loc, module, type, cv)` of an
+    argument to a parameter type, `is_void(type)`, the statements of a void call `call_void()` and `call_valued()`: the
     statements of a valued call and the value they bind; `exception_type` is the aspect's `exception_type` expression
     (the exception the callee throws; none by default). The call's errors are gathered in the expr_err list
     `__argument_errors` (open before `callee` runs, so a callee that converts a value adds its errors there, by
@@ -5432,7 +5432,7 @@ def boundary_argument(builder, argument_value, fail=None):
 def ssa(builder, xx_, loc_, module, code_value):
     """The target's `host_ssa` on the code value `code_value`: its value as a fresh ssa value of the module `module`."""
     return host_call_record(
-        builder, "host_ssa", entry("xx", xx_), entry("loc", loc_), entry("mod", module), entry("cv", code_value)
+        builder, "host_ssa", entry("xx", xx_), entry("loc", loc_), entry("module", module), entry("cv", code_value)
     )
 
 
@@ -5886,9 +5886,9 @@ def retag_code_value(builder, code_value, type_, module):
             builder,
             "host_retag",
             builder.entry("loc", loc(builder)),
-            builder.entry("mod", module),
+            builder.entry("module", module),
             builder.entry("cv", code_value),
-            builder.entry("ty", type_),
+            builder.entry("type", type_),
         ),
     )
 
@@ -5903,7 +5903,7 @@ def host_operator_code_value(builder, host_function, module, *fields):
             host_function,
             builder.entry("xx", xx(builder)),
             builder.entry("loc", loc(builder)),
-            builder.entry("mod", module),
+            builder.entry("module", module),
             *fields,
         ),
         code_value_type(builder),
@@ -5914,25 +5914,26 @@ def function_definition_fields(builder, module, name, parameters, type_, body_ex
     """The fields of a target's function definition const function (`func_fn` and its kin): the module `module`, the
     name, the parameter names `parameters`, the function type `type_` and the body `body_expression`, staged."""
     return [
-        builder.entry("mod", module),
+        builder.entry("module", module),
         builder.entry("name", builder.string(name)),
-        builder.entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
-        builder.entry("ty", type_),
+        builder.entry("parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
+        builder.entry("type", type_),
         builder.entry("body", builder.stage(body_expression)),
     ]
 
 
 def host_operator_body(builder, host_function, operator_name, module, *extra):
     """A binary operator's body on a register target: the host function `host_function` over the module `module`, the
-    operator's type (`ty`, the self type), the operation `operator_name` and the two operands, plus the `extra` fields.
+    operator's type (`type`, the self type), the operation `operator_name` and the two operands, plus the `extra`
+    fields.
     """
     return host_call_record(
         builder,
         host_function,
         builder.entry("xx", xx(builder)),
         builder.entry("loc", loc(builder)),
-        builder.entry("mod", module),
-        builder.entry("ty", outer(builder)),
+        builder.entry("module", module),
+        builder.entry("type", outer(builder)),
         builder.entry("op", operator_name),
         builder.entry("a", argument(builder, "base")),
         builder.entry("b", argument(builder, "reference")),
@@ -5942,7 +5943,7 @@ def host_operator_body(builder, host_function, operator_name, module, *extra):
 
 def binary_operator_body(builder, operator_name, module):
     return host_operator_body(
-        builder, "host_binary_operator", operator_name, module, builder.entry("res", outer(builder))
+        builder, "host_binary_operator", operator_name, module, builder.entry("result", outer(builder))
     )
 
 
@@ -6150,7 +6151,7 @@ def current_module_of(builder, target_object, return_inner=None):
             ),
             return_inner,
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
@@ -6162,7 +6163,7 @@ def composite_type(builder, tuple_object, name_object, elements, keys, held, nam
     return construct(
         builder,
         tuple_object,
-        entry("elems", elements),
+        entry("elements", elements),
         entry("keys", keys),
         entry("held", held),
         entry("named", named if named is not None else builder.option_none(lowered_object_type(builder, name_object))),
@@ -6171,13 +6172,13 @@ def composite_type(builder, tuple_object, name_object, elements, keys, held, nam
 
 
 def function_const_type(builder, library, parameters, return_type_name):
-    """`library.fn({params, ret})` at the module level: the function type over the type bindings named `params` and
-    `return_type_name`, for the target binding `library`."""
+    """`library.fn({parameters, return_type})` at the module level: the function type over the type bindings named
+    `parameters` and `return_type_name`, for the target binding `library`."""
     return builder.call(
         builder.field(builder.use(library), "fn"),
         builder.record(
-            entry("params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
-            entry("ret", builder.use(return_type_name)),
+            entry("parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
+            entry("return_type", builder.use(return_type_name)),
         ),
     )
 
@@ -6217,13 +6218,13 @@ def library_function_implementation(builder, out, library, name, body_expression
 
 
 def library_function_type(builder, library, parameters, return_type_name):
-    """The function type `<library>.fn({params, ret})` at module level over type bindings: `params` their names, `ret`
-    the result's."""
+    """The function type `<library>.fn({parameters, return_type})` at module level over type bindings: `parameters`
+    their names, `return_type` the result's."""
     return builder.call(
         builder.field(builder.use(library), "fn"),
         builder.record(
-            entry("params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
-            entry("ret", builder.use(return_type_name)),
+            entry("parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])),
+            entry("return_type", builder.use(return_type_name)),
         ),
     )
 
@@ -6239,8 +6240,10 @@ def library_dependency(builder, out, library, factory, name, parameters, type_, 
                 builder.field(builder.use(library), factory),
                 builder.record(
                     entry("name", builder.string(name)),
-                    entry("params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])),
-                    entry("ty", type_),
+                    entry(
+                        "parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                    ),
+                    entry("type", type_),
                     entry("body", builder.stage(body_expression)),
                 ),
             ),
@@ -6361,7 +6364,8 @@ def loaded_as(builder, base_type, code_value, make):
 
 
 def host_set_whole(builder, module):
-    """The set aspect's result storing the value whole into the target (the target's `host_set`, `mod` its module)."""
+    """The set aspect's result storing the value whole into the target (the target's `host_set`, `module` its
+    module)."""
     return as_eresult(
         builder,
         host_call_record(
@@ -6369,8 +6373,8 @@ def host_set_whole(builder, module):
             "host_set",
             builder.entry("xx", xx(builder)),
             builder.entry("loc", loc(builder)),
-            builder.entry("mod", module),
-            builder.entry("ty", outer(builder)),
+            builder.entry("module", module),
+            builder.entry("type", outer(builder)),
             builder.entry("self", argument(builder, "target")),
             builder.entry("value", argument(builder, "value")),
         ),
@@ -6546,7 +6550,7 @@ def bind_implementation(builder, out, object_name, module, binding):
                                     "host_store_new",
                                     builder.entry("xx", xx(builder)),
                                     builder.entry("loc", loc(builder)),
-                                    builder.entry("mod", module(bind_result_type)),
+                                    builder.entry("module", module(bind_result_type)),
                                     builder.entry("cv", argument(builder, "cv")),
                                 ),
                                 code_value_type(builder),
@@ -6665,7 +6669,7 @@ def any_element_drops(builder):
         "any_element_drops",
         builder.sequence(
             builder.foreach(
-                inner_field(builder, "elems"),
+                inner_field(builder, "elements"),
                 "element_type",
                 builder.if_only(
                     builder.field(
@@ -6702,7 +6706,7 @@ def composite_exits(builder):
                     "host_compose",
                     builder.entry("xx", xx(builder)),
                     builder.entry("loc", loc(builder)),
-                    builder.entry("mod", inner_field(builder, "mod")),
+                    builder.entry("module", inner_field(builder, "module")),
                     builder.entry("code", argument(builder, "code")),
                     builder.entry("parts", parts),
                 ),
@@ -7293,8 +7297,8 @@ def dependency_compile(builder, kind, field, fail):
                 builder.record(
                     entry("sym", symbol_of(builder, field("name"), field("id"), kind.separator)),
                     entry("name", field("name")),
-                    entry("params", field("params")),
-                    entry("ty", field("ty")),
+                    entry("parameters", field("parameters")),
+                    entry("type", field("type")),
                     entry("body", field("body")),
                     *kind.extra(builder, field),
                 ),
@@ -7331,10 +7335,10 @@ def siphash_fields(builder, siphash_type, extra=()):
     return {
         "id": lower_use(builder, "siphash_function_id"),
         "name": builder.string(SIPHASH_NAME),
-        "params": builder.list_new(
+        "parameters": builder.list_new(
             string_type(builder), *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS]
         ),
-        "ty": siphash_type,
+        "type": siphash_type,
         "body": builder.stage(siphash_body(builder)),
         "cell": builder.use("cell"),
         "siphash_cell": builder.use("cell"),
@@ -7425,9 +7429,9 @@ def siphash_value(
                         builder,
                         "host_retag",
                         builder.entry("loc", argument(builder, "loc")),
-                        builder.entry("mod", current_module_must),
+                        builder.entry("module", current_module_must),
                         builder.entry("cv", key_code_value),
-                        builder.entry("ty", builder.use("pi64")),
+                        builder.entry("type", builder.use("pi64")),
                     ),
                 ),
                 builder.let(
@@ -7452,13 +7456,13 @@ def siphash_value(
                         builder.entry("id", function_id),
                         builder.entry("name", builder.string(SIPHASH_NAME)),
                         builder.entry(
-                            "params",
+                            "parameters",
                             builder.list_new(
                                 builder.module_builder.types_string(),
                                 *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS],
                             ),
                         ),
-                        builder.entry("ty", builder.use("siphash_type")),
+                        builder.entry("type", builder.use("siphash_type")),
                         *dependency_fields,
                         builder.entry("argument", builder.use("siphash_arguments")),
                     ),
@@ -7653,13 +7657,13 @@ def function_dependency(builder, host_function_dependency, name, parameters, fun
         builder.record(
             entry("name", name),
             entry(
-                "params",
+                "parameters",
                 builder.list_new(
                     builder.module_builder.types_string(),
                     *[builder.string(parameter_name) for parameter_name in parameters],
                 ),
             ),
-            entry("ty", function_type),
+            entry("type", function_type),
             entry("body", body_expression),
         ),
     )
@@ -7752,7 +7756,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         "host_part_types",
         builder.record(
             builder.entry("keys", keys_list_type),
-            builder.entry("elems", builder.list_type(eval_type(builder))),
+            builder.entry("elements", builder.list_type(eval_type(builder))),
             builder.entry("held", held_type),
         ),
         types_map_type,
@@ -7774,7 +7778,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         out,
         target,
         "host_source_types",
-        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("ty", eval_type(builder))),
+        builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         builder.call(builder.module_builder.types_option(), types_map_type),
     )
     function_definition(
@@ -7785,7 +7789,7 @@ def composite_shape_definitions(builder, out, target, held_type):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("ty", eval_type(builder)),
+            builder.entry("type", eval_type(builder)),
             builder.entry("src", types_map_type),
         ),
         bool_type(builder),
@@ -7805,7 +7809,7 @@ def composite_shape_definitions(builder, out, target, held_type):
 
 
 def composite_parts_implementation(builder, out, object_name):
-    """The composite object type `object_name` (a target's `lt_tuple`/`wt_tuple`: `elems`, `keys`, `held`, `named`,
+    """The composite object type `object_name` (a target's `lt_tuple`/`wt_tuple`: `elements`, `keys`, `held`, `named`,
     `impl`) implements values.atz's `parts_aspect`: its part types by key (`host_part_types`)."""
     out.append(
         builder.implement_interface(
@@ -7817,7 +7821,7 @@ def composite_parts_implementation(builder, out, object_name):
                     builder,
                     "host_part_types",
                     entry("keys", inner_field(builder, "keys")),
-                    entry("elems", inner_field(builder, "elems")),
+                    entry("elements", inner_field(builder, "elements")),
                     entry("held", inner_field(builder, "held")),
                 ),
             ),
@@ -7836,7 +7840,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
         "host_part_types",
         body(
             builder,
-            *indexed(builder, argument(builder, "elems"), eval_type(builder), "elements_by_index"),
+            *indexed(builder, argument(builder, "elements"), eval_type(builder), "elements_by_index"),
             builder.let("out", builder.map_new(builder.module_builder.types_constkey(), eval_type(builder))),
             count_let(builder, "element_index"),
             builder.foreach(
@@ -7880,7 +7884,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
             builder,
             "host_part_types",
             builder.entry("keys", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "keys")),
-            builder.entry("elems", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "elems")),
+            builder.entry("elements", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "elements")),
             builder.entry("held", aspect_call(builder, argument(builder, "xx"), type_, tuple_name, "held")),
         )
 
@@ -7999,7 +8003,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
             builder.let(
                 "record_aspect",
                 aspect_lookup(
-                    builder, argument(builder, "xx"), argument(builder, "ty"), aspect_interface(builder, "record")
+                    builder, argument(builder, "xx"), argument(builder, "type"), aspect_interface(builder, "record")
                 ),
             ),
             builder.if_only(
@@ -8034,7 +8038,7 @@ def composite_shape_implementations(builder, out, tuple_name, target):
         "host_can_cast_parts",
         body(
             builder,
-            builder.let("own", part_types_of(argument(builder, "ty"))),
+            builder.let("own", part_types_of(argument(builder, "type"))),
             count_let(builder, "own_count"),
             count_loop(builder, "own_count", builder.use("own")),
             count_let(builder, "source_count"),
@@ -8738,15 +8742,15 @@ def composite_element(builder, out, object_name):
 
 
 def composite_binding(builder, out, prefix, components_of, place_type=None):
-    """The binding of a register target's composite whose components drop (`<prefix>composite_binding{ty, parts}` and
+    """The binding of a register target's composite whose components drop (`<prefix>composite_binding{type, parts}` and
     its setter `<prefix>composite_setter`): each component is bound through its own type's bind aspect (`parts`, in the
     composite's component order), so an owned component tracks its own moves. A use composes the parts' uses into the
-    composite value `components_of(ty, uses)` (the target's composite of component code values): a field reads the
+    composite value `components_of(type, uses)` (the target's composite of component code values): a field reads the
     part's use (an owned part's reference: a borrow of it), consuming the whole consumes every part. A part's setter is
     a handle through the composite's: it reads the composite binding as it is in the context used and replaces its part
     in it, so several parts changing through one use (a whole move) all keep their changes, and a fork's use works on
     the fork's own binding; drop, fork and merge go part by part (the drops last first). With `place_type` the binding
-    has a `place` (the target's one slot of the composite, its parts places within it) and a use is `components_of(ty,
+    has a `place` (the target's one slot of the composite, its parts places within it) and a use is `components_of(type,
     uses, place)`.
     """
     binding = prefix + "composite_binding"
@@ -8760,7 +8764,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
         out,
         binding,
         "composite binding",
-        builder.record(entry("ty", eval_type(builder)), entry("parts", parts_list_type), *place_fields),
+        builder.record(entry("type", eval_type(builder)), entry("parts", parts_list_type), *place_fields),
     )
     if place_type is not None:
         accessor(builder, out, binding, "place", place_type)
@@ -8771,15 +8775,17 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
 
     def use_of(uses):
         if place_type is None:
-            return components_of(inner_field(builder, "ty"), uses)
-        return components_of(inner_field(builder, "ty"), uses, inner_field(builder, "place"))
+            return components_of(inner_field(builder, "type"), uses)
+        return components_of(inner_field(builder, "type"), uses, inner_field(builder, "place"))
 
     define_object(
         builder,
         out,
         setter,
         "composite part setter",
-        builder.record(entry("setter", from_type), entry("ty", eval_type(builder)), entry("index", int_type(builder))),
+        builder.record(
+            entry("setter", from_type), entry("type", eval_type(builder)), entry("index", int_type(builder))
+        ),
     )
     accessor(builder, out, binding, "parts", parts_list_type)
     out.append(
@@ -8823,7 +8829,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                                     builder,
                                                     setter,
                                                     entry("setter", argument(builder, "setter")),
-                                                    entry("ty", inner_field(builder, "ty")),
+                                                    entry("type", inner_field(builder, "type")),
                                                     entry("index", builder.field(builder.use("use_index"), "value")),
                                                 ),
                                             ),
@@ -8890,7 +8896,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                         construct(
                             builder,
                             binding,
-                            entry("ty", inner_field(builder, "ty")),
+                            entry("type", inner_field(builder, "type")),
                             entry("parts", builder.use("forked")),
                             *kept_place(outer(builder)),
                         )
@@ -8947,7 +8953,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                             construct(
                                 builder,
                                 binding,
-                                entry("ty", inner_field(builder, "ty")),
+                                entry("type", inner_field(builder, "type")),
                                 entry("parts", builder.use("merged")),
                                 *kept_place(outer(builder)),
                             ),
@@ -9034,7 +9040,7 @@ def composite_binding(builder, out, prefix, components_of, place_type=None):
                                                 construct(
                                                     builder,
                                                     binding,
-                                                    entry("ty", inner_field(builder, "ty")),
+                                                    entry("type", inner_field(builder, "type")),
                                                     entry("parts", builder.use("replaced")),
                                                     *kept_place(
                                                         reinterpret(
@@ -9204,8 +9210,8 @@ def settle_body(builder, is_target, value_of, type_of_value, components_of, part
     its component type (an owned reference moves out of its binding) and settled in turn, so it materializes from the
     target's values; any other value comes back as it is. `is_target(code_value)` tells the target's values,
     `value_of(code_value)` the value object, `type_of_value(value)` its type, `parts_of(comps)` a composite's parts
-    (`comps` the source's payload), `components_of(ty, parts, comps)` makes the composite of new parts as `comps` was
-    (at its place), `tuple_interface` names the composite types' interface (its `elems`)."""
+    (`comps` the source's payload), `components_of(type, parts, comps)` makes the composite of new parts as `comps` was
+    (at its place), `tuple_interface` names the composite types' interface (its `elements`)."""
     return body(
         builder,
         builder.if_only(
@@ -9222,7 +9228,11 @@ def settle_body(builder, is_target, value_of, type_of_value, components_of, part
                     builder.let(
                         "settle_elements",
                         aspect_call(
-                            builder, xx(builder), type_of_value(builder.use("settle_value")), tuple_interface, "elems"
+                            builder,
+                            xx(builder),
+                            type_of_value(builder.use("settle_value")),
+                            tuple_interface,
+                            "elements",
                         ),
                     ),
                     builder.let("settle_parts", builder.list_new(code_value_type(builder))),

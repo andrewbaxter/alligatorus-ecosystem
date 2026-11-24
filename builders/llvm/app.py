@@ -21,12 +21,12 @@ def module_function(builder, target, module_name, name, parameters, function_typ
         builder.call(
             builder.field(builder.use(target), kind),
             builder.record(
-                builder.entry("mod", builder.use(module_name)),
+                builder.entry("module", builder.use(module_name)),
                 builder.entry("name", builder.string(name)),
                 builder.entry(
-                    "params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                    "parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
                 ),
-                builder.entry("ty", builder.use(function_type)),
+                builder.entry("type", builder.use(function_type)),
                 builder.entry("body", builder.stage(body)),
             ),
         ),
@@ -43,9 +43,9 @@ def main_function(builder, module_name, function_type, body):
         builder.call(
             builder.field(builder.use("platform"), "main_fn"),
             builder.record(
-                builder.entry("mod", builder.use(module_name)),
-                builder.entry("params", builder.tuple()),
-                builder.entry("ty", builder.use(function_type)),
+                builder.entry("module", builder.use(module_name)),
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("type", builder.use(function_type)),
                 builder.entry("body", builder.stage(body)),
             ),
         ),
@@ -86,9 +86,9 @@ def function_types(builder, setup, target, specs):
                     builder.field(builder.use(target), "fn"),
                     builder.record(
                         builder.entry(
-                            "params", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
+                            "parameters", builder.tuple(*[builder.use(parameter_name) for parameter_name in parameters])
                         ),
-                        builder.entry("ret", builder.use(result)),
+                        builder.entry("return_type", builder.use(result)),
                     ),
                 ),
             )
@@ -104,7 +104,7 @@ def frame_dependency(builder, coroutine):
             builder.field(builder.use("llvm"), "alloc_dep"),
             builder.record(
                 builder.entry("name", builder.string(coroutine + "_frame")),
-                builder.entry("ty", builder.field(builder.use(coroutine), "frame_t")),
+                builder.entry("type", builder.field(builder.use(coroutine), "frame_t")),
             ),
         ),
     )
@@ -226,7 +226,9 @@ def coverage_app(builder, imports, instances):
             "main_fn_t",
             builder.call(
                 builder.field(builder.use("llvm"), "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -250,17 +252,17 @@ def typed_function_dependency(builder, target, name, parameters, parameter_types
             builder.record(
                 builder.entry("name", builder.string(name)),
                 builder.entry(
-                    "params", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                    "parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
                 ),
                 builder.entry(
-                    "ty",
+                    "type",
                     builder.call(
                         builder.field(target, "fn"),
                         builder.record(
                             builder.entry(
-                                "params", builder.tuple(*[builder.use(type_name) for type_name in parameter_types])
+                                "parameters", builder.tuple(*[builder.use(type_name) for type_name in parameter_types])
                             ),
-                            builder.entry("ret", builder.use(result)),
+                            builder.entry("return_type", builder.use(result)),
                         ),
                     ),
                 ),
@@ -314,8 +316,10 @@ def lifetime_function_dependencies(builder, target, lifetimes, name, parameters,
                 builder.field(lifetimes, "call_of"),
                 builder.record(
                     builder.entry("dep", builder.use(name + "_dep")),
-                    builder.entry("params", builder.tuple(*[builder.use(type_name) for type_name in leveled_types])),
-                    builder.entry("ret", builder.use(name + "_ret")),
+                    builder.entry(
+                        "parameters", builder.tuple(*[builder.use(type_name) for type_name in leveled_types])
+                    ),
+                    builder.entry("return_type", builder.use(name + "_ret")),
                 ),
             ),
         )
@@ -364,7 +368,7 @@ class AppTest:
             builder.call(
                 builder.field(self.target_use(), "alloc_dep"),
                 builder.record(
-                    builder.entry("name", builder.string(name)), builder.entry("ty", builder.use(type_name))
+                    builder.entry("name", builder.string(name)), builder.entry("type", builder.use(type_name))
                 ),
             ),
         )

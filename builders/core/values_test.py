@@ -1,7 +1,7 @@
 """values-test.atz: `values.hash` checked, in the program itself, against the published SipHash-1-3 test vector
 (Rust's library/coretests/tests/hash/sip.rs: key 00..0f, message 00..07 -> 0x369095118d299a8e). The llvm app seeds the
-module's SipHash key block (`mod.siphash_key()`) with that key, hashes the message as an i64 and exits with 0 when the
-hash equals the vector's low 32 bits, else 1 (values-test-ir.atz logs the rendered IR instead).
+module's SipHash key block (`module.siphash_key()`) with that key, hashes the message as an i64 and exits with 0 when
+the hash equals the vector's low 32 bits, else 1 (values-test-ir.atz logs the rendered IR instead).
 """
 
 from .. import target_mb
@@ -68,7 +68,9 @@ def module(builder, mode=APP):
             "main_function_type",
             builder.call(
                 builder.field(llvm, "fn"),
-                builder.record(builder.entry("params", builder.tuple()), builder.entry("ret", builder.use("t_i32"))),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("t_i32"))
+                ),
             ),
         )
     )
@@ -86,9 +88,9 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_fn"),
                 builder.record(
-                    builder.entry("mod", builder.use("llvm_module")),
-                    builder.entry("params", builder.tuple()),
-                    builder.entry("ty", builder.use("main_function_type")),
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
                     builder.entry("body", builder.stage(body)),
                 ),
             ),

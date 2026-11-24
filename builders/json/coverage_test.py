@@ -66,8 +66,8 @@ def _dependency(builder, lib, name, parameters, function_type, body_):
         builder.field(lib, "func_dep"),
         builder.record(
             entry("name", builder.string(name)),
-            entry("params", builder.tuple(*[builder.string(name) for name in parameters])),
-            entry("ty", builder.use(function_type)),
+            entry("parameters", builder.tuple(*[builder.string(name) for name in parameters])),
+            entry("type", builder.use(function_type)),
             entry("body", builder.stage(body_)),
         ),
     )

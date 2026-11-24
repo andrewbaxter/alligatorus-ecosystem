@@ -407,7 +407,7 @@ class Crt:
                         builder.record(
                             entry("name", builder.string(symbol)),
                             entry(
-                                "ty",
+                                "type",
                                 kit.function_type(["t_" + type_name for type_name in parameters], "t_" + return_type),
                             ),
                             entry("libs", builder.tuple()),
@@ -425,17 +425,17 @@ class Crt:
                     builder.call(
                         kit.llvm("export_attrs_fn"),
                         builder.record(
-                            entry("mod", use("llvm_module")),
+                            entry("module", use("llvm_module")),
                             entry("name", builder.string(name)),
                             entry(
-                                "params",
+                                "parameters",
                                 builder.list_new(
                                     builder.module_builder.types_string(),
                                     *[builder.string(parameter_name) for parameter_name in parameters],
                                 ),
                             ),
                             entry(
-                                "ty",
+                                "type",
                                 kit.function_type(
                                     ["t_" + type_name for type_name in extern.parameters], "t_" + extern.result
                                 ),
@@ -453,10 +453,10 @@ class Crt:
                     builder.call(
                         builder.field(use("wasm32"), "export_host_fn"),
                         builder.record(
-                            entry("mod", use("llvm_module")),
+                            entry("module", use("llvm_module")),
                             entry("name", builder.string(name)),
-                            entry("params", builder.list_new(builder.module_builder.types_string())),
-                            entry("ty", type_),
+                            entry("parameters", builder.list_new(builder.module_builder.types_string())),
+                            entry("type", type_),
                             entry("body", builder.stage(kit.function_body(body))),
                         ),
                     ),

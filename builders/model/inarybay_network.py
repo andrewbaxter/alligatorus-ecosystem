@@ -425,7 +425,7 @@ def dhcp(mirror):
         "var_params",
         "ParameterRequestList",
         55,
-        lambda body_scope: body_scope.serial().remaining_bytes("params").output(),
+        lambda body_scope: body_scope.serial().remaining_bytes("parameters").output(),
     )
     variant_scope, tag = enum_node.default("var_other_opt", "Other")
     other_object = variant_scope.object("other_opt_obj", "OtherOption")
