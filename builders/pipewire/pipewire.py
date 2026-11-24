@@ -2,17 +2,17 @@
 
 `main_loop`, `stream` and `properties` are destructor.atz types over `pv` whose destroy functions are
 `pw_main_loop_destroy`, `pw_stream_destroy` and `pw_properties_free`: a binding holding one destroys it when dropped.
-They are made only by their owning constructors, which yield owned values: `main_loop_new(props)`
+They are made only by their owning constructors, which yield owned values: `main_loop_new(properties)`
 (`pw_main_loop_new`), `properties_new(key, value, ..., null)` (`pw_properties_new`) and
-`stream_new(loop, name, props, events, data)` (`pw_stream_new_simple`), which takes the owned properties by move (the
-C function takes ownership of them: the constructor hands the plain pointer over inside this layer). The raw
+`stream_new(loop, name, properties, events, data)` (`pw_stream_new_simple`), which takes the owned properties by move
+(the C function takes ownership of them: the constructor hands the plain pointer over inside this layer). The raw
 constructors and the destroy functions are not exported: adoption happens here only. Extern parameters carry their
 struct pointer types where the C API fixes them (`pw_stream_new_simple`'s events, `pw_stream_connect`'s parameter
 array), so callers never cast to `ptr(void)`."""
 
 from collections import namedtuple
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..memory import destructor
 from . import spa_pod
 from ..llvm.extern import Extern, bind_types, llvm_top
@@ -35,7 +35,7 @@ _EXTERNS = [
     ),
     Extern(
         "pw_stream_connect",
-        ["pv", "u32", "u32", "u32", "p_params_arr", "u32"],
+        ["pv", "u32", "u32", "u32", "p_parameters_array", "u32"],
         "i32",
         False,
     ),
@@ -69,7 +69,7 @@ _CONSTANTS = [
     _Constant("direction_input", 0),
     _Constant("direction_output", 1),
     _Constant("id_any", 4294967295.0),
-    _Constant("flags_autoconnect_map_rt", 21),
+    _Constant("flags_autoconnect_map_buffers_realtime_process", 21),
     _Constant("pod_type_sequence", 16),
     _Constant("control_midi", 2),
     _Constant("control_ump", 4),
@@ -182,20 +182,20 @@ def _host_struct_of(builder, llvm, name, fields):
 
 
 # Pod values: ("id", SpaConst) | ("int", int) | ("id_array", [SpaConst])
-_PodProp = namedtuple("_PodProp", ["key", "value"])
+_PodProperty = namedtuple("_PodProperty", ["key", "value"])
 
-_PodObject = namedtuple("_PodObject", ["object_type", "object_id", "props"])
+_PodObject = namedtuple("_PodObject", ["object_type", "object_id", "properties"])
 
 _POD_AUDIO_F32_MONO_48000 = _PodObject(
     spa_pod.SPA_TYPE_OBJECT_FORMAT,
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 48000)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 1)),
-        _PodProp(
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 48000)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 1)),
+        _PodProperty(
             spa_pod.SPA_FORMAT_AUDIO_POSITION,
             ("id_array", [spa_pod.SPA_AUDIO_CHANNEL_UNKNOWN]),
         ),
@@ -206,12 +206,12 @@ _POD_AUDIO_F32_STEREO_44100 = _PodObject(
     spa_pod.SPA_TYPE_OBJECT_FORMAT,
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 44100)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 2)),
-        _PodProp(
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 44100)),
+        _PodProperty(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 2)),
+        _PodProperty(
             spa_pod.SPA_FORMAT_AUDIO_POSITION,
             ("id_array", [spa_pod.SPA_AUDIO_CHANNEL_FL, spa_pod.SPA_AUDIO_CHANNEL_FR]),
         ),
@@ -222,8 +222,8 @@ _POD_MIDI_CONTROL = _PodObject(
     spa_pod.SPA_TYPE_OBJECT_FORMAT,
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)),
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)),
+        _PodProperty(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)),
     ],
 )
 
@@ -232,37 +232,37 @@ def _spa_ref(builder, constant):
     return builder.field(builder.use("spa"), constant.name)
 
 
-def _pod_value(builder, props, value):
+def _pod_value(builder, properties, value):
     kind, data = value
     if kind == "id":
-        return builder.call_method(builder.use(props), "pod_id", _spa_ref(builder, data))
+        return builder.call_method(builder.use(properties), "pod_id", _spa_ref(builder, data))
     if kind == "int":
-        return builder.call_method(builder.use(props), "pod_int", builder.int_of(data))
+        return builder.call_method(builder.use(properties), "pod_int", builder.int_of(data))
     if kind == "id_array":
         values = []
         for item in data:
             values.append(_spa_ref(builder, item))
         return builder.call_method(
-            builder.use(props), "pod_id_array", builder.list_new(builder.module_builder.types_int(), *values)
+            builder.use(properties), "pod_id_array", builder.list_new(builder.module_builder.types_int(), *values)
         )
     raise AssertionError(kind)
 
 
 def _pod_build(builder, body, name, pod_object):
-    props = name + "_props"
-    body.append(builder.let(props, builder.call_method_no_argument(builder.use("spa"), "new_pod")))
-    for prop in pod_object.props:
-        body.append(builder.call_method(builder.use(props), "prop", _spa_ref(builder, prop.key)))
-        body.append(_pod_value(builder, props, prop.value))
+    properties = name + "_properties"
+    body.append(builder.let(properties, builder.call_method_no_argument(builder.use("spa"), "new_pod")))
+    for property_ in pod_object.properties:
+        body.append(builder.call_method(builder.use(properties), "prop", _spa_ref(builder, property_.key)))
+        body.append(_pod_value(builder, properties, property_.value))
     body.append(builder.let(name + "_pod", builder.call_method_no_argument(builder.use("spa"), "new_pod")))
     body.append(
         builder.call_method(
             builder.use(name + "_pod"),
             "pod_object",
             builder.record(
-                builder.entry("ty", _spa_ref(builder, pod_object.object_type)),
+                builder.entry("type", _spa_ref(builder, pod_object.object_type)),
                 builder.entry("id", _spa_ref(builder, pod_object.object_id)),
-                builder.entry("props", builder.use(props)),
+                builder.entry("properties", builder.use(properties)),
             ),
         )
     )
@@ -275,19 +275,19 @@ def byte_array_type(builder, llvm, count):
 _Global = namedtuple("_Global", ["name", "global_name", "init"])
 
 _POD_GLOBALS = [
-    _Global("pod_audio_f32_mono_48k", "pw.pod.audio_f32_mono_48k", "audio"),
-    _Global("pod_audio_f32_stereo_44k1", "pw.pod.audio_f32_stereo_44k1", "audio_stereo_44k1"),
-    _Global("pod_midi_control", "pw.pod.midi_control", "midi"),
+    _Global("pod_audio_f32_mono_48000", "pipewire.pod.audio_f32_mono_48000", "audio"),
+    _Global("pod_audio_f32_stereo_44100", "pipewire.pod.audio_f32_stereo_44100", "audio_stereo_44100"),
+    _Global("pod_midi_control", "pipewire.pod.midi_control", "midi"),
 ]
 
 _PARAMETER_GLOBALS = [
-    _Global("params_audio", "pw.params.audio", "pod_audio_f32_mono_48k"),
+    _Global("parameters_audio", "pipewire.parameters.audio", "pod_audio_f32_mono_48000"),
     _Global(
-        "params_audio_stereo_44k1",
-        "pw.params.audio_stereo_44k1",
-        "pod_audio_f32_stereo_44k1",
+        "parameters_audio_stereo_44100",
+        "pipewire.parameters.audio_stereo_44100",
+        "pod_audio_f32_stereo_44100",
     ),
-    _Global("params_midi", "pw.params.midi", "pod_midi_control"),
+    _Global("parameters_midi", "pipewire.parameters.midi", "pod_midi_control"),
 ]
 
 
@@ -346,51 +346,53 @@ def module(builder):
     # The stream parameters: a pointer to a one-pod array of pod pointers (the globals below, and connect's argument).
     expressions.append(
         builder.let(
-            "params_arr_t",
+            "parameters_array_type",
             builder.call(
                 llvm("array"),
                 builder.record(builder.entry("elem", builder.use("t_pv")), builder.entry("count", builder.number(1))),
             ),
         )
     )
-    expressions.append(builder.let("t_p_params_arr", builder.call(llvm("ptr"), builder.use("params_arr_t"))))
+    expressions.append(
+        builder.let("t_p_parameters_array", builder.call(llvm("ptr"), builder.use("parameters_array_type")))
+    )
     members = []
     for extern in _EXTERNS:
-        expressions.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
+        expressions.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
         if extern.name not in _INTERNAL:
             members.append(extern.name)
-            expressions.append(builder.let(extern.name + "_t", builder.module_builder.eval_value()))
+            expressions.append(builder.let(extern.name + "_type", builder.module_builder.eval_value()))
     for name, _ in _OWNED:
         members.append(name)
-        expressions.append(builder.let(name + "_t", builder.module_builder.eval_type()))
+        expressions.append(builder.let(name + "_type", builder.module_builder.eval_type()))
     for name, _ in _CONSTRUCTORS:
         members.append(name)
-        expressions.append(builder.let(name + "_t", builder.module_builder.eval_value()))
-    expressions.append(builder.let("konst_t", builder.module_builder.builtin("types", "uint")))
+        expressions.append(builder.let(name + "_type", builder.module_builder.eval_value()))
+    expressions.append(builder.let("constant_type", builder.module_builder.builtin("types", "uint")))
     for constant in _CONSTANTS:
         members.append(constant.name)
-        expressions.append(builder.let(constant.name + "_t", builder.use("konst_t")))
+        expressions.append(builder.let(constant.name + "_type", builder.use("constant_type")))
     _pod_build(builder, expressions, "audio", _POD_AUDIO_F32_MONO_48000)
-    _pod_build(builder, expressions, "audio_stereo_44k1", _POD_AUDIO_F32_STEREO_44100)
+    _pod_build(builder, expressions, "audio_stereo_44100", _POD_AUDIO_F32_STEREO_44100)
     _pod_build(builder, expressions, "midi", _POD_MIDI_CONTROL)
     for global_ in _POD_GLOBALS + _PARAMETER_GLOBALS:
         members.append(global_.name)
-        expressions.append(builder.let(global_.name + "_t", builder.module_builder.eval_value()))
+        expressions.append(builder.let(global_.name + "_type", builder.module_builder.eval_value()))
 
     expressions.append(builder.let("d", builder.define()))
     expressions.append(builder.option_type_let())
-    expressions.append(builder.let("pw_o", builder.define_object(builder.use("d"), "pipewire 1.6")))
+    expressions.append(builder.let("pipewire_object", builder.define_object(builder.use("d"), "pipewire 1.6")))
     inner_fields = []
     for member in members:
-        inner_fields.append(builder.entry(member, builder.use(member + "_t")))
-    expressions.append(builder.object_implementation(builder.use("pw_o"), builder.record(*inner_fields)))
+        inner_fields.append(builder.entry(member, builder.use(member + "_type")))
+    expressions.append(builder.object_implementation(builder.use("pipewire_object"), builder.record(*inner_fields)))
     for member in members:
         expressions.append(
             builder.method_implementation(
-                builder.use("pw_o"),
+                builder.use("pipewire_object"),
                 member,
                 builder.tuple(),
-                builder.option_type_some(builder.use(member + "_t")),
+                builder.option_type_some(builder.use(member + "_type")),
                 builder.module_builder.option_none_type(),
                 builder.stage(builder.field(builder.use("inner"), member)),
             )
@@ -403,7 +405,7 @@ def module(builder):
     for name in struct_names:
         expressions.append(
             builder.method_implementation(
-                builder.use("pw_o"),
+                builder.use("pipewire_object"),
                 name,
                 builder.tuple(),
                 builder.option_type_some(builder.module_builder.eval_type()),
@@ -440,8 +442,8 @@ def module(builder):
         pw_buffer.append(_host_field(builder, llvm_lowered, field.name, builder.lower_use("t_" + field.type_name)))
     expressions.append(
         builder.method_implementation(
-            builder.use("pw_o"),
-            "buffer_t",
+            builder.use("pipewire_object"),
+            "buffer_type",
             builder.record(
                 builder.entry("name", builder.module_builder.types_string()),
                 builder.entry("payload", builder.module_builder.eval_type()),
@@ -486,8 +488,8 @@ def module(builder):
     )
     expressions.append(
         builder.method_implementation(
-            builder.use("pw_o"),
-            "dequeue_buffer_t",
+            builder.use("pipewire_object"),
+            "dequeue_buffer_type",
             builder.module_builder.eval_type(),
             builder.option_type_some(builder.module_builder.eval_type()),
             builder.module_builder.option_none_type(),
@@ -506,8 +508,8 @@ def module(builder):
     )
     expressions.append(
         builder.method_implementation(
-            builder.use("pw_o"),
-            "queue_buffer_t",
+            builder.use("pipewire_object"),
+            "queue_buffer_type",
             builder.module_builder.eval_type(),
             builder.option_type_some(builder.module_builder.eval_type()),
             builder.module_builder.option_none_type(),
@@ -530,7 +532,7 @@ def module(builder):
         )
     )
 
-    expressions.append(builder.let("pw_builder", builder.define_function(builder.use("d"), "pipewire")))
+    expressions.append(builder.let("pipewire_definition", builder.define_function(builder.use("d"), "pipewire")))
     body = []
     for extern in _EXTERNS:
         body.append(
@@ -539,7 +541,7 @@ def module(builder):
                 extern.declare(
                     builder,
                     builder.lower(builder.field(builder.use("llvm"), "extern_fn")),
-                    builder.lower_use(extern.name + "_fn_t"),
+                    builder.lower_use(extern.name + "_function_type"),
                     LIBRARY,
                 ),
             )
@@ -547,7 +549,7 @@ def module(builder):
     for name, destroy in _OWNED:
         body.append(
             builder.let(
-                name + "_r",
+                name + "_destructor",
                 builder.call(
                     builder.lower(builder.field(builder.use("destructor"), "type")),
                     builder.record(
@@ -560,19 +562,19 @@ def module(builder):
                 ),
             )
         )
-        body.append(builder.let(name, builder.field(builder.use(name + "_r"), "type")))
-        body.append(builder.let("own_" + name, builder.field(builder.use(name + "_r"), "own")))
+        body.append(builder.let(name, builder.field(builder.use(name + "_destructor"), "type")))
+        body.append(builder.let("own_" + name, builder.field(builder.use(name + "_destructor"), "own")))
     # `stream_new`'s raw half: the properties taken by move, their plain pointer handed to pw_stream_new_simple (which
     # owns them from then on)
     body.append(
         builder.let(
             "stream_new_raw",
-            tm.function_dependency(
+            target_mb.function_dependency(
                 builder,
                 builder.lower(llvm("h_func_dep")),
-                builder.string("pw_stream_new_owned"),
-                ["loop", "name", "props", "events", "data"],
-                tm.function_type_of(
+                builder.string("pipewire_stream_new_owned"),
+                ["loop", "name", "owned_properties", "events", "data"],
+                target_mb.function_type_of(
                     builder,
                     builder.lower(builder.use("llvm")),
                     [
@@ -590,9 +592,9 @@ def module(builder):
                         builder.tuple(
                             builder.use("loop"),
                             builder.use("name"),
-                            tm.sys_forget(
+                            target_mb.sys_forget(
                                 builder,
-                                builder.use("props"),
+                                builder.use("owned_properties"),
                                 builder.lower(builder.lower(builder.field(builder.use("destructor"), "forget_key"))),
                             ),
                             builder.use("events"),
@@ -678,21 +680,23 @@ def module(builder):
         constructor_fields.append(builder.entry(member, builder.use(member)))
     body.append(
         builder.return_(
-            builder.call(builder.lower(builder.field(builder.use("pw_o"), "new")), builder.record(*constructor_fields))
+            builder.call(
+                builder.lower(builder.field(builder.use("pipewire_object"), "new")), builder.record(*constructor_fields)
+            )
         )
     )
     expressions.append(
         builder.function_implementation(
-            builder.use("pw_builder"),
+            builder.use("pipewire_definition"),
             builder.field(builder.use("llvm"), "mod_t"),
-            builder.option_type_some(builder.field(builder.use("pw_o"), "type")),
+            builder.option_type_some(builder.field(builder.use("pipewire_object"), "type")),
             # a definition function: the types it builds (destructor's factories) throw their compile errors to the
             # module's top level
-            builder.module_builder.option_some_type(tm.errors_type(builder)),
+            builder.module_builder.option_some_type(target_mb.errors_type(builder)),
             builder.stage(builder.module_builder.sequence(body)),
         )
     )
 
     expressions.append(builder.finish(builder.use("d")))
-    expressions.append(builder.return_(builder.field(builder.use("pw_builder"), "func")))
+    expressions.append(builder.return_(builder.field(builder.use("pipewire_definition"), "func")))
     return expressions
