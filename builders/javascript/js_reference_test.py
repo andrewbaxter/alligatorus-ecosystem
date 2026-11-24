@@ -7,22 +7,22 @@ binding is refused (build_fail).
 """
 
 from .. import target_mb
-from .js_test_mb import log_num as _log
+from .js_test_mb import log_number as _log
 
 TEST = "test"
 FAIL = "fail"
 
 
-def _jsf(builder, name):
+def _js_field(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def _def(builder, kind, *fields):
-    return builder.call(_jsf(builder, kind), builder.record(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(builder, parameters, return_type):
-    return _def(
+def _function_type(builder, parameters, return_type):
+    return _js_define(
         builder,
         "function",
         builder.entry("parameters", builder.tuple(*parameters)),
@@ -30,7 +30,7 @@ def _fn(builder, parameters, return_type):
     )
 
 
-def _bytes_t(builder):
+def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
@@ -42,11 +42,11 @@ def module(builder, kind):
     top = []
     top.append(builder.let("js", builder.import_local("js", "js-es2020.atz")))
     top.append(builder.let("library", builder.import_local("library", "reference-test-lib.atz")))
-    top.append(builder.let("js_module", builder.call(_jsf(builder, "new"), builder.tuple())))
-    number, string = _jsf(builder, "number"), _jsf(builder, "string")
-    top.append(builder.let("point", _def(builder, "object", builder.entry("name", builder.string("Point")))))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
+    number, string = _js_field(builder, "number"), _js_field(builder, "string")
+    top.append(builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))))
     top.append(
-        _def(
+        _js_define(
             builder,
             "members",
             builder.entry("object", builder.use("point")),
@@ -55,13 +55,13 @@ def module(builder, kind):
         )
     )
     for name, js_name, type_ in [
-        ("log", "console.log", _fn(builder, [string], _jsf(builder, "void"))),
-        ("str", "String", _fn(builder, [number], string)),
+        ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
+        ("to_string", "String", _function_type(builder, [number], string)),
     ]:
         top.append(
             builder.let(
                 name,
-                _def(
+                _js_define(
                     builder,
                     "global_function",
                     builder.entry("name", builder.string(js_name)),
@@ -71,7 +71,7 @@ def module(builder, kind):
         )
     shared_read, keep_mutable, assign_through = [
         builder.lower(builder.field(builder.use("library"), field_name))
-        for field_name in ["shared_read", "keep_mut", "assign_through"]
+        for field_name in ["shared_read", "keep_mutable", "assign_through"]
     ]
     statements = [
         builder.let("number", builder.module_builder.as_(builder.number(5), builder.lower(number))),
@@ -119,7 +119,7 @@ def module(builder, kind):
                 builder.module_builder.builtin("dir"),
                 builder.map_new(
                     builder.module_builder.types_string(),
-                    _bytes_t(builder),
+                    _bytes_type(builder),
                     builder.entry(
                         "main.js",
                         _utf8(

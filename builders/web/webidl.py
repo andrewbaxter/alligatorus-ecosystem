@@ -79,11 +79,11 @@ def _some_string(builder, option, what):
     )
 
 
-# Imports beside the spec's members, the `intrinsic` kind: name -> (parameter kinds, result kind). `string_len(h)`
-# is a string handle's UTF-8 length and `string_copy(h, ptr, len)` writes its UTF-8 bytes; `seq_len(h)` is a
-# sequence handle's length and `seq_get(h, i)` an owned handle of its element `i`; `sin`, `cos`, `atan2(y, x)`,
+# Imports beside the spec's members, the `intrinsic` kind: name -> (parameter kinds, result kind). `string_length(h)`
+# is a string handle's UTF-8 length and `string_copy(h, ptr, len)` writes its UTF-8 bytes; `sequence_length(h)` is a
+# sequence handle's length and `sequence_get(h, i)` an owned handle of its element `i`; `sin`, `cos`, `atan2(y, x)`,
 # `exp`, `log` and `pow(x, y)` are ECMAScript's `Math` functions
-# (ECMAScript `Number(text)`); `handle_dup(h)` is a new owned handle of the object `h` names (a holder that must
+# (ECMAScript `Number(text)`); `handle_duplicate(h)` is a new owned handle of the object `h` names (a holder that must
 # outlive the handle it was given keeps one of its own); `handle_count()` is the number of live handles (a leak
 # check: it returns to what it was once everything made since is dropped).
 # The abi type kinds (`type_kind`, a closed union in webidl.atz): what a parameter, a result or a callback result is at
@@ -153,12 +153,12 @@ def type_kind_slot(builder, name):
 
 
 INTRINSICS = {
-    "handle_dup": (["handle"], "handle"),
+    "handle_duplicate": (["handle"], "handle"),
     "handle_count": ([], "u32"),
-    "string_len": (["handle"], "u32"),
+    "string_length": (["handle"], "u32"),
     "string_copy": (["handle", "str"], "void"),
-    "seq_len": (["handle"], "u32"),
-    "seq_get": (["handle", "u32"], "handle"),
+    "sequence_length": (["handle"], "u32"),
+    "sequence_get": (["handle", "u32"], "handle"),
     "sin": (["f64"], "f64"),
     "cos": (["f64"], "f64"),
     "atan2": (["f64", "f64"], "f64"),

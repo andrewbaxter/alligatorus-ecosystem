@@ -137,7 +137,7 @@ def module(builder):
         ),
     )
     function_fields = [
-        entry("module", builder.field(builder.use("llvm"), "mod_t")),
+        entry("module", builder.field(builder.use("llvm"), "module_type")),
         entry("name", string_type(builder)),
         entry("parameters", builder.list_type(string_type(builder))),
         entry("type", eval_type(builder)),

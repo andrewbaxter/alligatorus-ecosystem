@@ -3,7 +3,7 @@ under node and compares its lines): an array from a tuple literal (`push`, `leng
 a declared object type referring to itself through a `Point | null` union field, record literals as objects, `match` on
 unions, js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`), a
 `Uint8Array` declared as an indexed object (`js.index`: `bytes.at(i)` reads and sets `bytes[i]`), and a declared tagged
-union containing itself through an array (`js.tagged_declare` then `js.tagged_impl`), read with `match`.
+union containing itself through an array (`js.tagged_declare` then `js.tagged_implementation`), read with `match`.
 """
 
 from .. import target_mb
@@ -135,7 +135,7 @@ def module(builder):
     top.append(
         _js_define(
             builder,
-            "tagged_impl",
+            "tagged_implementation",
             builder.entry("type", builder.use("expression_type")),
             builder.entry(
                 "variants",
@@ -171,7 +171,7 @@ def module(builder):
             "Uint8Array",
             _js_define(
                 builder,
-                "ctor",
+                "constructor",
                 builder.entry("parameters", builder.tuple(number)),
                 builder.entry("return_type", builder.use("uint8_array_type")),
             ),
@@ -184,7 +184,7 @@ def module(builder):
             "Map",
             _js_define(
                 builder,
-                "ctor",
+                "constructor",
                 builder.entry("parameters", builder.tuple()),
                 builder.entry("return_type", builder.use("map_type")),
             ),

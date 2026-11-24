@@ -20,8 +20,8 @@ where the kept reference no longer reaches the place, the aspect's `is_place`).
 from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
-from ..javascript.js_reference_test import _bytes_t, _def, _fn, _jsf, _utf8
-from ..javascript.js_test_mb import log_num as _log
+from ..javascript.js_reference_test import _bytes_type, _js_define, _function_type, _js_field, _utf8
+from ..javascript.js_test_mb import log_number as _log
 
 TEST = "test"
 ERROR_BIND = "error_bind"
@@ -43,18 +43,18 @@ def module(builder, kind):
         builder.let("js", builder.import_local("js", "js-es2020.atz")),
         builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")),
         builder.let("destructor", builder.import_local("destructor", "destructor-sys.atz")),
-        builder.let("js_module", builder.call(_jsf(builder, "new"), builder.tuple())),
-        builder.let("number", _jsf(builder, "number")),
-        builder.let("point", _def(builder, "object", builder.entry("name", builder.string("Point")))),
-        _def(
+        builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())),
+        builder.let("number", _js_field(builder, "number")),
+        builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))),
+        _js_define(
             builder,
             "members",
             entry("object", builder.use("point")),
             entry("fields", builder.record(entry("x", builder.use("number")))),
             entry("methods", builder.record()),
         ),
-        builder.let("map_type", _def(builder, "object", builder.entry("name", builder.string("Map")))),
-        _def(
+        builder.let("map_type", _js_define(builder, "object", builder.entry("name", builder.string("Map")))),
+        _js_define(
             builder,
             "members",
             entry("object", builder.use("map_type")),
@@ -63,25 +63,34 @@ def module(builder, kind):
                 "methods",
                 builder.record(
                     entry(
-                        "set", _fn(builder, [_jsf(builder, "string"), builder.use("number")], builder.use("map_type"))
+                        "set",
+                        _function_type(
+                            builder, [_js_field(builder, "string"), builder.use("number")], builder.use("map_type")
+                        ),
                     )
                 ),
             ),
         ),
     ]
-    string, void = _jsf(builder, "string"), _jsf(builder, "void")
+    string, void = _js_field(builder, "string"), _js_field(builder, "void")
     for name, js_name, type_ in [
-        ("log", "console.log", _fn(builder, [string], void)),
-        ("str", "String", _fn(builder, [builder.use("number")], string)),
+        ("log", "console.log", _function_type(builder, [string], void)),
+        ("to_string", "String", _function_type(builder, [builder.use("number")], string)),
         (
             "map_new",
             "Map",
-            _def(builder, "ctor", entry("parameters", builder.tuple()), entry("return_type", builder.use("map_type"))),
+            _js_define(
+                builder,
+                "constructor",
+                entry("parameters", builder.tuple()),
+                entry("return_type", builder.use("map_type")),
+            ),
         ),
     ]:
         top.append(
             builder.let(
-                name, _def(builder, "global_function", entry("name", builder.string(js_name)), entry("type", type_))
+                name,
+                _js_define(builder, "global_function", entry("name", builder.string(js_name)), entry("type", type_)),
             )
         )
     # the owned locals the checks lend by reference (a plain value never converts to a borrow)
@@ -157,7 +166,7 @@ def module(builder, kind):
         top.append(
             builder.let(
                 name,
-                _def(
+                _js_define(
                     builder,
                     "internal_function",
                     entry("module", builder.use("js_module")),
@@ -168,7 +177,7 @@ def module(builder, kind):
                     ),
                     entry(
                         "type",
-                        _fn(
+                        _function_type(
                             builder,
                             [builder.use(parameter_type) for _, parameter_type in parameters],
                             builder.use(result_type) if result_type is not None else void,
@@ -245,13 +254,15 @@ def module(builder, kind):
             top.append(
                 builder.let(
                     name,
-                    _def(
+                    _js_define(
                         builder,
                         "generated_function",
                         entry("module", builder.use("js_module")),
                         entry("name", builder.string(name)),
                         entry("parameters", builder.tuple(builder.string("borrow"), builder.string("replacement"))),
-                        entry("type", _fn(builder, [builder.use("point_mutable"), builder.use("number")], void)),
+                        entry(
+                            "type", _function_type(builder, [builder.use("point_mutable"), builder.use("number")], void)
+                        ),
                         entry("loc", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))),
                         entry(
                             "gen",
@@ -372,7 +383,7 @@ def module(builder, kind):
                 builder.module_builder.builtin("dir"),
                 builder.map_new(
                     builder.module_builder.types_string(),
-                    _bytes_t(builder),
+                    _bytes_type(builder),
                     entry(
                         "main.js",
                         _utf8(

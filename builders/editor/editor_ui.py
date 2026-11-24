@@ -117,7 +117,7 @@ HOOKS = [
     ("host_set_value_string", "set", "HTMLInputElement", "value"),
     ("host_selected", "get", "HTMLSelectElement", "selectedIndex"),
     ("host_set_selected", "set", "HTMLSelectElement", "selectedIndex"),
-    ("host_string_length", "intrinsic", "", "string_len"),
+    ("host_string_length", "intrinsic", "", "string_length"),
     ("host_string_copy", "intrinsic", "", "string_copy"),
 ]
 

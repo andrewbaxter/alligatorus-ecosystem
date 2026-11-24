@@ -29,7 +29,7 @@ def _types(builder, app, implement):
             builder.call(
                 builder.field(lib, "record_implementation"),
                 builder.record(
-                    builder.entry("rec", builder.use(name)), builder.entry("fields", builder.record(*fields))
+                    builder.entry("record", builder.use(name)), builder.entry("fields", builder.record(*fields))
                 ),
             )
         )

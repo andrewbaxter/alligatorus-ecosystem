@@ -763,7 +763,7 @@ def _implement(builder, top):
         builder.call(
             _llvm(builder, "host_record_implementation"),
             builder.record(
-                entry("rec", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
+                entry("record", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
             ),
         ),
     ]

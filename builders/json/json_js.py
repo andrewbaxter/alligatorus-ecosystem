@@ -18,8 +18,8 @@ js function dependency (defined in a module where it is first used).
 The parser's and writer's state are declared js objects; their byte buffers are `Uint8Array`s that double when full
 (`buffer`, json.atz's byte buffer as a js implementation of the object type `JsonBuffer`), decoded to strings by a
 `TextDecoder` and encoded from strings by a `TextEncoder` (the web platform's, in browsers and node). The parser
-and writer are implementations (`js.impl`) of the object types `JsonParser` and `JsonWriter`, so their methods are
-called on them.
+and writer are implementations (`js.implementation`) of the object types `JsonParser` and `JsonWriter`, so their methods
+are called on them.
 """
 
 from . import json
@@ -85,7 +85,7 @@ class _JsExpressions:
     def constructor_type(self, parameters, return_type):
         builder = self.builder
         return self.call(
-            "ctor",
+            "constructor",
             builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
             builder.entry("return_type", self.type_(return_type)),
         )
@@ -145,7 +145,7 @@ def _implementation(builder, js, top, bind, name, interface, inner, methods):
         builder.let(
             bind,
             js.call(
-                "impl",
+                "implementation",
                 builder.entry("name", builder.string(name)),
                 builder.entry("object", builder.use(interface)),
                 builder.entry("inner", builder.use(inner)),
@@ -170,7 +170,7 @@ def _implementation(builder, js, top, bind, name, interface, inner, methods):
             ),
         )
     )
-    top.append(builder.let(bind + "_make", js.call("impl_new", builder.entry("type", builder.use(bind)))))
+    top.append(builder.let(bind + "_make", js.call("implementation_new", builder.entry("type", builder.use(bind)))))
 
 
 def _lowered(builder, name):

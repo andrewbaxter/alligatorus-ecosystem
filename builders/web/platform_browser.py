@@ -526,7 +526,7 @@ def layer(builder, triple, crt_file, app_compile):
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
     function_fields = [
-        builder.entry("module", builder.field(builder.use("target"), "mod_t")),
+        builder.entry("module", builder.field(builder.use("target"), "module_type")),
         builder.entry("parameters", builder.list_type(string_type(builder))),
         builder.entry("type", eval_type(builder)),
         builder.entry("body", builder.module_builder.types_expr()),

@@ -297,7 +297,7 @@ def module(builder, mode=APP):
     top.append(
         builder.call(
             builder.field(library, "record_implementation"),
-            builder.record(builder.entry("rec", builder.use("declared_row_type")), builder.entry("fields", fields)),
+            builder.record(builder.entry("record", builder.use("declared_row_type")), builder.entry("fields", fields)),
         )
     )
     top.append(builder.let("vec", builder.import_local("vec", "vec-llvm.atz")))

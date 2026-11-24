@@ -3,8 +3,8 @@
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a js type per
 declared type, made with js.atz's host type forms: a struct is a declared js object type (`js.object` named as the
 type, its fields the struct's, by name: a value is a plain js object `{x: 1.5, y: 2.5}`, made by converting a record
-literal to it, its fields places), a union a declared tagged union (`js.tagged_declare` then `js.tagged_impl`, the
-variants keyed by name; a variant without a payload carries `undefined`), so structs and unions may contain each
+literal to it, its fields places), a union a declared tagged union (`js.tagged_declare` then `js.tagged_implementation`,
+the variants keyed by name; a variant without a payload carries `undefined`), so structs and unions may contain each
 other and themselves. On a graph `graph`:
 - `graph.model(())` is the model; `graph.type(handle)` the js type of a declared type;
 - `graph.type_of(ref)` the js type of any ref: `bool`; `number` for ints of up to 32 bits and floats, `bigint` for
@@ -149,7 +149,7 @@ def _new_map(builder, key_type, value_type):
         _js_call(
             builder,
             "host_record_implementation",
-            entry("rec", builder.use("__map_entry")),
+            entry("record", builder.use("__map_entry")),
             entry(
                 "fields",
                 builder.list_new(

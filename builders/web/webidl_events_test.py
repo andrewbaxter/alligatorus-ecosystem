@@ -10,7 +10,7 @@ canvas, the number input and the body's duplicates are cast likewise, and the ca
 must fail: `data-cast` is "none"); the pointer listener writes the text of
 `pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
 its `valueAsNumber` is set: a number's text without a C formatter: a browser's C runtime has its core alone,
-libc-core.atz, no stdio), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
+libc-core.atz, no stdio), reads `data-p` back (`getAttribute`, `string_length`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
 body's `data-key` attribute. A third listener (`click`, setting `data-click`) is registered and its handle released
@@ -25,7 +25,7 @@ from ..collections import record as record_library
 KEY_CAPACITY = 64
 NUMBER_CAPACITY = 32
 HOOKS = [
-    ("hook_duplicate", "intrinsic", "", "handle_dup"),
+    ("hook_duplicate", "intrinsic", "", "handle_duplicate"),
     ("hook_document", "get", "Window", "document"),
     ("hook_body", "get", "Document", "body"),
     ("hook_create", "op", "Document", "createElement"),
@@ -44,9 +44,9 @@ HOOKS = [
     ("hook_height", "set", "HTMLCanvasElement", "height"),
     ("hook_tab_index", "set", "HTMLElement", "tabIndex"),
     ("hook_set_attribute", "op", "Element", "setAttribute"),
-    ("hook_sequence_length", "intrinsic", "", "seq_len"),
-    ("hook_sequence_get", "intrinsic", "", "seq_get"),
-    ("hook_string_length", "intrinsic", "", "string_len"),
+    ("hook_sequence_length", "intrinsic", "", "sequence_length"),
+    ("hook_sequence_get", "intrinsic", "", "sequence_get"),
+    ("hook_string_length", "intrinsic", "", "string_length"),
     ("hook_string_copy", "intrinsic", "", "string_copy"),
     ("hook_get_attribute", "op", "Element", "getAttribute"),
     ("hook_pow", "intrinsic", "", "pow"),
@@ -452,7 +452,8 @@ def module(builder, error_variant=None):
         """Statements: the listeners made and registered. The pointer closure holds the canvas, a duplicate of the
         body handle and the number input (never attached), the key closure a duplicate of the body; the listeners
         borrow the body, released when `_start` returns. The canvas and the input (`createElement` yields an
-        `Element`) and the body's duplicates (`handle_dup` and the cast yield new handles) are the casts' handles."""
+        `Element`) and the body's duplicates (`handle_duplicate` and the cast yield new handles) are the casts' handles.
+        """
         return [
             builder.let(
                 "input_element", kit.call("hook_create", use("document"), *text("input"), kit.none("option_bytes"))

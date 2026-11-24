@@ -208,7 +208,7 @@ def _text_declarations(builder, statements):
         ("decoder_new", "TextDecoder", "type_decoder"),
     ]:
         constructor = builder.call(
-            _js(builder, "ctor"),
+            _js(builder, "constructor"),
             builder.record(entry("parameters", builder.tuple()), entry("return_type", builder.use(type_))),
         )
         statements.append(
@@ -246,7 +246,7 @@ def _tzdb_declarations(builder, statements):
     statements.append(
         builder.call(
             _js(builder, "record_implementation"),
-            builder.record(entry("rec", builder.use("type_tzdb")), entry("fields", fields)),
+            builder.record(entry("record", builder.use("type_tzdb")), entry("fields", fields)),
         )
     )
 
@@ -375,7 +375,7 @@ def _text_to_string(builder, statements):
     )
     _object(builder, statements, "type_decoder_fatal", "TextDecoderFatal", [], [entry("decode", decode_type)])
     constructor = builder.call(
-        _js(builder, "ctor"),
+        _js(builder, "constructor"),
         builder.record(
             entry("parameters", builder.tuple(string, builder.use("type_decoder_options"))),
             entry("return_type", builder.use("type_decoder_fatal")),
@@ -624,7 +624,7 @@ def module(builder):
         statements.append(
             builder.call(
                 _js(builder, "record_implementation"),
-                builder.record(entry("rec", builder.use("struct_" + struct.name)), entry("fields", fields)),
+                builder.record(entry("record", builder.use("struct_" + struct.name)), entry("fields", fields)),
             )
         )
     for name, variants in kit.unions(KIT):

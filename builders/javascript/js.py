@@ -6,18 +6,18 @@ operators work as js defines them, `>>>` is number-only), `bool`, `string` (`+`,
 `undefined` (their value is `() as js.null`), `void` (a function's absent result), `any` (a value of any js type,
 what a handle table holds: every js value converts into it with `as`; out of it only the named conversion
 `any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{parameters:
-(T, ...), return_type}`, `ctor{parameters, return_type}` (a call is `new`), `array{element}` (`length`, `a[i]`, `push`,
-`iter`; a tuple converts to an array literal), `object{name}` (a nominal object type, identified by its name;
+(T, ...), return_type}`, `constructor{parameters, return_type}` (a call is `new`), `array{element}` (`length`, `a[i]`,
+`push`, `iter`; a tuple converts to an array literal), `object{name}` (a nominal object type, identified by its name;
 `members{object, fields, methods}` declares its members, so declarations can refer to each other; `index{object,
 element}`, after them, makes its values indexed by a number, `o.at(i)` the place `o[i]` as an array's (a typed array); a
 record with exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T,
 ...}` (an untagged union whose members have distinct dynamic tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T,
-...}` (a tagged union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{type, variants}` for a named
-one that may contain itself: `variant{type, name}` is a variant's constructor, `match` compares the tag; an option is
-the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with the receiver
-first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object, inner, methods}`
-(an implementation of an object type's methods over an inner value, each a staged body compiled to a function
-dependency; `impl_new{type}` its constructor, the value an object literal converting to `object`).
+...}` (a tagged union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_implementation{type, variants}`
+for a named one that may contain itself: `variant{type, name}` is a variant's constructor, `match` compares the tag; an
+option is the tagged union of `some` and `none`), `method_reference{object, name}` (an object type's method called with
+the receiver first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object,
+inner, methods}` (an implementation of an object type's methods over an inner value, each a staged body compiled to a
+function dependency; `implementation_new{type}` its constructor, the value an object literal converting to `object`).
 `global_function{name, type}`, `variable_function{module, name, type}` and `internal_function{module, name, parameters,
 type, body}` define and declare values; `function_declare{name, parameters, type}` declares a module-free function
 dependency whose body `function_implementation{dep, body}` gives later (so bodies can call each other and themselves),
@@ -149,7 +149,7 @@ DEFINITION_KINDS = [
     "host_function",
     "host_constructor",
     "function",
-    "ctor",
+    "constructor",
     "array",
     "record",
     "record_declare",
@@ -160,18 +160,18 @@ DEFINITION_KINDS = [
     "union",
     "tagged",
     "tagged_declare",
-    "tagged_impl",
+    "tagged_implementation",
     "variant",
-    "method_ref",
-    "impl",
-    "impl_new",
+    "method_reference",
+    "implementation",
+    "implementation_new",
 ]
 # The const functions over constants: the kinds making types, and the callables `variant` (a tagged union's
-# constructor), `method_ref` (an object type's method, called with the receiver) and `impl_new` (an implementation's
-# constructor); the others are declarations (host functions).
+# constructor), `method_reference` (an object type's method, called with the receiver) and `implementation_new` (an
+# implementation's constructor); the others are declarations (host functions).
 TYPE_KINDS = [
     "function",
-    "ctor",
+    "constructor",
     "array",
     "record",
     "record_declare",
@@ -182,11 +182,11 @@ TYPE_KINDS = [
     "union",
     "tagged",
     "tagged_declare",
-    "tagged_impl",
+    "tagged_implementation",
     "variant",
-    "method_ref",
-    "impl",
-    "impl_new",
+    "method_reference",
+    "implementation",
+    "implementation_new",
 ]
 # Host functions making types from host values (types computed dynamically, lists): what a library building glue over
 # a spec uses where the const factories want constants (`host_function` beside them, declared with the declarations).
@@ -2085,7 +2085,7 @@ def _host_type_functions(builder, out):
     fields, methods}` (lists of `{name, type}`): the type factories `object`, `array`, `union` and `members` over host
     values (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a
     js.object type (a library's misuse otherwise). Likewise `host_tagged{variants}`, `host_tagged_declare{name}`,
-    `host_tagged_implementation{type, variants}`, `host_record_declare{name}` and `host_record_implementation{rec,
+    `host_tagged_implementation{type, variants}`, `host_record_declare{name}` and `host_record_implementation{record,
     fields}` (`variants`/`fields` lists of `{key, type}`, in any order: the types order them canonically, as the const
     factories do), and `host_variant{type, key}`, the constructor's type (a callable type: its empty value is the
     constructor) of the variant `key` of a tagged union, which must have it."""
@@ -2195,7 +2195,7 @@ def _host_type_functions(builder, out):
         builder,
         out,
         "host_record_implementation",
-        builder.record(builder.entry("rec", eval_type(builder)), builder.entry("fields", _variants_type(builder))),
+        builder.record(builder.entry("record", eval_type(builder)), builder.entry("fields", _variants_type(builder))),
         target_mb.empty_tuple_type(builder),
     )
     function_implementation(
@@ -2206,7 +2206,7 @@ def _host_type_functions(builder, out):
             builder,
             *_canonical(builder, argument(builder, "fields")),
             builder.call_method(
-                reinterpret(builder, argument(builder, "rec"), "type_record"),
+                reinterpret(builder, argument(builder, "record"), "type_record"),
                 "set_fields",
                 builder.record(
                     builder.entry("keys", builder.use("keys")), builder.entry("elements", builder.use("elements"))
@@ -2263,7 +2263,7 @@ def _host_type_functions(builder, out):
                 builder.equal(_count(builder, builder.use("found")), builder.int_of(0)),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("js h_variant: the tagged union has no variant "),
+                        builder.string("js host_variant: the tagged union has no variant "),
                         target_mb.key_string(builder, argument(builder, "key")),
                     )
                 ),
@@ -2805,7 +2805,7 @@ def _data_dependency_type(builder, out):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("js data_dep type must be a typed array type, not "),
+                        builder.string("js data_dependency type must be a typed array type, not "),
                         type_description(builder, argument(builder, "type")),
                     ),
                 ),
@@ -2823,7 +2823,7 @@ def _data_dependency_type(builder, out):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("js data_dep type must be a typed array type (" + known + "), not "),
+                        builder.string("js data_dependency type must be a typed array type (" + known + "), not "),
                         builder.use("type_name"),
                     ),
                 ),
@@ -2846,7 +2846,7 @@ def _data_dependency_type(builder, out):
                                 builder,
                                 "__value_collector",
                                 builder.concatenate(
-                                    builder.string("js data_dep value "),
+                                    builder.string("js data_dependency value "),
                                     to_string(builder, builder.use("value")),
                                     builder.string(" is out of range for "),
                                     builder.use("type_name"),
@@ -5206,8 +5206,8 @@ def _tagged_type(builder, out):
     `undefined`). Its variants are keyed by any constkeys. Its values are made by its constructors
     (`js.variant{type, key}`); it converts only from itself; `match` compares the tag and reads `value`.
     `js.tagged_declare{name}` declares a named tagged union without variants (nominal: its identity is the
-    declaration), `js.tagged_impl{type, variants: {k: T, ...}}` gives it its variants once, so a union may contain
-    itself (through an array, an option, a record or another union); its constructors are made after.
+    declaration), `js.tagged_implementation{type, variants: {k: T, ...}}` gives it its variants once, so a union may
+    contain itself (through an array, an option, a record or another union); its constructors are made after.
     """
     variants = inner_field(builder, "variants")
     named = inner_field(builder, "named")
@@ -5528,8 +5528,8 @@ def _callee_cast(builder, type_):
 
 def _mref_type(builder, out):
     """`type_method_reference{object, name, sig}`: a reference to the method `name` (its function type `sig`) of the js
-    object type `object` (`js.method_ref{object, name}`; an interface's method, `S.m`), called with the receiver first
-    (`S.m((x, a, ...))`, the flat method-reference shape): the receiver converts to `object` (an implementation of
+    object type `object` (`js.method_reference{object, name}`; an interface's method, `S.m`), called with the receiver
+    first (`S.m((x, a, ...))`, the flat method-reference shape): the receiver converts to `object` (an implementation of
     it converts), the rest to the method's parameters, and the call is `x.m(a, ...)`."""
     signature = inner_field(builder, "signature")
     marker = "aspect_method_reference"
@@ -5642,12 +5642,12 @@ def _implementation_signature(builder, inner, method_signature):
 
 
 def _implementation_type(builder, out):
-    """`js.impl{name, object, inner, methods}`: an implementation of the js object type `object` (an interface:
-    its declared methods) over a value of type `inner`, `methods` a `{parameters, body}` per method of `object`: the
-    names of its arguments and its staged body, where `inner` and the arguments are bound. Each method is a function
-    dependency over the inner value then the arguments (`<name>_<method>`, defined in a module on first use). A
-    value is the object literal `({inner$: v, m(a0, ...) { return f(this.inner$, a0, ...); }, ...})` (so `x.m(...)`
-    dispatches through the object), made by its constructor (`js.impl_new{type}`, `A.new(v)`); it converts to
+    """`js.implementation{name, object, inner, methods}`: an implementation of the js object type `object` (an
+    interface: its declared methods) over a value of type `inner`, `methods` a `{parameters, body}` per method of
+    `object`: the names of its arguments and its staged body, where `inner` and the arguments are bound. Each method is
+    a function dependency over the inner value then the arguments (`<name>_<method>`, defined in a module on first use).
+    A value is the object literal `({inner$: v, m(a0, ...) { return f(this.inner$, a0, ...); }, ...})` (so `x.m(...)`
+    dispatches through the object), made by its constructor (`js.implementation_new{type}`, `A.new(v)`); it converts to
     `object` as is. Nominal: identified by its own id."""
     _js_type(
         builder,
@@ -5706,9 +5706,9 @@ def _implementation_type(builder, out):
 
 
 def _implementation_new_type(builder, out):
-    """`type_implementation_new{type}`: the constructor of the implementation `type` (`js.impl_new{type}`), a callable
-    type whose value is empty: a call converts its argument to the inner type and is the implementation's object
-    literal, each method delegating to its function (defined in the module on first use)."""
+    """`type_implementation_new{type}`: the constructor of the implementation `type` (`js.implementation_new{type}`), a
+    callable type whose value is empty: a call converts its argument to the inner type and is the implementation's
+    object literal, each method delegating to its function (defined in the module on first use)."""
     implementation = inner_field(builder, "type")
 
     def implementation_accessor(name):
@@ -6668,9 +6668,9 @@ def _definition_wrapper(builder, callable_):
 
 
 def _definition_function(builder, out, kind):
-    """`js.<kind>` for the kinds of TYPE_KINDS: a const function over its record of constants (`fn`/`ctor` take an
-    optional `throws`), yielding the type (`members`: no value; `variant`, `method_ref`, `impl_new`: the callable, a
-    lowering wrapper).
+    """`js.<kind>` for the kinds of TYPE_KINDS: a const function over its record of constants (`function`/`constructor`
+    take an optional `throws`), yielding the type (`members`: no value; `variant`, `method_reference`,
+    `implementation_new`: the callable, a lowering wrapper).
     """
 
     def is_(other_kind):
@@ -6678,20 +6678,20 @@ def _definition_function(builder, out, kind):
 
     want = {
         "function": ["parameters", "return_type"],
-        "ctor": ["parameters", "return_type"],
+        "constructor": ["parameters", "return_type"],
         "array": ["element"],
         "record": ["fields"],
         "record_declare": ["name"],
-        "record_implementation": ["rec", "fields"],
+        "record_implementation": ["record", "fields"],
         "tagged_declare": ["name"],
-        "tagged_impl": ["type", "variants"],
+        "tagged_implementation": ["type", "variants"],
         "object": ["name"],
         "members": ["object", "fields", "methods"],
         "index": ["object", "element"],
         "variant": ["type", "key"],
-        "method_ref": ["object", "name"],
-        "impl": ["name", "object", "inner", "methods"],
-        "impl_new": ["type"],
+        "method_reference": ["object", "name"],
+        "implementation": ["name", "object", "inner", "methods"],
+        "implementation_new": ["type"],
     }
     record_binds = [
         ("keys", builder.list_type(builder.module_builder.types_constkey())),
@@ -6845,7 +6845,7 @@ def _definition_function(builder, out, kind):
         ]
     else:
         statements += [
-            # `fn` and `ctor` take an optional `throws`.
+            # `function` and `constructor` take an optional `throws`.
             builder.let("has_throws", builder.record(builder.entry("value", bool_false(builder)))),
             builder.foreach(
                 interface_call_no_argument(
@@ -6951,7 +6951,7 @@ def _definition_function(builder, out, kind):
             ),
             target_mb.fail_gathered(builder, "__field_collector", target_mb.fail_return(builder)),
         ]
-        if kind in ("function", "ctor"):
+        if kind in ("function", "constructor"):
             statements += [
                 # the parameters (each of them), the result and the exception are checked before any failure
                 # leaves: their errors together
@@ -6972,7 +6972,7 @@ def _definition_function(builder, out, kind):
                         ),
                         builder.if_only(
                             builder.not_(builder.field(builder.use("parameter_parts"), "is_some")),
-                            fail("js fn/ctor parameters must be a tuple of types"),
+                            fail("js function/constructor parameters must be a tuple of types"),
                         ),
                         *target_mb.parts_each(
                             builder,
@@ -6988,7 +6988,7 @@ def _definition_function(builder, out, kind):
                                     ),
                                     *target_mb.const_type_argument(
                                         builder,
-                                        "js fn/ctor",
+                                        "js function/constructor",
                                         builder.use("parameter_code_value"),
                                         "parameter_type",
                                         part.fail,
@@ -7001,7 +7001,9 @@ def _definition_function(builder, out, kind):
                                         ),
                                         part.fail(
                                             builder.concatenate(
-                                                builder.string("js fn/ctor parameters must be js types, not "),
+                                                builder.string(
+                                                    "js function/constructor parameters must be js types, not "
+                                                ),
                                                 type_description(builder, builder.use("parameter_type")),
                                             )
                                         ),
@@ -7020,7 +7022,7 @@ def _definition_function(builder, out, kind):
                     lambda fail: [
                         builder.let("return_code_value", _definition_field(builder, "return_type", fail)),
                         *target_mb.const_type_argument(
-                            builder, "js fn/ctor", builder.use("return_code_value"), "return_type", fail
+                            builder, "js function/constructor", builder.use("return_code_value"), "return_type", fail
                         ),
                         builder.if_only(
                             builder.not_(
@@ -7036,7 +7038,10 @@ def _definition_function(builder, out, kind):
                             ),
                             fail(
                                 builder.concatenate(
-                                    builder.string("js fn/ctor ret must be a js type (or void for fn), not "),
+                                    builder.string(
+                                        "js function/constructor return_type must be a js type"
+                                        " (or void for function), not "
+                                    ),
                                     type_description(builder, builder.use("return_type")),
                                 )
                             ),
@@ -7052,7 +7057,11 @@ def _definition_function(builder, out, kind):
                         lambda fail: [
                             builder.let("throws_code_value", _definition_field(builder, "throws", fail)),
                             *target_mb.const_type_argument(
-                                builder, "js fn/ctor", builder.use("throws_code_value"), "throws_type", fail
+                                builder,
+                                "js function/constructor",
+                                builder.use("throws_code_value"),
+                                "throws_type",
+                                fail,
                             ),
                             builder.if_only(
                                 builder.not_(
@@ -7060,7 +7069,7 @@ def _definition_function(builder, out, kind):
                                 ),
                                 fail(
                                     builder.concatenate(
-                                        builder.string("js fn/ctor throws must be a js type, not "),
+                                        builder.string("js function/constructor throws must be a js type, not "),
                                         type_description(builder, builder.use("throws_type")),
                                     )
                                 ),
@@ -7221,11 +7230,11 @@ def _definition_function(builder, out, kind):
                     ),
                 ),
             ]
-        elif kind == "tagged_impl":
+        elif kind == "tagged_implementation":
             statements += [
                 builder.let("tagged_code_value", _definition_field(builder, "type")),
                 *target_mb.const_type_argument(
-                    builder, "js tagged_impl", builder.use("tagged_code_value"), "tagged_type"
+                    builder, "js tagged_implementation", builder.use("tagged_code_value"), "tagged_type"
                 ),
                 builder.if_only(
                     or_bool(
@@ -7237,10 +7246,12 @@ def _definition_function(builder, out, kind):
                     ),
                     return_method(
                         builder,
-                        error_code_value(builder, loc(builder), "js tagged_impl type must be a js.tagged_declare type"),
+                        error_code_value(
+                            builder, loc(builder), "js tagged_implementation type must be a js.tagged_declare type"
+                        ),
                     ),
                 ),
-                *_record_fields(builder, "js tagged_impl", "variants", target_mb.fail_return(builder)),
+                *_record_fields(builder, "js tagged_implementation", "variants", target_mb.fail_return(builder)),
                 builder.let("variants", builder.list_new(_variant_entry_type(builder))),
                 target_mb.zip_lists(
                     builder,
@@ -7258,7 +7269,7 @@ def _definition_function(builder, out, kind):
                                     builder,
                                     loc(builder),
                                     builder.concatenate(
-                                        builder.string("js tagged_impl members must be plain js types, not "),
+                                        builder.string("js tagged_implementation members must be plain js types, not "),
                                         type_description(builder, builder.use("variant_type")),
                                     ),
                                 ),
@@ -7293,13 +7304,13 @@ def _definition_function(builder, out, kind):
                     "__record_implementation_record",
                     [("record_type", eval_type(builder))],
                     lambda fail: [
-                        builder.let("record_code_value", _definition_field(builder, "rec", fail)),
+                        builder.let("record_code_value", _definition_field(builder, "record", fail)),
                         *target_mb.const_type_argument(
-                            builder, "js record_impl", builder.use("record_code_value"), "record_type", fail
+                            builder, "js record_implementation", builder.use("record_code_value"), "record_type", fail
                         ),
                         builder.if_only(
                             builder.not_(has_aspect(builder, xx(builder), builder.use("record_type"), "aspect_record")),
-                            fail("js record_impl rec must be a js.record_declare type"),
+                            fail("js record_implementation record must be a js.record_declare type"),
                         ),
                     ],
                 ),
@@ -7308,7 +7319,7 @@ def _definition_function(builder, out, kind):
                     "__record_implementation_collector",
                     "__record_implementation_fields",
                     record_binds,
-                    lambda fail: _record_fields(builder, "js record_impl", "fields", fail),
+                    lambda fail: _record_fields(builder, "js record_implementation", "fields", fail),
                 ),
                 target_mb.fail_gathered(builder, "__record_implementation_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__record_implementation_record", [("record_type", eval_type(builder))]),
@@ -7544,7 +7555,7 @@ def _definition_function(builder, out, kind):
                     builder, ok_code_value(builder, code_value_no_value(builder, code_none(builder, loc(builder))))
                 ),
             ]
-        elif kind == "method_ref":
+        elif kind == "method_reference":
             statements += [
                 # the name and the object are checked before any failure leaves: their errors together
                 target_mb.gather_let(builder, "__method_reference_collector"),
@@ -7560,7 +7571,7 @@ def _definition_function(builder, out, kind):
                     "__method_reference_collector",
                     "__method_reference_object",
                     [("object_type", eval_type(builder))],
-                    lambda fail: _definition_object(builder, "js method_ref", fail),
+                    lambda fail: _definition_object(builder, "js method_reference", fail),
                 ),
                 target_mb.fail_gathered(builder, "__method_reference_collector", target_mb.fail_return(builder)),
                 *_part_read(builder, "__method_reference_name", [("name", string_type(builder))]),
@@ -7604,7 +7615,7 @@ def _definition_function(builder, out, kind):
                     ),
                 ),
             ]
-        elif kind == "impl":
+        elif kind == "implementation":
             method_fail = target_mb.fail_collect(
                 builder, "__implementation_collector", builder.module_builder.return_label("__implementation_label")
             )
@@ -7850,11 +7861,11 @@ def _definition_function(builder, out, kind):
                     ),
                 ),
             ]
-        elif kind == "impl_new":
+        elif kind == "implementation_new":
             statements += [
                 builder.let("type_code_value", _definition_field(builder, "type")),
                 *target_mb.const_type_argument(
-                    builder, "js impl_new", builder.use("type_code_value"), "implementation_type"
+                    builder, "js implementation_new", builder.use("type_code_value"), "implementation_type"
                 ),
                 builder.if_only(
                     builder.not_(
@@ -7866,7 +7877,7 @@ def _definition_function(builder, out, kind):
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("js impl_new type must be a js.impl type, not "),
+                                builder.string("js implementation_new type must be a js.implementation type, not "),
                                 type_description(builder, builder.use("implementation_type")),
                             ),
                         ),
@@ -10280,7 +10291,7 @@ def module(builder):
     type_stage.append(builder.finish(builder.use("definer")))
     definitions = []
     definitions.append(builder.entry("new", builder.field(builder.use("js_definition"), "func")))
-    definitions.append(builder.entry("mod_t", object_type(builder, "js_module")))
+    definitions.append(builder.entry("module_type", object_type(builder, "js_module")))
     for object_name in [
         "js_throw",
         "js_panic",
@@ -10359,7 +10370,7 @@ def module(builder):
     host_stage.append(
         builder.object_implementation(
             builder.use("module_object"),
-            builder.record(builder.entry("module", builder.field(builder.use("k"), "mod_t"))),
+            builder.record(builder.entry("module", builder.field(builder.use("k"), "module_type"))),
         )
     )
     host_stage.append(
@@ -10379,7 +10390,7 @@ def module(builder):
             builder.use("module_object"),
             "module",
             builder.tuple(),
-            builder.option_type_some(builder.field(builder.use("k"), "mod_t")),
+            builder.option_type_some(builder.field(builder.use("k"), "module_type")),
             builder.module_builder.option_none_type(),
             builder.stage(inner_field(builder, "module")),
         )
@@ -10438,7 +10449,7 @@ def module(builder):
     host_stage.append(builder.finish(builder.use("definer")))
     host_definitions = []
     host_definitions.append(builder.entry("new", builder.field(builder.use("js_definition"), "func")))
-    host_definitions.append(builder.entry("mod_t", builder.field(builder.use("module_object"), "type")))
+    host_definitions.append(builder.entry("module_type", builder.field(builder.use("module_object"), "type")))
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
     host_stage.append(builder.return_(builder.record(*host_definitions)))
@@ -10448,7 +10459,7 @@ def module(builder):
     for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
         _typed_array(builder, top, prefix, js_name)
     exports = []
-    for name in ["new", "mod_t"]:
+    for name in ["new", "module_type"]:
         exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
     for name in exported:
         exports.append(builder.entry(name, builder.field(builder.use("k"), name)))
@@ -10519,7 +10530,7 @@ def _typed_array(builder, top, prefix, js_name):
                     builder.entry(
                         "type",
                         factory_call(
-                            "ctor",
+                            "constructor",
                             builder.entry("parameters", builder.tuple(number)),
                             builder.entry("return_type", builder.use(prefix + "_type")),
                         ),
