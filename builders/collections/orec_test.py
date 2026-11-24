@@ -103,7 +103,7 @@ RUN_STEPS = [
     ("tmp", 1),
     ("own", 1),
     ("own_ref", 1),
-    ("blk_wref", 1),
+    ("block_whole_borrow", 1),
     ("own_wref", 1),
     ("own_pref", 1),
     ("own_prefb", 1),
@@ -908,7 +908,7 @@ def module(builder, mode=APP):
                     "borrow", builder.module_builder.as_(builder.use("rows_value"), _lower_use(builder, "rows_ref"))
                 ),
             ),
-            "blk_wref": builder.sequence(
+            "block_whole_borrow": builder.sequence(
                 builder.let("owner", block()),
                 builder.let(
                     "reborrow", builder.module_builder.as_(builder.use("owner"), _lower_use(builder, "block_ref"))

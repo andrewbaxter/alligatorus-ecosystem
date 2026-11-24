@@ -1417,7 +1417,9 @@ def _owned_binding_implementation(builder, out):
                     ),
                     # the inner is consumed by the destroy through a handle of this drop's own: what the destroy
                     # moves out of it (an owned part into the destroy body) is dropped as moved after
-                    builder.let("hold", construct(builder, "bcell", entry("value", inner_field(builder, "inner")))),
+                    builder.let(
+                        "hold", construct(builder, "binding_cell", entry("value", inner_field(builder, "inner")))
+                    ),
                     target_mb.part_option(
                         builder,
                         "__drop_errors",
@@ -2676,7 +2678,7 @@ def _owned_reference(builder, out):
             entry("owner", inner_field(builder, "owned")),
         )
     )
-    # Fields: the sys keys' `raw` (lifetimes' `braw`: the plain under, unchecked) and `forget`, `.move()` and
+    # Fields: the sys keys' `raw` (lifetimes' `borrow_raw`: the plain under, unchecked) and `forget`, `.move()` and
     # `.drop()` first;
     # every other field is the under type's, given this reference's provenance (an owned part's reference becomes a
     # borrow of it at this root: `h_wrap`).

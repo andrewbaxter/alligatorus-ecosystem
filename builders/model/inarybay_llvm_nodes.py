@@ -1306,7 +1306,7 @@ def _read_arms(builder):
                     builder.let("__function_result", _function_call(builder, "function_read", "serial_read")),
                     builder.let(
                         "__byte_count",
-                        _checked_count(builder, builder.field(builder.use("__function_result"), "len"), False),
+                        _checked_count(builder, builder.field(builder.use("__function_result"), "length"), False),
                     ),
                     _eof_check(builder, builder.use("__byte_count")),
                     _advance(builder, builder.use("__byte_count")),
@@ -3201,10 +3201,11 @@ def function_arguments(builder, top):
     tuple of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the
     function owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function
     making bytes or text; a custom node's `types`, `constructors` and `lists` (`model_code_values`), for a function
-    making a list, an object or a union value of the model; a serial function's input `data` (at the position) and `len`
-    (what remains of the region), its output `out`, the segment's buffer `__writer_inner`). `generate_results((codec,
-    scope, node, res))`: a writing function's result stored to the node's inputs (one value, or each element of a
-    tuple); `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a binding) stored."""
+    making a list, an object or a union value of the model; a serial function's input `data` (at the position) and
+    `length` (what remains of the region), its output `out`, the segment's buffer `__writer_inner`).
+    `generate_results((codec, scope, node, res))`: a writing function's result stored to the node's inputs (one value,
+    or each element of a tuple); `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a binding)
+    stored."""
     constkey_type = builder.module_builder.types_constkey()
 
     def put(name, code_value):
@@ -3608,7 +3609,7 @@ def function_arguments(builder, top):
                 put("node_context", context_value(False)),
                 put("data", snippet(builder, _here(builder))),
                 put(
-                    "len",
+                    "length",
                     snippet(
                         builder, builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position"))
                     ),

@@ -380,10 +380,11 @@ def _receiver_result(builder):
 
 
 def _return_value(builder, value):
-    """Returns `value` from a field (a method body), `v` bound to the converted receiver (`_receiver_result`), whose
-    errors return instead."""
+    """Returns `value` from a field (a method body), `receiver` bound to the converted receiver (`_receiver_result`),
+    whose errors return instead."""
     return builder.sequence(
-        builder.let("v", unwrap_code_value_method(builder, builder.use("value__result"))), return_method(builder, value)
+        builder.let("receiver", unwrap_code_value_method(builder, builder.use("value__result"))),
+        return_method(builder, value),
     )
 
 
@@ -1834,17 +1835,17 @@ def _scalar_types(builder, out):
                         builder.not_(target_mb.key_equals(builder, argument(builder, "key"), "length")),
                         _key_miss(builder, "js: a string's only field is length"),
                     ),
-                    builder.let("v", unwrap_code_value_method(builder, builder.use("value__result"))),
+                    builder.let("receiver", unwrap_code_value_method(builder, builder.use("value__result"))),
                     builder.return_(
                         ok_code_value(
                             builder,
                             code_value_of(
                                 builder,
-                                code_value_code(builder, builder.use("v")),
+                                code_value_code(builder, builder.use("receiver")),
                                 _js_value(
                                     builder,
                                     _unit_type(builder, "type_number"),
-                                    _concatenate(builder, _js_value_expr(builder, builder.use("v")), ".length"),
+                                    _concatenate(builder, _js_value_expr(builder, builder.use("receiver")), ".length"),
                                 ),
                             ),
                         )
@@ -4394,7 +4395,7 @@ def _array_type(builder, out):
                         builder,
                         code_value_of(
                             builder,
-                            code_value_code(builder, builder.use("v")),
+                            code_value_code(builder, builder.use("receiver")),
                             builder.call(
                                 builder.eval_builtin("value_empty"),
                                 construct(
@@ -4406,7 +4407,7 @@ def _array_type(builder, out):
                                         code_value_of(
                                             builder,
                                             code_none(builder, loc(builder)),
-                                            code_value_value(builder, builder.use("v")),
+                                            code_value_value(builder, builder.use("receiver")),
                                         ),
                                     ),
                                 ),
@@ -4423,11 +4424,11 @@ def _array_type(builder, out):
                         builder,
                         code_value_of(
                             builder,
-                            code_value_code(builder, builder.use("v")),
+                            code_value_code(builder, builder.use("receiver")),
                             _js_value(
                                 builder,
                                 _unit_type(builder, "type_number"),
-                                _concatenate(builder, _js_value_expr(builder, builder.use("v")), ".length"),
+                                _concatenate(builder, _js_value_expr(builder, builder.use("receiver")), ".length"),
                                 False,
                                 True,
                             ),
@@ -4443,7 +4444,7 @@ def _array_type(builder, out):
                         builder,
                         _method_value(
                             builder,
-                            builder.use("v"),
+                            builder.use("receiver"),
                             _form_dot(builder, builder.string("push")),
                             construct(
                                 builder,
@@ -4464,7 +4465,7 @@ def _array_type(builder, out):
                         builder,
                         _method_value(
                             builder,
-                            builder.use("v"),
+                            builder.use("receiver"),
                             _form_dot(builder, builder.string("pop")),
                             construct(
                                 builder,
@@ -4485,7 +4486,7 @@ def _array_type(builder, out):
                         builder,
                         _method_value(
                             builder,
-                            builder.use("v"),
+                            builder.use("receiver"),
                             _form_wrap(builder, builder.string("(a => ({a: a, i: 0}))")),
                             _function_signature(
                                 builder, [], construct(builder, "type_cursor", builder.entry("elem", element))
@@ -4562,7 +4563,7 @@ def _cursor_type(builder, out):
                         builder,
                         _method_value(
                             builder,
-                            builder.use("v"),
+                            builder.use("receiver"),
                             _form_wrap(builder, builder.string("(c => c.i < c.a.length ? (c.i++, true) : false)")),
                             _function_signature(builder, [], _bool_type(builder)),
                         ),
@@ -4577,7 +4578,7 @@ def _cursor_type(builder, out):
                         builder,
                         _method_value(
                             builder,
-                            builder.use("v"),
+                            builder.use("receiver"),
                             _form_wrap(builder, builder.string("(c => c.a[c.i - 1])")),
                             _function_signature(builder, [], element),
                         ),
@@ -4897,7 +4898,7 @@ def _object_type(builder, out):
                             builder,
                             code_value_of(
                                 builder,
-                                code_value_code(builder, builder.use("v")),
+                                code_value_code(builder, builder.use("receiver")),
                                 builder.call(
                                     builder.eval_builtin("value_empty"),
                                     construct(
@@ -4909,7 +4910,7 @@ def _object_type(builder, out):
                                             code_value_of(
                                                 builder,
                                                 code_none(builder, loc(builder)),
-                                                code_value_value(builder, builder.use("v")),
+                                                code_value_value(builder, builder.use("receiver")),
                                             ),
                                         ),
                                     ),
@@ -4930,13 +4931,13 @@ def _object_type(builder, out):
                             builder,
                             code_value_of(
                                 builder,
-                                code_value_code(builder, builder.use("v")),
+                                code_value_code(builder, builder.use("receiver")),
                                 _js_value(
                                     builder,
                                     builder.field(builder.use("field_member"), "ty"),
                                     _concatenate(
                                         builder,
-                                        _js_value_expr(builder, builder.use("v")),
+                                        _js_value_expr(builder, builder.use("receiver")),
                                         ".",
                                         builder.field(builder.use("field_member"), "name"),
                                     ),
@@ -4959,7 +4960,7 @@ def _object_type(builder, out):
                             builder,
                             _method_value(
                                 builder,
-                                builder.use("v"),
+                                builder.use("receiver"),
                                 _form_dot(builder, builder.field(builder.use("method_member"), "name")),
                                 builder.field(builder.use("method_member"), "ty"),
                             ),

@@ -30,9 +30,9 @@ string), `offset` an option-llvm.atz option of a usize: `some` of the byte offse
 started reading, `none` for a write error (a writer has no input position), `kind` a union (`error.kind`)
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
-len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a usize,
-`bits` usize's width) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`,
-`inconsistent`, `region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
+length}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a usize,
+`bits` usize's width) when reading; `range {value, bits}`, `length {length, expected}`, `count {length, expected}`,
+`inconsistent`, `region {length, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
 string). `error.make` holds each kind's constructor (`error.make.custom`, ...), `error.payloads` the payload record
 types.
 
@@ -51,9 +51,9 @@ graph's byte vec constructor (`bytes_new(())` is a new owned byte vec: what a fu
   (`constructors.HeaderLine.Field(payload)`, `()` for a variant carrying nothing; the value is the union's), `lists` the
   vec constructor of each list-typed port of the node by port name (`lists.output(())` a new owned vec of the value's
   type, `lists.<input>(())` of an input's; a function making a list);
-- `serial_custom`: read `{node_context, data, len, inputs, context}` (`data` the input at the node's position, a byte
-  pointer, `len` the bytes left in the region, a usize) -> `{value, len}` (`len` the bytes it consumed, an integer
-  checked to a usize: a `range` error when negative or past usize); write `{node_context, out,
+- `serial_custom`: read `{node_context, data, length, inputs, context}` (`data` the input at the node's position, a byte
+  pointer, `length` the bytes left in the region, a usize) -> `{value, length}` (`length` the bytes it consumed,
+  an integer checked to a usize: a `range` error when negative or past usize); write `{node_context, out,
   value, context}` (`out` the node's bytes, a mutably borrowed byte vec) -> the inputs;
 - `derive`: `{node_context, context}` -> the value, in both passes; `check`: `{node_context, inputs}` (its context
   inputs) when reading; `computed`: check `{node_context, inputs, context}` when reading, compute `{node_context,

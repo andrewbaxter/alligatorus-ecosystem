@@ -734,12 +734,14 @@ def _data_definitions(builder, out):
                         builder.let("elem", aspect_call(builder, context_use, type_argument, "aspect_array", "elem")),
                         builder.foreach(
                             payload,
-                            "v",
+                            "element_value",
                             push(
                                 builder,
                                 builder.use("parts"),
                                 builder.concatenate(
-                                    element_ir(element), builder.string(" "), nested_ir(element, builder.use("v"))
+                                    element_ir(element),
+                                    builder.string(" "),
+                                    nested_ir(element, builder.use("element_value")),
                                 ),
                             ),
                         ),
@@ -14363,7 +14365,7 @@ def module(builder):
                                 target_mb.unwrap_or(builder, builder.use("element_result"), array_failures),
                             ),
                             builder.let(
-                                "v",
+                                "element_value",
                                 target_mb.unwrap_or(
                                     builder,
                                     as_eresult(
@@ -14382,7 +14384,7 @@ def module(builder):
                                 ),
                             ),
                             builder.if_only(
-                                is_target_code(builder, code_value_code(builder, builder.use("v"))),
+                                is_target_code(builder, code_value_code(builder, builder.use("element_value"))),
                                 builder.module_builder.set(
                                     builder.field(builder.use("element_state"), "failed"), number(builder, 1)
                                 ),
@@ -14391,7 +14393,9 @@ def module(builder):
                                 builder,
                                 builder.use("parts"),
                                 builder.call_method(
-                                    _current_module(builder), "typed", _llvm_value_of(builder, builder.use("v"))
+                                    _current_module(builder),
+                                    "typed",
+                                    _llvm_value_of(builder, builder.use("element_value")),
                                 ),
                             ),
                         ),

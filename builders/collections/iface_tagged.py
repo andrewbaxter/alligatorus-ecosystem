@@ -296,7 +296,9 @@ def _objects(builder, statements):
             builder.let(
                 "interface_cell",
                 construct(
-                    builder, "bcell", entry("value", builder.field(builder.use("interface_bind_result"), "binding"))
+                    builder,
+                    "binding_cell",
+                    entry("value", builder.field(builder.use("interface_bind_result"), "binding")),
                 ),
             ),
             builder.let(
