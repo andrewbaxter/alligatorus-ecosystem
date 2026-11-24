@@ -32,7 +32,7 @@ def _lowered(builder, name):
 
 def _json_bindings(builder, top, lib_file, read, write):
     """The parser over `read` and the writer over `write` (both with a plain pointer argument), as top-level values
-    the body lowers: `jp_<new|next>` and `jw_<new|piece>`."""
+    the body lowers: `json_parser_<new|next>` and `json_writer_<new|piece>`."""
     top.append(builder.let("json", builder.import_local("json", lib_file)))
     top.append(
         builder.let(
@@ -41,34 +41,34 @@ def _json_bindings(builder, top, lib_file, read, write):
     )
     top.append(
         builder.let(
-            "jp",
+            "json_parser",
             builder.call(
                 builder.field(builder.use("json"), "parser"),
                 builder.record(
                     builder.entry("name", builder.string(read)),
                     builder.entry("read", builder.use(read)),
-                    builder.entry("ctx", builder.use("t_pv")),
+                    builder.entry("context", builder.use("t_pv")),
                 ),
             ),
         )
     )
     for member in ["new", "next"]:
-        top.append(builder.let("jp_" + member, builder.field(builder.use("jp"), member)))
+        top.append(builder.let("json_parser_" + member, builder.field(builder.use("json_parser"), member)))
     top.append(
         builder.let(
-            "jw",
+            "json_writer",
             builder.call(
                 builder.field(builder.use("json"), "writer"),
                 builder.record(
                     builder.entry("name", builder.string(write)),
                     builder.entry("write", builder.use(write)),
-                    builder.entry("ctx", builder.use("t_pv")),
+                    builder.entry("context", builder.use("t_pv")),
                 ),
             ),
         )
     )
     for member in ["new"] + PIECES:
-        top.append(builder.let("jw_" + member, builder.field(builder.use("jw"), member)))
+        top.append(builder.let("json_writer_" + member, builder.field(builder.use("json_writer"), member)))
 
 
 def _echo(builder, null, on_error, write_byte):
@@ -78,28 +78,28 @@ def _echo(builder, null, on_error, write_byte):
         return builder.entry(
             name,
             builder.call(
-                _lowered(builder, "jw_" + name),
-                builder.tuple(builder.use("w"), *arguments) if arguments else builder.use("w"),
+                _lowered(builder, "json_writer_" + name),
+                builder.tuple(builder.use("writer"), *arguments) if arguments else builder.use("writer"),
             ),
         )
 
     return builder.sequence(
-        builder.let("p", builder.call(_lowered(builder, "jp_new"), null)),
-        builder.let("w", builder.call(_lowered(builder, "jw_new"), null)),
+        builder.let("parser", builder.call(_lowered(builder, "json_parser_new"), null)),
+        builder.let("writer", builder.call(_lowered(builder, "json_writer_new"), null)),
         builder.module_builder.labeled(
             "doc",
             builder.module_builder.loop(
                 builder.match_of(
-                    builder.call(_lowered(builder, "jp_next"), builder.use("p")),
-                    "ev",
+                    builder.call(_lowered(builder, "json_parser_next"), builder.use("parser")),
+                    "event",
                     None,
                     builder.entry("end", builder.module_builder.return_label("doc")),
-                    builder.entry("error", on_error(builder.use("ev"))),
+                    builder.entry("error", on_error(builder.use("event"))),
                     piece("null"),
-                    piece("bool", builder.use("ev")),
-                    piece("number", builder.use("ev")),
-                    piece("string", builder.use("ev")),
-                    piece("key", builder.use("ev")),
+                    piece("bool", builder.use("event")),
+                    piece("number", builder.use("event")),
+                    piece("string", builder.use("event")),
+                    piece("key", builder.use("event")),
                     piece("object_begin"),
                     piece("object_end"),
                     piece("array_begin"),
@@ -116,8 +116,8 @@ def _error_report(builder, null, write_byte, code):
     return builder.sequence(
         *[write_byte(builder.number(ord(character))) for character in ERROR_TEXT],
         builder.sequence(
-            builder.let("w2", builder.call(_lowered(builder, "jw_new"), null)),
-            builder.call(_lowered(builder, "jw_int"), builder.tuple(builder.use("w2"), code)),
+            builder.let("error_writer", builder.call(_lowered(builder, "json_writer_new"), null)),
+            builder.call(_lowered(builder, "json_writer_int"), builder.tuple(builder.use("error_writer"), code)),
         ),
         write_byte(builder.number(ord("\n"))),
     )
@@ -127,23 +127,23 @@ def module(builder, mode=APP):
     # The module, the reader and sink dependencies (typed by the library's contract) and the entry point's type.
     setup = []
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    setup.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     setup.append(builder.let("json", builder.import_local("json", "json-llvm.atz")))
     setup.append(builder.let("ll", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     setup.append(builder.let("t_i32", builder.field(builder.use("llvm"), "i32")))
     setup.append(builder.let("main_fn_t", tm.library_function_type(builder, "llvm", [], "t_i32")))
     setup.append(builder.let("null", builder.call_method(builder.use("ll"), "null", builder.tuple())))
-    setup.append(builder.let("read_t", builder.field(builder.use("json"), "read_t")))
-    setup.append(builder.let("write_t", builder.field(builder.use("json"), "write_t")))
+    setup.append(builder.let("read_type", builder.field(builder.use("json"), "read_type")))
+    setup.append(builder.let("write_type", builder.field(builder.use("json"), "write_type")))
     library_function_dependency(
         builder,
         setup,
         "llvm",
         "stdin_read",
-        ["ctx"],
-        builder.use("read_t"),
+        ["context"],
+        builder.use("read_type"),
         builder.sequence(
-            builder.return_(builder.call(builder.lower(builder.field(builder.use("c"), "getchar")), builder.tuple()))
+            builder.return_(builder.call(builder.lower(builder.field(builder.use("libc"), "getchar")), builder.tuple()))
         ),
     )
     library_function_dependency(
@@ -151,10 +151,10 @@ def module(builder, mode=APP):
         setup,
         "llvm",
         "stdout_write",
-        ["ctx", "b"],
-        builder.use("write_t"),
+        ["context", "byte"],
+        builder.use("write_type"),
         builder.sequence(
-            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), builder.use("b")),
+            builder.call(builder.lower(builder.field(builder.use("libc"), "putchar")), builder.use("byte")),
             builder.sequence(),
         ),
     )
@@ -163,7 +163,7 @@ def module(builder, mode=APP):
 
     def write_byte(byte):
         return builder.sequence(
-            builder.call(builder.lower(builder.field(builder.use("c"), "putchar")), byte), builder.sequence()
+            builder.call(builder.lower(builder.field(builder.use("libc"), "putchar")), byte), builder.sequence()
         )
 
     def on_error(code):

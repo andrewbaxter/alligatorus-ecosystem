@@ -13,16 +13,16 @@ def module(builder):
         builder,
         [("json", "json-llvm.atz")],
         [
-            ("read_t", builder.field(builder.use("json"), "read_t")),
-            ("write_t", builder.field(builder.use("json"), "write_t")),
+            ("read_type", builder.field(builder.use("json"), "read_type")),
+            ("write_type", builder.field(builder.use("json"), "write_type")),
             (
-                "cov_read",
+                "coverage_read",
                 _dependency(
                     builder,
                     lib,
-                    "cov_read",
-                    ["x"],
-                    "read_t",
+                    "coverage_read",
+                    ["context"],
+                    "read_type",
                     builder.sequence(
                         builder.return_(
                             builder.module_builder.as_(builder.number(-1), builder.lower(builder.use("t_i32")))
@@ -30,15 +30,18 @@ def module(builder):
                     ),
                 ),
             ),
-            ("cov_write", _dependency(builder, lib, "cov_write", ["x", "b"], "write_t", builder.sequence())),
+            (
+                "coverage_write",
+                _dependency(builder, lib, "coverage_write", ["context", "byte"], "write_type", builder.sequence()),
+            ),
             (
                 "parser",
                 builder.call(
                     builder.field(builder.use("json"), "parser"),
                     builder.record(
-                        entry("name", builder.string("cov")),
-                        entry("read", builder.use("cov_read")),
-                        entry("ctx", builder.use("t_pv")),
+                        entry("name", builder.string("coverage")),
+                        entry("read", builder.use("coverage_read")),
+                        entry("context", builder.use("t_pv")),
                     ),
                 ),
             ),
@@ -47,9 +50,9 @@ def module(builder):
                 builder.call(
                     builder.field(builder.use("json"), "writer"),
                     builder.record(
-                        entry("name", builder.string("cov")),
-                        entry("write", builder.use("cov_write")),
-                        entry("ctx", builder.use("t_pv")),
+                        entry("name", builder.string("coverage")),
+                        entry("write", builder.use("coverage_write")),
+                        entry("context", builder.use("t_pv")),
                     ),
                 ),
             ),

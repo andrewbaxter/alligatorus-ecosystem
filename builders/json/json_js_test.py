@@ -24,8 +24,8 @@ def module(builder):
     module_builder = builder.module_builder
     top = [
         builder.let("js", builder.import_local("js", json_js.JS_FILE)),
-        builder.let("jj", builder.import_local("jj", json_js.FILE)),
-        builder.let("m", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())),
+        builder.let("json_js", builder.import_local("json_js", json_js.FILE)),
+        builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())),
     ]
 
     def js_field(name):
@@ -52,7 +52,7 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "str",
+            "number_string",
             json_definition(
                 "global_fn",
                 builder.entry("name", builder.string("String")),
@@ -69,28 +69,31 @@ def module(builder):
 
     def piece(name, *arguments):
         return builder.entry(
-            name, builder.call(builder.field(builder.use("w"), name), arguments[0] if arguments else builder.tuple())
+            name,
+            builder.call(builder.field(builder.use("writer"), name), arguments[0] if arguments else builder.tuple()),
         )
 
     echo_body = builder.sequence(
         builder.let(
-            "p", builder.call(builder.lower(builder.field(builder.use("jj"), "parser", "new")), builder.use("text"))
+            "parser",
+            builder.call(builder.lower(builder.field(builder.use("json_js"), "parser", "new")), builder.use("text")),
         ),
         builder.let(
-            "w", builder.call(builder.lower(builder.field(builder.use("jj"), "writer", "new")), builder.tuple())
+            "writer",
+            builder.call(builder.lower(builder.field(builder.use("json_js"), "writer", "new")), builder.tuple()),
         ),
         builder.return_(
             builder.module_builder.labeled(
                 "doc",
                 builder.module_builder.loop(
                     builder.match_of(
-                        builder.call(builder.field(builder.use("p"), "next"), builder.tuple()),
-                        "ev",
+                        builder.call(builder.field(builder.use("parser"), "next"), builder.tuple()),
+                        "event",
                         None,
                         builder.entry(
                             "end",
                             builder.module_builder.return_to(
-                                "doc", builder.call(builder.field(builder.use("w"), "text"), builder.tuple())
+                                "doc", builder.call(builder.field(builder.use("writer"), "text"), builder.tuple())
                             ),
                         ),
                         builder.entry(
@@ -98,15 +101,16 @@ def module(builder):
                             builder.module_builder.return_to(
                                 "doc",
                                 module_builder.operator_add(
-                                    text_constant("json error "), builder.call(lowered("str"), builder.use("ev"))
+                                    text_constant("json error "),
+                                    builder.call(lowered("number_string"), builder.use("event")),
                                 ),
                             ),
                         ),
                         piece("null"),
-                        piece("bool", builder.use("ev")),
-                        piece("number", builder.use("ev")),
-                        piece("string", builder.use("ev")),
-                        piece("key", builder.use("ev")),
+                        piece("bool", builder.use("event")),
+                        piece("number", builder.use("event")),
+                        piece("string", builder.use("event")),
+                        piece("key", builder.use("event")),
                         piece("object_begin"),
                         piece("object_end"),
                         piece("array_begin"),
@@ -138,28 +142,35 @@ def module(builder):
     staged = [builder.call(lowered("log"), builder.call(lowered("echo"), text_constant(doc))) for doc in DOCS]
     staged += [
         builder.let(
-            "w2", builder.call(builder.lower(builder.field(builder.use("jj"), "writer", "new")), builder.tuple())
+            "number_writer",
+            builder.call(builder.lower(builder.field(builder.use("json_js"), "writer", "new")), builder.tuple()),
         ),
-        builder.call(builder.field(builder.use("w2"), "array_begin"), builder.tuple()),
+        builder.call(builder.field(builder.use("number_writer"), "array_begin"), builder.tuple()),
         builder.call(
-            builder.field(builder.use("w2"), "int"), module_builder.as_(builder.number(42), builder.lower(number))
+            builder.field(builder.use("number_writer"), "int"),
+            module_builder.as_(builder.number(42), builder.lower(number)),
         ),
         builder.call(
-            builder.field(builder.use("w2"), "int"), module_builder.as_(builder.number(-0.5), builder.lower(number))
+            builder.field(builder.use("number_writer"), "int"),
+            module_builder.as_(builder.number(-0.5), builder.lower(number)),
         ),
         # 2^53 + 1, summed at run time (a literal is a double: it cannot hold the value)
         builder.let("big", module_builder.as_(builder.number(9007199254740992), builder.lower(js_field("bigint")))),
         builder.call(
-            builder.field(builder.use("w2"), "bigint"),
+            builder.field(builder.use("number_writer"), "bigint"),
             module_builder.operator_add(
                 builder.use("big"), module_builder.as_(builder.number(1), builder.lower(js_field("bigint")))
             ),
         ),
-        builder.call(builder.field(builder.use("w2"), "array_end"), builder.tuple()),
-        builder.call(lowered("log"), builder.call(builder.field(builder.use("w2"), "text"), builder.tuple())),
+        builder.call(builder.field(builder.use("number_writer"), "array_end"), builder.tuple()),
+        builder.call(
+            lowered("log"), builder.call(builder.field(builder.use("number_writer"), "text"), builder.tuple())
+        ),
     ]
     top.append(
-        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*staged))))
+        tm.module_must(
+            builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*staged)))
+        )
     )
     top.append(
         builder.let(
@@ -167,7 +178,9 @@ def module(builder):
             tm.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("m"), "render", builder.record(builder.entry("frames", builder.string("frames.json")))
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
             ),
         )

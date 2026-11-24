@@ -11,20 +11,23 @@ reader and yields the event for it. The ops:
 
     int                        the target's int type
     size                       the target's size type: the lengths of and indices into byte buffers
-    read                       (ctx) -> int: the next byte of input, or a negative int at its end
+    read                       (context) -> int: the next byte of input, or a negative int at its end
     event                      the event constructors (per-target union): end, error, null, bool, number,
                                string, key, object_begin, object_end, array_begin, array_end
-    p                          the parser's state, a value whose fields are the places below (a value without
+    parser                     the parser's state, a value whose fields are the places below (a value without
                                code of its own: it is spliced wherever the state is touched)
 
-    p.ctx                      the value passed to every read
-    p.c                        the lookahead byte, assignable; UNREAD before the first read
-    p.state, p.fresh, p.err, p.is_key, p.cp, p.lo, p.h, p.i, p.flag     the registers, assignable ints
-    p.data                     a byte buffer (below): the current token's content
-    p.stack                    a byte buffer: one byte per open container (1 object, 0 array)
+    parser.context             the value passed to every read
+    parser.lookahead           the lookahead byte, assignable; UNREAD before the first read
+    parser.state, parser.fresh, parser.error, parser.is_key, parser.code_point, parser.low_surrogate,
+    parser.hex_digit, parser.digit_count, parser.flag
+                               the registers, assignable ints
+    parser.data                a byte buffer (below): the current token's content
+    parser.stack               a byte buffer: one byte per open container (1 object, 0 array)
 
-A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop()`, `len() -> size`,
-`at(i) -> int` (i a size) and `slice()`, the buffer's bytes as the target's payload for `number`, `string` and `key`.
+A byte buffer is a value with the methods `push(byte)` (byte an int), `clear()`, `pop()`, `length() -> size`,
+`at(index) -> int` (index a size) and `slice()`, the buffer's bytes as the target's payload for `number`, `string`
+and `key`.
 
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
@@ -32,19 +35,19 @@ document, 5 bad escape), `number`, `string` and `key` with the token's bytes as 
 the next call), `bool` with the target's boolean, and the container events. There is no depth limit: the stack
 grows.
 
-The `write_*` functions each stage one piece of json over `write` ((ctx, b) -> (), a byte of output) and `w`,
+The `write_*` functions each stage one piece of json over `write` ((ctx, byte) -> (), a byte of output) and `writer`,
 the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
 `pending`, an assignable int place that is 1 when a comma is due before the next value (zeroed before the first
 value and never touched again by the caller):
 
-    write_null          {write, w}
-    write_bool          {write, w, value}       value: the target's boolean
-    write_int           {write, w, int, value}  int: the target's int type
-    write_number        {write, w, int, size, s}  s: the raw bytes of a number (a byte view: len() -> size and
-                                                  at(i: size) -> int)
-    write_string        {write, w, int, size, s}  s: utf-8 bytes, escaped as json needs
-    write_key           {write, w, int, size, s}  an object key, with its colon
-    write_object_begin, write_object_end, write_array_begin, write_array_end   {write, w}
+    write_null          {write, writer}
+    write_bool          {write, writer, value}       value: the target's boolean
+    write_int           {write, writer, int, value}  int: the target's int type
+    write_number        {write, writer, int, size, bytes}  bytes: the raw bytes of a number (a byte view:
+                                                           length() -> size and at(index: size) -> int)
+    write_string        {write, writer, int, size, bytes}  bytes: utf-8 bytes, escaped as json needs
+    write_key           {write, writer, int, size, bytes}  an object key, with its colon
+    write_object_begin, write_object_end, write_array_begin, write_array_end   {write, writer}
 """
 
 from ..target_mb import (
@@ -97,7 +100,18 @@ WANT_KEY = 2
 DONE = 3
 FAILED = 4
 
-REGISTERS = ["c", "state", "fresh", "err", "is_key", "cp", "lo", "h", "i", "flag"]
+REGISTERS = [
+    "lookahead",
+    "state",
+    "fresh",
+    "error",
+    "is_key",
+    "code_point",
+    "low_surrogate",
+    "hex_digit",
+    "digit_count",
+    "flag",
+]
 
 EVENTS = [
     "end",
@@ -113,9 +127,9 @@ EVENTS = [
     "array_end",
 ]
 
-NEXT_OPS = ["int", "size", "read", "event", "p"]
+NEXT_OPS = ["int", "size", "read", "event", "parser"]
 
-WRITE_OPS = ["write", "w"]
+WRITE_OPS = ["write", "writer"]
 
 
 def _operation(builder, name):
@@ -293,11 +307,11 @@ def ops_module(builder, qualifier, entries, extra=None):
 
 def _register(builder, name):
     """A field of the parser's state: a register, the reader's argument or a vec."""
-    return builder.field(_operation(builder, "p"), name)
+    return builder.field(_operation(builder, "parser"), name)
 
 
 def _current_byte(builder):
-    return _register(builder, "c")
+    return _register(builder, "lookahead")
 
 
 def _is_byte(builder, byte):
@@ -322,7 +336,7 @@ def _set_register(builder, name, value):
 
 def _next(builder):
     """Advances the lookahead byte."""
-    return _set_register(builder, "c", builder.call(_operation(builder, "read"), _register(builder, "ctx")))
+    return _set_register(builder, "lookahead", builder.call(_operation(builder, "read"), _register(builder, "context")))
 
 
 def _loop(builder, label, *statements):
@@ -336,7 +350,7 @@ def _break(builder, label):
 def _event(builder, name, *arguments):
     """An event, made through the caller's constructor."""
     return builder.call(
-        graft(builder, builder.use("ev_" + name)), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        graft(builder, builder.use("event_" + name)), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
     )
 
 
@@ -350,15 +364,15 @@ def _fail(builder, code=None):
     if code is None:
         report = builder.if_else(
             builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)),
-            _set_register(builder, "err", builder.number(ERR_END)),
-            _set_register(builder, "err", builder.number(ERR_BYTE)),
+            _set_register(builder, "error", builder.number(ERR_END)),
+            _set_register(builder, "error", builder.number(ERR_BYTE)),
         )
     else:
-        report = _set_register(builder, "err", builder.number(code))
+        report = _set_register(builder, "error", builder.number(code))
     return builder.sequence(
         report,
         _set_register(builder, "state", builder.number(FAILED)),
-        _yield(builder, "error", _register(builder, "err")),
+        _yield(builder, "error", _register(builder, "error")),
     )
 
 
@@ -379,7 +393,7 @@ def _push(builder, byte):
 
 
 def _stack_length(builder):
-    return builder.call(builder.field(_register(builder, "stack"), "len"), builder.tuple())
+    return builder.call(builder.field(_register(builder, "stack"), "length"), builder.tuple())
 
 
 def _stack_top(builder):
@@ -402,7 +416,7 @@ def _skip_whitespace(builder):
     checks = []
     for whitespace in " \t\n\r":
         checks.append((_is_byte(builder, whitespace), _next(builder)))
-    return _loop(builder, "ws", builder.module_builder.if_of(checks, _break(builder, "ws")))
+    return _loop(builder, "whitespace", builder.module_builder.if_of(checks, _break(builder, "whitespace")))
 
 
 def _expect_literal(builder, text, then):
@@ -459,7 +473,7 @@ def _number(builder):
         builder.if_else(
             _is_byte(builder, "0"),
             builder.sequence(_push(builder, _current_byte(builder)), _next(builder)),
-            _digits(builder, "int_digits"),
+            _digits(builder, "integer_digits"),
         ),
         builder.if_only(
             _is_byte(builder, "."),
@@ -467,7 +481,7 @@ def _number(builder):
                 _push(builder, _current_byte(builder)),
                 _next(builder),
                 _require_digit(builder),
-                _digits(builder, "frac_digits"),
+                _digits(builder, "fraction_digits"),
             ),
         ),
         _set_register(builder, "flag", builder.number(0)),
@@ -486,7 +500,7 @@ def _number(builder):
                     builder.sequence(_push(builder, _current_byte(builder)), _next(builder)),
                 ),
                 _require_digit(builder),
-                _digits(builder, "exp_digits"),
+                _digits(builder, "exponent_digits"),
             ),
         ),
         _set_register(builder, "state", builder.number(AFTER_VALUE)),
@@ -498,15 +512,16 @@ def _hex4(builder, label, into):
     """Reads four hex digits into `into`."""
     return builder.sequence(
         _set_register(builder, into, builder.number(0)),
-        _set_register(builder, "i", builder.number(0)),
+        _set_register(builder, "digit_count", builder.number(0)),
         _loop(
             builder,
             label,
             builder.if_only(
-                builder.module_builder.operator_ge(_register(builder, "i"), builder.number(4)), _break(builder, label)
+                builder.module_builder.operator_ge(_register(builder, "digit_count"), builder.number(4)),
+                _break(builder, label),
             ),
             _next(builder),
-            _set_register(builder, "h", builder.number(-1)),
+            _set_register(builder, "hex_digit", builder.number(-1)),
             _between(
                 builder,
                 _current_byte(builder),
@@ -514,7 +529,7 @@ def _hex4(builder, label, into):
                 ord("9"),
                 _set_register(
                     builder,
-                    "h",
+                    "hex_digit",
                     builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("0"))),
                 ),
             ),
@@ -525,7 +540,7 @@ def _hex4(builder, label, into):
                 ord("f"),
                 _set_register(
                     builder,
-                    "h",
+                    "hex_digit",
                     builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("a") - 10)),
                 ),
             ),
@@ -536,12 +551,12 @@ def _hex4(builder, label, into):
                 ord("F"),
                 _set_register(
                     builder,
-                    "h",
+                    "hex_digit",
                     builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("A") - 10)),
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_lt(_register(builder, "h"), builder.number(0)),
+                builder.module_builder.operator_lt(_register(builder, "hex_digit"), builder.number(0)),
                 _fail(builder, ERR_ESCAPE),
             ),
             _set_register(
@@ -549,11 +564,13 @@ def _hex4(builder, label, into):
                 into,
                 builder.module_builder.operator_add(
                     builder.module_builder.operator_mul(_register(builder, into), _integer(builder, 16)),
-                    _register(builder, "h"),
+                    _register(builder, "hex_digit"),
                 ),
             ),
             _set_register(
-                builder, "i", builder.module_builder.operator_add(_register(builder, "i"), _integer(builder, 1))
+                builder,
+                "digit_count",
+                builder.module_builder.operator_add(_register(builder, "digit_count"), _integer(builder, 1)),
             ),
         ),
     )
@@ -561,7 +578,7 @@ def _hex4(builder, label, into):
 
 def _utf8(builder):
     """Appends the utf-8 encoding of code point `cp` to the data."""
-    code_point = _register(builder, "cp")
+    code_point = _register(builder, "code_point")
 
     def part(shift, mask, add):
         # the bits by shift and mask: the int ops every target has with integer meaning (js's `/` divides as floats)
@@ -612,11 +629,11 @@ def _escape(builder):
     ]:
         simple.append((_is_byte(builder, character), _push(builder, builder.number(ord(out)))))
     unicode = builder.sequence(
-        _hex4(builder, "hex_hi", "cp"),
-        _between(builder, _register(builder, "cp"), 0xDC00, 0xDFFF, _fail(builder, ERR_ESCAPE)),
+        _hex4(builder, "hex_high", "code_point"),
+        _between(builder, _register(builder, "code_point"), 0xDC00, 0xDFFF, _fail(builder, ERR_ESCAPE)),
         _between(
             builder,
-            _register(builder, "cp"),
+            _register(builder, "code_point"),
             0xD800,
             0xDBFF,
             builder.sequence(
@@ -624,28 +641,30 @@ def _escape(builder):
                 builder.if_only(_is_not_byte(builder, "\\"), _fail(builder, ERR_ESCAPE)),
                 _next(builder),
                 builder.if_only(_is_not_byte(builder, "u"), _fail(builder, ERR_ESCAPE)),
-                _hex4(builder, "hex_lo", "lo"),
+                _hex4(builder, "hex_low", "low_surrogate"),
                 builder.if_only(
-                    builder.module_builder.operator_lt(_register(builder, "lo"), builder.number(0xDC00)),
+                    builder.module_builder.operator_lt(_register(builder, "low_surrogate"), builder.number(0xDC00)),
                     _fail(builder, ERR_ESCAPE),
                 ),
                 builder.if_only(
-                    builder.module_builder.operator_gt(_register(builder, "lo"), builder.number(0xDFFF)),
+                    builder.module_builder.operator_gt(_register(builder, "low_surrogate"), builder.number(0xDFFF)),
                     _fail(builder, ERR_ESCAPE),
                 ),
                 _set_register(
                     builder,
-                    "cp",
+                    "code_point",
                     builder.module_builder.operator_add(
                         _integer(builder, 0x10000),
                         builder.module_builder.operator_add(
                             builder.module_builder.operator_mul(
                                 builder.module_builder.operator_sub(
-                                    _register(builder, "cp"), _integer(builder, 0xD800)
+                                    _register(builder, "code_point"), _integer(builder, 0xD800)
                                 ),
                                 _integer(builder, 0x400),
                             ),
-                            builder.module_builder.operator_sub(_register(builder, "lo"), _integer(builder, 0xDC00)),
+                            builder.module_builder.operator_sub(
+                                _register(builder, "low_surrogate"), _integer(builder, 0xDC00)
+                            ),
                         ),
                     ),
                 ),
@@ -662,12 +681,12 @@ def _string(builder):
         _vec_call(builder, "data", "clear", builder.tuple()),
         _loop(
             builder,
-            "str",
+            "string_content",
             _next(builder),
             builder.if_only(
                 builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)), _fail(builder)
             ),
-            builder.if_only(_is_byte(builder, '"'), _break(builder, "str")),
+            builder.if_only(_is_byte(builder, '"'), _break(builder, "string_content")),
             builder.module_builder.if_of(
                 [
                     (_is_byte(builder, "\\"), builder.sequence(_next(builder), _escape(builder))),
@@ -824,7 +843,7 @@ def _next_body(builder):
         builder.sequence(
             builder.if_only(
                 builder.equal(_register(builder, "state"), builder.number(FAILED)),
-                _yield(builder, "error", _register(builder, "err")),
+                _yield(builder, "error", _register(builder, "error")),
             ),
             builder.if_only(builder.equal(_register(builder, "state"), builder.number(DONE)), _yield(builder, "end")),
             builder.if_only(builder.equal(_current_byte(builder), builder.number(UNREAD)), _next(builder)),
@@ -847,7 +866,7 @@ def _next_body(builder):
 
 def _writer_field(builder, name):
     """A field of the writer's state."""
-    return builder.field(_operation(builder, "w"), name)
+    return builder.field(_operation(builder, "writer"), name)
 
 
 def _write_byte(builder, byte):
@@ -908,45 +927,48 @@ def _write_int(builder):
     so for a target whose int divides as integers (a js number does not: a js writer writes its numbers' own text)."""
     return builder.sequence(
         _separator(builder),
-        builder.let("v", _operation(builder, "value")),
+        builder.let("magnitude", _operation(builder, "value")),
         builder.if_only(
-            builder.module_builder.operator_lt(builder.use("v"), builder.number(0)),
+            builder.module_builder.operator_lt(builder.use("magnitude"), builder.number(0)),
             builder.sequence(
                 _write_byte(builder, "-"),
                 builder.module_builder.set(
-                    builder.use("v"), builder.module_builder.operator_sub(_integer(builder, 0), builder.use("v"))
+                    builder.use("magnitude"),
+                    builder.module_builder.operator_sub(_integer(builder, 0), builder.use("magnitude")),
                 ),
             ),
         ),
-        builder.let("p", _integer(builder, 1)),
+        builder.let("power", _integer(builder, 1)),
         _loop(
             builder,
             "scale",
             builder.if_only(
                 builder.module_builder.operator_gt(
-                    builder.use("p"), builder.module_builder.operator_div(builder.use("v"), _integer(builder, 10))
+                    builder.use("power"),
+                    builder.module_builder.operator_div(builder.use("magnitude"), _integer(builder, 10)),
                 ),
                 _break(builder, "scale"),
             ),
             builder.module_builder.set(
-                builder.use("p"), builder.module_builder.operator_mul(builder.use("p"), _integer(builder, 10))
+                builder.use("power"), builder.module_builder.operator_mul(builder.use("power"), _integer(builder, 10))
             ),
         ),
         _loop(
             builder,
             "digits",
-            builder.if_only(builder.equal(builder.use("p"), builder.number(0)), _break(builder, "digits")),
+            builder.if_only(builder.equal(builder.use("power"), builder.number(0)), _break(builder, "digits")),
             _write_value(
                 builder,
                 builder.module_builder.operator_add(
                     _integer(builder, ord("0")),
                     builder.module_builder.operator_mod(
-                        builder.module_builder.operator_div(builder.use("v"), builder.use("p")), _integer(builder, 10)
+                        builder.module_builder.operator_div(builder.use("magnitude"), builder.use("power")),
+                        _integer(builder, 10),
                     ),
                 ),
             ),
             builder.module_builder.set(
-                builder.use("p"), builder.module_builder.operator_div(builder.use("p"), _integer(builder, 10))
+                builder.use("power"), builder.module_builder.operator_div(builder.use("power"), _integer(builder, 10))
             ),
         ),
         _pending(builder, 1),
@@ -985,17 +1007,17 @@ def _escaped_byte(builder, byte):
 
 
 def _each_byte(builder, label, then):
-    """`then` for each byte `b` of the slice `s`."""
+    """`then` for each byte `byte` of the slice `bytes`."""
     return builder.sequence(
-        builder.let("n", builder.call(builder.field(_operation(builder, "s"), "len"), builder.tuple())),
+        builder.let("length", builder.call(builder.field(_operation(builder, "bytes"), "length"), builder.tuple())),
         builder.let("i", _size(builder, 0)),
         _loop(
             builder,
             label,
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("i"), builder.use("n")), _break(builder, label)
+                builder.module_builder.operator_ge(builder.use("i"), builder.use("length")), _break(builder, label)
             ),
-            builder.let("b", builder.call(builder.field(_operation(builder, "s"), "at"), builder.use("i"))),
+            builder.let("byte", builder.call(builder.field(_operation(builder, "bytes"), "at"), builder.use("i"))),
             then,
             builder.module_builder.set(
                 builder.use("i"), builder.module_builder.operator_add(builder.use("i"), _size(builder, 1))
@@ -1006,7 +1028,9 @@ def _each_byte(builder, label, then):
 
 def _write_number(builder):
     return builder.sequence(
-        _separator(builder), _each_byte(builder, "raw", _write_value(builder, builder.use("b"))), _pending(builder, 1)
+        _separator(builder),
+        _each_byte(builder, "raw", _write_value(builder, builder.use("byte"))),
+        _pending(builder, 1),
     )
 
 
@@ -1014,16 +1038,16 @@ def _write_string(builder, is_key):
     return builder.sequence(
         _separator(builder),
         _write_byte(builder, '"'),
-        _each_byte(builder, "esc", _escaped_byte(builder, builder.use("b"))),
+        _each_byte(builder, "escaped", _escaped_byte(builder, builder.use("byte"))),
         _write_byte(builder, '"'),
         builder.sequence(_write_byte(builder, ":"), _pending(builder, 0)) if is_key else _pending(builder, 1),
     )
 
 
 def _next_event_fields(builder):
-    """`next`'s event constructors: `ev_<event>` for each field of the `event` op."""
+    """`next`'s event constructors: `event_<event>` for each field of the `event` op."""
     out = []
-    take_fields(builder, out, builder.use("op_event"), EVENTS, "ev_")
+    take_fields(builder, out, builder.use("op_event"), EVENTS, "event_")
     return out
 
 
@@ -1033,9 +1057,9 @@ def module(builder):
         ("write_null", WRITE_OPS, lambda: _write_literal(builder, "null")),
         ("write_bool", WRITE_OPS + ["value"], lambda: _write_boolean(builder)),
         ("write_int", WRITE_OPS + ["int", "value"], lambda: _write_int(builder)),
-        ("write_number", WRITE_OPS + ["int", "size", "s"], lambda: _write_number(builder)),
-        ("write_string", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(builder, False)),
-        ("write_key", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(builder, True)),
+        ("write_number", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_number(builder)),
+        ("write_string", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, False)),
+        ("write_key", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, True)),
         (
             "write_object_begin",
             WRITE_OPS,
