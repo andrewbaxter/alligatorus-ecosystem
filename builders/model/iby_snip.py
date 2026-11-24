@@ -1,7 +1,7 @@
 """Snippet helpers shared by the inarybay generators (inarybay-dynamic.atz, inarybay-llvm.atz): their constant
-functions' host bodies make code as snippets (stages const-evaluated in the caller's context: `S`), reach module
-bindings two stages up (`up`, `G`, `ib_call` one up) and host locals one up (`lo`), and pass graph values by their uid
-keys (`lo_key`)."""
+functions' host bodies make code as snippets (stages const-evaluated in the caller's context: `snippet`), reach
+module bindings two stages up (`up`, `constant_call`, `inarybay_call` one up) and host locals one up (`lower_use`),
+and pass graph values by their uid keys (`lower_key`)."""
 
 from ..eco_mb import entry
 from ..target_mb import (
@@ -30,7 +30,7 @@ def up(builder, expr):
     return expr
 
 
-def lo(builder, name):
+def lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -38,25 +38,25 @@ def key(builder, expr):
     return builder.module_builder.as_(expr, builder.module_builder.types_constkey())
 
 
-def lo_key(builder, var):
+def lower_key(builder, var):
     """A graph value (a host binding) lowered into a snippet as its uid key."""
     return builder.lower(key(builder, builder.field(builder.use(var), "uid")))
 
 
-def G(builder, name, *args):
+def constant_call(builder, name, *args):
     """In a snippet: a call of the constant function `name` (its code spliced in)."""
     return builder.call(up(builder, builder.field(builder.use(name + "_b"), "func")), builder.tuple(*args))
 
 
-def ret_code(builder, cv):
-    return return_method(builder, ok_code_value(builder, cv))
+def return_code(builder, code_value):
+    return return_method(builder, ok_code_value(builder, code_value))
 
 
-def S(builder, expr):
+def snippet(builder, expr):
     return staged_in(builder, expr)
 
 
-def seq_codes(builder, list_expr):
+def sequence_codes(builder, list_expr):
     return code_value_no_value(
         builder,
         unwrap_method(
@@ -71,65 +71,69 @@ def seq_codes(builder, list_expr):
     )
 
 
-def push_code(builder, list_name, cv):
-    return builder.push(builder.use(list_name), code_value_code(builder, cv))
+def push_code(builder, list_name, code_value):
+    return builder.push(builder.use(list_name), code_value_code(builder, code_value))
 
 
-def ib(builder, *path):
-    return builder.field(builder.use("ib"), *path)
+def inarybay_field(builder, *path):
+    return builder.field(builder.use("inarybay"), *path)
 
 
-def ib_call(builder, name, *args):
+def inarybay_call(builder, name, *args):
     """A call of an inarybay.atz function from a host body (lowered once)."""
-    f = builder.lower(ib(builder, name))
+    function = builder.lower(inarybay_field(builder, name))
     if len(args) == 1:
-        return builder.call(f, args[0])
-    return builder.call(f, builder.tuple(*args))
+        return builder.call(function, args[0])
+    return builder.call(function, builder.tuple(*args))
 
 
-def args(builder, label, specs):
+def arguments(builder, label, specs):
     """Host statements binding the constant function's tuple argument: `specs` (name, spec) pairs; spec None takes
     the code value as it is, "scope"/"node"/"port"/"net" a graph value by its key (the codec bound first), else a
-    `const_arg` spec."""
+    `const_argument` spec."""
     out = tuple_elements(
-        builder, label + ": the argument has another shape", argument(builder, "argument"), "__t", len(specs)
+        builder, label + ": the argument has another shape", argument(builder, "argument"), "__tuple", len(specs)
     )
     for i, (name, spec) in enumerate(specs):
-        cv = builder.call_method(builder.use("__t"), "get", builder.int_of(i))
+        code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
-            out.append(builder.let(name, cv))
+            out.append(builder.let(name, code_value))
         elif spec in ("scope", "node", "port", "net"):
-            out += const_argument(builder, label, cv, "key", name + "_key", name)
+            out += const_argument(builder, label, code_value, "key", name + "_key", name)
             out.append(
                 builder.let(name, builder.call_method(builder.use("codec"), spec + "_by", builder.use(name + "_key")))
             )
         else:
-            out += const_argument(builder, label, cv, spec, name, name)
+            out += const_argument(builder, label, code_value, spec, name, name)
     return out
 
 
-def with_len(builder, base_stmts, len_stmts):
-    """Host: the code of `base_stmts`, plus `len_stmts` when the length port's assignment does anything (`lmode`
-    bound; the crate drops the check with the assignment)."""
+def with_length(builder, base_statements, length_statements):
+    """Host: the code of `base_statements`, plus `length_statements` when the length port's assignment does anything
+    (`length_assign_mode` bound; the crate drops the check with the assignment)."""
     return builder.if_else(
-        builder.equal(builder.use("lmode"), builder.int_of(0)),
-        ret_code(builder, S(builder, builder.sequence(*base_stmts))),
-        ret_code(builder, S(builder, builder.sequence(*base_stmts, *len_stmts))),
+        builder.equal(builder.use("length_assign_mode"), builder.int_of(0)),
+        return_code(builder, snippet(builder, builder.sequence(*base_statements))),
+        return_code(builder, snippet(builder, builder.sequence(*base_statements, *length_statements))),
     )
 
 
 def object_read(builder, graph, type_handle, field_value, assign, empty):
-    """Host: an object node's reading code (`node` bound): its struct from its fields' values (`field_value()` the
-    cve of the field port bound as `fp`; `empty()` the cve of a struct without fields, None for the cast of the
-    empty record: gen.object_lets), `assign(value)` storing it as the output's value (the port bound as `p_out`)."""
+    """Host: an object node's reading code (`node` bound): its struct from its fields' values (`field_value()` the code
+    value of the field port bound as `field_port`; `empty()` the code value of a struct without fields, None for the
+    cast of the empty record: gen.object_lets), `assign(value)` storing it as the output's value (the port bound as
+    `port_output`)."""
     return builder.sequence(
-        builder.let("p_out", ib_call(builder, "port_named", builder.use("node"), builder.string("output"))),
+        builder.let("port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))),
         *object_lets(builder, graph, type_handle, field_value, empty),
-        ret_code(
+        return_code(
             builder,
-            S(
+            snippet(
                 builder,
-                builder.sequence(builder.let("__o", graft(builder, builder.use("rec"))), assign(builder.use("__o"))),
+                builder.sequence(
+                    builder.let("__struct_value", graft(builder, builder.use("struct_code_value"))),
+                    assign(builder.use("__struct_value")),
+                ),
             ),
         ),
     )

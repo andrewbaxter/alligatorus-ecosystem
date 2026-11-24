@@ -46,19 +46,19 @@ FLOAT_BITS = [32, 64]
 SCALARS = ["bool", "string", "bytes"]
 
 
-def _uniq(builder):
+def _fresh_unique(builder):
     return builder.call(builder.eval_builtin("fresh_unique"), builder.tuple())
 
 
-def _unique_t(builder):
+def _unique_type(builder):
     return builder.module_builder.types_unique()
 
 
-def _in(builder, *fields):
+def _inner(builder, *fields):
     return builder.field(builder.use("inner"), *fields)
 
 
-def _arg(builder, *fields):
+def _argument(builder, *fields):
     return builder.field(builder.use("arg"), *fields)
 
 
@@ -70,45 +70,59 @@ def _true(builder):
     return builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
 
 
-def _ref_t(builder):
-    return builder.lower(builder.use("ref_t"))
+def _ref_type(builder):
+    return builder.lower(builder.use("ref_union_type"))
 
 
 def _as_ref(builder, value):
     """A ref object over the union value `value`."""
     return builder.call(
         builder.lower(builder.field(builder.use("ref"), "new")),
-        builder.record(entry("view", builder.module_builder.as_(value, _ref_t(builder)))),
+        builder.record(entry("view", builder.module_builder.as_(value, _ref_type(builder)))),
     )
 
 
-def _ctor(builder, tag):
+def _constructor(builder, tag):
     """The ref constructor `tag`, lowered into a body."""
-    return builder.lower(builder.use("rv_" + tag))
+    return builder.lower(builder.use("ref_variant_" + tag))
 
 
-def _getters(builder, out, obj, fields):
-    """A method per field of `obj` yielding the field: `(name, type)` pairs."""
+def _getters(builder, out, object_name, fields):
+    """A method per field of `object_name` yielding the field: `(name, type)` pairs."""
     for name, type_ in fields:
-        _method(builder, out, obj, name, builder.tuple(), type_, builder.sequence(builder.return_(_in(builder, name))))
+        _method(
+            builder,
+            out,
+            object_name,
+            name,
+            builder.tuple(),
+            type_,
+            builder.sequence(builder.return_(_inner(builder, name))),
+        )
 
 
-def _method(builder, out, obj, name, arg_type, ret, body):
-    """A method of `obj`; `ret` is None for one yielding nothing."""
-    ret_type = builder.option_type_some(ret) if ret is not None else builder.option_type_none()
+def _method(builder, out, object_name, name, argument_type, result_type, body):
+    """A method of `object_name`; `result_type` is None for one yielding nothing."""
+    return_type = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
     out.append(
         builder.method_implementation(
-            builder.use(obj), name, arg_type, ret_type, builder.module_builder.option_none_type(), builder.stage(body)
+            builder.use(object_name),
+            name,
+            argument_type,
+            return_type,
+            builder.module_builder.option_none_type(),
+            builder.stage(body),
         )
     )
 
 
-def _func(builder, out, name, arg_type, ret, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
-    set_function(builder, out, "themodel", name, arg_type, ret, body_)
+def _function(builder, out, name, argument_type, result_type, body_):
+    """A function of the set, bound as `name` (its value) from `name_b`; `result_type` is None for one yielding
+    nothing."""
+    set_function(builder, out, "themodel", name, argument_type, result_type, body_)
 
 
-def _fn(builder, name):
+def _function_value(builder, name):
     """The set's function `name` as a value inside a body."""
     return builder.lower(builder.field(builder.use(name + "_b"), "func"))
 
@@ -120,9 +134,9 @@ def _panic(builder, *parts):
 def _count(builder, list_, bind):
     """Statements binding `bind` to the host count of `list_`."""
     return [
-        builder.let(bind + "_c", builder.record(entry("v", builder.int_of(0)))),
-        builder.foreach(list_, "_", builder.increment(builder.field(builder.use(bind + "_c"), "v"))),
-        builder.let(bind, builder.field(builder.use(bind + "_c"), "v")),
+        builder.let(bind + "_counter", builder.record(entry("count", builder.int_of(0)))),
+        builder.foreach(list_, "_", builder.increment(builder.field(builder.use(bind + "_counter"), "count"))),
+        builder.let(bind, builder.field(builder.use(bind + "_counter"), "count")),
     ]
 
 
@@ -131,18 +145,20 @@ def _refs(builder, top):
     record gets its field once the handle object exists. A ref is an object (so a generator lowers it into the
     code it makes: objects lift as constants, union values do not) whose `view(())` is the union read with
     `match`."""
-    top.append(builder.let("ref_u", builder.call_method_no_argument(builder.use("d"), "union")))
-    top.append(builder.let("ref_t", builder.field(builder.use("ref_u"), "type")))
+    top.append(builder.let("ref_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("ref_union_type", builder.field(builder.use("ref_union"), "type")))
     top.append(builder.let("ref", builder.define_object(builder.use("d"), "themodel ref")))
-    top.append(builder.object_implementation(builder.use("ref"), builder.record(entry("view", builder.use("ref_t")))))
+    top.append(
+        builder.object_implementation(builder.use("ref"), builder.record(entry("view", builder.use("ref_union_type"))))
+    )
     _method(
         builder,
         top,
         "ref",
         "view",
         builder.tuple(),
-        builder.use("ref_t"),
-        builder.sequence(builder.return_(_in(builder, "view"))),
+        builder.use("ref_union_type"),
+        builder.sequence(builder.return_(_inner(builder, "view"))),
     )
     # the payloads are declared records (nominal types), so the union's recursion through them is by name
     fields = {
@@ -157,22 +173,24 @@ def _refs(builder, top):
     payloads = {}
     for tag, field_types in fields.items():
         top.append(
-            builder.let(tag + "_r", builder.call_method(builder.use("d"), "record", builder.string("themodel " + tag)))
+            builder.let(
+                tag + "_record", builder.call_method(builder.use("d"), "record", builder.string("themodel " + tag))
+            )
         )
-        top.append(builder.call_method(builder.use(tag + "_r"), "impl", field_types))
-        payloads[tag] = builder.field(builder.use(tag + "_r"), "type")
+        top.append(builder.call_method(builder.use(tag + "_record"), "impl", field_types))
+        payloads[tag] = builder.field(builder.use(tag + "_record"), "type")
     top.append(
-        builder.let("named_r", builder.call_method(builder.use("d"), "record", builder.string("themodel named")))
+        builder.let("named_record", builder.call_method(builder.use("d"), "record", builder.string("themodel named")))
     )
-    payloads["named"] = builder.field(builder.use("named_r"), "type")
+    payloads["named"] = builder.field(builder.use("named_record"), "type")
     for tag in SCALARS:
         payloads[tag] = builder.tuple()
     for tag, payload in payloads.items():
         top.append(
             builder.let(
-                "rv_" + tag,
+                "ref_variant_" + tag,
                 builder.call_method(
-                    builder.use("ref_u"),
+                    builder.use("ref_union"),
                     "variant",
                     builder.record(entry("tag", builder.string(tag)), entry("type_ref", payload)),
                 ),
@@ -181,14 +199,14 @@ def _refs(builder, top):
 
 
 def _kind(builder, top):
-    top.append(builder.let("kind_u", builder.call_method_no_argument(builder.use("d"), "union")))
-    top.append(builder.let("kind_t", builder.field(builder.use("kind_u"), "type")))
+    top.append(builder.let("kind_union", builder.call_method_no_argument(builder.use("d"), "union")))
+    top.append(builder.let("kind_union_type", builder.field(builder.use("kind_union"), "type")))
     for tag in ["undefined", "struct", "union"]:
         top.append(
             builder.let(
-                "kv_" + tag,
+                "kind_variant_" + tag,
                 builder.call_method(
-                    builder.use("kind_u"),
+                    builder.use("kind_union"),
                     "variant",
                     builder.record(entry("tag", builder.string(tag)), entry("type_ref", builder.tuple())),
                 ),
@@ -196,85 +214,89 @@ def _kind(builder, top):
         )
 
 
-def _ref_ctors(builder, top):
-    """The ref constructor functions: each yields a `ref_t` value."""
+def _ref_constructors(builder, top):
+    """The ref constructor functions: each yields a `ref_union_type` value."""
 
-    def ctor(tag, arg_type, payload):
+    def constructor(tag, argument_type, payload):
         if tag not in SCALARS:
-            payload = builder.module_builder.as_(payload, builder.lower(builder.field(builder.use(tag + "_r"), "type")))
-        _func(
+            payload = builder.module_builder.as_(
+                payload, builder.lower(builder.field(builder.use(tag + "_record"), "type"))
+            )
+        _function(
             builder,
             top,
             "ref_" + tag,
-            arg_type,
+            argument_type,
             object_type(builder, "ref"),
-            builder.sequence(builder.return_(_as_ref(builder, builder.call(_ctor(builder, tag), payload)))),
+            builder.sequence(builder.return_(_as_ref(builder, builder.call(_constructor(builder, tag), payload)))),
         )
 
     for tag in SCALARS:
-        ctor(tag, builder.tuple(), builder.tuple())
-    bits_t = builder.module_builder.types_int()
-    _func(
+        constructor(tag, builder.tuple(), builder.tuple())
+    bits_type = builder.module_builder.types_int()
+    _function(
         builder,
         top,
         "ref_int",
-        builder.record(entry("signed", builder.module_builder.types_bool()), entry("bits", bits_t)),
+        builder.record(entry("signed", builder.module_builder.types_bool()), entry("bits", bits_type)),
         object_type(builder, "ref"),
         builder.sequence(
             builder.if_only(
-                builder.not_(_bits_ok(builder, _arg(builder, "bits"), INT_BITS)),
+                builder.not_(_bits_allowed(builder, _argument(builder, "bits"), INT_BITS)),
                 _panic(
                     builder,
                     builder.string("an int has 8, 16, 32 or 64 bits, not "),
-                    builder.to_string(_arg(builder, "bits")),
+                    builder.to_string(_argument(builder, "bits")),
                 ),
             ),
             builder.return_(
                 _as_ref(
                     builder,
                     builder.call(
-                        _ctor(builder, "int"),
+                        _constructor(builder, "int"),
                         builder.module_builder.as_(
                             builder.record(
-                                entry("signed", _arg(builder, "signed")), entry("bits", _arg(builder, "bits"))
+                                entry("signed", _argument(builder, "signed")), entry("bits", _argument(builder, "bits"))
                             ),
-                            builder.lower(builder.field(builder.use("int_r"), "type")),
+                            builder.lower(builder.field(builder.use("int_record"), "type")),
                         ),
                     ),
                 )
             ),
         ),
     )
-    _func(
+    _function(
         builder,
         top,
         "ref_float",
-        builder.record(entry("bits", bits_t)),
+        builder.record(entry("bits", bits_type)),
         object_type(builder, "ref"),
         builder.sequence(
             builder.if_only(
-                builder.not_(_bits_ok(builder, _arg(builder, "bits"), FLOAT_BITS)),
+                builder.not_(_bits_allowed(builder, _argument(builder, "bits"), FLOAT_BITS)),
                 _panic(
-                    builder, builder.string("a float has 32 or 64 bits, not "), builder.to_string(_arg(builder, "bits"))
+                    builder,
+                    builder.string("a float has 32 or 64 bits, not "),
+                    builder.to_string(_argument(builder, "bits")),
                 ),
             ),
             builder.return_(
                 _as_ref(
                     builder,
                     builder.call(
-                        _ctor(builder, "float"),
+                        _constructor(builder, "float"),
                         builder.module_builder.as_(
-                            builder.record(entry("bits", _arg(builder, "bits"))),
-                            builder.lower(builder.field(builder.use("float_r"), "type")),
+                            builder.record(entry("bits", _argument(builder, "bits"))),
+                            builder.lower(builder.field(builder.use("float_record"), "type")),
                         ),
                     ),
                 )
             ),
         ),
     )
-    ctor("list", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
-    ctor("option", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
-    ctor(
+    constructor("list", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
+    constructor("option", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
+    constructor(
         "map",
         builder.tuple(object_type(builder, "ref"), object_type(builder, "ref")),
         builder.record(
@@ -282,34 +304,36 @@ def _ref_ctors(builder, top):
             entry("value", builder.module_builder.field(builder.use("arg"), builder.number(1))),
         ),
     )
-    ctor("named", object_type(builder, "handle"), builder.record(entry("handle", builder.use("arg"))))
+    constructor("named", object_type(builder, "handle"), builder.record(entry("handle", builder.use("arg"))))
 
 
-def _bits_ok(builder, bits, allowed):
+def _bits_allowed(builder, bits, allowed):
     out = None
-    for b in allowed:
-        test = builder.equal(bits, builder.int_of(b))
+    for bits_value in allowed:
+        test = builder.equal(bits, builder.int_of(bits_value))
         out = test if out is None else builder.module_builder.if_of([(out, _true(builder))], test)
     return out
 
 
-def _data_obj(builder, top, obj, label, fields):
-    """The object `obj` (named `label`) over the `(name, type)` fields, each read by a method of its name."""
-    top.append(builder.let(obj, builder.define_object(builder.use("d"), label)))
+def _data_object(builder, top, object_name, label, fields):
+    """The object `object_name` (named `label`) over the `(name, type)` fields, each read by a method of its name."""
+    top.append(builder.let(object_name, builder.define_object(builder.use("d"), label)))
     top.append(
-        builder.object_implementation(builder.use(obj), builder.record(*[entry(name, type_) for name, type_ in fields]))
+        builder.object_implementation(
+            builder.use(object_name), builder.record(*[entry(name, type_) for name, type_ in fields])
+        )
     )
-    _getters(builder, top, obj, fields)
+    _getters(builder, top, object_name, fields)
 
 
-def _field_obj(builder, top):
-    _data_obj(
+def _field_object(builder, top):
+    _data_object(
         builder,
         top,
         "field",
         "themodel field",
         [
-            ("id", _unique_t(builder)),
+            ("id", _unique_type(builder)),
             ("name", builder.module_builder.types_string()),
             ("description", builder.module_builder.types_string()),
             ("type", object_type(builder, "ref")),
@@ -317,14 +341,14 @@ def _field_obj(builder, top):
     )
 
 
-def _variant_obj(builder, top):
-    _data_obj(
+def _variant_object(builder, top):
+    _data_object(
         builder,
         top,
         "variant",
         "themodel variant",
         [
-            ("id", _unique_t(builder)),
+            ("id", _unique_type(builder)),
             ("name", builder.module_builder.types_string()),
             ("description", builder.module_builder.types_string()),
             ("payload", builder.call(builder.module_builder.types_option(), object_type(builder, "ref"))),
@@ -332,34 +356,34 @@ def _variant_obj(builder, top):
     )
 
 
-def _handle_obj(builder, top):
+def _handle_object(builder, top):
     top.append(builder.let("handle", builder.define_object(builder.use("d"), "themodel type")))
     top.append(
         builder.object_implementation(
             builder.use("handle"),
             builder.record(
-                entry("id", _unique_t(builder)),
+                entry("id", _unique_type(builder)),
                 entry("name", builder.module_builder.types_string()),
                 entry("description", builder.module_builder.types_string()),
-                entry("model_id", _unique_t(builder)),
+                entry("model_id", _unique_type(builder)),
                 entry("sealed", builder.module_builder.types_bool()),
-                entry("kind", builder.use("kind_t")),
+                entry("kind", builder.use("kind_union_type")),
                 entry("fields", builder.list_type(object_type(builder, "field"))),
                 entry("variants", builder.list_type(object_type(builder, "variant"))),
             ),
         )
     )
-    kind_t = builder.lower(builder.use("kind_t"))
+    kind_type = builder.lower(builder.use("kind_union_type"))
     _getters(
         builder,
         top,
         "handle",
         [
-            ("id", _unique_t(builder)),
+            ("id", _unique_type(builder)),
             ("name", builder.module_builder.types_string()),
             ("description", builder.module_builder.types_string()),
-            ("model_id", _unique_t(builder)),
-            ("kind", builder.use("kind_t")),
+            ("model_id", _unique_type(builder)),
+            ("kind", builder.use("kind_union_type")),
             ("fields", builder.list_type(object_type(builder, "field"))),
             ("variants", builder.list_type(object_type(builder, "variant"))),
         ],
@@ -371,19 +395,22 @@ def _handle_obj(builder, top):
         "seal",
         builder.tuple(),
         None,
-        builder.module_builder.set(_in(builder, "sealed"), _true(builder)),
+        builder.module_builder.set(_inner(builder, "sealed"), _true(builder)),
     )
 
     def kind_of(tag):
         return builder.module_builder.as_(
-            builder.call(builder.lower(builder.use("kv_" + tag)), builder.tuple()), kind_t
+            builder.call(builder.lower(builder.use("kind_variant_" + tag)), builder.tuple()), kind_type
         )
 
     def sealed_check():
         return builder.if_only(
-            _in(builder, "sealed"),
+            _inner(builder, "sealed"),
             _panic(
-                builder, builder.string("type "), _in(builder, "name"), builder.string(" belongs to a finished model")
+                builder,
+                builder.string("type "),
+                _inner(builder, "name"),
+                builder.string(" belongs to a finished model"),
             ),
         )
 
@@ -391,20 +418,20 @@ def _handle_obj(builder, top):
         return builder.sequence(
             sealed_check(),
             builder.match_of(
-                _in(builder, "kind"),
-                "__k",
+                _inner(builder, "kind"),
+                "__kind_case",
                 None,
-                entry("undefined", builder.module_builder.set(_in(builder, "kind"), kind_of(tag))),
+                entry("undefined", builder.module_builder.set(_inner(builder, "kind"), kind_of(tag))),
                 entry(
                     "struct",
                     _panic(
-                        builder, builder.string("type "), _in(builder, "name"), builder.string(" is already defined")
+                        builder, builder.string("type "), _inner(builder, "name"), builder.string(" is already defined")
                     ),
                 ),
                 entry(
                     "union",
                     _panic(
-                        builder, builder.string("type "), _in(builder, "name"), builder.string(" is already defined")
+                        builder, builder.string("type "), _inner(builder, "name"), builder.string(" is already defined")
                     ),
                 ),
             ),
@@ -416,27 +443,29 @@ def _handle_obj(builder, top):
     def unique_name(list_, what):
         return builder.foreach(
             list_,
-            "__m",
+            "__member",
             builder.if_only(
-                builder.equal(builder.call_method_no_argument(builder.use("__m"), "name"), _arg(builder, "name")),
+                builder.equal(
+                    builder.call_method_no_argument(builder.use("__member"), "name"), _argument(builder, "name")
+                ),
                 _panic(
                     builder,
                     builder.string("type "),
-                    _in(builder, "name"),
+                    _inner(builder, "name"),
                     builder.string(" already has a " + what + " named "),
-                    _arg(builder, "name"),
+                    _argument(builder, "name"),
                 ),
             ),
         )
 
     def must_be(tag, what):
         return builder.match_of(
-            _in(builder, "kind"),
-            "__k",
+            _inner(builder, "kind"),
+            "__kind_case",
             _panic(
                 builder,
                 builder.string("a " + what + " needs a " + tag + " type, and "),
-                _in(builder, "name"),
+                _inner(builder, "name"),
                 builder.string(" is not one"),
             ),
             entry(tag, builder.sequence()),
@@ -456,21 +485,21 @@ def _handle_obj(builder, top):
         builder.sequence(
             sealed_check(),
             must_be("struct", "field"),
-            unique_name(_in(builder, "fields"), "field"),
+            unique_name(_inner(builder, "fields"), "field"),
             builder.let(
-                "__f",
+                "__field",
                 builder.call(
                     builder.lower(builder.field(builder.use("field"), "new")),
                     builder.record(
-                        entry("id", _uniq(builder)),
-                        entry("name", _arg(builder, "name")),
-                        entry("description", _arg(builder, "description")),
-                        entry("type", _arg(builder, "type")),
+                        entry("id", _fresh_unique(builder)),
+                        entry("name", _argument(builder, "name")),
+                        entry("description", _argument(builder, "description")),
+                        entry("type", _argument(builder, "type")),
                     ),
                 ),
             ),
-            builder.push(_in(builder, "fields"), builder.use("__f")),
-            builder.return_(builder.use("__f")),
+            builder.push(_inner(builder, "fields"), builder.use("__field")),
+            builder.return_(builder.use("__field")),
         ),
     )
     _method(
@@ -487,21 +516,21 @@ def _handle_obj(builder, top):
         builder.sequence(
             sealed_check(),
             must_be("union", "variant"),
-            unique_name(_in(builder, "variants"), "variant"),
+            unique_name(_inner(builder, "variants"), "variant"),
             builder.let(
-                "__v",
+                "__variant",
                 builder.call(
                     builder.lower(builder.field(builder.use("variant"), "new")),
                     builder.record(
-                        entry("id", _uniq(builder)),
-                        entry("name", _arg(builder, "name")),
-                        entry("description", _arg(builder, "description")),
-                        entry("payload", _arg(builder, "payload")),
+                        entry("id", _fresh_unique(builder)),
+                        entry("name", _argument(builder, "name")),
+                        entry("description", _argument(builder, "description")),
+                        entry("payload", _argument(builder, "payload")),
                     ),
                 ),
             ),
-            builder.push(_in(builder, "variants"), builder.use("__v")),
-            builder.return_(builder.use("__v")),
+            builder.push(_inner(builder, "variants"), builder.use("__variant")),
+            builder.return_(builder.use("__variant")),
         ),
     )
 
@@ -511,28 +540,29 @@ def _check_ref(builder, top):
 
     def check(ref):
         return builder.call(
-            _fn(builder, "check_ref"),
+            _function_value(builder, "check_ref"),
             builder.tuple(builder.module_builder.field(builder.use("arg"), builder.number(0)), ref),
         )
 
-    _func(
+    _function(
         builder,
         top,
         "check_ref",
-        builder.tuple(_unique_t(builder), object_type(builder, "ref")),
+        builder.tuple(_unique_type(builder), object_type(builder, "ref")),
         None,
         builder.match_of(
             builder.call_method_no_argument(
                 builder.module_builder.field(builder.use("arg"), builder.number(1)), "view"
             ),
-            "__r",
+            "__view",
             builder.sequence(),
-            entry("list", check(builder.field(builder.use("__r"), "elem"))),
-            entry("option", check(builder.field(builder.use("__r"), "elem"))),
+            entry("list", check(builder.field(builder.use("__view"), "elem"))),
+            entry("option", check(builder.field(builder.use("__view"), "elem"))),
             entry(
                 "map",
                 builder.sequence(
-                    check(builder.field(builder.use("__r"), "key")), check(builder.field(builder.use("__r"), "value"))
+                    check(builder.field(builder.use("__view"), "key")),
+                    check(builder.field(builder.use("__view"), "value")),
                 ),
             ),
             entry(
@@ -540,14 +570,14 @@ def _check_ref(builder, top):
                 builder.if_only(
                     builder.not_(
                         builder.equal(
-                            builder.call_method_no_argument(builder.field(builder.use("__r"), "handle"), "model_id"),
+                            builder.call_method_no_argument(builder.field(builder.use("__view"), "handle"), "model_id"),
                             builder.module_builder.field(builder.use("arg"), builder.number(0)),
                         )
                     ),
                     _panic(
                         builder,
                         builder.string("type "),
-                        builder.call_method_no_argument(builder.field(builder.use("__r"), "handle"), "name"),
+                        builder.call_method_no_argument(builder.field(builder.use("__view"), "handle"), "name"),
                         builder.string(" belongs to another model"),
                     ),
                 ),
@@ -556,25 +586,25 @@ def _check_ref(builder, top):
     )
 
 
-def _model_obj(builder, top):
+def _model_object(builder, top):
     top.append(builder.let("model", builder.define_object(builder.use("d"), "themodel model")))
     top.append(
         builder.object_implementation(
             builder.use("model"),
             builder.record(
-                entry("id", _unique_t(builder)),
+                entry("id", _unique_type(builder)),
                 entry("handles", builder.list_type(object_type(builder, "handle"))),
                 entry("finished", builder.module_builder.types_bool()),
             ),
         )
     )
-    kind_t = builder.lower(builder.use("kind_t"))
+    kind_type = builder.lower(builder.use("kind_union_type"))
     _getters(
         builder,
         top,
         "model",
         [
-            ("id", _unique_t(builder)),
+            ("id", _unique_type(builder)),
             ("handles", builder.list_type(object_type(builder, "handle"))),
             ("finished", builder.module_builder.types_bool()),
         ],
@@ -591,36 +621,39 @@ def _model_obj(builder, top):
         object_type(builder, "handle"),
         builder.sequence(
             builder.if_only(
-                _in(builder, "finished"),
+                _inner(builder, "finished"),
                 _panic(builder, builder.string("the model is finished; no type can be declared")),
             ),
             builder.foreach(
-                _in(builder, "handles"),
-                "__h",
+                _inner(builder, "handles"),
+                "__handle",
                 builder.if_only(
-                    builder.equal(builder.call_method_no_argument(builder.use("__h"), "name"), _arg(builder, "name")),
+                    builder.equal(
+                        builder.call_method_no_argument(builder.use("__handle"), "name"), _argument(builder, "name")
+                    ),
                     _panic(
                         builder,
                         builder.string("a type named "),
-                        _arg(builder, "name"),
+                        _argument(builder, "name"),
                         builder.string(" is already declared"),
                     ),
                 ),
             ),
             builder.let(
-                "__h",
+                "__handle",
                 builder.call(
                     builder.lower(builder.field(builder.use("handle"), "new")),
                     builder.record(
-                        entry("id", _uniq(builder)),
-                        entry("name", _arg(builder, "name")),
-                        entry("description", _arg(builder, "description")),
-                        entry("model_id", _in(builder, "id")),
+                        entry("id", _fresh_unique(builder)),
+                        entry("name", _argument(builder, "name")),
+                        entry("description", _argument(builder, "description")),
+                        entry("model_id", _inner(builder, "id")),
                         entry("sealed", _false(builder)),
                         entry(
                             "kind",
                             builder.module_builder.as_(
-                                builder.call(builder.lower(builder.use("kv_undefined")), builder.tuple()), kind_t
+                                builder.call(builder.lower(builder.use("kind_variant_undefined")), builder.tuple()),
+                                kind_type,
                             ),
                         ),
                         entry("fields", builder.list_new(builder.lower(object_type(builder, "field")))),
@@ -628,8 +661,8 @@ def _model_obj(builder, top):
                     ),
                 ),
             ),
-            builder.push(_in(builder, "handles"), builder.use("__h")),
-            builder.return_(builder.use("__h")),
+            builder.push(_inner(builder, "handles"), builder.use("__handle")),
+            builder.return_(builder.use("__handle")),
         ),
     )
     _method(
@@ -642,11 +675,11 @@ def _model_obj(builder, top):
         body(
             builder,
             builder.foreach(
-                _in(builder, "handles"),
-                "__h",
+                _inner(builder, "handles"),
+                "__handle",
                 builder.if_only(
-                    builder.equal(builder.call_method_no_argument(builder.use("__h"), "name"), builder.use("arg")),
-                    return_method(builder, builder.use("__h")),
+                    builder.equal(builder.call_method_no_argument(builder.use("__handle"), "name"), builder.use("arg")),
+                    return_method(builder, builder.use("__handle")),
                 ),
             ),
             _panic(builder, builder.string("no type is named "), builder.use("arg")),
@@ -654,7 +687,7 @@ def _model_obj(builder, top):
     )
 
     def check(ref):
-        return builder.call(_fn(builder, "check_ref"), builder.tuple(_in(builder, "id"), ref))
+        return builder.call(_function_value(builder, "check_ref"), builder.tuple(_inner(builder, "id"), ref))
 
     _method(
         builder,
@@ -664,54 +697,56 @@ def _model_obj(builder, top):
         builder.tuple(),
         None,
         builder.sequence(
-            builder.if_only(_in(builder, "finished"), _panic(builder, builder.string("the model is already finished"))),
+            builder.if_only(
+                _inner(builder, "finished"), _panic(builder, builder.string("the model is already finished"))
+            ),
             builder.foreach(
-                _in(builder, "handles"),
-                "__h",
+                _inner(builder, "handles"),
+                "__handle",
                 builder.sequence(
                     builder.match_of(
-                        builder.call_method_no_argument(builder.use("__h"), "kind"),
-                        "__k",
+                        builder.call_method_no_argument(builder.use("__handle"), "kind"),
+                        "__kind_case",
                         None,
                         entry(
                             "undefined",
                             _panic(
                                 builder,
                                 builder.string("type "),
-                                builder.call_method_no_argument(builder.use("__h"), "name"),
+                                builder.call_method_no_argument(builder.use("__handle"), "name"),
                                 builder.string(" was declared but never defined"),
                             ),
                         ),
                         entry(
                             "struct",
                             builder.foreach(
-                                builder.call_method_no_argument(builder.use("__h"), "fields"),
-                                "__f",
-                                check(builder.call_method_no_argument(builder.use("__f"), "type")),
+                                builder.call_method_no_argument(builder.use("__handle"), "fields"),
+                                "__field",
+                                check(builder.call_method_no_argument(builder.use("__field"), "type")),
                             ),
                         ),
                         entry(
                             "union",
                             builder.foreach(
-                                builder.call_method_no_argument(builder.use("__h"), "variants"),
-                                "__v",
+                                builder.call_method_no_argument(builder.use("__handle"), "variants"),
+                                "__variant",
                                 builder.match_of(
-                                    builder.call_method_no_argument(builder.use("__v"), "payload"),
-                                    "__pl",
+                                    builder.call_method_no_argument(builder.use("__variant"), "payload"),
+                                    "__payload",
                                     None,
-                                    entry("some", check(builder.use("__pl"))),
+                                    entry("some", check(builder.use("__payload"))),
                                     entry("none", builder.sequence()),
                                 ),
                             ),
                         ),
                     ),
-                    builder.call_method_no_argument(builder.use("__h"), "seal"),
+                    builder.call_method_no_argument(builder.use("__handle"), "seal"),
                 ),
             ),
-            builder.module_builder.set(_in(builder, "finished"), _true(builder)),
+            builder.module_builder.set(_inner(builder, "finished"), _true(builder)),
         ),
     )
-    _func(
+    _function(
         builder,
         top,
         "model_new",
@@ -722,7 +757,7 @@ def _model_obj(builder, top):
                 builder.call(
                     builder.lower(builder.field(builder.use("model"), "new")),
                     builder.record(
-                        entry("id", _uniq(builder)),
+                        entry("id", _fresh_unique(builder)),
                         entry("handles", builder.list_new(builder.lower(object_type(builder, "handle")))),
                         entry("finished", _false(builder)),
                     ),
@@ -735,13 +770,15 @@ def _model_obj(builder, top):
 def _texts(builder, top):
     """`ref_text(ref)` and `model_text(model)`."""
 
-    def rt(ref):
-        return builder.call(_fn(builder, "ref_text"), ref)
+    def ref_text_of(ref):
+        return builder.call(_function_value(builder, "ref_text"), ref)
 
-    def num(tag, prefix=""):
-        return builder.concatenate(builder.string(prefix), builder.to_string(builder.field(builder.use("__r"), "bits")))
+    def bits_text(tag, prefix=""):
+        return builder.concatenate(
+            builder.string(prefix), builder.to_string(builder.field(builder.use("__view"), "bits"))
+        )
 
-    _func(
+    _function(
         builder,
         top,
         "ref_text",
@@ -751,7 +788,7 @@ def _texts(builder, top):
             builder.return_(
                 builder.match_of(
                     builder.call_method_no_argument(builder.use("arg"), "view"),
-                    "__r",
+                    "__view",
                     None,
                     entry("bool", builder.concatenate(builder.string("bool"))),
                     entry("string", builder.concatenate(builder.string("string"))),
@@ -760,25 +797,27 @@ def _texts(builder, top):
                         "int",
                         builder.concatenate(
                             builder.if_else(
-                                builder.field(builder.use("__r"), "signed"),
+                                builder.field(builder.use("__view"), "signed"),
                                 builder.concatenate(builder.string("int")),
                                 builder.concatenate(builder.string("uint")),
                             ),
-                            num("int"),
+                            bits_text("int"),
                         ),
                     ),
-                    entry("float", num("float", "float")),
+                    entry("float", bits_text("float", "float")),
                     entry(
                         "list",
                         builder.concatenate(
-                            builder.string("list("), rt(builder.field(builder.use("__r"), "elem")), builder.string(")")
+                            builder.string("list("),
+                            ref_text_of(builder.field(builder.use("__view"), "elem")),
+                            builder.string(")"),
                         ),
                     ),
                     entry(
                         "option",
                         builder.concatenate(
                             builder.string("option("),
-                            rt(builder.field(builder.use("__r"), "elem")),
+                            ref_text_of(builder.field(builder.use("__view"), "elem")),
                             builder.string(")"),
                         ),
                     ),
@@ -786,16 +825,16 @@ def _texts(builder, top):
                         "map",
                         builder.concatenate(
                             builder.string("map("),
-                            rt(builder.field(builder.use("__r"), "key")),
+                            ref_text_of(builder.field(builder.use("__view"), "key")),
                             builder.string(", "),
-                            rt(builder.field(builder.use("__r"), "value")),
+                            ref_text_of(builder.field(builder.use("__view"), "value")),
                             builder.string(")"),
                         ),
                     ),
                     entry(
                         "named",
                         builder.concatenate(
-                            builder.call_method_no_argument(builder.field(builder.use("__r"), "handle"), "name")
+                            builder.call_method_no_argument(builder.field(builder.use("__view"), "handle"), "name")
                         ),
                     ),
                 )
@@ -803,7 +842,7 @@ def _texts(builder, top):
         ),
     )
 
-    def desc(value):
+    def description_suffix(value):
         """` -- description` when the description is not empty."""
         return builder.if_else(
             builder.equal(builder.call_method_no_argument(value, "description"), builder.string("")),
@@ -811,7 +850,7 @@ def _texts(builder, top):
             builder.concatenate(builder.string(" -- "), builder.call_method_no_argument(value, "description")),
         )
 
-    _func(
+    _function(
         builder,
         top,
         "model_text",
@@ -821,13 +860,13 @@ def _texts(builder, top):
             builder.let("__lines", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 builder.call_method_no_argument(builder.use("arg"), "handles"),
-                "__h",
+                "__handle",
                 builder.sequence(
                     builder.let(
                         "__kind",
                         builder.match_of(
-                            builder.call_method_no_argument(builder.use("__h"), "kind"),
-                            "__k",
+                            builder.call_method_no_argument(builder.use("__handle"), "kind"),
+                            "__kind_case",
                             None,
                             entry("undefined", builder.concatenate(builder.string("undefined"))),
                             entry("struct", builder.concatenate(builder.string("struct"))),
@@ -837,47 +876,49 @@ def _texts(builder, top):
                     builder.push(
                         builder.use("__lines"),
                         builder.concatenate(
-                            builder.call_method_no_argument(builder.use("__h"), "name"),
+                            builder.call_method_no_argument(builder.use("__handle"), "name"),
                             builder.string(": "),
                             builder.use("__kind"),
-                            desc(builder.use("__h")),
+                            description_suffix(builder.use("__handle")),
                         ),
                     ),
                     builder.foreach(
-                        builder.call_method_no_argument(builder.use("__h"), "fields"),
-                        "__f",
+                        builder.call_method_no_argument(builder.use("__handle"), "fields"),
+                        "__field",
                         builder.push(
                             builder.use("__lines"),
                             builder.concatenate(
                                 builder.string("  "),
-                                builder.call_method_no_argument(builder.use("__f"), "name"),
+                                builder.call_method_no_argument(builder.use("__field"), "name"),
                                 builder.string(": "),
-                                rt(builder.call_method_no_argument(builder.use("__f"), "type")),
-                                desc(builder.use("__f")),
+                                ref_text_of(builder.call_method_no_argument(builder.use("__field"), "type")),
+                                description_suffix(builder.use("__field")),
                             ),
                         ),
                     ),
                     builder.foreach(
-                        builder.call_method_no_argument(builder.use("__h"), "variants"),
-                        "__v",
+                        builder.call_method_no_argument(builder.use("__handle"), "variants"),
+                        "__variant",
                         builder.push(
                             builder.use("__lines"),
                             builder.concatenate(
                                 builder.string("  "),
-                                builder.call_method_no_argument(builder.use("__v"), "name"),
+                                builder.call_method_no_argument(builder.use("__variant"), "name"),
                                 builder.match_of(
-                                    builder.call_method_no_argument(builder.use("__v"), "payload"),
-                                    "__pl",
+                                    builder.call_method_no_argument(builder.use("__variant"), "payload"),
+                                    "__payload",
                                     None,
                                     entry(
                                         "some",
                                         builder.concatenate(
-                                            builder.string("("), rt(builder.use("__pl")), builder.string(")")
+                                            builder.string("("),
+                                            ref_text_of(builder.use("__payload")),
+                                            builder.string(")"),
                                         ),
                                     ),
                                     entry("none", builder.concatenate(builder.string(""))),
                                 ),
-                                desc(builder.use("__v")),
+                                description_suffix(builder.use("__variant")),
                             ),
                         ),
                     ),
@@ -894,17 +935,17 @@ def module(builder):
     top.append(builder.option_type_let())
     _refs(builder, top)
     _kind(builder, top)
-    _field_obj(builder, top)
-    _variant_obj(builder, top)
-    _handle_obj(builder, top)
+    _field_object(builder, top)
+    _variant_object(builder, top)
+    _handle_object(builder, top)
     top.append(
         builder.call_method(
-            builder.use("named_r"), "impl", builder.record(entry("handle", object_type(builder, "handle")))
+            builder.use("named_record"), "impl", builder.record(entry("handle", object_type(builder, "handle")))
         )
     )
     _check_ref(builder, top)
-    _model_obj(builder, top)
-    _ref_ctors(builder, top)
+    _model_object(builder, top)
+    _ref_constructors(builder, top)
     _texts(builder, top)
     top.append(builder.finish(builder.use("d")))
     top.append(
@@ -919,12 +960,12 @@ def module(builder):
                 entry("handle", builder.record(entry("type", object_type(builder, "handle")))),
                 entry("field", builder.record(entry("type", object_type(builder, "field")))),
                 entry("variant", builder.record(entry("type", object_type(builder, "variant")))),
-                entry("kind", builder.record(entry("type", builder.use("kind_t")))),
+                entry("kind", builder.record(entry("type", builder.use("kind_union_type")))),
                 entry(
                     "ref",
                     builder.record(
                         entry("type", object_type(builder, "ref")),
-                        entry("view_type", builder.use("ref_t")),
+                        entry("view_type", builder.use("ref_union_type")),
                         *[
                             entry(tag, builder.use("ref_" + tag))
                             for tag in SCALARS + ["int", "float", "list", "map", "option", "named"]

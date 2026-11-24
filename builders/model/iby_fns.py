@@ -5,36 +5,36 @@ inarybay_network_test.py): the crate's `quote!` closures as target functions in 
 from ..eco_mb import entry
 from ..target_mb import set_function
 from . import inarybay_dynamic_test
-from .iby import Lib
+from .iby import Library
 
 
-class Fns:
-    """A test's target functions, defined in the setup block's own definition set (`d`), bound as `fn_<name>`
-    (`qual` qualifies their names); `names` maps the names the schemas use to them."""
+class Functions:
+    """A test's target functions, defined in the setup block's own definition set (`d`), bound as `function_<name>`
+    (`qualifier` qualifies their names); `names` maps the names the schemas use to them."""
 
-    def __init__(self, builder, qual):
+    def __init__(self, builder, qualifier):
         self.builder = builder
-        self.qual = qual
-        self.L = Lib(builder, qual, qual)
-        self.stmts = []
+        self.qualifier = qualifier
+        self.library = Library(builder, qualifier, qualifier)
+        self.statements = []
         self.names = {}
         # functions over a schema's model types: declared with the others, implemented once the schema's graph
-        # (`g_<schema>`) is built (`late`, by schema)
-        self.decls = []
+        # (`graph_<schema>`) is built (`late`, by schema)
+        self.declarations = []
         self.late = {}
 
-    def ctx_t(self):
-        return self.builder.field(self.builder.use("ibd"), "ctx", "type")
+    def context_type(self):
+        return self.builder.field(self.builder.use("inarybay_dynamic"), "ctx", "type")
 
-    def err_t(self):
-        return self.builder.field(self.builder.use("ibd"), "error", "type")
+    def error_type(self):
+        return self.builder.field(self.builder.use("inarybay_dynamic"), "error", "type")
 
     def throw(self, detail):
         """In a body: the codec's `custom` error at the context's node and offset (`arg.ctx`)."""
         builder = self.builder
-        ctx = builder.field(builder.use("arg"), "ctx")
-        off = builder.if_else(
-            builder.field(ctx, "writing"),
+        context = builder.field(builder.use("arg"), "ctx")
+        offset = builder.if_else(
+            builder.field(context, "writing"),
             builder.call_method(
                 builder.call(builder.module_builder.types_option(), builder.module_builder.types_int()),
                 "none",
@@ -43,82 +43,89 @@ class Fns:
             builder.call_method(
                 builder.call(builder.module_builder.types_option(), builder.module_builder.types_int()),
                 "some",
-                builder.field(ctx, "offset"),
+                builder.field(context, "offset"),
             ),
         )
         return builder.module_builder.throw_(
             builder.call(
-                builder.lower(builder.field(builder.use("ibd"), "error", "custom")),
+                builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "custom")),
                 builder.record(
-                    entry("node", builder.field(ctx, "node")),
-                    entry("offset", off),
+                    entry("node", builder.field(context, "node")),
+                    entry("offset", offset),
                     entry("detail", builder.string_constant(detail)),
                 ),
             )
         )
 
-    def func(self, name, arg_fields, ret, body_):
+    def function(self, name, argument_fields, result, body_):
         builder = self.builder
         set_function(
             builder,
-            self.stmts,
-            self.qual,
-            "fn_" + name,
-            builder.record(entry("ctx", self.ctx_t()), *arg_fields),
-            ret,
+            self.statements,
+            self.qualifier,
+            "function_" + name,
+            builder.record(entry("ctx", self.context_type()), *argument_fields),
+            result,
             body_,
-            self.err_t(),
+            self.error_type(),
         )
-        self.names[name] = builder.use("fn_" + name)
+        self.names[name] = builder.use("function_" + name)
 
-    def plain(self, name, arg_type, ret, body_):
+    def plain(self, name, argument_type, result, body_):
         """A helper function the others call (lowered: `self.call`), not throwing."""
-        set_function(self.builder, self.stmts, self.qual, "fn_" + name, arg_type, ret, body_)
+        set_function(self.builder, self.statements, self.qualifier, "function_" + name, argument_type, result, body_)
 
-    def call(self, name, *args):
+    def call(self, name, *arguments):
         """In a body: a call of the function `name` (several arguments are a tuple)."""
-        return self.L.call("fn_" + name, *args)
+        return self.library.call("function_" + name, *arguments)
 
-    def late_func(self, schema, name, arg_fields, ret, body_):
-        """`func` over the types of `schema`'s model (`arg_fields` may name `g_<schema>` and its handles)."""
+    def late_function(self, schema, name, argument_fields, result, body_):
+        """`function` over the types of `schema`'s model (`argument_fields` may name `graph_<schema>` and its
+        handles)."""
         builder = self.builder
-        self.decls.append(
-            builder.let("fn_" + name + "_b", builder.define_function(builder.use("d"), self.qual + ".fn_" + name))
+        self.declarations.append(
+            builder.let(
+                "function_" + name + "_b",
+                builder.define_function(builder.use("d"), self.qualifier + ".function_" + name),
+            )
         )
-        self.decls.append(builder.let("fn_" + name, builder.field(builder.use("fn_" + name + "_b"), "func")))
+        self.declarations.append(
+            builder.let("function_" + name, builder.field(builder.use("function_" + name + "_b"), "func"))
+        )
         out = self.late.setdefault(schema, [])
         set_function(
             builder,
             out,
-            self.qual,
-            "fn_" + name,
-            builder.record(entry("ctx", self.ctx_t()), *arg_fields),
-            ret,
+            self.qualifier,
+            "function_" + name,
+            builder.record(entry("ctx", self.context_type()), *argument_fields),
+            result,
             body_,
-            self.err_t(),
+            self.error_type(),
             False,
         )
-        self.names[name] = builder.use("fn_" + name)
+        self.names[name] = builder.use("function_" + name)
 
 
-def test_module(builder, fns, setup, cases):
-    """A test module: the staged setup (`setup(e, fns)` -> (statements, mirrors)), then each case's statement."""
-    blk, mirrors = setup(builder, fns)
+def test_module(builder, functions, setup, cases):
+    """A test module: the staged setup (`setup(builder, functions)` -> (statements, mirrors)), then each case's
+    statement."""
+    block, mirrors = setup(builder, functions)
     top = [
-        builder.let("tmd", builder.import_local("tmd", "themodel-dynamic.atz")),
-        builder.let("ibd", builder.import_local("ibd", "inarybay-dynamic.atz")),
-        builder.let("k", builder.lower(builder.sequence(*blk))),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", "themodel-dynamic.atz")),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay-dynamic.atz")),
+        builder.let("setup", builder.lower(builder.sequence(*block))),
     ]
-    inarybay_dynamic_test.hex_fn(builder, top)
-    for c in cases(builder, builder.use("k"), mirrors):
-        top.append(c.stmt())
+    inarybay_dynamic_test.hex_function(builder, top)
+    for case in cases(builder, builder.use("setup"), mirrors):
+        top.append(case.statement())
     return top
 
 
-def expected_log(builder, fns, setup, cases):
+def expected_log(builder, functions, setup, cases):
     """The expected log of a test module: the lines the crate's assertions call for."""
-    _, mirrors = setup(builder, fns)
+    _, mirrors = setup(builder, functions)
     lines = []
-    for c in cases(builder, builder.use("k"), mirrors):
-        lines += c.expected
+    for case in cases(builder, builder.use("setup"), mirrors):
+        lines += case.expected
     return "\n".join(lines) + "\n"

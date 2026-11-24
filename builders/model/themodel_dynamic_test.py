@@ -7,109 +7,119 @@ from . import fixture, themodel, themodel_dynamic
 
 
 def module(builder):
-    blk = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
+    block = [
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
     ]
-    fixture.shapes(builder, blk, "tm")
-    blk.append(builder.let("g", builder.call(builder.field(builder.use("tmd"), "build"), builder.use("m"))))
+    fixture.shapes(builder, block, "themodel")
+    block.append(
+        builder.let("graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("m")))
+    )
 
-    def gtype(h):
-        return builder.call_method(builder.use("g"), "type", builder.use(h))
+    def graph_type(handle_name):
+        return builder.call_method(builder.use("graph"), "type", builder.use(handle_name))
 
     def variant(i):
         return builder.call_method(
             builder.call_method_no_argument(builder.use("shape"), "variants"), "get", builder.int_of(i)
         )
 
-    blk.append(
+    block.append(
         builder.return_(
             builder.record(
-                entry("g", builder.use("g")),
-                entry("point", gtype("point")),
-                entry("circle", gtype("circle")),
-                entry("polygon", gtype("polygon")),
-                entry("node", gtype("node")),
-                entry("a", gtype("a_")),
-                entry("b", gtype("b_")),
-                entry("v_circle", variant(0)),
-                entry("v_poly", variant(1)),
-                entry("v_empty", variant(2)),
+                entry("graph", builder.use("graph")),
+                entry("point", graph_type("point")),
+                entry("circle", graph_type("circle")),
+                entry("polygon", graph_type("polygon")),
+                entry("node", graph_type("node")),
+                entry("a_type", graph_type("a_")),
+                entry("b_type", graph_type("b_")),
+                entry("variant_circle", variant(0)),
+                entry("variant_poly", variant(1)),
+                entry("variant_empty", variant(2)),
             )
         )
     )
     top = [
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
-        builder.let("k", builder.lower(builder.sequence(*blk))),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("constants", builder.lower(builder.sequence(*block))),
     ]
 
-    def k(name):
-        return builder.field(builder.use("k"), name)
+    def constant(name):
+        return builder.field(builder.use("constants"), name)
 
-    def dbl(v):
-        return builder.module_builder.as_(builder.number(v), builder.types_double())
+    def double(value):
+        return builder.module_builder.as_(builder.number(value), builder.types_double())
 
     def log(text):
         return builder.call(builder.module_builder.log(), text)
 
     def make(variant, payload):
-        return builder.call(builder.field(builder.use("tmd"), "make"), builder.tuple(k("g"), k(variant), payload))
+        return builder.call(
+            builder.field(builder.use("themodel_dynamic"), "make"),
+            builder.tuple(constant("graph"), constant(variant), payload),
+        )
 
-    node_opt = builder.call(builder.module_builder.types_option(), k("node"))
+    node_option = builder.call(builder.module_builder.types_option(), constant("node"))
     top += [
         builder.let(
-            "pt", builder.module_builder.as_(builder.record(entry("x", dbl(1.5)), entry("y", dbl(2.5))), k("point"))
+            "point_value",
+            builder.module_builder.as_(
+                builder.record(entry("x", double(1.5)), entry("y", double(2.5))), constant("point")
+            ),
         ),
         log(
             builder.to_string(
                 builder.module_builder.operator_add(
-                    builder.field(builder.use("pt"), "x"), builder.field(builder.use("pt"), "y")
+                    builder.field(builder.use("point_value"), "x"), builder.field(builder.use("point_value"), "y")
                 )
             )
         ),
         builder.let(
-            "c",
+            "circle_value",
             builder.module_builder.as_(
-                builder.record(entry("center", builder.use("pt")), entry("radius", dbl(3))), k("circle")
+                builder.record(entry("center", builder.use("point_value")), entry("radius", double(3))),
+                constant("circle"),
             ),
         ),
-        builder.module_builder.set(builder.field(builder.use("c"), "radius"), dbl(4)),
+        builder.module_builder.set(builder.field(builder.use("circle_value"), "radius"), double(4)),
         log(
             builder.to_string(
                 builder.module_builder.operator_mul(
-                    builder.field(builder.use("c"), "center", "y"), builder.field(builder.use("c"), "radius")
+                    builder.field(builder.use("circle_value"), "center", "y"),
+                    builder.field(builder.use("circle_value"), "radius"),
                 )
             )
         ),
         builder.let(
-            "n2",
+            "node_2",
             builder.module_builder.as_(
                 builder.record(
                     entry("value", builder.module_builder.as_(builder.number(2), builder.module_builder.types_long())),
-                    entry("next", builder.call_method(node_opt, "none", builder.tuple())),
+                    entry("next", builder.call_method(node_option, "none", builder.tuple())),
                 ),
-                k("node"),
+                constant("node"),
             ),
         ),
         builder.let(
-            "n1",
+            "node_1",
             builder.module_builder.as_(
                 builder.record(
                     entry("value", builder.module_builder.as_(builder.number(1), builder.module_builder.types_long())),
-                    entry("next", builder.call_method(node_opt, "some", builder.use("n2"))),
+                    entry("next", builder.call_method(node_option, "some", builder.use("node_2"))),
                 ),
-                k("node"),
+                constant("node"),
             ),
         ),
         log(
             builder.to_string(
                 builder.module_builder.operator_add(
-                    builder.field(builder.use("n1"), "value"),
+                    builder.field(builder.use("node_1"), "value"),
                     builder.match_of(
-                        builder.field(builder.use("n1"), "next"),
-                        "nx",
+                        builder.field(builder.use("node_1"), "next"),
+                        "next_node",
                         None,
-                        entry("some", builder.field(builder.use("nx"), "value")),
+                        entry("some", builder.field(builder.use("next_node"), "value")),
                         entry(
                             "none", builder.module_builder.as_(builder.number(0), builder.module_builder.types_long())
                         ),
@@ -118,43 +128,47 @@ def module(builder):
             )
         ),
         builder.let(
-            "b",
+            "b_value",
             builder.module_builder.as_(
                 builder.record(
                     entry(
                         "a",
                         builder.call_method(
-                            builder.call(builder.module_builder.types_option(), k("a")), "none", builder.tuple()
+                            builder.call(builder.module_builder.types_option(), constant("a_type")),
+                            "none",
+                            builder.tuple(),
                         ),
                     )
                 ),
-                k("b"),
+                constant("b_type"),
             ),
         ),
         builder.let(
-            "a",
+            "a_value",
             builder.module_builder.as_(
                 builder.record(
                     entry(
                         "b",
                         builder.call_method(
-                            builder.call(builder.module_builder.types_option(), k("b")), "some", builder.use("b")
+                            builder.call(builder.module_builder.types_option(), constant("b_type")),
+                            "some",
+                            builder.use("b_value"),
                         ),
                     )
                 ),
-                k("a"),
+                constant("a_type"),
             ),
         ),
         log(
             builder.match_of(
-                builder.field(builder.use("a"), "b"),
-                "bb",
+                builder.field(builder.use("a_value"), "b"),
+                "b_of_a",
                 None,
                 entry(
                     "some",
                     builder.match_of(
-                        builder.field(builder.use("bb"), "a"),
-                        "aa",
+                        builder.field(builder.use("b_of_a"), "a"),
+                        "a_of_b",
                         None,
                         entry("some", builder.concatenate(builder.string("a.b.a"))),
                         entry("none", builder.concatenate(builder.string("a.b"))),
@@ -164,10 +178,13 @@ def module(builder):
             )
         ),
         builder.let(
-            "poly",
+            "polygon_value",
             builder.module_builder.as_(
                 builder.record(
-                    entry("points", builder.list_new(k("point"), builder.use("pt"), builder.use("pt"))),
+                    entry(
+                        "points",
+                        builder.list_new(constant("point"), builder.use("point_value"), builder.use("point_value")),
+                    ),
                     entry(
                         "name",
                         builder.call_method(
@@ -204,58 +221,63 @@ def module(builder):
                         "extra", builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool())
                     ),
                 ),
-                k("polygon"),
+                constant("polygon"),
             ),
         ),
         log(
             builder.concatenate(
-                builder.to_string(builder.field(builder.use("poly"), "points", "len")),
+                builder.to_string(builder.field(builder.use("polygon_value"), "points", "len")),
                 builder.string(" "),
                 builder.match_of(
-                    builder.field(builder.use("poly"), "name"),
-                    "nm",
+                    builder.field(builder.use("polygon_value"), "name"),
+                    "name_value",
                     None,
-                    entry("some", builder.use("nm")),
+                    entry("some", builder.use("name_value")),
                     entry("none", builder.concatenate(builder.string("-"))),
                 ),
                 builder.string(" "),
                 builder.to_string(
                     builder.module_builder.as_(
-                        builder.call_method(builder.field(builder.use("poly"), "tags"), "get", builder.string("n")),
+                        builder.call_method(
+                            builder.field(builder.use("polygon_value"), "tags"), "get", builder.string("n")
+                        ),
                         builder.module_builder.types_int(),
                     )
                 ),
                 builder.string(" "),
                 builder.to_string(
                     builder.module_builder.as_(
-                        builder.call_method(builder.field(builder.use("poly"), "sizes"), "get", builder.int_of(1)),
+                        builder.call_method(
+                            builder.field(builder.use("polygon_value"), "sizes"), "get", builder.int_of(1)
+                        ),
                         builder.module_builder.types_int(),
                     )
                 ),
             )
         ),
-        builder.let("s1", make("v_circle", builder.use("c"))),
-        builder.let("s2", make("v_empty", builder.tuple())),
-        builder.let("s3", make("v_poly", builder.use("poly"))),
+        builder.let("shape_1", make("variant_circle", builder.use("circle_value"))),
+        builder.let("shape_2", make("variant_empty", builder.tuple())),
+        builder.let("shape_3", make("variant_poly", builder.use("polygon_value"))),
     ]
-    for s in ["s1", "s2", "s3"]:
+    for shape_name in ["shape_1", "shape_2", "shape_3"]:
         top.append(
             log(
                 builder.match_of(
-                    builder.use(s),
-                    "pl",
+                    builder.use(shape_name),
+                    "payload",
                     None,
                     entry(
                         "circle",
                         builder.concatenate(
-                            builder.string("circle "), builder.to_string(builder.field(builder.use("pl"), "radius"))
+                            builder.string("circle "),
+                            builder.to_string(builder.field(builder.use("payload"), "radius")),
                         ),
                     ),
                     entry(
                         "poly",
                         builder.concatenate(
                             builder.string("poly "),
-                            builder.to_string(builder.field(builder.use("pl"), "points", "len")),
+                            builder.to_string(builder.field(builder.use("payload"), "points", "len")),
                         ),
                     ),
                     entry("empty", builder.concatenate(builder.string("empty"))),

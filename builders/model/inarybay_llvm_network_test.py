@@ -28,158 +28,178 @@ from .iby_llvm_cases import NETWORK
 from .iby_llvm_check import Checks, Suite, check_labels, setup_module
 from .iby_llvm_fns import DERIVE, READ, WRITE, LlvmFns
 
-QUAL = "inarybay_llvm_network_test"
+QUALIFIER = "inarybay_llvm_network_test"
 SETUP_FILE = NETWORK.setup_file
 
 # the http schemas' node functions are text processing the llvm layer has no helpers for (the module docstring)
-CASES = {k: v for k, v in inarybay_network.CASES.items() if k not in ("http_request", "http_response")}
+CASES = {name: case for name, case in inarybay_network.CASES.items() if name not in ("http_request", "http_response")}
 
 
 def functions(builder):
-    f = LlvmFns(builder, QUAL)
-    s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
+    node_functions = LlvmFns(builder, QUALIFIER)
+    inputs, written_value, context = (
+        node_functions.arg("inputs"),
+        node_functions.arg("value"),
+        node_functions.arg("context"),
+    )
 
-    def u8(x):
-        return f.n(x, "u8")
+    def u8(value):
+        return node_functions.n(value, "u8")
 
-    def u16(x):
-        return f.n(x, "u16")
+    def u16(value):
+        return node_functions.n(value, "u16")
 
-    def i32(x):
-        return f.n(x, "i32")
+    def i32(value):
+        return node_functions.n(value, "i32")
 
     # ethernet: the UDP payload length (the UDP length less its 8 byte header), and back
-    f.func(
+    node_functions.func(
         "minus8_read",
         READ,
-        f.valued(
-            "__m",
-            builder.let("__s", s),
+        node_functions.valued(
+            "__result",
+            builder.let("__input", inputs),
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__s"), u16(8)), f.throw("length below header size")
+                builder.module_builder.operator_lt(builder.use("__input"), u16(8)),
+                node_functions.throw("length below header size"),
             ),
-            builder.module_builder.operator_sub(builder.use("__s"), u16(8)),
+            builder.module_builder.operator_sub(builder.use("__input"), u16(8)),
         ),
     )
-    f.func(
+    node_functions.func(
         "minus8_write",
         WRITE,
-        f.valued(
-            "__m",
-            builder.let("__v", v),
+        node_functions.valued(
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
-                builder.module_builder.operator_gt(builder.use("__v"), u16(0xFFFF - 8)), f.throw("length too large")
+                builder.module_builder.operator_gt(builder.use("__written"), u16(0xFFFF - 8)),
+                node_functions.throw("length too large"),
             ),
-            builder.module_builder.operator_add(builder.use("__v"), u16(8)),
+            builder.module_builder.operator_add(builder.use("__written"), u16(8)),
         ),
     )
     # ethernet: a header length in 32-bit words to the options' length after the 20 byte fixed header, and back
-    f.func(
+    node_functions.func(
         "words_read",
         READ,
-        f.valued(
-            "__m",
-            builder.let("__s", s),
+        node_functions.valued(
+            "__result",
+            builder.let("__input", inputs),
             builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__s"), u8(5)),
-                f.throw("header length below the minimum header size"),
+                builder.module_builder.operator_lt(builder.use("__input"), u8(5)),
+                node_functions.throw("header length below the minimum header size"),
             ),
-            builder.module_builder.operator_sub(builder.module_builder.operator_mul(builder.use("__s"), u8(4)), u8(20)),
+            builder.module_builder.operator_sub(
+                builder.module_builder.operator_mul(builder.use("__input"), u8(4)), u8(20)
+            ),
         ),
     )
-    f.func(
+    node_functions.func(
         "words_write",
         WRITE,
-        f.valued(
-            "__m",
-            builder.let("__v", v),
+        node_functions.valued(
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
-                f.or_(
-                    builder.not_(builder.equal(builder.module_builder.operator_mod(builder.use("__v"), u8(4)), u8(0))),
-                    builder.module_builder.operator_gt(builder.use("__v"), u8(40)),
+                node_functions.or_(
+                    builder.not_(
+                        builder.equal(builder.module_builder.operator_mod(builder.use("__written"), u8(4)), u8(0))
+                    ),
+                    builder.module_builder.operator_gt(builder.use("__written"), u8(40)),
                 ),
-                f.throw("options must be a multiple of 4 bytes, at most 40"),
+                node_functions.throw("options must be a multiple of 4 bytes, at most 40"),
             ),
-            builder.module_builder.operator_div(builder.module_builder.operator_add(builder.use("__v"), u8(20)), u8(4)),
+            builder.module_builder.operator_div(
+                builder.module_builder.operator_add(builder.use("__written"), u8(20)), u8(4)
+            ),
         ),
     )
     # ethernet: the IPv4 payload length (the total length less the header length, the IHL in context), and back
-    f.func(
-        "ip4_payload_len_read",
+    node_functions.func(
+        "ip4_payload_length_read",
         READ,
-        f.valued(
-            "__m",
-            builder.let("__s", s),
-            builder.let("__h", builder.module_builder.operator_mul(f.wrap(cx, "u16"), u16(4))),
-            builder.if_only(
-                builder.module_builder.operator_lt(builder.use("__s"), builder.use("__h")),
-                f.throw("total length below header length"),
+        node_functions.valued(
+            "__result",
+            builder.let("__input", inputs),
+            builder.let(
+                "__header_length", builder.module_builder.operator_mul(node_functions.wrap(context, "u16"), u16(4))
             ),
-            builder.module_builder.operator_sub(builder.use("__s"), builder.use("__h")),
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.use("__input"), builder.use("__header_length")),
+                node_functions.throw("total length below header length"),
+            ),
+            builder.module_builder.operator_sub(builder.use("__input"), builder.use("__header_length")),
         ),
     )
-    f.func(
-        "ip4_payload_len_write",
+    node_functions.func(
+        "ip4_payload_length_write",
         WRITE,
-        f.valued(
-            "__m",
+        node_functions.valued(
+            "__result",
             builder.let(
-                "__t",
+                "__total",
                 builder.module_builder.operator_add(
-                    f.wrap(v, "i32"), builder.module_builder.operator_mul(f.wrap(cx, "i32"), i32(4))
+                    node_functions.wrap(written_value, "i32"),
+                    builder.module_builder.operator_mul(node_functions.wrap(context, "i32"), i32(4)),
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_gt(builder.use("__t"), i32(0xFFFF)), f.throw("packet too long")
+                builder.module_builder.operator_gt(builder.use("__total"), i32(0xFFFF)),
+                node_functions.throw("packet too long"),
             ),
-            f.wrap(builder.use("__t"), "u16"),
+            node_functions.wrap(builder.use("__total"), "u16"),
         ),
     )
     # dns: a compression pointer's 14-bit offset from its two parts (the inputs `hi`, `lo` in creation order), and
     # back
-    f.func(
+    node_functions.func(
         "dns_pointer_read",
         READ,
         builder.module_builder.operator_add(
             builder.module_builder.operator_mul(
-                f.wrap(builder.module_builder.field(s, builder.number(0)), "u16"), u16(256)
+                node_functions.wrap(builder.module_builder.field(inputs, builder.number(0)), "u16"), u16(256)
             ),
-            f.wrap(builder.module_builder.field(s, builder.number(1)), "u16"),
+            node_functions.wrap(builder.module_builder.field(inputs, builder.number(1)), "u16"),
         ),
     )
-    f.func(
+    node_functions.func(
         "dns_pointer_write",
         WRITE,
-        f.valued(
-            "__m",
-            builder.let("__v", v),
+        node_functions.valued(
+            "__result",
+            builder.let("__written", written_value),
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("__v"), u16(0x4000)),
-                f.throw("compression pointer offset must be below 0x4000"),
+                builder.module_builder.operator_ge(builder.use("__written"), u16(0x4000)),
+                node_functions.throw("compression pointer offset must be below 0x4000"),
             ),
             builder.tuple(
-                f.wrap(builder.module_builder.operator_div(builder.use("__v"), u16(256)), "u8"),
-                f.wrap(builder.module_builder.operator_mod(builder.use("__v"), u16(256)), "u8"),
+                node_functions.wrap(builder.module_builder.operator_div(builder.use("__written"), u16(256)), "u8"),
+                node_functions.wrap(builder.module_builder.operator_mod(builder.use("__written"), u16(256)), "u8"),
             ),
         ),
     )
     # dhcp: the option list ends with the End option
-    f.func("dhcp_is_end", DERIVE, builder.match_of(cx, "__o", f.false(), entry("End", f.true())))
-    return f
+    node_functions.func(
+        "dhcp_is_end",
+        DERIVE,
+        builder.match_of(context, "__option", node_functions.false(), entry("End", node_functions.true())),
+    )
+    return node_functions
 
 
 def suite(builder):
     """The suite, its cases made."""
-    s = Suite(builder, CASES, functions(builder).names.keys(), SETUP_FILE)
-    x = Checks()
-    inarybay_network_test.network_cases(s.mirrors, x, s.case)
-    inarybay_network_test.real_cases(s.mirrors, x, s.case)
-    check_labels(s, NETWORK)
-    return s
+    test_suite = Suite(builder, CASES, functions(builder).names.keys(), SETUP_FILE)
+    checks = Checks()
+    inarybay_network_test.network_cases(test_suite.mirrors, checks, test_suite.case)
+    inarybay_network_test.real_cases(test_suite.mirrors, checks, test_suite.case)
+    check_labels(test_suite, NETWORK)
+    return test_suite
 
 
 def module(builder, part):
     """`part`: "setup" or a case's label."""
     if part == "setup":
-        return setup_module(builder, QUAL, CASES, functions(builder))
+        return setup_module(builder, QUALIFIER, CASES, functions(builder))
     return suite(builder).finish_case(part)

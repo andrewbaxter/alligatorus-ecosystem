@@ -7,17 +7,18 @@ host object: lowered into the code that uses it). A schema is records, never a c
 and calls `build_h` in a constant function's body (themodel-llvm's `build_h` makes the graph there too) and yields
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
-`read`, `iby_read_<prefix>(src)` reads the scope's root from the start of `src`, a byte slice (slice-llvm.atz's
-slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any buffer, read in
-place and never copied) and yields `{value, pos}` (the value and where it ended in `src`, a usize). The value owns
-everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
-its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
-`write`, `iby_write_<prefix>(v)` writes the value `v` (lent: the caller's value is untouched) and yields a new owned
-byte vec; every procedure gets `iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}`
-and `iby_pwrite_<id>(v, <params>)` -> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text,
-lists, options and maps as their borrow types, a struct or union holding owned values as lifetimes.atz's shared
-borrow of it, plain values copied). The constant functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a
-byte slice) and `write((codec, prefix, v))` -> a new owned byte vec call them.
+`read`, `inarybay_read_<prefix>(__inarybay_input)` reads the scope's root from the start of its input, a byte slice
+(slice-llvm.atz's slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any
+buffer, read in place and never copied) and yields `{value, pos}` (the value and where it ended in the input, a usize).
+The value owns everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is
+a copy of its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call);
+with `write`, `inarybay_write_<prefix>(value)` writes `value` (lent: the caller's value is untouched) and yields a new
+owned byte vec; every procedure gets `inarybay_procedure_read_<id>(data, end, position_start, <params>)` (`end` and
+`position_start` usizes) -> `{value, pos}` and `inarybay_procedure_write_<id>(value, <params>)` -> a new owned byte vec,
+its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct or union
+holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions `read((codec,
+prefix, input))` -> `{value, pos}` (`input` a byte slice) and `write((codec, prefix, written_value))` -> a new owned
+byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
 a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
@@ -80,28 +81,28 @@ FILE = "inarybay-llvm.atz"
 
 def module(builder):
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("tml", builder.import_local("tml", themodel_llvm.FILE)))
-    top.append(builder.let("ib", builder.import_local("ib", inarybay.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
+    top.append(builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)))
     top.append(builder.let("lib", builder.import_local("llvm", themodel_llvm.LLVM_FILE)))
-    top.append(builder.let("c", builder.import_local("libc", "libc-hosted.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
     top.append(builder.let("union", builder.import_local("union", "union-llvm.atz")))
     top.append(builder.let("slice", builder.import_local("slice", "slice-llvm.atz")))
     top.append(builder.let("option", builder.import_local("option", "option-llvm.atz")))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
-    top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
     # the sys surface of vec: the codec writes wire bytes into byte vec storage through its runtime's C-contract
-    # functions (`iby_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
-    top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
-    top.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
-    top.append(builder.let("c_ref", builder.field(builder.use("lt"), "ref")))
+    # functions (`inarybay_copy`, the integer and varint puts, the UTF-8 check), reached by the `data_key` place
+    top.append(builder.let("vec_system", builder.import_local("vec_system", vec.FILE_SYS)))
+    top.append(builder.let("vec_data_key", builder.field(builder.use("vec_system"), "data_key")))
+    top.append(builder.let("lifetimes_ref", builder.field(builder.use("lifetimes"), "ref")))
     bind_value_aspects(builder, top)
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
     inarybay_llvm_rt.types(builder, top)
     inarybay_llvm_rt.errors(builder, top)
-    inarybay_llvm_rt.runtime(builder, top)
-    for name in inarybay_llvm_gen.CONST_FNS:
+    inarybay_llvm_rt.dynamic_functions(builder, top)
+    for name in inarybay_llvm_gen.CONSTANT_FUNCTIONS:
         top.append(
             builder.let(
                 name + "_b",
@@ -118,9 +119,9 @@ def module(builder):
     inarybay_llvm_gen.build(builder, top)
     inarybay_llvm_gen.scopes(builder, top)
     inarybay_llvm_gen.values(builder, top)
-    inarybay_llvm_nodes.fn_eval(builder, top)
+    inarybay_llvm_nodes.node_function_eval(builder, top)
     inarybay_llvm_nodes.node(builder, top)
-    inarybay_llvm_nodes.fn_args(builder, top)
+    inarybay_llvm_nodes.function_arguments(builder, top)
     inarybay_llvm_gen.tops(builder, top)
     inarybay_llvm_gen.sugar(builder, top)
     top.append(builder.finish(builder.use("d")))
@@ -132,16 +133,24 @@ def module(builder):
                 entry(
                     "error",
                     builder.record(
-                        entry("type", builder.use("err_t")),
-                        entry("kind", builder.use("ekind_t")),
-                        entry("make", builder.record(*[entry(k, builder.use("ek_" + k)) for k in kinds])),
+                        entry("type", builder.use("type_error")),
+                        entry("kind", builder.use("type_error_kind")),
+                        entry(
+                            "make", builder.record(*[entry(kind, builder.use("error_kind_" + kind)) for kind in kinds])
+                        ),
                         entry(
                             "payloads",
-                            builder.record(*[entry(k, builder.use("ekp_" + k)) for k, fs in kinds.items() if fs]),
+                            builder.record(
+                                *[
+                                    entry(kind, builder.use("error_kind_payload_" + kind))
+                                    for kind, payload_fields in kinds.items()
+                                    if payload_fields
+                                ]
+                            ),
                         ),
                     ),
                 ),
-                entry("ctx", builder.record(entry("type", builder.use("ctx_t")))),
+                entry("ctx", builder.record(entry("type", builder.use("type_context")))),
                 entry("build_h", builder.use("build_h")),
                 entry("read", builder.field(builder.use("read_b"), "func")),
                 entry("write", builder.field(builder.use("write_b"), "func")),

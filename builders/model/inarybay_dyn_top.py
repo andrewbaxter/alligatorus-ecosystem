@@ -6,68 +6,95 @@ from ..target_mb import body, code_none, code_type, code_value_of, errors_type, 
 from .inarybay_dyn_code import _new_writer, _offset
 from .inarybay_dyn_gen import cell_set, codec_spec
 from .gen import cf_impl
-from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up
+from .iby_snip import (
+    constant_call,
+    snippet,
+    arguments,
+    inarybay_field,
+    inarybay_call,
+    key,
+    lower_use,
+    lower_key,
+    push_code,
+    return_code,
+    sequence_codes,
+    up,
+)
 
 
-def _root_lets(builder, L):
-    """Host lets: the scope's root port `rp`, its slot key `rk` and value type `rt` (a root held in a serial range
-    has no variable: a schema error, as in the crate)."""
+def _root_lets(builder, library):
+    """Host lets: the scope's root port `root_port`, its slot key `root_key` and value type `root_type` (a root held
+    in a serial range has no variable: a schema error, as in the crate)."""
     return [
-        builder.let("rp", ib_call(builder, "root_port", builder.use("scope"))),
-        builder.let("rnet", ib_call(builder, "net_of", builder.use("rp"))),
+        builder.let("root_port", inarybay_call(builder, "root_port", builder.use("scope"))),
+        builder.let("root_net", inarybay_call(builder, "net_of", builder.use("root_port"))),
         builder.match_of(
-            builder.field(builder.use("rnet"), "store"),
-            "__rs",
-            L.panic(
+            builder.field(builder.use("root_net"), "store"),
+            "__root_store",
+            library.panic(
                 builder.string("the root of "),
                 builder.field(builder.use("scope"), "id"),
                 builder.string(" is connected to a serial range directly and has no variable"),
             ),
             entry("var", builder.sequence()),
         ),
-        builder.let("rk", L.call("slot_key", builder.string("n"), builder.field(builder.use("rnet"), "uid"))),
-        builder.let("rt", L.call("net_type", builder.use("codec"), builder.use("rnet"))),
-        builder.let("init", S(builder, G(builder, "gen_init", lo(builder, "codec"), lo_key(builder, "scope")))),
+        builder.let(
+            "root_key", library.call("slot_key", builder.string("net"), builder.field(builder.use("root_net"), "uid"))
+        ),
+        builder.let("root_type", library.call("net_type", builder.use("codec"), builder.use("root_net"))),
+        builder.let(
+            "initial_state",
+            snippet(
+                builder,
+                constant_call(builder, "generate_init", lower_use(builder, "codec"), lower_key(builder, "scope")),
+            ),
+        ),
     ]
 
 
-def tops(builder, L, top):
-    set_root = lambda st, value: cell_set(builder, st, lo(builder, "rk"), value)  # noqa: E731
-    st = builder.use("__st")
+def tops(builder, library, top):
+    def set_root(state, value):
+        return cell_set(builder, state, lower_use(builder, "root_key"), value)
+
+    state = builder.use("__state")
     cf_impl(
         builder,
         top,
-        "gen_read_top",
+        "generate_read_top",
         body(
             builder,
-            *args(builder, "gen_read_top", [("codec", codec_spec(builder)), ("scope", "scope"), ("r", None)]),
-            *_root_lets(builder, L),
-            ret_code(
+            *arguments(
                 builder,
-                S(
+                "generate_read_top",
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("reader_code", None)],
+            ),
+            *_root_lets(builder, library),
+            return_code(
+                builder,
+                snippet(
                     builder,
                     builder.module_builder.labeled(
                         "__top",
                         builder.sequence(
-                            builder.let("__st", graft(builder, builder.use("init"))),
-                            G(
+                            builder.let("__state", graft(builder, builder.use("initial_state"))),
+                            constant_call(
                                 builder,
-                                "gen_scope",
-                                lo(builder, "codec"),
-                                lo_key(builder, "scope"),
-                                graft(builder, builder.use("r")),
-                                st,
+                                "generate_scope",
+                                lower_use(builder, "codec"),
+                                lower_key(builder, "scope"),
+                                graft(builder, builder.use("reader_code")),
+                                state,
                                 builder.boolean(False),
                             ),
                             builder.module_builder.return_to(
                                 "__top",
-                                G(
+                                constant_call(
                                     builder,
-                                    "gen_val",
-                                    lo(builder, "codec"),
-                                    lo_key(builder, "scope"),
-                                    lo_key(builder, "rp"),
-                                    st,
+                                    "generate_value",
+                                    lower_use(builder, "codec"),
+                                    lower_key(builder, "scope"),
+                                    lower_key(builder, "root_port"),
+                                    state,
                                 ),
                             ),
                         ),
@@ -81,123 +108,148 @@ def tops(builder, L, top):
     cf_impl(
         builder,
         top,
-        "gen_write_top",
+        "generate_write_top",
         body(
             builder,
-            *args(
-                builder, "gen_write_top", [("codec", codec_spec(builder)), ("scope", "scope"), ("w", None), ("v", None)]
-            ),
-            *_root_lets(builder, L),
-            ret_code(
+            *arguments(
                 builder,
-                S(
+                "generate_write_top",
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("writer_code", None), ("value_code", None)],
+            ),
+            *_root_lets(builder, library),
+            return_code(
+                builder,
+                snippet(
                     builder,
                     builder.sequence(
-                        builder.let("__st", graft(builder, builder.use("init"))),
-                        set_root(st, graft(builder, builder.use("v"))),
-                        builder.let("__w2", _new_writer(builder, L)),
-                        G(
+                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        set_root(state, graft(builder, builder.use("value_code"))),
+                        builder.let("__nested_writer", _new_writer(builder, library)),
+                        constant_call(
                             builder,
-                            "gen_scope",
-                            lo(builder, "codec"),
-                            lo_key(builder, "scope"),
-                            builder.use("__w2"),
-                            st,
+                            "generate_scope",
+                            lower_use(builder, "codec"),
+                            lower_key(builder, "scope"),
+                            builder.use("__nested_writer"),
+                            state,
                             builder.boolean(True),
                         ),
                         builder.call_method(
-                            graft(builder, builder.use("w")),
+                            graft(builder, builder.use("writer_code")),
                             "write",
-                            builder.call_method_no_argument(builder.use("__w2"), "bytes"),
+                            builder.call_method_no_argument(builder.use("__nested_writer"), "bytes"),
                         ),
                     ),
                 ),
             ),
         ),
     )
-    # gen_params((codec, scope, st, a)): the procedure's parameters taken from its argument record
-    a_ = graft(builder, builder.use("a"))
+    # generate_parameters((codec, scope, state, argument_code)): the procedure's parameters taken from its argument
+    # record
+    argument_record = graft(builder, builder.use("argument_code"))
     cf_impl(
         builder,
         top,
-        "gen_params",
+        "generate_parameters",
         body(
             builder,
-            *args(
-                builder, "gen_params", [("codec", codec_spec(builder)), ("scope", "scope"), ("st", None), ("a", None)]
+            *arguments(
+                builder,
+                "generate_parameters",
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("state", None), ("argument_code", None)],
             ),
-            builder.let("codes", L.new_list(code_type(builder))),
+            builder.let("codes", library.new_list(code_type(builder))),
             builder.foreach(
-                builder.field(builder.use("scope"), "params"),
-                "pp",
+                builder.field(builder.use("scope"), "parameters"),
+                "parameter",
                 builder.sequence(
-                    builder.let("pnet", ib_call(builder, "net_of", builder.field(builder.use("pp"), "port"))),
                     builder.let(
-                        "pk", L.call("slot_key", builder.string("n"), builder.field(builder.use("pnet"), "uid"))
+                        "parameter_net",
+                        inarybay_call(builder, "net_of", builder.field(builder.use("parameter"), "port")),
                     ),
-                    builder.let("pt", L.call("net_type", builder.use("codec"), builder.use("pnet"))),
-                    builder.let("pn", key(builder, builder.field(builder.use("pp"), "name"))),
+                    builder.let(
+                        "parameter_key",
+                        library.call(
+                            "slot_key", builder.string("net"), builder.field(builder.use("parameter_net"), "uid")
+                        ),
+                    ),
+                    builder.let(
+                        "parameter_type", library.call("net_type", builder.use("codec"), builder.use("parameter_net"))
+                    ),
+                    builder.let("parameter_name", key(builder, builder.field(builder.use("parameter"), "name"))),
                     push_code(
                         builder,
                         "codes",
-                        S(
+                        snippet(
                             builder,
                             cell_set(
                                 builder,
-                                graft(builder, builder.use("st")),
-                                lo(builder, "pk"),
-                                builder.module_builder.field(a_, lo(builder, "pn")),
+                                graft(builder, builder.use("state")),
+                                lower_use(builder, "parameter_key"),
+                                builder.module_builder.field(argument_record, lower_use(builder, "parameter_name")),
                             ),
                         ),
                     ),
                 ),
             ),
-            ret_code(builder, seq_codes(builder, builder.use("codes"))),
+            return_code(builder, sequence_codes(builder, builder.use("codes"))),
         ),
     )
     cf_impl(
         builder,
         top,
-        "gen_proc_read",
+        "generate_procedure_read",
         body(
             builder,
-            *args(builder, "gen_proc_read", [("codec", codec_spec(builder)), ("scope", "scope"), ("a", None)]),
-            *_root_lets(builder, L),
-            builder.let("ret_t", L.call("proc_ret_type", builder.use("codec"), builder.use("scope"))),
-            # the argument record is cast to its type to be bound (an argument record is not a value)
-            builder.let("pat", L.call("proc_args_type", builder.use("codec"), builder.use("scope"), L.true())),
-            ret_code(
+            *arguments(
                 builder,
-                S(
+                "generate_procedure_read",
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("argument_code", None)],
+            ),
+            *_root_lets(builder, library),
+            builder.let(
+                "return_type", library.call("procedure_return_type", builder.use("codec"), builder.use("scope"))
+            ),
+            # the argument record is cast to its type to be bound (an argument record is not a value)
+            builder.let(
+                "arguments_type",
+                library.call("procedure_arguments_type", builder.use("codec"), builder.use("scope"), library.true()),
+            ),
+            return_code(
+                builder,
+                snippet(
                     builder,
                     builder.module_builder.labeled(
                         "__top",
                         builder.sequence(
-                            builder.let("__a", builder.module_builder.as_(a_, lo(builder, "pat"))),
-                            builder.let("__st", graft(builder, builder.use("init"))),
+                            builder.let(
+                                "__arguments",
+                                builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
+                            ),
+                            builder.let("__state", graft(builder, builder.use("initial_state"))),
                             builder.module_builder.set(
-                                _offset(builder, st),
-                                builder.module_builder.field(builder.use("__a"), builder.string("offset")),
+                                _offset(builder, state),
+                                builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
                             ),
                             builder.module_builder.set(
-                                builder.module_builder.field(st, builder.string("start")),
-                                builder.module_builder.field(builder.use("__a"), builder.string("offset")),
+                                builder.module_builder.field(state, builder.string("start")),
+                                builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
                             ),
-                            G(
+                            constant_call(
                                 builder,
-                                "gen_params",
-                                lo(builder, "codec"),
-                                lo_key(builder, "scope"),
-                                st,
-                                builder.use("__a"),
+                                "generate_parameters",
+                                lower_use(builder, "codec"),
+                                lower_key(builder, "scope"),
+                                state,
+                                builder.use("__arguments"),
                             ),
-                            G(
+                            constant_call(
                                 builder,
-                                "gen_scope",
-                                lo(builder, "codec"),
-                                lo_key(builder, "scope"),
-                                builder.module_builder.field(builder.use("__a"), builder.string("reader")),
-                                st,
+                                "generate_scope",
+                                lower_use(builder, "codec"),
+                                lower_key(builder, "scope"),
+                                builder.module_builder.field(builder.use("__arguments"), builder.string("reader")),
+                                state,
                                 builder.boolean(False),
                             ),
                             builder.module_builder.return_to(
@@ -206,18 +258,18 @@ def tops(builder, L, top):
                                     builder.record(
                                         entry(
                                             "value",
-                                            G(
+                                            constant_call(
                                                 builder,
-                                                "gen_val",
-                                                lo(builder, "codec"),
-                                                lo_key(builder, "scope"),
-                                                lo_key(builder, "rp"),
-                                                st,
+                                                "generate_value",
+                                                lower_use(builder, "codec"),
+                                                lower_key(builder, "scope"),
+                                                lower_key(builder, "root_port"),
+                                                state,
                                             ),
                                         ),
-                                        entry("offset", _offset(builder, st)),
+                                        entry("offset", _offset(builder, state)),
                                     ),
-                                    lo(builder, "ret_t"),
+                                    lower_use(builder, "return_type"),
                                 ),
                             ),
                         ),
@@ -229,35 +281,47 @@ def tops(builder, L, top):
     cf_impl(
         builder,
         top,
-        "gen_proc_write",
+        "generate_procedure_write",
         body(
             builder,
-            *args(builder, "gen_proc_write", [("codec", codec_spec(builder)), ("scope", "scope"), ("a", None)]),
-            *_root_lets(builder, L),
-            builder.let("pat", L.call("proc_args_type", builder.use("codec"), builder.use("scope"), L.false())),
-            ret_code(
+            *arguments(
                 builder,
-                S(
+                "generate_procedure_write",
+                [("codec", codec_spec(builder)), ("scope", "scope"), ("argument_code", None)],
+            ),
+            *_root_lets(builder, library),
+            builder.let(
+                "arguments_type",
+                library.call("procedure_arguments_type", builder.use("codec"), builder.use("scope"), library.false()),
+            ),
+            return_code(
+                builder,
+                snippet(
                     builder,
                     builder.sequence(
-                        builder.let("__a", builder.module_builder.as_(a_, lo(builder, "pat"))),
-                        builder.let("__st", graft(builder, builder.use("init"))),
-                        G(
-                            builder,
-                            "gen_params",
-                            lo(builder, "codec"),
-                            lo_key(builder, "scope"),
-                            st,
-                            builder.use("__a"),
+                        builder.let(
+                            "__arguments",
+                            builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
                         ),
-                        set_root(st, builder.module_builder.field(builder.use("__a"), builder.string("value"))),
-                        G(
+                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        constant_call(
                             builder,
-                            "gen_scope",
-                            lo(builder, "codec"),
-                            lo_key(builder, "scope"),
-                            builder.module_builder.field(builder.use("__a"), builder.string("writer")),
-                            st,
+                            "generate_parameters",
+                            lower_use(builder, "codec"),
+                            lower_key(builder, "scope"),
+                            state,
+                            builder.use("__arguments"),
+                        ),
+                        set_root(
+                            state, builder.module_builder.field(builder.use("__arguments"), builder.string("value"))
+                        ),
+                        constant_call(
+                            builder,
+                            "generate_scope",
+                            lower_use(builder, "codec"),
+                            lower_key(builder, "scope"),
+                            builder.module_builder.field(builder.use("__arguments"), builder.string("writer")),
+                            state,
                             builder.boolean(True),
                         ),
                     ),
@@ -267,216 +331,264 @@ def tops(builder, L, top):
     )
 
 
-def build(builder, L, top):
+def build(builder, library, top):
     """`collect((codec, scope, order))`: the scope and those nested in it registered (scopes, nodes, ports, nets) in
-    `order`, parents first; `proc_ret_type((codec, procedure))` a procedure reader's result type {value, offset};
-    `build({schema, graph})` the codec."""
-    T = lambda n: ib(builder, "types", n)  # noqa: E731
-    ck = builder.module_builder.types_constkey()
-    put = lambda map_, k, v: builder.call_method(map_, "put", builder.tuple(key(builder, k), v))  # noqa: E731
-    c = L.argn(0)
-    L.func(
+    `order`, parents first; `procedure_return_type((codec, procedure))` a procedure reader's result type {value,
+    offset}; `build({schema, graph})` the codec."""
+
+    def inarybay_type(type_name):
+        return inarybay_field(builder, "types", type_name)
+
+    constkey_type = builder.module_builder.types_constkey()
+
+    def put(map_, key_, value):
+        return builder.call_method(map_, "put", builder.tuple(key(builder, key_), value))
+
+    codec = library.argument_element(0)
+    library.define_function(
         top,
         "collect",
-        builder.tuple(object_type(builder, "codec"), T("scope"), builder.list_type(T("scope"))),
+        builder.tuple(object_type(builder, "codec"), inarybay_type("scope"), builder.list_type(inarybay_type("scope"))),
         None,
         builder.sequence(
-            put(builder.call_method_no_argument(c, "scopes"), builder.field(L.argn(1), "uid"), L.argn(1)),
-            builder.push(L.argn(2), L.argn(1)),
+            put(
+                builder.call_method_no_argument(codec, "scopes"),
+                builder.field(library.argument_element(1), "uid"),
+                library.argument_element(1),
+            ),
+            builder.push(library.argument_element(2), library.argument_element(1)),
             builder.foreach(
-                builder.field(L.argn(1), "nodes"),
-                "__n",
+                builder.field(library.argument_element(1), "nodes"),
+                "__node",
                 builder.sequence(
                     put(
-                        builder.call_method_no_argument(c, "nodes"),
-                        builder.field(builder.use("__n"), "uid"),
-                        builder.use("__n"),
+                        builder.call_method_no_argument(codec, "nodes"),
+                        builder.field(builder.use("__node"), "uid"),
+                        builder.use("__node"),
                     ),
                     builder.foreach(
-                        builder.field(builder.use("__n"), "ports"),
-                        "__p",
+                        builder.field(builder.use("__node"), "ports"),
+                        "__port",
                         builder.sequence(
                             put(
-                                builder.call_method_no_argument(c, "ports"),
-                                builder.field(builder.use("__p"), "uid"),
-                                builder.use("__p"),
+                                builder.call_method_no_argument(codec, "ports"),
+                                builder.field(builder.use("__port"), "uid"),
+                                builder.use("__port"),
                             ),
-                            builder.let("__net", ib_call(builder, "net_of", builder.use("__p"))),
+                            builder.let("__net", inarybay_call(builder, "net_of", builder.use("__port"))),
                             put(
-                                builder.call_method_no_argument(c, "nets"),
+                                builder.call_method_no_argument(codec, "nets"),
                                 builder.field(builder.use("__net"), "uid"),
                                 builder.use("__net"),
                             ),
                         ),
                     ),
                     builder.foreach(
-                        ib_call(builder, "nested", builder.use("__n")),
-                        "__s",
-                        L.call("collect", c, builder.use("__s"), L.argn(2)),
+                        inarybay_call(builder, "nested", builder.use("__node")),
+                        "__nested_scope",
+                        library.call("collect", codec, builder.use("__nested_scope"), library.argument_element(2)),
                     ),
                 ),
             ),
         ),
     )
-    L.func(
+    library.define_function(
         top,
-        "proc_ret_type",
-        builder.tuple(object_type(builder, "codec"), T("scope")),
+        "procedure_return_type",
+        builder.tuple(object_type(builder, "codec"), inarybay_type("scope")),
         builder.module_builder.eval_type(),
         builder.sequence(
-            builder.let("__m", builder.map_new(ck, builder.module_builder.eval_type())),
+            builder.let("__field_types", builder.map_new(constkey_type, builder.module_builder.eval_type())),
             builder.call_method(
-                builder.use("__m"),
+                builder.use("__field_types"),
                 "put",
                 builder.tuple(
                     key(builder, builder.string("value")),
-                    L.call("net_type", c, ib_call(builder, "net_of", ib_call(builder, "root_port", L.argn(1)))),
+                    library.call(
+                        "net_type",
+                        codec,
+                        inarybay_call(
+                            builder, "net_of", inarybay_call(builder, "root_port", library.argument_element(1))
+                        ),
+                    ),
                 ),
             ),
             builder.call_method(
-                builder.use("__m"),
+                builder.use("__field_types"),
                 "put",
                 builder.tuple(
                     key(builder, builder.string("offset")),
-                    builder.module_builder.as_(L.int_t(), builder.module_builder.eval_type()),
+                    builder.module_builder.as_(library.int_type(), builder.module_builder.eval_type()),
                 ),
             ),
-            builder.return_(builder.call(builder.module_builder.builtin("types", "record"), builder.use("__m"))),
+            builder.return_(
+                builder.call(builder.module_builder.builtin("types", "record"), builder.use("__field_types"))
+            ),
         ),
     )
-    typeof = builder.lower(builder.field(builder.use("tmd"), "typeof"))
-    value_map = builder.call_method(builder.map_type(ck, builder.module_builder.eval_value()), "new", builder.record())
-    slot_t = builder.lower(builder.field(builder.use("slot_r"), "type"))
-    err_t = builder.lower(builder.field(builder.use("err_r"), "type"))
+    typeof = builder.lower(builder.field(builder.use("themodel_dynamic"), "typeof"))
+    value_map = builder.call_method(
+        builder.map_type(constkey_type, builder.module_builder.eval_value()), "new", builder.record()
+    )
+    slot_type = builder.lower(builder.field(builder.use("slot_record"), "type"))
+    error_type = builder.lower(builder.field(builder.use("error_record"), "type"))
 
-    def gen_body(name, *extra):
+    def generated_body(name, *extra):
         return builder.stage(
             builder.call(
                 builder.lower(builder.lower(builder.field(builder.use(name + "_b"), "func"))),
-                builder.tuple(builder.lower(builder.use("c")), lo_key(builder, "s"), *extra),
+                builder.tuple(builder.lower(builder.use("built_codec")), lower_key(builder, "schema_scope"), *extra),
             )
         )
 
-    slot = lambda k_, t_: builder.module_builder.as_(
-        builder.record(entry("key", k_), entry("type", t_)), slot_t
-    )  # noqa: E731
-    slots_of = lambda s: builder.call_method(
-        builder.call_method_no_argument(builder.use("c"), "slots"), "get", key(builder, builder.field(s, "uid"))
-    )  # noqa: E731
-    all_tops = lambda body_: builder.sequence(  # noqa: E731
-        builder.foreach(builder.field(L.arg("schema"), "tops"), "s", body_),
-        builder.foreach(builder.field(L.arg("schema"), "procs"), "s", body_),
-    )
-    is_custom = lambda n: builder.match_of(  # noqa: E731
-        builder.field(n, "kind"),
-        "__ck",
-        L.false(),
-        entry("custom", L.true()),
-        entry("serial_custom", L.true()),
-        entry("computed", L.true()),
-    )
-    impl = lambda arg_t, ret_t, body_: builder.record(  # noqa: E731
-        entry("arg", arg_t),
-        entry("ret", ret_t),
-        entry("impl_body", body_),
-        entry("exception_type", builder.module_builder.option_some_type(err_t)),
-        entry("description", builder.option_none(L.str_t())),
-    )
-    L.func(
+    def slot(key_, type_):
+        return builder.module_builder.as_(builder.record(entry("key", key_), entry("type", type_)), slot_type)
+
+    def slots_of(scope):
+        return builder.call_method(
+            builder.call_method_no_argument(builder.use("built_codec"), "slots"),
+            "get",
+            key(builder, builder.field(scope, "uid")),
+        )
+
+    def all_tops(body_):
+        return builder.sequence(
+            builder.foreach(builder.field(library.argument("schema"), "tops"), "schema_scope", body_),
+            builder.foreach(builder.field(library.argument("schema"), "procedures"), "schema_scope", body_),
+        )
+
+    def is_custom(node):
+        return builder.match_of(
+            builder.field(node, "kind"),
+            "__node_kind",
+            library.false(),
+            entry("custom", library.true()),
+            entry("serial_custom", library.true()),
+            entry("computed", library.true()),
+        )
+
+    def implementation(argument_type, return_type, body_):
+        return builder.record(
+            entry("arg", argument_type),
+            entry("ret", return_type),
+            entry("impl_body", body_),
+            entry("exception_type", builder.module_builder.option_some_type(error_type)),
+            entry("description", builder.option_none(library.string_type())),
+        )
+
+    library.define_function(
         top,
         "build",
         builder.record(
-            entry("schema", T("schema")), entry("graph", builder.field(builder.use("tmd"), "graph", "type"))
+            entry("schema", inarybay_type("schema")),
+            entry("graph", builder.field(builder.use("themodel_dynamic"), "graph", "type")),
         ),
         object_type(builder, "codec"),
         builder.sequence(
-            ib_call(builder, "validate_schema", L.arg("schema")),
-            builder.let("d0", builder.define()),
+            inarybay_call(builder, "validate_schema", library.argument("schema")),
+            builder.let("probe_definitions", builder.define()),
             builder.let(
-                "fb_t",
-                builder.call(typeof, builder.call_method(builder.use("d0"), "func", builder.string("inarybay probe"))),
+                "probe_function_type",
+                builder.call(
+                    typeof,
+                    builder.call_method(builder.use("probe_definitions"), "func", builder.string("inarybay probe")),
+                ),
             ),
-            builder.let("dc", builder.define()),
+            builder.let("codec_definitions", builder.define()),
             builder.let(
-                "c",
+                "built_codec",
                 builder.call(
                     builder.lower(builder.field(builder.use("codec"), "new")),
                     builder.record(
-                        entry("schema", L.arg("schema")),
-                        entry("graph", L.arg("graph")),
+                        entry("schema", library.argument("schema")),
+                        entry("graph", library.argument("graph")),
                         entry(
                             "states",
                             builder.call_method(
-                                builder.map_type(ck, builder.module_builder.eval_type()), "new", builder.record()
+                                builder.map_type(constkey_type, builder.module_builder.eval_type()),
+                                "new",
+                                builder.record(),
                             ),
                         ),
                         entry(
                             "slots",
                             builder.call_method(
-                                builder.map_type(ck, builder.list_type(slot_t)), "new", builder.record()
+                                builder.map_type(constkey_type, builder.list_type(slot_type)), "new", builder.record()
                             ),
                         ),
                         entry(
                             "nets",
-                            builder.call_method(builder.map_type(ck, builder.lower(T("net"))), "new", builder.record()),
+                            builder.call_method(
+                                builder.map_type(constkey_type, builder.lower(inarybay_type("net"))),
+                                "new",
+                                builder.record(),
+                            ),
                         ),
                         entry(
                             "scopes",
                             builder.call_method(
-                                builder.map_type(ck, builder.lower(T("scope"))), "new", builder.record()
+                                builder.map_type(constkey_type, builder.lower(inarybay_type("scope"))),
+                                "new",
+                                builder.record(),
                             ),
                         ),
                         entry(
                             "nodes",
                             builder.call_method(
-                                builder.map_type(ck, builder.lower(T("node"))), "new", builder.record()
+                                builder.map_type(constkey_type, builder.lower(inarybay_type("node"))),
+                                "new",
+                                builder.record(),
                             ),
                         ),
                         entry(
                             "ports",
                             builder.call_method(
-                                builder.map_type(ck, builder.lower(T("port"))), "new", builder.record()
+                                builder.map_type(constkey_type, builder.lower(inarybay_type("port"))),
+                                "new",
+                                builder.record(),
                             ),
                         ),
                         entry("readers", value_map),
                         entry("writers", value_map),
-                        entry("preads", value_map),
-                        entry("pwrites", value_map),
+                        entry("procedure_reads", value_map),
+                        entry("procedure_writes", value_map),
                     ),
                 ),
             ),
-            builder.let("order", builder.list_new(builder.lower(T("scope")))),
-            all_tops(L.call("collect", builder.use("c"), builder.use("s"), builder.use("order"))),
+            builder.let("order", builder.list_new(builder.lower(inarybay_type("scope")))),
+            all_tops(
+                library.call("collect", builder.use("built_codec"), builder.use("schema_scope"), builder.use("order"))
+            ),
             # the slots: each net held in a variable by the scope owning it, each serial node's segment, each
             # custom-like node's write result when it has several inputs
             builder.foreach(
                 builder.use("order"),
-                "s",
+                "schema_scope",
                 put(
-                    builder.call_method_no_argument(builder.use("c"), "slots"),
-                    builder.field(builder.use("s"), "uid"),
-                    builder.list_new(slot_t),
+                    builder.call_method_no_argument(builder.use("built_codec"), "slots"),
+                    builder.field(builder.use("schema_scope"), "uid"),
+                    builder.list_new(slot_type),
                 ),
             ),
             all_tops(
                 builder.foreach(
-                    ib_call(builder, "all_nets", builder.use("s")),
+                    inarybay_call(builder, "all_nets", builder.use("schema_scope")),
                     "net",
                     builder.match_of(
                         builder.field(builder.use("net"), "store"),
-                        "__st",
+                        "__store",
                         builder.sequence(),
                         entry(
                             "var",
                             builder.if_only(
-                                L.nonempty(builder.field(builder.use("net"), "type")),
+                                library.nonempty(builder.field(builder.use("net"), "type")),
                                 builder.push(
-                                    slots_of(ib_call(builder, "owner", builder.use("net"))),
+                                    slots_of(inarybay_call(builder, "owner", builder.use("net"))),
                                     slot(
-                                        L.call(
-                                            "slot_key", builder.string("n"), builder.field(builder.use("net"), "uid")
+                                        library.call(
+                                            "slot_key", builder.string("net"), builder.field(builder.use("net"), "uid")
                                         ),
-                                        L.call("net_type", builder.use("c"), builder.use("net")),
+                                        library.call("net_type", builder.use("built_codec"), builder.use("net")),
                                     ),
                                 ),
                             ),
@@ -486,62 +598,76 @@ def build(builder, L, top):
             ),
             builder.foreach(
                 builder.use("order"),
-                "s",
+                "schema_scope",
                 builder.sequence(
                     builder.foreach(
-                        builder.field(builder.use("s"), "serial_nodes"),
-                        "n",
+                        builder.field(builder.use("schema_scope"), "serial_nodes"),
+                        "scope_node",
                         builder.push(
-                            slots_of(builder.use("s")),
+                            slots_of(builder.use("schema_scope")),
                             slot(
-                                L.call("slot_key", builder.string("s"), builder.field(builder.use("n"), "uid")),
-                                builder.module_builder.as_(L.ubytes_t(), builder.module_builder.eval_type()),
+                                library.call(
+                                    "slot_key",
+                                    builder.string("segment"),
+                                    builder.field(builder.use("scope_node"), "uid"),
+                                ),
+                                builder.module_builder.as_(library.ubytes_type(), builder.module_builder.eval_type()),
                             ),
                         ),
                     ),
                     builder.foreach(
-                        builder.field(builder.use("s"), "nodes"),
-                        "n",
+                        builder.field(builder.use("schema_scope"), "nodes"),
+                        "scope_node",
                         builder.if_only(
-                            L.and_(
-                                is_custom(builder.use("n")),
+                            library.and_(
+                                is_custom(builder.use("scope_node")),
                                 builder.module_builder.operator_gt(
-                                    L.length(ib_call(builder, "inputs_of", builder.use("n"))), builder.int_of(1)
+                                    library.length(inarybay_call(builder, "inputs_of", builder.use("scope_node"))),
+                                    builder.int_of(1),
                                 ),
                             ),
                             builder.sequence(
-                                builder.let("pm", builder.map_new(ck, builder.module_builder.eval_type())),
-                                builder.let("pi", builder.record(entry("v", builder.int_of(0)))),
+                                builder.let(
+                                    "result_fields", builder.map_new(constkey_type, builder.module_builder.eval_type())
+                                ),
+                                builder.let("input_index", builder.record(entry("v", builder.int_of(0)))),
                                 builder.foreach(
-                                    ib_call(builder, "inputs_of", builder.use("n")),
-                                    "ip",
+                                    inarybay_call(builder, "inputs_of", builder.use("scope_node")),
+                                    "input_port",
                                     builder.sequence(
                                         builder.call_method(
-                                            builder.use("pm"),
+                                            builder.use("result_fields"),
                                             "put",
                                             builder.tuple(
                                                 builder.call(
                                                     builder.eval_builtin("constkey_int"),
                                                     builder.call_method(
-                                                        builder.field(builder.use("pi"), "v"), "wrap", L.long_t()
+                                                        builder.field(builder.use("input_index"), "v"),
+                                                        "wrap",
+                                                        library.long_type(),
                                                     ),
                                                 ),
-                                                L.call(
+                                                library.call(
                                                     "net_type",
-                                                    builder.use("c"),
-                                                    ib_call(builder, "net_of", builder.use("ip")),
+                                                    builder.use("built_codec"),
+                                                    inarybay_call(builder, "net_of", builder.use("input_port")),
                                                 ),
                                             ),
                                         ),
-                                        builder.increment(builder.field(builder.use("pi"), "v")),
+                                        builder.increment(builder.field(builder.use("input_index"), "v")),
                                     ),
                                 ),
                                 builder.push(
-                                    slots_of(builder.use("s")),
+                                    slots_of(builder.use("schema_scope")),
                                     slot(
-                                        L.call("slot_key", builder.string("r"), builder.field(builder.use("n"), "uid")),
+                                        library.call(
+                                            "slot_key",
+                                            builder.string("result"),
+                                            builder.field(builder.use("scope_node"), "uid"),
+                                        ),
                                         builder.call(
-                                            builder.module_builder.builtin("types", "record"), builder.use("pm")
+                                            builder.module_builder.builtin("types", "record"),
+                                            builder.use("result_fields"),
                                         ),
                                     ),
                                 ),
@@ -553,37 +679,39 @@ def build(builder, L, top):
             # the state records, parents first
             builder.foreach(
                 builder.use("order"),
-                "s",
+                "schema_scope",
                 builder.sequence(
-                    builder.let("fm", builder.map_new(ck, builder.module_builder.eval_type())),
+                    builder.let("state_fields", builder.map_new(constkey_type, builder.module_builder.eval_type())),
                     builder.call_method(
-                        builder.use("fm"),
+                        builder.use("state_fields"),
                         "put",
                         builder.tuple(
                             key(builder, builder.string("offset")),
-                            builder.module_builder.as_(L.int_t(), builder.module_builder.eval_type()),
+                            builder.module_builder.as_(library.int_type(), builder.module_builder.eval_type()),
                         ),
                     ),
                     builder.call_method(
-                        builder.use("fm"),
+                        builder.use("state_fields"),
                         "put",
                         builder.tuple(
                             key(builder, builder.string("start")),
-                            builder.module_builder.as_(L.int_t(), builder.module_builder.eval_type()),
+                            builder.module_builder.as_(library.int_type(), builder.module_builder.eval_type()),
                         ),
                     ),
                     builder.foreach(
-                        builder.field(builder.use("s"), "parent"),
-                        "__pp",
+                        builder.field(builder.use("schema_scope"), "parent"),
+                        "__parent",
                         builder.call_method(
-                            builder.use("fm"),
+                            builder.use("state_fields"),
                             "put",
                             builder.tuple(
                                 key(builder, builder.string("parent")),
                                 builder.module_builder.as_(
                                     builder.list_type(
                                         builder.call_method(
-                                            builder.use("c"), "state", builder.field(builder.use("__pp"), "scope")
+                                            builder.use("built_codec"),
+                                            "state",
+                                            builder.field(builder.use("__parent"), "scope"),
                                         )
                                     ),
                                     builder.module_builder.eval_type(),
@@ -592,195 +720,207 @@ def build(builder, L, top):
                         ),
                     ),
                     builder.if_only(
-                        L.and_(
-                            ib_call(builder, "is_stream_root", builder.use("s")),
-                            ib_call(builder, "needs_seek", builder.use("s")),
+                        library.and_(
+                            inarybay_call(builder, "is_stream_root", builder.use("schema_scope")),
+                            inarybay_call(builder, "needs_seek", builder.use("schema_scope")),
                         ),
                         builder.call_method(
-                            builder.use("fm"),
+                            builder.use("state_fields"),
                             "put",
                             builder.tuple(
                                 key(builder, builder.string("fixups")),
                                 builder.module_builder.as_(
-                                    builder.list_type(builder.lower(builder.field(builder.use("fixup_r"), "type"))),
+                                    builder.list_type(
+                                        builder.lower(builder.field(builder.use("fixup_record"), "type"))
+                                    ),
                                     builder.module_builder.eval_type(),
                                 ),
                             ),
                         ),
                     ),
                     builder.foreach(
-                        slots_of(builder.use("s")),
-                        "sl",
+                        slots_of(builder.use("schema_scope")),
+                        "scope_slot",
                         builder.call_method(
-                            builder.use("fm"),
+                            builder.use("state_fields"),
                             "put",
                             builder.tuple(
-                                builder.field(builder.use("sl"), "key"),
+                                builder.field(builder.use("scope_slot"), "key"),
                                 builder.module_builder.as_(
-                                    builder.list_type(builder.field(builder.use("sl"), "type")),
+                                    builder.list_type(builder.field(builder.use("scope_slot"), "type")),
                                     builder.module_builder.eval_type(),
                                 ),
                             ),
                         ),
                     ),
                     builder.let(
-                        "rb",
+                        "state_record",
                         builder.call_method(
-                            builder.use("dc"),
+                            builder.use("codec_definitions"),
                             "record",
-                            builder.concatenate(builder.field(builder.use("s"), "id"), builder.string(" state")),
+                            builder.concatenate(
+                                builder.field(builder.use("schema_scope"), "id"), builder.string(" state")
+                            ),
                         ),
                     ),
                     builder.call_method(
-                        builder.use("rb"),
+                        builder.use("state_record"),
                         "impl",
-                        builder.call(builder.module_builder.builtin("types", "record"), builder.use("fm")),
+                        builder.call(builder.module_builder.builtin("types", "record"), builder.use("state_fields")),
                     ),
                     put(
-                        builder.call_method_no_argument(builder.use("c"), "states"),
-                        builder.field(builder.use("s"), "uid"),
-                        builder.field(builder.use("rb"), "type"),
+                        builder.call_method_no_argument(builder.use("built_codec"), "states"),
+                        builder.field(builder.use("schema_scope"), "uid"),
+                        builder.field(builder.use("state_record"), "type"),
                     ),
                 ),
             ),
             # the functions, every one declared before any body (procedures call each other and themselves)
-            builder.let("fbs", builder.list_new(builder.use("fb_t"))),
-            builder.let("fss", builder.list_new(builder.lower(T("scope")))),
-            builder.let("fks", builder.list_new(L.int_t())),
+            builder.let("function_declarations", builder.list_new(builder.use("probe_function_type"))),
+            builder.let("function_scopes", builder.list_new(builder.lower(inarybay_type("scope")))),
+            builder.let("function_kinds", builder.list_new(library.int_type())),
             builder.foreach(
-                builder.field(L.arg("schema"), "tops"),
-                "s",
+                builder.field(library.argument("schema"), "tops"),
+                "schema_scope",
                 builder.sequence(
                     builder.let(
-                        "cfg",
-                        L.unwrap(
-                            builder.field(builder.use("s"), "config"),
-                            builder.string("a top level scope without a config"),
+                        "configuration",
+                        library.unwrap(
+                            builder.field(builder.use("schema_scope"), "configuration"),
+                            builder.string("a top level scope without a configuration"),
                         ),
                     ),
                     builder.if_only(
-                        builder.field(builder.use("cfg"), "read"),
+                        builder.field(builder.use("configuration"), "read"),
                         builder.sequence(
                             builder.let(
-                                "fb",
+                                "function_declaration",
                                 builder.call_method(
-                                    builder.use("dc"),
+                                    builder.use("codec_definitions"),
                                     "func",
                                     builder.concatenate(
-                                        builder.string("read_"), builder.field(builder.use("cfg"), "prefix")
+                                        builder.string("read_"), builder.field(builder.use("configuration"), "prefix")
                                     ),
                                 ),
                             ),
                             put(
-                                builder.call_method_no_argument(builder.use("c"), "readers"),
-                                builder.field(builder.use("cfg"), "prefix"),
-                                builder.field(builder.use("fb"), "func"),
+                                builder.call_method_no_argument(builder.use("built_codec"), "readers"),
+                                builder.field(builder.use("configuration"), "prefix"),
+                                builder.field(builder.use("function_declaration"), "func"),
                             ),
-                            builder.push(builder.use("fbs"), builder.use("fb")),
-                            builder.push(builder.use("fss"), builder.use("s")),
-                            builder.push(builder.use("fks"), builder.int_of(0)),
+                            builder.push(builder.use("function_declarations"), builder.use("function_declaration")),
+                            builder.push(builder.use("function_scopes"), builder.use("schema_scope")),
+                            builder.push(builder.use("function_kinds"), builder.int_of(0)),
                         ),
                     ),
                     builder.if_only(
-                        builder.field(builder.use("cfg"), "write"),
+                        builder.field(builder.use("configuration"), "write"),
                         builder.sequence(
                             builder.let(
-                                "fb",
+                                "function_declaration",
                                 builder.call_method(
-                                    builder.use("dc"),
+                                    builder.use("codec_definitions"),
                                     "func",
                                     builder.concatenate(
-                                        builder.string("write_"), builder.field(builder.use("cfg"), "prefix")
+                                        builder.string("write_"), builder.field(builder.use("configuration"), "prefix")
                                     ),
                                 ),
                             ),
                             put(
-                                builder.call_method_no_argument(builder.use("c"), "writers"),
-                                builder.field(builder.use("cfg"), "prefix"),
-                                builder.field(builder.use("fb"), "func"),
+                                builder.call_method_no_argument(builder.use("built_codec"), "writers"),
+                                builder.field(builder.use("configuration"), "prefix"),
+                                builder.field(builder.use("function_declaration"), "func"),
                             ),
-                            builder.push(builder.use("fbs"), builder.use("fb")),
-                            builder.push(builder.use("fss"), builder.use("s")),
-                            builder.push(builder.use("fks"), builder.int_of(1)),
+                            builder.push(builder.use("function_declarations"), builder.use("function_declaration")),
+                            builder.push(builder.use("function_scopes"), builder.use("schema_scope")),
+                            builder.push(builder.use("function_kinds"), builder.int_of(1)),
                         ),
                     ),
                 ),
             ),
             builder.foreach(
-                builder.field(L.arg("schema"), "procs"),
-                "s",
+                builder.field(library.argument("schema"), "procedures"),
+                "schema_scope",
                 builder.sequence(
                     builder.let(
-                        "fb",
+                        "function_declaration",
                         builder.call_method(
-                            builder.use("dc"),
+                            builder.use("codec_definitions"),
                             "func",
-                            builder.concatenate(builder.string("proc_read_"), builder.field(builder.use("s"), "id")),
+                            builder.concatenate(
+                                builder.string("procedure_read_"), builder.field(builder.use("schema_scope"), "id")
+                            ),
                         ),
                     ),
                     put(
-                        builder.call_method_no_argument(builder.use("c"), "preads"),
-                        builder.field(builder.use("s"), "uid"),
-                        builder.field(builder.use("fb"), "func"),
+                        builder.call_method_no_argument(builder.use("built_codec"), "procedure_reads"),
+                        builder.field(builder.use("schema_scope"), "uid"),
+                        builder.field(builder.use("function_declaration"), "func"),
                     ),
-                    builder.push(builder.use("fbs"), builder.use("fb")),
-                    builder.push(builder.use("fss"), builder.use("s")),
-                    builder.push(builder.use("fks"), builder.int_of(2)),
+                    builder.push(builder.use("function_declarations"), builder.use("function_declaration")),
+                    builder.push(builder.use("function_scopes"), builder.use("schema_scope")),
+                    builder.push(builder.use("function_kinds"), builder.int_of(2)),
                     builder.let(
-                        "fb2",
+                        "write_function_declaration",
                         builder.call_method(
-                            builder.use("dc"),
+                            builder.use("codec_definitions"),
                             "func",
-                            builder.concatenate(builder.string("proc_write_"), builder.field(builder.use("s"), "id")),
+                            builder.concatenate(
+                                builder.string("procedure_write_"), builder.field(builder.use("schema_scope"), "id")
+                            ),
                         ),
                     ),
                     put(
-                        builder.call_method_no_argument(builder.use("c"), "pwrites"),
-                        builder.field(builder.use("s"), "uid"),
-                        builder.field(builder.use("fb2"), "func"),
+                        builder.call_method_no_argument(builder.use("built_codec"), "procedure_writes"),
+                        builder.field(builder.use("schema_scope"), "uid"),
+                        builder.field(builder.use("write_function_declaration"), "func"),
                     ),
-                    builder.push(builder.use("fbs"), builder.use("fb2")),
-                    builder.push(builder.use("fss"), builder.use("s")),
-                    builder.push(builder.use("fks"), builder.int_of(3)),
+                    builder.push(builder.use("function_declarations"), builder.use("write_function_declaration")),
+                    builder.push(builder.use("function_scopes"), builder.use("schema_scope")),
+                    builder.push(builder.use("function_kinds"), builder.int_of(3)),
                 ),
             ),
-            L.for_range(
-                "__fl",
+            library.for_range(
+                "__function_loop",
                 "i",
-                L.length(builder.use("fbs")),
-                builder.let("fb", L.get(builder.use("fbs"), builder.use("i"))),
-                builder.let("s", L.get(builder.use("fss"), builder.use("i"))),
-                builder.let("fk", L.get(builder.use("fks"), builder.use("i"))),
+                library.length(builder.use("function_declarations")),
                 builder.let(
-                    "rt",
-                    L.call(
-                        "net_type",
-                        builder.use("c"),
-                        ib_call(builder, "net_of", ib_call(builder, "root_port", builder.use("s"))),
-                    ),
+                    "function_declaration", library.get(builder.use("function_declarations"), builder.use("i"))
                 ),
-                builder.if_only(
-                    builder.equal(builder.use("fk"), builder.int_of(0)),
-                    builder.call_method(
-                        builder.use("fb"),
-                        "impl",
-                        impl(
-                            builder.lower(object_type(builder, "reader")),
-                            builder.option_type_lowered_some(builder.use("rt")),
-                            gen_body("gen_read_top", builder.use("arg")),
+                builder.let("schema_scope", library.get(builder.use("function_scopes"), builder.use("i"))),
+                builder.let("function_kind", library.get(builder.use("function_kinds"), builder.use("i"))),
+                builder.let(
+                    "root_type",
+                    library.call(
+                        "net_type",
+                        builder.use("built_codec"),
+                        inarybay_call(
+                            builder, "net_of", inarybay_call(builder, "root_port", builder.use("schema_scope"))
                         ),
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("fk"), builder.int_of(1)),
+                    builder.equal(builder.use("function_kind"), builder.int_of(0)),
                     builder.call_method(
-                        builder.use("fb"),
+                        builder.use("function_declaration"),
                         "impl",
-                        impl(
-                            builder.tuple(builder.lower(object_type(builder, "writer")), builder.use("rt")),
+                        implementation(
+                            builder.lower(object_type(builder, "reader")),
+                            builder.option_type_lowered_some(builder.use("root_type")),
+                            generated_body("generate_read_top", builder.use("arg")),
+                        ),
+                    ),
+                ),
+                builder.if_only(
+                    builder.equal(builder.use("function_kind"), builder.int_of(1)),
+                    builder.call_method(
+                        builder.use("function_declaration"),
+                        "impl",
+                        implementation(
+                            builder.tuple(builder.lower(object_type(builder, "writer")), builder.use("root_type")),
                             builder.option_type_lowered_none(),
-                            gen_body(
-                                "gen_write_top",
+                            generated_body(
+                                "generate_write_top",
                                 builder.module_builder.field(builder.use("arg"), builder.number(0)),
                                 builder.module_builder.field(builder.use("arg"), builder.number(1)),
                             ),
@@ -788,41 +928,53 @@ def build(builder, L, top):
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("fk"), builder.int_of(2)),
+                    builder.equal(builder.use("function_kind"), builder.int_of(2)),
                     builder.call_method(
-                        builder.use("fb"),
+                        builder.use("function_declaration"),
                         "impl",
-                        impl(
-                            L.call("proc_args_type", builder.use("c"), builder.use("s"), L.true()),
-                            builder.option_type_lowered_some(
-                                L.call("proc_ret_type", builder.use("c"), builder.use("s"))
+                        implementation(
+                            library.call(
+                                "procedure_arguments_type",
+                                builder.use("built_codec"),
+                                builder.use("schema_scope"),
+                                library.true(),
                             ),
-                            gen_body("gen_proc_read", builder.use("arg")),
+                            builder.option_type_lowered_some(
+                                library.call(
+                                    "procedure_return_type", builder.use("built_codec"), builder.use("schema_scope")
+                                )
+                            ),
+                            generated_body("generate_procedure_read", builder.use("arg")),
                         ),
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("fk"), builder.int_of(3)),
+                    builder.equal(builder.use("function_kind"), builder.int_of(3)),
                     builder.call_method(
-                        builder.use("fb"),
+                        builder.use("function_declaration"),
                         "impl",
-                        impl(
-                            L.call("proc_args_type", builder.use("c"), builder.use("s"), L.false()),
+                        implementation(
+                            library.call(
+                                "procedure_arguments_type",
+                                builder.use("built_codec"),
+                                builder.use("schema_scope"),
+                                library.false(),
+                            ),
                             builder.option_type_lowered_none(),
-                            gen_body("gen_proc_write", builder.use("arg")),
+                            generated_body("generate_procedure_write", builder.use("arg")),
                         ),
                     ),
                 ),
             ),
-            builder.finish(builder.use("dc")),
-            builder.return_(builder.use("c")),
+            builder.finish(builder.use("codec_definitions")),
+            builder.return_(builder.use("built_codec")),
         ),
         # a definition function: module code calls it, and its set's errors are thrown there
-        exc=errors_type(builder),
+        exception=errors_type(builder),
     )
 
 
-def read_write(builder, L, top):
+def read_write(builder, library, top):
     """`read((codec, prefix, bytes))` -> the value and `write((codec, prefix, value))` -> the bytes."""
     cf_impl(
         builder,
@@ -830,28 +982,28 @@ def read_write(builder, L, top):
         "read",
         body(
             builder,
-            *args(
+            *arguments(
                 builder, "inarybay_dynamic.read", [("codec", codec_spec(builder)), ("prefix", "str"), ("bytes", None)]
             ),
             builder.let(
-                "fn",
+                "reader_function",
                 code_value_of(
                     builder,
                     code_none(builder, loc(builder)),
                     builder.call_method(builder.use("codec"), "reader", builder.use("prefix")),
                 ),
             ),
-            ret_code(
+            return_code(
                 builder,
-                S(
+                snippet(
                     builder,
                     builder.call(
-                        graft(builder, builder.use("fn")),
+                        graft(builder, builder.use("reader_function")),
                         builder.call(
                             up(builder, builder.field(builder.use("reader"), "new")),
                             builder.record(
                                 entry("bytes", graft(builder, builder.use("bytes"))),
-                                entry("pos", builder.int_of(0)),
+                                entry("position", builder.int_of(0)),
                                 entry("end_tail", builder.int_of(0)),
                             ),
                         ),
@@ -866,29 +1018,33 @@ def read_write(builder, L, top):
         "write",
         body(
             builder,
-            *args(builder, "inarybay_dynamic.write", [("codec", codec_spec(builder)), ("prefix", "str"), ("v", None)]),
+            *arguments(
+                builder,
+                "inarybay_dynamic.write",
+                [("codec", codec_spec(builder)), ("prefix", "str"), ("value_code", None)],
+            ),
             builder.let(
-                "fn",
+                "writer_function",
                 code_value_of(
                     builder,
                     code_none(builder, loc(builder)),
                     builder.call_method(builder.use("codec"), "writer", builder.use("prefix")),
                 ),
             ),
-            ret_code(
+            return_code(
                 builder,
-                S(
+                snippet(
                     builder,
                     builder.module_builder.labeled(
-                        "__w",
+                        "__write",
                         builder.sequence(
-                            builder.let("__wr", _new_writer(builder, L)),
+                            builder.let("__writer", _new_writer(builder, library)),
                             builder.call(
-                                graft(builder, builder.use("fn")),
-                                builder.tuple(builder.use("__wr"), graft(builder, builder.use("v"))),
+                                graft(builder, builder.use("writer_function")),
+                                builder.tuple(builder.use("__writer"), graft(builder, builder.use("value_code"))),
                             ),
                             builder.module_builder.return_to(
-                                "__w", builder.call_method_no_argument(builder.use("__wr"), "bytes")
+                                "__write", builder.call_method_no_argument(builder.use("__writer"), "bytes")
                             ),
                         ),
                     ),

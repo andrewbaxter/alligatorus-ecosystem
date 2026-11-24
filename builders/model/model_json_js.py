@@ -3,9 +3,9 @@ graph (themodel-js.atz): one js function per declared type writes its values as 
 code composed by model-json.atz (the encoding, its options and its errors are its).
 
 `build({graph, options})` (a host function) yields a codec (model-json.atz's): for every declared type `T` of the
-graph a js function dependency `write_T((w, v))`, writing `v` (a `T`) through the json-js writer `w`, and `read_T((p,
-ev))`, reading a `T` from the json-js parser `p` whose first event `ev` has been taken already; both throw
-`error.type`, the js object `ModelJsonError` (`{code, detail}`, strings). `options` and `defaults` are
+graph a js function dependency `write_T((writer, value))`, writing `value` (a `T`) through the json-js writer `writer`,
+and `read_T((p, ev))`, reading a `T` from the json-js parser `p` whose first event `ev` has been taken already; both
+throw `error.type`, the js object `ModelJsonError` (`{code, detail}`, strings). `options` and `defaults` are
 model-json.atz's; `write((codec, handle, value))` -> string and `read((codec, handle, text))` -> value are its
 constant functions over this layer's codecs, for code staged into a js body declared to throw `error.type`.
 
@@ -39,7 +39,7 @@ FILE = "model-json-js.atz"
 SNIPPET = 2
 
 
-def _str(builder):
+def _string_type(builder):
     return builder.module_builder.types_string()
 
 
@@ -49,7 +49,7 @@ def _up(builder, expr):
     return expr
 
 
-def _lo(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -57,121 +57,145 @@ def _js(builder, name):
     return builder.field(builder.use("js"), name)
 
 
-def _jsk(builder, kind, *fields):
+def _js_factory(builder, kind, *fields):
     """A js.atz factory or declaration over a record of `fields`, at the module level."""
     return builder.call(_js(builder, kind), builder.record(*fields))
 
 
-def _fn_t(builder, params, ret, throws=None):
-    fields = [entry("params", builder.tuple(*params)), entry("ret", ret)]
+def _function_type(builder, parameters, return_type, throws=None):
+    fields = [entry("params", builder.tuple(*parameters)), entry("ret", return_type)]
     if throws is not None:
         fields.append(entry("throws", throws))
-    return _jsk(builder, "fn", *fields)
+    return _js_factory(builder, "fn", *fields)
 
 
-def _jt(builder, name):
+def _js_type(builder, name):
     """A js type in a snippet."""
     return _up(builder, _js(builder, name))
 
 
-def _lit(builder, text):
-    return builder.module_builder.as_(builder.string(text), _jt(builder, "string"))
+def _literal(builder, text):
+    return builder.module_builder.as_(builder.string(text), _js_type(builder, "string"))
 
 
 def _throw(builder, code, *detail):
     """Throws `error.type` from generated code; `detail` joined by js's `+` (Python strings or js strings)."""
-    parts = [_lit(builder, x) if isinstance(x, str) else x for x in detail]
+    parts = [_literal(builder, part) if isinstance(part, str) else part for part in detail]
     text = parts[0]
     for part in parts[1:]:
         text = builder.module_builder.operator_add(text, part)
     return builder.call(
-        _jt(builder, "throw"),
+        _js_type(builder, "throw"),
         builder.module_builder.as_(
-            builder.record(entry("code", _lit(builder, code)), entry("detail", text)),
-            _up(builder, builder.use("err_t")),
+            builder.record(entry("code", _literal(builder, code)), entry("detail", text)),
+            _up(builder, builder.use("error_type")),
         ),
     )
 
 
 def _declarations(builder, top):
-    """The error type, the platform functions the ops call, and the run-time ops (js function dependencies)."""
-    string, number, bigint, void = (_js(builder, n) for n in ["string", "number", "bigint", "void"])
-    top.append(builder.let("err_t", _jsk(builder, "object", entry("name", builder.string("ModelJsonError")))))
+    """The error type, the platform functions the ops call, and the dynamic ops (js function dependencies)."""
+    string, number, bigint, void = (_js(builder, name) for name in ["string", "number", "bigint", "void"])
     top.append(
-        _jsk(
+        builder.let("error_type", _js_factory(builder, "object", entry("name", builder.string("ModelJsonError"))))
+    )
+    top.append(
+        _js_factory(
             builder,
             "members",
-            entry("object", builder.use("err_t")),
+            entry("object", builder.use("error_type")),
             entry("fields", builder.record(entry("code", string), entry("detail", string))),
             entry("methods", builder.record()),
         )
     )
-    top.append(builder.let("syntax_t", _jsk(builder, "object", entry("name", builder.string("SyntaxError")))))
     top.append(
-        _jsk(
+        builder.let("syntax_error_type", _js_factory(builder, "object", entry("name", builder.string("SyntaxError"))))
+    )
+    top.append(
+        _js_factory(
             builder,
             "members",
-            entry("object", builder.use("syntax_t")),
+            entry("object", builder.use("syntax_error_type")),
             entry("fields", builder.record()),
             entry("methods", builder.record()),
         )
     )
-    top.append(builder.let("nums_t", _jsk(builder, "array", entry("elem", number))))
-    u8 = builder.field(builder.use("js"), "uint8array", "type")
-    for bind, name, ty_ in [
-        ("big_of", "BigInt", _fn_t(builder, [string], bigint, builder.use("syntax_t"))),
-        ("num_of", "Number", _fn_t(builder, [string], number)),
-        ("num_of_big", "Number", _fn_t(builder, [bigint], number)),
-        ("fround", "Math.fround", _fn_t(builder, [number], number)),
-        ("num_text", "String", _fn_t(builder, [number], string)),
-        ("big_text", "String", _fn_t(builder, [bigint], string)),
-        ("u8_from", "Uint8Array.from", _fn_t(builder, [builder.use("nums_t")], u8)),
-        ("nums_from", "Array.from", _fn_t(builder, [u8], builder.use("nums_t"))),
+    top.append(builder.let("numbers_type", _js_factory(builder, "array", entry("elem", number))))
+    uint8_array_type = builder.field(builder.use("js"), "uint8array", "type")
+    for bind, name, type_ in [
+        ("bigint_of", "BigInt", _function_type(builder, [string], bigint, builder.use("syntax_error_type"))),
+        ("number_of", "Number", _function_type(builder, [string], number)),
+        ("number_of_bigint", "Number", _function_type(builder, [bigint], number)),
+        ("fround", "Math.fround", _function_type(builder, [number], number)),
+        ("number_text", "String", _function_type(builder, [number], string)),
+        ("bigint_text", "String", _function_type(builder, [bigint], string)),
+        (
+            "uint8array_from",
+            "Uint8Array.from",
+            _function_type(builder, [builder.use("numbers_type")], uint8_array_type),
+        ),
+        ("numbers_from", "Array.from", _function_type(builder, [uint8_array_type], builder.use("numbers_type"))),
     ]:
-        top.append(builder.let(bind, _jsk(builder, "global_fn", entry("name", builder.string(name)), entry("ty", ty_))))
-    writer_t = builder.field(builder.use("jj"), "writer", "type")
-
-    def dep(name, params, ty_, body_):
         top.append(
             builder.let(
-                "rt_" + name,
-                _jsk(
+                bind, _js_factory(builder, "global_fn", entry("name", builder.string(name)), entry("ty", type_))
+            )
+        )
+    writer_type = builder.field(builder.use("json_js"), "writer", "type")
+
+    def dependency(name, parameters, type_, body_):
+        top.append(
+            builder.let(
+                "dynamic_" + name,
+                _js_factory(
                     builder,
                     "func_declare",
                     entry("name", builder.string("model_json_" + name)),
-                    entry("params", builder.tuple(*[builder.string(x) for x in params])),
-                    entry("ty", ty_),
+                    entry("params", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+                    entry("ty", type_),
                 ),
             )
         )
         top.append(
             builder.let(
-                "rt_" + name,
-                _jsk(
-                    builder, "func_impl", entry("dep", builder.use("rt_" + name)), entry("body", builder.stage(body_))
+                "dynamic_" + name,
+                _js_factory(
+                    builder,
+                    "func_impl",
+                    entry("dep", builder.use("dynamic_" + name)),
+                    entry("body", builder.stage(body_)),
                 ),
             )
         )
 
     for piece in ["key", "string", "number"]:
-        dep(
+        dependency(
             piece,
-            ["w", "s"],
-            _fn_t(builder, [writer_t, string], void),
-            builder.call(builder.field(builder.use("w"), piece), builder.use("s")),
+            ["writer", "text"],
+            _function_type(builder, [writer_type, string], void),
+            builder.call(builder.field(builder.use("writer"), piece), builder.use("text")),
         )
-    dep("text", ["s"], _fn_t(builder, [string], string), builder.sequence(builder.return_(builder.use("s"))))
-    dep(
-        "cat",
-        ["a", "b"],
-        _fn_t(builder, [string, string], string),
-        builder.sequence(builder.return_(builder.module_builder.operator_add(builder.use("a"), builder.use("b")))),
+    dependency(
+        "text",
+        ["text"],
+        _function_type(builder, [string], string),
+        builder.sequence(builder.return_(builder.use("text"))),
     )
-    dep(
+    dependency(
+        "concatenate",
+        ["left", "right"],
+        _function_type(builder, [string, string], string),
+        builder.sequence(
+            builder.return_(builder.module_builder.operator_add(builder.use("left"), builder.use("right")))
+        ),
+    )
+    dependency(
         "int_text",
-        ["n"],
-        _fn_t(builder, [number], string),
-        builder.sequence(builder.return_(builder.call(builder.lower(builder.use("num_text")), builder.use("n")))),
+        ["number"],
+        _function_type(builder, [number], string),
+        builder.sequence(
+            builder.return_(builder.call(builder.lower(builder.use("number_text")), builder.use("number")))
+        ),
     )
 
 
@@ -190,8 +214,8 @@ def _loc(builder):
     return argument(builder, "loc")
 
 
-def _bigint(builder, n):
-    return builder.module_builder.as_(builder.number(n), _jt(builder, "bigint"))
+def _bigint(builder, value):
+    return builder.module_builder.as_(builder.number(value), _js_type(builder, "bigint"))
 
 
 def _int_bounds(builder, signed, bits):
@@ -206,101 +230,109 @@ def _int_bounds(builder, signed, bits):
 
 
 def _parse_int(builder, signed, bits):
-    """Snippet: the number text bound as `__s` as an integer of the width: a bigint by `BigInt` (its failure: not an
+    """Snippet: the number text bound as `__text` as an integer of the width: a bigint by `BigInt` (its failure: not an
     integer), bounded, made a number below 64 bits."""
-    lo, hi = _int_bounds(builder, signed, bits)
-    big = builder.module_builder.try_catch_finally(
-        builder.call(_up(builder, builder.use("big_of")), builder.use("__s")),
+    low, high = _int_bounds(builder, signed, bits)
+    parsed = builder.module_builder.try_catch_finally(
+        builder.call(_up(builder, builder.use("bigint_of")), builder.use("__text")),
         (
-            "__se",
-            _up(builder, builder.use("syntax_t")),
-            _throw(builder, "type", "not an integer: ", builder.use("__s")),
+            "__syntax_error",
+            _up(builder, builder.use("syntax_error_type")),
+            _throw(builder, "type", "not an integer: ", builder.use("__text")),
         ),
         None,
     )
     return builder.sequence(
-        builder.let("__b", big),
+        builder.let("__bigint", parsed),
         builder.if_only(
             builder.if_else(
-                builder.module_builder.operator_lt(builder.use("__b"), lo),
-                builder.module_builder.as_(builder.boolean(True), _jt(builder, "bool")),
-                builder.module_builder.operator_gt(builder.use("__b"), hi),
+                builder.module_builder.operator_lt(builder.use("__bigint"), low),
+                builder.module_builder.as_(builder.boolean(True), _js_type(builder, "bool")),
+                builder.module_builder.operator_gt(builder.use("__bigint"), high),
             ),
-            _throw(builder, "range", "number out of range: ", builder.use("__s")),
+            _throw(builder, "range", "number out of range: ", builder.use("__text")),
         ),
         builder.module_builder.return_to(
-            "__pn",
+            "__parse_number",
             (
-                builder.use("__b")
+                builder.use("__bigint")
                 if bits == 64
-                else builder.call(_up(builder, builder.use("num_of_big")), builder.use("__b"))
+                else builder.call(_up(builder, builder.use("number_of_bigint")), builder.use("__bigint"))
             ),
         ),
     )
 
 
-def _parse_num_body(builder):
+def _parse_number_body(builder):
     """The number text, bound once in each snippet (its code value may carry code: grafted twice, it would run
     twice), as the int or float ref's value."""
 
-    def snippet(stmts):
+    def snippet(statements):
         return _code(
             builder,
             builder.module_builder.labeled(
-                "__pn", builder.sequence(builder.let("__s", graft(builder, builder.use("s"))), stmts)
+                "__parse_number",
+                builder.sequence(builder.let("__text", graft(builder, builder.use("text"))), statements),
             ),
         )
 
     int_chain = builder.module_builder.panic(builder.string("model-json-js: no integer type has that width"))
     for signed in [True, False]:
         for bits in [8, 16, 32, 64]:
-            cond = builder.if_else(
-                builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(bits)),
+            condition = builder.if_else(
+                builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
                 (
-                    builder.field(builder.use("__r"), "signed")
+                    builder.field(builder.use("__view"), "signed")
                     if signed
-                    else builder.not_(builder.field(builder.use("__r"), "signed"))
+                    else builder.not_(builder.field(builder.use("__view"), "signed"))
                 ),
                 builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
             )
-            int_chain = builder.if_else(cond, snippet(_parse_int(builder, signed, bits)), int_chain)
-    number = builder.call(_up(builder, builder.use("num_of")), builder.use("__s"))
+            int_chain = builder.if_else(condition, snippet(_parse_int(builder, signed, bits)), int_chain)
+    number = builder.call(_up(builder, builder.use("number_of")), builder.use("__text"))
     float_chain = builder.if_else(
-        builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(32)),
-        snippet(builder.module_builder.return_to("__pn", builder.call(_up(builder, builder.use("fround")), number))),
-        snippet(builder.module_builder.return_to("__pn", number)),
+        builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(32)),
+        snippet(
+            builder.module_builder.return_to(
+                "__parse_number", builder.call(_up(builder, builder.use("fround")), number)
+            )
+        ),
+        snippet(builder.module_builder.return_to("__parse_number", number)),
     )
     return builder.match_of(
         _view(builder),
-        "__r",
+        "__view",
         builder.module_builder.panic(builder.string("model-json-js: parse_num of a ref that is not a number")),
         entry("int", int_chain),
         entry("float", float_chain),
     )
 
 
-def _num_text_body(builder):
-    big = builder.match_of(
+def _number_text_body(builder):
+    is_bigint = builder.match_of(
         _view(builder),
-        "__r",
+        "__view",
         builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
-        entry("int", builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(64))),
+        entry("int", builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(64))),
     )
     return builder.if_else(
-        big,
-        _code(builder, builder.call(_up(builder, builder.use("big_text")), graft(builder, builder.use("v")))),
-        _code(builder, builder.call(_up(builder, builder.use("num_text")), graft(builder, builder.use("v")))),
+        is_bigint,
+        _code(builder, builder.call(_up(builder, builder.use("bigint_text")), graft(builder, builder.use("value")))),
+        _code(builder, builder.call(_up(builder, builder.use("number_text")), graft(builder, builder.use("value")))),
     )
 
 
-def _call_value(builder, value, *args):
+def _call_value(builder, value, *arguments):
     """Host statements returning the code calling the callable `eval.value` `value` (an empty value of a callable
-    js type) over the code values `args`."""
+    js type) over the code values `arguments`."""
     return [
-        builder.let("__fn", code_value_of(builder, code_none(builder, _loc(builder)), value)),
+        builder.let("__function", code_value_of(builder, code_none(builder, _loc(builder)), value)),
         _code(
             builder,
-            builder.call(graft(builder, builder.use("__fn")), args[0] if len(args) == 1 else builder.tuple(*args)),
+            builder.call(
+                graft(builder, builder.use("__function")),
+                arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+            ),
         ),
     ]
 
@@ -310,25 +342,25 @@ def _declared(builder, wrapper):
     return builder.call(builder.eval_builtin("value_empty"), builder.field(wrapper_data(builder, wrapper), "type"))
 
 
-def _variant_call(builder, ty_, key, arg):
-    """Host statements returning the code of the tagged union `ty_`'s variant `key` made over `arg`."""
-    vt = builder.call(
+def _variant_call(builder, type_, key, payload):
+    """Host statements returning the code of the tagged union `type_`'s variant `key` made over `payload`."""
+    variant_type = builder.call(
         builder.lower(_js(builder, "h_variant")),
         builder.record(
-            entry("ty", ty_),
+            entry("ty", type_),
             entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
         ),
     )
-    return _call_value(builder, builder.call(builder.eval_builtin("value_empty"), vt), arg)
+    return _call_value(builder, builder.call(builder.eval_builtin("value_empty"), variant_type), payload)
 
 
-def _option_t(builder):
+def _option_type(builder):
     """The js option type of the ref `ref`'s type: the tagged union of `some` and `none` (`undefined`)."""
 
-    def option_variant(key, ty_):
+    def option_variant(key, type_):
         return builder.record(
             entry("key", builder.module_builder.as_(builder.string(key), builder.module_builder.types_constkey())),
-            entry("ty", ty_),
+            entry("ty", type_),
         )
 
     return builder.call(
@@ -341,7 +373,7 @@ def _option_t(builder):
                         entry("key", builder.module_builder.types_constkey()),
                         entry("ty", builder.module_builder.eval_type()),
                     ),
-                    option_variant("some", builder.call_method(builder.use("g"), "type_of", builder.use("ref"))),
+                    option_variant("some", builder.call_method(builder.use("graph"), "type_of", builder.use("ref"))),
                     option_variant(
                         "none",
                         builder.module_builder.as_(
@@ -354,54 +386,62 @@ def _option_t(builder):
     )
 
 
-def _op_bodies(builder):
+def _operator_bodies(builder):
     """The constant ops' bodies (after their arguments are bound), by name."""
 
-    def v(name):
+    def grafted(name):
         return graft(builder, builder.use(name))
 
-    def mapinfo():
-        return builder.call_method(builder.use("g"), "map", builder.use("ref"))
+    def map_information():
+        return builder.call_method(builder.use("graph"), "map", builder.use("ref"))
 
     return {
-        "num_text": _num_text_body(builder),
-        "parse_num": _parse_num_body(builder),
+        "number_text": _number_text_body(builder),
+        "parse_number": _parse_number_body(builder),
         "list_new": builder.sequence(
-            builder.let("lt", builder.call_method(builder.use("g"), "type_of", builder.use("ref"))),
-            _code(builder, builder.module_builder.as_(builder.tuple(), _lo(builder, "lt"))),
+            builder.let("list_type", builder.call_method(builder.use("graph"), "type_of", builder.use("ref"))),
+            _code(builder, builder.module_builder.as_(builder.tuple(), _lower_use(builder, "list_type"))),
         ),
-        "bytes_new": _code(builder, builder.module_builder.as_(builder.tuple(), _up(builder, builder.use("nums_t")))),
-        "bytes_finish": _code(builder, builder.call(_up(builder, builder.use("u8_from")), v("b"))),
-        "bytes_items": _code(builder, builder.call(_up(builder, builder.use("nums_from")), v("v"))),
+        "bytes_new": _code(
+            builder, builder.module_builder.as_(builder.tuple(), _up(builder, builder.use("numbers_type")))
+        ),
+        "bytes_finish": _code(builder, builder.call(_up(builder, builder.use("uint8array_from")), grafted("bytes"))),
+        "bytes_items": _code(builder, builder.call(_up(builder, builder.use("numbers_from")), grafted("value"))),
         "map_new": builder.sequence(
             *_call_value(
-                builder, _declared(builder, builder.call_method_no_argument(mapinfo(), "new")), builder.tuple()
+                builder, _declared(builder, builder.call_method_no_argument(map_information(), "new")), builder.tuple()
             )
         ),
-        "map_put": _code(builder, builder.call(builder.field(v("m"), "set"), builder.tuple(v("k"), v("v")))),
-        "map_each": builder.sequence(
-            *_call_value(builder, _declared(builder, builder.call_method_no_argument(mapinfo(), "entries")), v("m"))
+        "map_put": _code(
+            builder, builder.call(builder.field(grafted("map"), "set"), builder.tuple(grafted("key"), grafted("value")))
         ),
-        "map_key": _code(builder, builder.module_builder.field(v("en"), builder.number(0))),
-        "map_value": _code(builder, builder.module_builder.field(v("en"), builder.number(1))),
-        "some": builder.sequence(*_variant_call(builder, _option_t(builder), "some", v("v"))),
-        "none": builder.sequence(*_variant_call(builder, _option_t(builder), "none", builder.tuple())),
+        "map_each": builder.sequence(
+            *_call_value(
+                builder,
+                _declared(builder, builder.call_method_no_argument(map_information(), "entries")),
+                grafted("map"),
+            )
+        ),
+        "map_key": _code(builder, builder.module_builder.field(grafted("entry"), builder.number(0))),
+        "map_value": _code(builder, builder.module_builder.field(grafted("entry"), builder.number(1))),
+        "some": builder.sequence(*_variant_call(builder, _option_type(builder), "some", grafted("value"))),
+        "none": builder.sequence(*_variant_call(builder, _option_type(builder), "none", builder.tuple())),
         "variant": builder.sequence(
             *_call_value(
                 builder,
                 builder.call(
                     builder.eval_builtin("value_empty"),
-                    builder.call_method(builder.use("g"), "variant_type", builder.use("vr")),
+                    builder.call_method(builder.use("graph"), "variant_type", builder.use("variant_handle")),
                 ),
-                v("pl"),
+                grafted("payload"),
             )
         ),
-        "throw": _code(builder, builder.call(_jt(builder, "throw"), v("err"))),
+        "throw": _code(builder, builder.call(_js_type(builder, "throw"), grafted("error_value"))),
         "writer_new": _code(
-            builder, builder.call(_up(builder, builder.field(builder.use("jj"), "writer", "new")), builder.tuple())
+            builder, builder.call(_up(builder, builder.field(builder.use("json_js"), "writer", "new")), builder.tuple())
         ),
         "parser_of": _code(
-            builder, builder.call(_up(builder, builder.field(builder.use("jj"), "parser", "new")), v("s"))
+            builder, builder.call(_up(builder, builder.field(builder.use("json_js"), "parser", "new")), grafted("text"))
         ),
     }
 
@@ -409,74 +449,81 @@ def _op_bodies(builder):
 def _build(builder, top):
     """`build({graph, options})`: the js function dependencies, declared, the codec made over them, then their
     bodies given."""
-    value_map_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
-    type_map_t = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
-    options_t = builder.field(builder.use("mj"), "options_type")
+    value_map_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
+    type_map_type = builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+    options_type = builder.field(builder.use("model_json"), "options_type")
 
-    def jsh(name, *fields):
+    def js_host_call(name, *fields):
         return builder.call(builder.lower(_js(builder, name)), builder.record(*fields))
 
-    def jty(name):
+    def js_type_value(name):
         return builder.module_builder.as_(builder.lower(_js(builder, name)), builder.module_builder.eval_type())
 
-    def fn_t(params, ret):
-        return jsh(
+    def function_type(parameters, return_type):
+        return js_host_call(
             "h_fn",
-            entry("params", builder.list_new(builder.module_builder.eval_type(), *params)),
-            entry("ret", ret),
+            entry("params", builder.list_new(builder.module_builder.eval_type(), *parameters)),
+            entry("ret", return_type),
             entry(
                 "throws",
                 builder.option_some(
                     builder.module_builder.eval_type(),
-                    builder.module_builder.as_(builder.lower(builder.use("err_t")), builder.module_builder.eval_type()),
+                    builder.module_builder.as_(
+                        builder.lower(builder.use("error_type")), builder.module_builder.eval_type()
+                    ),
                 ),
             ),
         )
 
-    def key_of(h):
+    def key_of(handle):
         return builder.module_builder.as_(
-            builder.call_method_no_argument(h, "id"), builder.module_builder.types_constkey()
+            builder.call_method_no_argument(handle, "id"), builder.module_builder.types_constkey()
         )
 
-    def declare(prefix, params, ty_):
-        return jsh(
+    def declare(prefix, parameters, type_):
+        return js_host_call(
             "func_declare",
             entry(
                 "name",
-                builder.concatenate(builder.string(prefix), builder.call_method_no_argument(builder.use("h"), "name")),
+                builder.concatenate(
+                    builder.string(prefix), builder.call_method_no_argument(builder.use("handle"), "name")
+                ),
             ),
-            entry("params", builder.list_new(_str(builder), *[builder.string(x) for x in params])),
-            entry("ty", ty_),
+            entry(
+                "params",
+                builder.list_new(_string_type(builder), *[builder.string(parameter) for parameter in parameters]),
+            ),
+            entry("ty", type_),
         )
 
-    writer_t = builder.module_builder.as_(
-        builder.lower(builder.field(builder.use("jj"), "writer", "type")), builder.module_builder.eval_type()
+    writer_type = builder.module_builder.as_(
+        builder.lower(builder.field(builder.use("json_js"), "writer", "type")), builder.module_builder.eval_type()
     )
-    parser_t = builder.module_builder.as_(
-        builder.lower(builder.field(builder.use("jj"), "parser", "type")), builder.module_builder.eval_type()
+    parser_type = builder.module_builder.as_(
+        builder.lower(builder.field(builder.use("json_js"), "parser", "type")), builder.module_builder.eval_type()
     )
-    event_t = builder.module_builder.as_(
-        builder.lower(builder.field(builder.use("jj"), "event", "type")), builder.module_builder.eval_type()
+    event_type = builder.module_builder.as_(
+        builder.lower(builder.field(builder.use("json_js"), "event", "type")), builder.module_builder.eval_type()
     )
-    undefined = jty("undefined")
-    entry_t = builder.record(
+    undefined = js_type_value("undefined")
+    entry_type = builder.record(
         entry("key", builder.module_builder.types_constkey()), entry("ty", builder.module_builder.eval_type())
     )
-    member_t = builder.record(entry("name", _str(builder)), entry("ty", builder.module_builder.eval_type()))
+    member_type = builder.record(entry("name", _string_type(builder)), entry("ty", builder.module_builder.eval_type()))
 
-    def option_of(ty_):
-        return jsh(
+    def option_of(type_):
+        return js_host_call(
             "h_tagged",
             entry(
                 "variants",
                 builder.list_new(
-                    entry_t,
+                    entry_type,
                     builder.record(
                         entry(
                             "key",
                             builder.module_builder.as_(builder.string("some"), builder.module_builder.types_constkey()),
                         ),
-                        entry("ty", ty_),
+                        entry("ty", type_),
                     ),
                     builder.record(
                         entry(
@@ -494,91 +541,107 @@ def _build(builder, top):
         top,
         "model_json_js",
         "build",
-        builder.record(entry("graph", builder.field(builder.use("tmj"), "graph", "type")), entry("options", options_t)),
-        builder.field(builder.use("mj"), "codec", "type"),
+        builder.record(
+            entry("graph", builder.field(builder.use("themodel_js"), "graph", "type")), entry("options", options_type)
+        ),
+        builder.field(builder.use("model_json"), "codec", "type"),
         builder.sequence(
-            builder.let("g", builder.field(builder.use("arg"), "graph")),
-            builder.let("model", builder.call_method_no_argument(builder.use("g"), "model")),
-            builder.let("writers", builder.call_method(value_map_t, "new", builder.record())),
-            builder.let("readers", builder.call_method(value_map_t, "new", builder.record())),
-            builder.let("types", builder.call_method(type_map_t, "new", builder.record())),
-            builder.let("partials", builder.call_method(type_map_t, "new", builder.record())),
+            builder.let("graph", builder.field(builder.use("arg"), "graph")),
+            builder.let("model", builder.call_method_no_argument(builder.use("graph"), "model")),
+            builder.let("writers", builder.call_method(value_map_type, "new", builder.record())),
+            builder.let("readers", builder.call_method(value_map_type, "new", builder.record())),
+            builder.let("types", builder.call_method(type_map_type, "new", builder.record())),
+            builder.let("partials", builder.call_method(type_map_type, "new", builder.record())),
             # pass 1: a writer and a reader per declared type, declared, in the codec before any body compiles
             builder.foreach(
                 builder.call_method_no_argument(builder.use("model"), "handles"),
-                "h",
+                "handle",
                 builder.sequence(
-                    builder.let("ht", builder.call_method(builder.use("g"), "type", builder.use("h"))),
+                    builder.let(
+                        "handle_type", builder.call_method(builder.use("graph"), "type", builder.use("handle"))
+                    ),
                     builder.call_method(
                         builder.use("writers"),
                         "put",
                         builder.tuple(
-                            key_of(builder.use("h")),
-                            declare("write_", ["w", "v"], fn_t([writer_t, builder.use("ht")], jty("void"))),
+                            key_of(builder.use("handle")),
+                            declare(
+                                "write_",
+                                ["writer", "value"],
+                                function_type([writer_type, builder.use("handle_type")], js_type_value("void")),
+                            ),
                         ),
                     ),
                     builder.call_method(
                         builder.use("readers"),
                         "put",
                         builder.tuple(
-                            key_of(builder.use("h")),
-                            declare("read_", ["p", "ev"], fn_t([parser_t, event_t], builder.use("ht"))),
+                            key_of(builder.use("handle")),
+                            declare(
+                                "read_",
+                                ["parser", "event"],
+                                function_type([parser_type, event_type], builder.use("handle_type")),
+                            ),
                         ),
                     ),
                     builder.call_method(
-                        builder.use("types"), "put", builder.tuple(key_of(builder.use("h")), builder.use("ht"))
+                        builder.use("types"),
+                        "put",
+                        builder.tuple(key_of(builder.use("handle")), builder.use("handle_type")),
                     ),
                     builder.match_of(
-                        builder.call_method_no_argument(builder.use("h"), "kind"),
+                        builder.call_method_no_argument(builder.use("handle"), "kind"),
                         "__k",
                         builder.sequence(),
                         entry(
                             "struct",
                             builder.sequence(
                                 builder.let(
-                                    "pt",
-                                    jsh(
+                                    "partial_type",
+                                    js_host_call(
                                         "h_object",
                                         entry(
                                             "name",
                                             builder.concatenate(
-                                                builder.call_method_no_argument(builder.use("h"), "name"),
+                                                builder.call_method_no_argument(builder.use("handle"), "name"),
                                                 builder.string(" partial"),
                                             ),
                                         ),
                                     ),
                                 ),
-                                builder.let("pfs", builder.list_new(member_t)),
+                                builder.let("partial_fields", builder.list_new(member_type)),
                                 builder.foreach(
-                                    builder.call_method_no_argument(builder.use("h"), "fields"),
-                                    "f",
+                                    builder.call_method_no_argument(builder.use("handle"), "fields"),
+                                    "field",
                                     builder.push(
-                                        builder.use("pfs"),
+                                        builder.use("partial_fields"),
                                         builder.record(
-                                            entry("name", builder.call_method_no_argument(builder.use("f"), "name")),
+                                            entry(
+                                                "name", builder.call_method_no_argument(builder.use("field"), "name")
+                                            ),
                                             entry(
                                                 "ty",
                                                 option_of(
                                                     builder.call_method(
-                                                        builder.use("g"),
+                                                        builder.use("graph"),
                                                         "type_of",
-                                                        builder.call_method_no_argument(builder.use("f"), "type"),
+                                                        builder.call_method_no_argument(builder.use("field"), "type"),
                                                     )
                                                 ),
                                             ),
                                         ),
                                     ),
                                 ),
-                                jsh(
+                                js_host_call(
                                     "h_members",
-                                    entry("object", builder.use("pt")),
-                                    entry("fields", builder.use("pfs")),
-                                    entry("methods", builder.list_new(member_t)),
+                                    entry("object", builder.use("partial_type")),
+                                    entry("fields", builder.use("partial_fields")),
+                                    entry("methods", builder.list_new(member_type)),
                                 ),
                                 builder.call_method(
                                     builder.use("partials"),
                                     "put",
-                                    builder.tuple(key_of(builder.use("h")), builder.use("pt")),
+                                    builder.tuple(key_of(builder.use("handle")), builder.use("partial_type")),
                                 ),
                             ),
                         ),
@@ -586,46 +649,54 @@ def _build(builder, top):
                 ),
             ),
             builder.let(
-                "c",
+                "new_codec",
                 builder.call(
-                    builder.lower(builder.field(builder.use("mj"), "codec", "new")),
+                    builder.lower(builder.field(builder.use("model_json"), "codec", "new")),
                     builder.record(
                         entry("model", builder.use("model")),
                         entry("options", builder.field(builder.use("arg"), "options")),
-                        entry("target", as_object(builder, builder.use("g"))),
+                        entry("target", as_object(builder, builder.use("graph"))),
                         entry("types", builder.use("types")),
                         entry("partials", builder.use("partials")),
                         entry("writers", builder.use("writers")),
                         entry("readers", builder.use("readers")),
                         entry(
-                            "err_t",
+                            "error_type",
                             builder.module_builder.as_(
-                                builder.lower(builder.use("err_t")), builder.module_builder.eval_type()
+                                builder.lower(builder.use("error_type")), builder.module_builder.eval_type()
                             ),
                         ),
-                        entry("int_t", jty("number")),
-                        entry("str_t", jty("string")),
+                        entry("int_type", js_type_value("number")),
+                        entry("string_type", js_type_value("string")),
                     ),
                 ),
             ),
             # pass 2: the bodies
             builder.foreach(
                 builder.call_method_no_argument(builder.use("model"), "handles"),
-                "h",
+                "handle",
                 builder.sequence(
-                    jsh(
+                    js_host_call(
                         "func_impl",
-                        entry("dep", builder.call_method(builder.use("writers"), "get", key_of(builder.use("h")))),
-                        entry("body", model_json.gen_body(builder, "gen_write", builder.use("w"), builder.use("v"))),
+                        entry("dep", builder.call_method(builder.use("writers"), "get", key_of(builder.use("handle")))),
+                        entry(
+                            "body",
+                            model_json.generated_body(
+                                builder, "gen_write", builder.use("writer"), builder.use("value")
+                            ),
+                        ),
                     ),
-                    jsh(
+                    js_host_call(
                         "func_impl",
-                        entry("dep", builder.call_method(builder.use("readers"), "get", key_of(builder.use("h")))),
-                        entry("body", model_json.gen_body(builder, "gen_read", builder.use("p"), builder.use("ev"))),
+                        entry("dep", builder.call_method(builder.use("readers"), "get", key_of(builder.use("handle")))),
+                        entry(
+                            "body",
+                            model_json.generated_body(builder, "gen_read", builder.use("parser"), builder.use("event")),
+                        ),
                     ),
                 ),
             ),
-            builder.return_(builder.use("c")),
+            builder.return_(builder.use("new_codec")),
         ),
         # a definition function: module code calls it, and its set's errors are thrown there
         exception_type=errors_type(builder),
@@ -634,31 +705,31 @@ def _build(builder, top):
 
 def module(builder):
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("tmj", builder.import_local("tmj", themodel_js.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("themodel_js", builder.import_local("themodel_js", themodel_js.FILE)))
     top.append(builder.let("js", builder.import_local("js", themodel_js.JS_FILE)))
-    top.append(builder.let("jj", builder.import_local("jj", json_js.FILE)))
-    top.append(builder.let("mj", builder.import_local("mj", model_json.FILE)))
+    top.append(builder.let("json_js", builder.import_local("json_js", json_js.FILE)))
+    top.append(builder.let("model_json", builder.import_local("model_json", model_json.FILE)))
     _declarations(builder, top)
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    model_json.const_ops(
+    model_json.constant_operators(
         builder,
         top,
         "model_json_js",
-        builder.lower(builder.field(builder.use("tmj"), "graph", "type")),
-        _op_bodies(builder),
+        builder.lower(builder.field(builder.use("themodel_js"), "graph", "type")),
+        _operator_bodies(builder),
     )
-    model_json.ops_record(builder, top, lambda name: builder.use("rt_" + name))
+    model_json.operators_record(builder, top, lambda name: builder.use("dynamic_" + name))
     _build(builder, top)
     model_json.layer_write_read(builder, top, "model_json_js")
     top.append(builder.finish(builder.use("d")))
     top.append(
         builder.return_(
             builder.record(
-                entry("error", builder.record(entry("type", builder.use("err_t")))),
-                entry("options", builder.field(builder.use("mj"), "options")),
-                entry("defaults", builder.field(builder.use("mj"), "defaults")),
+                entry("error", builder.record(entry("type", builder.use("error_type")))),
+                entry("options", builder.field(builder.use("model_json"), "options")),
+                entry("defaults", builder.field(builder.use("model_json"), "defaults")),
                 entry("build", builder.use("build")),
                 entry("write", builder.field(builder.use("write_b"), "func")),
                 entry("read", builder.field(builder.use("read_b"), "func")),

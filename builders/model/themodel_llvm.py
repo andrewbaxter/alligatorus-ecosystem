@@ -22,42 +22,42 @@ first reached busy, `h_declare`, and defined once it is implemented, `h_define`)
 the block. Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
 implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`, `B{a:
 option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
-`g.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `g.boxed(handle)` says
-whether named refs to it are boxed, `g.box(handle)` is the declared box of a boxed type (box-llvm.atz's `bdecl`:
-`type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place (`b.get().value`), as the type's
-memory form: the record, or a union's declared view (an owned union's under). `box((g, handle, value))` is the
-constant function moving `value` into a fresh box (owned); it is a compile error for a type that is not boxed.
+`graph.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `graph.boxed(handle)`
+says whether named refs to it are boxed, `graph.box(handle)` is the declared box of a boxed type (box-llvm.atz's
+`bdecl`: `type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place (`box.get().value`), as
+the type's memory form: the record, or a union's declared view (an owned union's under). `box((graph, handle, value))`
+is the constant function moving `value` into a fresh box (owned); it is a compile error for a type that is not boxed.
 
 A struct with no fields is a declared record with no fields (`{}`): llvm-ir refuses a record literal cast to it (an
 empty composite has no llvm value), so its value is `values.zero(g.type(handle))` (values.atz; the aggregate's
 `zeroinitializer`).
 
-On a graph `g`:
-- `g.model(())` is the model; `g.type(handle)` the type of a declared type; `g.union_of(variant)` the union of a
-  variant; `g.ctor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable over the
-  payload, `()` for a variant carrying nothing); `g.boxed(handle)`, `g.box(handle)` as above;
-- `g.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
-- `g.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `g.list(ref)` the
-  `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
-  `raw()` the unowned handle, `new()` the constructor), `g.option(ref)` the `optinfo` of an option ref (`type()`,
-  `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `g.map(ref)` the `mapinfo` of a map ref
-  (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
+On a graph `graph`:
+- `graph.model(())` is the model; `graph.type(handle)` the type of a declared type; `graph.union_of(variant)` the union
+  of a variant; `graph.constructor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable
+  over the payload, `()` for a variant carrying nothing); `graph.boxed(handle)`, `graph.box(handle)` as above;
+- `graph.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
+- `graph.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `graph.list(ref)`
+  the `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
+  `raw()` the unowned handle, `new()` the constructor), `graph.option(ref)` the `option_information` of an
+  option ref (`type()`, `ref()`, `mut()`, and the constructors `some()`, `none()`, `of()`), `graph.map(ref)` the
+  `map_information` of a map ref (`type()`, `own()`, `ref()`, `mut()`, `raw()`, `new()`);
 - refs the model does not have (a generator's own: a list of a field's type) are made by the host functions
   `type_of({xx, loc, graph, ref})`, `list_of(...)`, `option_of(...)` and `map_of(...)` (failing: eresults), which
   make a collection type the first time a ref needs it, in the caller's context (`xx`), and keep it in the graph.
 
-`make((g, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `g` and
+`make((graph, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `graph` and
 `variant` constants, `payload` the payload code value (`()` for a variant carrying nothing); the result is typed by
 the variant's union. `typeof(x)` is the constant function yielding the type of the value `x`, as
 themodel-dynamic.atz's (for naming the type of a value where no type expression names it).
 
 A model this target cannot express (a map whose key has no hash or eq) is a compile error of the `build` call.
 
-Staging: a definition set function's body is host code one stage below the module (`_lib` lowers a module binding
+Staging: a definition set function's body is host code one stage below the module (`_llvm` lowers a module binding
 into it).
 """
 
-from .. import target_mb as tm
+from .. import target_mb
 from ..eco_mb import entry
 from ..memory import box
 from ..target_mb import (
@@ -89,7 +89,12 @@ from . import gen, themodel
 
 FILE = "themodel-llvm.atz"
 LLVM_FILE = "llvm-ir-22.atz"
-LIBS = [("vec", "vec-llvm.atz"), ("option", "option-llvm.atz"), ("union", "union-llvm.atz"), ("map", "map-llvm.atz")]
+LIBRARIES = [
+    ("vec", "vec-llvm.atz"),
+    ("option", "option-llvm.atz"),
+    ("union", "union-llvm.atz"),
+    ("map", "map-llvm.atz"),
+]
 
 INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): "i64"}
 INT_TYPES.update({(False, 8): "u8", (False, 16): "u16", (False, 32): "u32", (False, 64): "u64"})
@@ -97,16 +102,16 @@ FLOAT_TYPES = {32: "f32", 64: "f64"}
 
 FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box_of", "implement", "build_h"]
 
-# The collection info objects: their parts, read by accessor methods (`eval_type` parts are types the library's
+# The collection information objects: their parts, read by accessor methods (`eval_type` parts are types the library's
 # constant function yields, `types_lower_empty` parts its constructors).
-INFOS = {
+COLLECTION_INFORMATION_OBJECTS = {
     "vecinfo": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
         ("new", "types_lower_empty"),
     ],
-    "optinfo": [
+    "option_information": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -114,7 +119,7 @@ INFOS = {
         ("none", "types_lower_empty"),
         ("of", "types_lower_empty"),
     ],
-    "mapinfo": [
+    "map_information": [
         ("type", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
@@ -124,32 +129,33 @@ INFOS = {
 
 # The collection host functions (`<name>_of`): the graph map keeping them by ref text, the ref variant and its payload
 # fields (their types are the library's constant function's argument: one lowered, several as a tuple), the library
-# (a `LIBS` binding) and the info object made of the result.
+# (a `LIBRARIES` binding) and the information object made of the result.
 COLLECTIONS = [
     ("list_of", "lists", "list", ["elem"], "vec", "vecinfo"),
-    ("option_of", "options", "option", ["elem"], "option", "optinfo"),
-    ("map_of", "maps", "map", ["key", "value"], "map", "mapinfo"),
+    ("option_of", "options", "option", ["elem"], "option", "option_information"),
+    ("map_of", "maps", "map", ["key", "value"], "map", "map_information"),
 ]
 
-# The graph's maps: name, key type, value type (builder names on `e.mb`, an info object, or `bdecl`: box-llvm.atz's
-# declared box). `done` and `busy` are sets of handle ids (the host has no set type: a map to a constant one); `boxes`
-# holds the boxed types' declared boxes, `box_news` their constructors once the types are implemented.
+# The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an information object, or
+# `bdecl`: box-llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a map to a
+# constant one); `boxes` holds the boxed types' declared boxes, `box_constructors` their constructors once the types are
+# implemented.
 GRAPH_MAPS = [
     ("types", "types_constkey", "eval_type"),
     ("unions", "types_constkey", "eval_type"),
-    ("ctors", "types_constkey", "types_lower_empty"),
+    ("constructors", "types_constkey", "types_lower_empty"),
     ("done", "types_constkey", "types_int_box"),
     ("busy", "types_constkey", "types_int_box"),
     ("boxes", "types_constkey", "bdecl"),
-    ("box_news", "types_constkey", "eval_value"),
+    ("box_constructors", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
-    ("options", "types_string", "optinfo"),
-    ("maps", "types_string", "mapinfo"),
+    ("options", "types_string", "option_information"),
+    ("maps", "types_string", "map_information"),
 ]
 
 
-def _in(builder, *fields):
+def _inner(builder, *fields):
     return builder.field(builder.use("inner"), *fields)
 
 
@@ -157,54 +163,57 @@ def _key(builder, unique):
     return builder.module_builder.as_(unique, builder.module_builder.types_constkey())
 
 
-def _tm(builder, *path):
-    return builder.field(builder.use("tm"), *path)
+def _themodel(builder, *path):
+    return builder.field(builder.use("themodel"), *path)
 
 
-def _lib(builder, name):
+def _llvm(builder, name):
     """An llvm-ir binding (a type, a host form), in a body."""
-    return builder.lower(builder.field(builder.use("lib"), name))
+    return builder.lower(builder.field(builder.use("llvm"), name))
 
 
-def _ty(builder, name):
-    """An llvm type as a run-time type value (so differing arms of an `if` or `match` merge), in a body."""
-    return builder.module_builder.as_(_lib(builder, name), builder.module_builder.eval_type())
+def _llvm_type(builder, name):
+    """An llvm type as a dynamic type value (so differing arms of an `if` or `match` merge), in a body."""
+    return builder.module_builder.as_(_llvm(builder, name), builder.module_builder.eval_type())
 
 
-def _mb_t(builder, name):
-    """A builder type by its `e.mb` name, an info object's type or `bdecl` (at module level)."""
-    if name in INFOS:
+def _builder_type(builder, name):
+    """A builder type by its `builder.module_builder` name, an information object's type or `bdecl` (at module
+    level)."""
+    if name in COLLECTION_INFORMATION_OBJECTS:
         return object_type(builder, name)
     if name == "bdecl":
-        return builder.use("bdecl_t")
+        return builder.use("box_declaration_type")
     return getattr(builder.module_builder, name)()
 
 
-def _lmb_t(builder, name):
-    """`_mb_t` in a body."""
-    if name in INFOS:
+def _lowered_builder_type(builder, name):
+    """`_builder_type` in a body."""
+    if name in COLLECTION_INFORMATION_OBJECTS:
         return lowered_object_type(builder, name)
     if name == "bdecl":
-        return builder.lower(builder.use("bdecl_t"))
+        return builder.lower(builder.use("box_declaration_type"))
     return getattr(builder.module_builder, name)()
 
 
-def _method(builder, out, obj, name, arg_type, ret, body_):
+def _method(builder, out, object_name, name, argument_type, result_type, body_):
     out.append(
         builder.method_implementation(
-            builder.use(obj),
+            builder.use(object_name),
             name,
-            arg_type,
-            builder.option_type_some(ret),
+            argument_type,
+            builder.option_type_some(result_type),
             builder.module_builder.option_none_type(),
             builder.stage(body_),
         )
     )
 
 
-def _ff(builder):
+def _host_fail(builder):
     """The `Fail` of a failing host function's body: its messages and errors leave it as its error result."""
-    return Fail(lambda msg: fail_error(builder, loc(builder), msg), lambda errs: fail_errors(builder, errs), True)
+    return Fail(
+        lambda message: fail_error(builder, loc(builder), message), lambda errors: fail_errors(builder, errors), True
+    )
 
 
 def _key_stage(builder, name):
@@ -212,49 +221,57 @@ def _key_stage(builder, name):
     return builder.stage(builder.lower(name))
 
 
-def _macro(builder, label, fn_mod, arg, bind, fields, values_=()):
+def _macro(builder, label, library_function, staged_argument, bind, fields, values_=()):
     """In a failing host function taking `{xx, loc, ...}`: binds `bind_<field>`/`bind_<value>` from the record the
-    library's constant function `fn_mod` yields for the staged argument `arg`, run in the caller's context."""
+    library's constant function `library_function` yields for the staged argument `staged_argument`, run in the caller's
+    context.
+    """
     return [
-        builder.let(bind + "_cv", must_ok(builder, macro_result(builder, fn_mod, arg))),
-        *macro_fields(builder, label, bind, fields, values_, fail=_ff(builder)),
+        builder.let(bind + "_cv", must_ok(builder, macro_result(builder, library_function, staged_argument))),
+        *macro_fields(builder, label, bind, fields, values_, fail=_host_fail(builder)),
     ]
 
 
-def _info_parts(info):
-    """An info object's type parts and constructor parts."""
-    types_ = [n for n, k in INFOS[info] if k == "eval_type"]
-    return types_, [n for n, k in INFOS[info] if k == "types_lower_empty"]
+def _information_parts(information):
+    """An information object's type parts and constructor parts."""
+    types_ = [part for part, kind in COLLECTION_INFORMATION_OBJECTS[information] if kind == "eval_type"]
+    return types_, [part for part, kind in COLLECTION_INFORMATION_OBJECTS[information] if kind == "types_lower_empty"]
 
 
-def _info_new(builder, info, bind):
-    """The info object `info` made of the bindings `bind_<part>` (`_macro`'s): constructors as their host data."""
-    types_, values_ = _info_parts(info)
+def _information_new(builder, information, bind):
+    """The information object `information` made of the bindings `bind_<part>` (`_macro`'s): constructors as their host
+    data."""
+    types_, values_ = _information_parts(information)
     return builder.call(
-        builder.lower(builder.field(builder.use(info), "new")),
+        builder.lower(builder.field(builder.use(information), "new")),
         builder.record(
-            *[entry(f, builder.use(bind + "_" + f)) for f in types_],
-            *[entry(f, tm.wrapper_data(builder, builder.use(bind + "_" + f))) for f in values_],
+            *[entry(part, builder.use(bind + "_" + part)) for part in types_],
+            *[entry(part, target_mb.wrapper_data(builder, builder.use(bind + "_" + part))) for part in values_],
         ),
     )
 
 
-def _infos(builder, top):
-    for obj, parts in INFOS.items():
-        gen.parts_object(builder, top, obj, "themodel-llvm " + obj, parts)
+def _collection_information_objects(builder, top):
+    for object_name, parts in COLLECTION_INFORMATION_OBJECTS.items():
+        gen.parts_object(builder, top, object_name, "themodel-llvm " + object_name, parts)
 
 
-def _graph_obj(builder, top):
+def _graph_object(builder, top):
     top.append(builder.let("graph", builder.define_object(builder.use("d"), "themodel-llvm graph")))
     top.append(
         builder.object_implementation(
             builder.use("graph"),
             builder.record(
-                entry("model", _tm(builder, "model", "type")),
+                entry("model", _themodel(builder, "model", "type")),
                 entry("bytes", object_type(builder, "vecinfo")),
                 *[
-                    entry(n, builder.map_type(getattr(builder.module_builder, k)(), _mb_t(builder, v)))
-                    for n, k, v in GRAPH_MAPS
+                    entry(
+                        map_name,
+                        builder.map_type(
+                            getattr(builder.module_builder, key_type)(), _builder_type(builder, value_type)
+                        ),
+                    )
+                    for map_name, key_type, value_type in GRAPH_MAPS
                 ],
             ),
         )
@@ -265,8 +282,8 @@ def _graph_obj(builder, top):
         "graph",
         "model",
         builder.tuple(),
-        _tm(builder, "model", "type"),
-        builder.sequence(builder.return_(_in(builder, "model"))),
+        _themodel(builder, "model", "type"),
+        builder.sequence(builder.return_(_inner(builder, "model"))),
     )
     _method(
         builder,
@@ -275,40 +292,52 @@ def _graph_obj(builder, top):
         "bytes",
         builder.tuple(),
         object_type(builder, "vecinfo"),
-        builder.sequence(builder.return_(_in(builder, "bytes"))),
+        builder.sequence(builder.return_(_inner(builder, "bytes"))),
     )
     # the maps, for the set's host functions (an object's fields are its own)
-    for n, k, v in GRAPH_MAPS:
+    for map_name, key_type, value_type in GRAPH_MAPS:
         _method(
             builder,
             top,
             "graph",
-            "m_" + n,
+            map_name + "_map",
             builder.tuple(),
-            builder.map_type(getattr(builder.module_builder, k)(), _mb_t(builder, v)),
-            builder.sequence(builder.return_(_in(builder, n))),
+            builder.map_type(getattr(builder.module_builder, key_type)(), _builder_type(builder, value_type)),
+            builder.sequence(builder.return_(_inner(builder, map_name))),
         )
 
     def lookup_in(map_name, key, what):
         return gen.map_lookup(
             builder,
-            _in(builder, map_name),
+            _inner(builder, map_name),
             key,
             builder.module_builder.panic(builder.string("themodel-llvm: " + what + " is not of this graph's model")),
         )
 
-    for name, arg, map_name, ret, what in [
-        ("type", _tm(builder, "handle", "type"), "types", builder.module_builder.eval_type(), "the type"),
-        ("union_of", _tm(builder, "variant", "type"), "unions", builder.module_builder.eval_type(), "the variant"),
-        ("ctor", _tm(builder, "variant", "type"), "ctors", builder.module_builder.types_lower_empty(), "the variant"),
+    for name, argument_type, map_name, result_type, what in [
+        ("type", _themodel(builder, "handle", "type"), "types", builder.module_builder.eval_type(), "the type"),
+        (
+            "union_of",
+            _themodel(builder, "variant", "type"),
+            "unions",
+            builder.module_builder.eval_type(),
+            "the variant",
+        ),
+        (
+            "constructor",
+            _themodel(builder, "variant", "type"),
+            "constructors",
+            builder.module_builder.types_lower_empty(),
+            "the variant",
+        ),
     ]:
         _method(
             builder,
             top,
             "graph",
             name,
-            arg,
-            ret,
+            argument_type,
+            result_type,
             lookup_in(map_name, builder.call_method_no_argument(builder.use("arg"), "id"), what),
         )
     _method(
@@ -316,11 +345,11 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "box",
-        _tm(builder, "handle", "type"),
-        builder.use("bdecl_t"),
+        _themodel(builder, "handle", "type"),
+        builder.use("box_declaration_type"),
         gen.map_lookup(
             builder,
-            _in(builder, "boxes"),
+            _inner(builder, "boxes"),
             builder.call_method_no_argument(builder.use("arg"), "id"),
             builder.module_builder.panic(
                 builder.concatenate(
@@ -336,12 +365,12 @@ def _graph_obj(builder, top):
         top,
         "graph",
         "boxed",
-        _tm(builder, "handle", "type"),
+        _themodel(builder, "handle", "type"),
         builder.module_builder.types_bool(),
         builder.sequence(
             builder.return_(
                 builder.call_method(
-                    _in(builder, "boxes"),
+                    _inner(builder, "boxes"),
                     "has",
                     _key(builder, builder.call_method_no_argument(builder.use("arg"), "id")),
                 )
@@ -349,44 +378,49 @@ def _graph_obj(builder, top):
         ),
     )
     # the types of the model's own refs (every one made by `build`), by ref text
-    for name, map_name, ret in [
+    for name, map_name, result_type in [
         ("type_of", "refs", builder.module_builder.eval_type()),
         ("list", "lists", object_type(builder, "vecinfo")),
-        ("option", "options", object_type(builder, "optinfo")),
-        ("map", "maps", object_type(builder, "mapinfo")),
+        ("option", "options", object_type(builder, "option_information")),
+        ("map", "maps", object_type(builder, "map_information")),
     ]:
         _method(
             builder,
             top,
             "graph",
             name,
-            _tm(builder, "ref", "type"),
-            ret,
+            _themodel(builder, "ref", "type"),
+            result_type,
             builder.sequence(
-                builder.let("__t", builder.call(builder.lower(_tm(builder, "ref_text")), builder.use("arg"))),
+                builder.let("__text", builder.call(builder.lower(_themodel(builder, "ref_text")), builder.use("arg"))),
                 builder.if_only(
-                    builder.not_(builder.call_method(_in(builder, map_name), "has", builder.use("__t"))),
+                    builder.not_(builder.call_method(_inner(builder, map_name), "has", builder.use("__text"))),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("themodel-llvm: "),
-                            builder.use("__t"),
+                            builder.use("__text"),
                             builder.string(
                                 " is no ref of this graph's model (the host function " + name + "_of makes others)"
                             ),
                         )
                     ),
                 ),
-                builder.return_(builder.call_method(_in(builder, map_name), "get", builder.use("__t"))),
+                builder.return_(builder.call_method(_inner(builder, map_name), "get", builder.use("__text"))),
             ),
         )
 
 
-def _gmap(builder, g, name):
-    """The graph `g`'s map `name` (in a host function body)."""
-    return builder.call_method_no_argument(g, "m_" + name)
+def _graph_map(builder, graph, name):
+    """The graph `graph`'s map `name` (in a host function body)."""
+    return builder.call_method_no_argument(graph, name + "_map")
 
 
-def _ref_args(builder, ref):
+def _part_binding(field):
+    """The binding of a collection ref's payload field's type (`elem`, `key`, `value`)."""
+    return {"elem": "__element", "key": "__key", "value": "__value"}[field]
+
+
+def _ref_arguments(builder, ref):
     return [
         entry("xx", xx(builder)),
         entry("loc", loc(builder)),
@@ -395,82 +429,90 @@ def _ref_args(builder, ref):
     ]
 
 
-def _handle_args(builder, g, handle):
-    return [entry("xx", xx(builder)), entry("loc", loc(builder)), entry("graph", g), entry("handle", handle)]
+def _handle_arguments(builder, graph, handle):
+    return [entry("xx", xx(builder)), entry("loc", loc(builder)), entry("graph", graph), entry("handle", handle)]
 
 
-def _ref_fns(builder, top):
+def _ref_functions(builder, top):
     """The failing host functions `type_of`, `list_of`, `option_of`, `map_of` (over `{xx, loc, graph, ref}`), then
     `box_of` and `implement` (over `{xx, loc, graph, handle}`)."""
-    arg_t = builder.record(
-        entry("xx", tm.xx_type(builder)),
-        entry("loc", tm.loc_type(builder)),
+    argument_type = builder.record(
+        entry("xx", target_mb.xx_type(builder)),
+        entry("loc", target_mb.loc_type(builder)),
         entry("graph", object_type(builder, "graph")),
-        entry("ref", _tm(builder, "ref", "type")),
+        entry("ref", _themodel(builder, "ref", "type")),
     )
-    g = argument(builder, "graph")
-    text = builder.call(builder.lower(_tm(builder, "ref_text")), argument(builder, "ref"))
+    graph = argument(builder, "graph")
+    text = builder.call(builder.lower(_themodel(builder, "ref_text")), argument(builder, "ref"))
 
     def cached(map_name, compute):
         """The cached entry of the ref's text in `map_name`, else `compute` (statements binding `__new`) stored."""
         return builder.sequence(
-            builder.let("__t", text),
+            builder.let("__text", text),
             builder.if_only(
-                builder.call_method(_gmap(builder, g, map_name), "has", builder.use("__t")),
-                builder.return_(builder.call_method(_gmap(builder, g, map_name), "get", builder.use("__t"))),
+                builder.call_method(_graph_map(builder, graph, map_name), "has", builder.use("__text")),
+                builder.return_(
+                    builder.call_method(_graph_map(builder, graph, map_name), "get", builder.use("__text"))
+                ),
             ),
             *compute,
             builder.call_method(
-                _gmap(builder, g, map_name), "put", builder.tuple(builder.use("__t"), builder.use("__new"))
+                _graph_map(builder, graph, map_name), "put", builder.tuple(builder.use("__text"), builder.use("__new"))
             ),
             builder.return_(builder.use("__new")),
         )
 
     def part(name, fields):
-        """The ref's view as the variant `name`, its payload bound to `__p` (any other variant is a bug of the
+        """The ref's view as the variant `name`, its payload bound to `__payload` (any other variant is a bug of the
         caller)."""
         return builder.let(
-            "__p",
+            "__payload",
             builder.match_of(
                 builder.call_method_no_argument(argument(builder, "ref"), "view"),
-                "__r",
+                "__view",
                 builder.module_builder.panic(
                     builder.concatenate(builder.string("themodel-llvm: not a " + name + " ref: "), text)
                 ),
-                entry(name, builder.record(*[entry(f, builder.field(builder.use("__r"), f)) for f in fields])),
+                entry(
+                    name,
+                    builder.record(*[entry(field, builder.field(builder.use("__view"), field)) for field in fields]),
+                ),
             ),
         )
 
-    def sub(ref):
+    def ref_type(ref):
         """The type of the ref `ref` (a recursive call: a named ref implements its type first)."""
-        return host_call_record(builder, "type_of", *_ref_args(builder, ref))
+        return host_call_record(builder, "type_of", *_ref_arguments(builder, ref))
 
-    # the collections: the library's type over the payload's types, kept as an info object
-    for name, map_name, variant, fields, lib, info in COLLECTIONS:
-        types_, values_ = _info_parts(info)
-        lowered = [builder.lower(builder.use("__" + f)) for f in fields]
+    # the collections: the library's type over the payload's types, kept as an information object
+    for name, map_name, variant, fields, library, information in COLLECTIONS:
+        types_, values_ = _information_parts(information)
+        lowered = [builder.lower(builder.use(_part_binding(field))) for field in fields]
         set_function(
             builder,
             top,
             "themodel_llvm",
             name,
-            arg_t,
-            object_type(builder, info),
+            argument_type,
+            object_type(builder, information),
             cached(
                 map_name,
                 [
                     part(variant, fields),
-                    *[builder.let("__" + f, sub(builder.field(builder.use("__p"), f))) for f in fields],
+                    *[
+                        builder.let(_part_binding(field), ref_type(builder.field(builder.use("__payload"), field)))
+                        for field in fields
+                    ],
                     *_macro(
                         builder,
                         "themodel-llvm",
-                        builder.field(builder.use(lib), "type"),
+                        builder.field(builder.use(library), "type"),
                         lowered[0] if len(lowered) == 1 else builder.tuple(*lowered),
-                        "ct",
+                        "collection",
                         types_,
                         values_,
                     ),
-                    builder.let("__new", _info_new(builder, info, "ct")),
+                    builder.let("__new", _information_new(builder, information, "collection")),
                 ],
             ),
             fails=True,
@@ -480,31 +522,31 @@ def _ref_fns(builder, top):
     # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
     # value as the type itself (inarybay-llvm's slots: the value a pass makes, boxed only when a field, payload or
     # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
-    opt_types, opt_values = _info_parts("optinfo")
+    option_types, option_values = _information_parts("option_information")
     set_function(
         builder,
         top,
         "themodel_llvm",
         "option_of_type",
         builder.record(
-            entry("xx", tm.xx_type(builder)),
-            entry("loc", tm.loc_type(builder)),
+            entry("xx", target_mb.xx_type(builder)),
+            entry("loc", target_mb.loc_type(builder)),
             entry("graph", object_type(builder, "graph")),
             entry("type", builder.module_builder.eval_type()),
         ),
-        object_type(builder, "optinfo"),
+        object_type(builder, "option_information"),
         builder.sequence(
-            builder.let("__elem", argument(builder, "type")),
+            builder.let("__element", argument(builder, "type")),
             *_macro(
                 builder,
                 "themodel-llvm",
                 builder.field(builder.use("option"), "type"),
-                builder.lower(builder.use("__elem")),
-                "ct",
-                opt_types,
-                opt_values,
+                builder.lower(builder.use("__element")),
+                "collection",
+                option_types,
+                option_values,
             ),
-            builder.return_(_info_new(builder, "optinfo", "ct")),
+            builder.return_(_information_new(builder, "option_information", "collection")),
         ),
         fails=True,
         declare=False,
@@ -514,15 +556,15 @@ def _ref_fns(builder, top):
         return builder.module_builder.if_of(
             [
                 (
-                    tm.and_bool(
+                    target_mb.and_bool(
                         builder,
                         builder.equal(
-                            builder.field(builder.use("__r"), "signed"),
+                            builder.field(builder.use("__view"), "signed"),
                             builder.module_builder.as_(builder.boolean(signed), builder.module_builder.types_bool()),
                         ),
-                        builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(bits)),
+                        builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
                     ),
-                    _ty(builder, name),
+                    _llvm_type(builder, name),
                 )
                 for (signed, bits), name in INT_TYPES.items()
             ],
@@ -533,29 +575,34 @@ def _ref_fns(builder, top):
 
     def float_type():
         return builder.if_else(
-            builder.equal(builder.field(builder.use("__r"), "bits"), builder.int_of(32)),
-            _ty(builder, "f32"),
-            _ty(builder, "f64"),
+            builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(32)),
+            _llvm_type(builder, "f32"),
+            _llvm_type(builder, "f64"),
         )
 
     def named_type():
         """The named type: implemented first (so a type reached while busy is boxed), then its box when it is boxed,
         else the type itself. A block yields a value only through a return."""
-        h = builder.field(builder.use("__r"), "handle")
-        hk = _key(builder, builder.call_method_no_argument(h, "id"))
+        handle = builder.field(builder.use("__view"), "handle")
+        handle_key = _key(builder, builder.call_method_no_argument(handle, "id"))
         return builder.module_builder.labeled(
-            "n",
+            "named_type",
             builder.sequence(
-                builder.let("__i", host_call_record(builder, "implement", *_handle_args(builder, g, h))),
-                builder.let("__hk", hk),
+                builder.let(
+                    "__implemented", host_call_record(builder, "implement", *_handle_arguments(builder, graph, handle))
+                ),
+                builder.let("__handle_key", handle_key),
                 builder.module_builder.return_to(
-                    "n",
+                    "named_type",
                     builder.if_else(
-                        builder.call_method(_gmap(builder, g, "boxes"), "has", builder.use("__hk")),
+                        builder.call_method(_graph_map(builder, graph, "boxes"), "has", builder.use("__handle_key")),
                         builder.call_method_no_argument(
-                            builder.call_method(_gmap(builder, g, "boxes"), "get", builder.use("__hk")), "type"
+                            builder.call_method(
+                                _graph_map(builder, graph, "boxes"), "get", builder.use("__handle_key")
+                            ),
+                            "type",
                         ),
-                        builder.call_method(g, "type", h),
+                        builder.call_method(graph, "type", handle),
                     ),
                 ),
             ),
@@ -566,7 +613,7 @@ def _ref_fns(builder, top):
         top,
         "themodel_llvm",
         "type_of",
-        arg_t,
+        argument_type,
         builder.module_builder.eval_type(),
         cached(
             "refs",
@@ -575,37 +622,41 @@ def _ref_fns(builder, top):
                     "__new",
                     builder.match_of(
                         builder.call_method_no_argument(argument(builder, "ref"), "view"),
-                        "__r",
+                        "__view",
                         None,
-                        entry("bool", _ty(builder, "i1")),
+                        entry("bool", _llvm_type(builder, "i1")),
                         entry("int", int_type()),
                         entry("float", float_type()),
                         entry(
                             "string",
-                            builder.call_method_no_argument(builder.call_method_no_argument(g, "bytes"), "type"),
+                            builder.call_method_no_argument(builder.call_method_no_argument(graph, "bytes"), "type"),
                         ),
                         entry(
                             "bytes",
-                            builder.call_method_no_argument(builder.call_method_no_argument(g, "bytes"), "type"),
+                            builder.call_method_no_argument(builder.call_method_no_argument(graph, "bytes"), "type"),
                         ),
                         entry(
                             "list",
                             builder.call_method_no_argument(
-                                host_call_record(builder, "list_of", *_ref_args(builder, argument(builder, "ref"))),
+                                host_call_record(
+                                    builder, "list_of", *_ref_arguments(builder, argument(builder, "ref"))
+                                ),
                                 "type",
                             ),
                         ),
                         entry(
                             "option",
                             builder.call_method_no_argument(
-                                host_call_record(builder, "option_of", *_ref_args(builder, argument(builder, "ref"))),
+                                host_call_record(
+                                    builder, "option_of", *_ref_arguments(builder, argument(builder, "ref"))
+                                ),
                                 "type",
                             ),
                         ),
                         entry(
                             "map",
                             builder.call_method_no_argument(
-                                host_call_record(builder, "map_of", *_ref_args(builder, argument(builder, "ref"))),
+                                host_call_record(builder, "map_of", *_ref_arguments(builder, argument(builder, "ref"))),
                                 "type",
                             ),
                         ),
@@ -621,12 +672,12 @@ def _ref_fns(builder, top):
     _implement(builder, top)
 
 
-def _handle_arg_t(builder):
+def _handle_argument_type(builder):
     return builder.record(
-        entry("xx", tm.xx_type(builder)),
-        entry("loc", tm.loc_type(builder)),
+        entry("xx", target_mb.xx_type(builder)),
+        entry("loc", target_mb.loc_type(builder)),
         entry("graph", object_type(builder, "graph")),
-        entry("handle", _tm(builder, "handle", "type")),
+        entry("handle", _themodel(builder, "handle", "type")),
     )
 
 
@@ -634,21 +685,23 @@ def _box_of(builder, top):
     """`box_of({xx, loc, graph, handle})`: the declared box (box-llvm.atz's `h_declare`, made once) of the type
     `handle`'s memory form (the type as declared: a record, or a union's view); `implement` defines it once the type is
     implemented (`h_define`, over its final type)."""
-    g = argument(builder, "graph")
-    h = argument(builder, "handle")
-    hid = _key(builder, builder.call_method_no_argument(h, "id"))
+    graph = argument(builder, "graph")
+    handle = argument(builder, "handle")
+    handle_id = _key(builder, builder.call_method_no_argument(handle, "id"))
     set_function(
         builder,
         top,
         "themodel_llvm",
         "box_of",
-        _handle_arg_t(builder),
-        builder.use("bdecl_t"),
+        _handle_argument_type(builder),
+        builder.use("box_declaration_type"),
         builder.sequence(
-            builder.let("__hk", hid),
+            builder.let("__handle_key", handle_id),
             builder.if_only(
-                builder.call_method(_gmap(builder, g, "boxes"), "has", builder.use("__hk")),
-                builder.return_(builder.call_method(_gmap(builder, g, "boxes"), "get", builder.use("__hk"))),
+                builder.call_method(_graph_map(builder, graph, "boxes"), "has", builder.use("__handle_key")),
+                builder.return_(
+                    builder.call_method(_graph_map(builder, graph, "boxes"), "get", builder.use("__handle_key"))
+                ),
             ),
             builder.let(
                 "__new",
@@ -657,11 +710,13 @@ def _box_of(builder, top):
                     "box_declare",
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("elem", builder.call_method(g, "type", h)),
+                    entry("elem", builder.call_method(graph, "type", handle)),
                 ),
             ),
             builder.call_method(
-                _gmap(builder, g, "boxes"), "put", builder.tuple(builder.use("__hk"), builder.use("__new"))
+                _graph_map(builder, graph, "boxes"),
+                "put",
+                builder.tuple(builder.use("__handle_key"), builder.use("__new")),
             ),
             builder.return_(builder.use("__new")),
         ),
@@ -674,74 +729,79 @@ def _implement(builder, top):
     """`implement({xx, loc, graph, handle})`: implements the declared type `handle` (once) after every type its fields
     or payloads hold by value; a type reached again while it is being implemented is boxed (`box_of`): its holder
     gets the box from `type_of`. A boxed type's box is defined once the type is implemented."""
-    g = argument(builder, "graph")
-    h = argument(builder, "handle")
-    hid = _key(builder, builder.call_method_no_argument(h, "id"))
+    graph = argument(builder, "graph")
+    handle = argument(builder, "handle")
+    handle_id = _key(builder, builder.call_method_no_argument(handle, "id"))
     true_ = builder.module_builder.as_(builder.int_of(1), builder.module_builder.types_int_box())
 
-    def of(ref):
+    def type_of(ref):
         return host_call_record(
             builder,
             "type_of",
             entry("xx", xx(builder)),
             entry("loc", loc(builder)),
-            entry("graph", g),
+            entry("graph", graph),
             entry("ref", ref),
         )
 
-    struct_impl = [
+    struct_implementation = [
         builder.let(
-            "__fs", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+            "__fields", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
         ),
         builder.foreach(
-            builder.call_method_no_argument(h, "fields"),
-            "__f",
+            builder.call_method_no_argument(handle, "fields"),
+            "__field",
             builder.call_method(
-                builder.use("__fs"),
+                builder.use("__fields"),
                 "put",
                 builder.tuple(
-                    _key(builder, builder.call_method_no_argument(builder.use("__f"), "name")),
-                    of(builder.call_method_no_argument(builder.use("__f"), "type")),
+                    _key(builder, builder.call_method_no_argument(builder.use("__field"), "name")),
+                    type_of(builder.call_method_no_argument(builder.use("__field"), "type")),
                 ),
             ),
         ),
         builder.call(
-            _lib(builder, "h_record_impl"),
-            builder.record(entry("rec", builder.call_method(g, "type", h)), entry("fields", builder.use("__fs"))),
+            _llvm(builder, "h_record_impl"),
+            builder.record(
+                entry("rec", builder.call_method(graph, "type", handle)), entry("fields", builder.use("__fields"))
+            ),
         ),
     ]
-    union_impl = [
-        builder.let("__pe", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))),
+    union_implementation = [
+        builder.let(
+            "__payload_entries", builder.list_new(builder.module_builder.builtin("types", "expr_record_entry"))
+        ),
         builder.foreach(
-            builder.call_method_no_argument(h, "variants"),
-            "__v",
+            builder.call_method_no_argument(handle, "variants"),
+            "__variant",
             builder.sequence(
                 builder.let(
-                    "__pt",
+                    "__payload_type",
                     builder.match_of(
-                        builder.call_method_no_argument(builder.use("__v"), "payload"),
-                        "__pr",
+                        builder.call_method_no_argument(builder.use("__variant"), "payload"),
+                        "__payload_ref",
                         None,
-                        entry("some", of(builder.use("__pr"))),
-                        entry("none", _ty(builder, "unit")),
+                        entry("some", type_of(builder.use("__payload_ref"))),
+                        entry("none", _llvm_type(builder, "unit")),
                     ),
                 ),
                 builder.push(
-                    builder.use("__pe"),
+                    builder.use("__payload_entries"),
                     builder.call(
                         builder.eval_builtin("expr_record_entry"),
                         builder.record(
                             entry(
-                                "key", _key_stage(builder, builder.call_method_no_argument(builder.use("__v"), "name"))
+                                "key",
+                                _key_stage(builder, builder.call_method_no_argument(builder.use("__variant"), "name")),
                             ),
-                            entry("value", builder.stage(builder.lower(builder.use("__pt")))),
+                            entry("value", builder.stage(builder.lower(builder.use("__payload_type")))),
                         ),
                     ),
                 ),
             ),
         ),
         builder.let(
-            "__pcv",
+            "__payloads_code_value",
             must_ok(
                 builder,
                 const_eval_in(
@@ -750,7 +810,7 @@ def _implement(builder, top):
                     loc(builder),
                     builder.call(
                         builder.eval_builtin("expr_record"),
-                        builder.record(entry("loc", loc(builder)), entry("entries", builder.use("__pe"))),
+                        builder.record(entry("loc", loc(builder)), entry("entries", builder.use("__payload_entries"))),
                     ),
                 ),
             ),
@@ -760,35 +820,50 @@ def _implement(builder, top):
             "themodel-llvm",
             builder.field(builder.use("union"), "impl"),
             builder.record(
-                entry("union", builder.lower(builder.call_method(g, "type", h))),
-                entry("payloads", graft(builder, builder.use("__pcv"))),
+                entry("union", builder.lower(builder.call_method(graph, "type", handle))),
+                entry("payloads", graft(builder, builder.use("__payloads_code_value"))),
             ),
-            "ui",
+            "union_implemented",
             ["type"],
         ),
-        builder.let("__mk", must_ok(builder, builder.call_method(builder.use("ui_f"), "get", builder.string("make")))),
+        builder.let(
+            "__make",
+            must_ok(builder, builder.call_method(builder.use("union_implemented_f"), "get", builder.string("make"))),
+        ),
         *const_argument(
-            builder, "themodel-llvm", builder.use("__mk"), ("keyed", "wrapper"), "ui_make", "make", _ff(builder)
+            builder,
+            "themodel-llvm",
+            builder.use("__make"),
+            ("keyed", "wrapper"),
+            "union_implemented_make",
+            "make",
+            _host_fail(builder),
         ),
         # the union's type replaces its declared view (an owned union over it when a payload drops)
-        builder.call_method(_gmap(builder, g, "types"), "put", builder.tuple(hid, builder.use("ui_type"))),
+        builder.call_method(
+            _graph_map(builder, graph, "types"), "put", builder.tuple(handle_id, builder.use("union_implemented_type"))
+        ),
         builder.foreach(
-            builder.call_method_no_argument(h, "variants"),
-            "__v",
+            builder.call_method_no_argument(handle, "variants"),
+            "__variant",
             builder.sequence(
-                builder.let("__vk", _key(builder, builder.call_method_no_argument(builder.use("__v"), "id"))),
-                builder.call_method(
-                    _gmap(builder, g, "unions"), "put", builder.tuple(builder.use("__vk"), builder.use("ui_type"))
+                builder.let(
+                    "__variant_key", _key(builder, builder.call_method_no_argument(builder.use("__variant"), "id"))
                 ),
                 builder.call_method(
-                    _gmap(builder, g, "ctors"),
+                    _graph_map(builder, graph, "unions"),
+                    "put",
+                    builder.tuple(builder.use("__variant_key"), builder.use("union_implemented_type")),
+                ),
+                builder.call_method(
+                    _graph_map(builder, graph, "constructors"),
                     "put",
                     builder.tuple(
-                        builder.use("__vk"),
+                        builder.use("__variant_key"),
                         builder.call_method(
-                            builder.use("ui_make"),
+                            builder.use("union_implemented_make"),
                             "get",
-                            _key(builder, builder.call_method_no_argument(builder.use("__v"), "name")),
+                            _key(builder, builder.call_method_no_argument(builder.use("__variant"), "name")),
                         ),
                     ),
                 ),
@@ -796,45 +871,52 @@ def _implement(builder, top):
         ),
     ]
     # the box defined over the final type (its drop drops the value as that type), its constructor kept for `box`
-    box_impl = [
+    box_implementation = [
         builder.let(
-            "__bn",
+            "__box_constructor",
             host_call_record(
                 builder,
                 "box_define",
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
-                entry("decl", builder.call_method(_gmap(builder, g, "boxes"), "get", hid)),
-                entry("elem", builder.call_method(g, "type", h)),
+                entry("decl", builder.call_method(_graph_map(builder, graph, "boxes"), "get", handle_id)),
+                entry("elem", builder.call_method(graph, "type", handle)),
             ),
         ),
-        builder.call_method(_gmap(builder, g, "box_news"), "put", builder.tuple(hid, builder.use("__bn"))),
+        builder.call_method(
+            _graph_map(builder, graph, "box_constructors"),
+            "put",
+            builder.tuple(handle_id, builder.use("__box_constructor")),
+        ),
     ]
     set_function(
         builder,
         top,
         "themodel_llvm",
         "implement",
-        _handle_arg_t(builder),
+        _handle_argument_type(builder),
         builder.tuple(),
         builder.sequence(
             builder.if_only(
-                builder.call_method(_gmap(builder, g, "done"), "has", hid), return_method(builder, builder.tuple())
+                builder.call_method(_graph_map(builder, graph, "done"), "has", handle_id),
+                return_method(builder, builder.tuple()),
             ),
             builder.if_only(
-                builder.call_method(_gmap(builder, g, "busy"), "has", hid),
+                builder.call_method(_graph_map(builder, graph, "busy"), "has", handle_id),
                 builder.sequence(
-                    builder.let("__b", host_call_record(builder, "box_of", *_handle_args(builder, g, h))),
+                    builder.let(
+                        "__box", host_call_record(builder, "box_of", *_handle_arguments(builder, graph, handle))
+                    ),
                     return_method(builder, builder.tuple()),
                 ),
             ),
-            builder.call_method(_gmap(builder, g, "busy"), "put", builder.tuple(hid, true_)),
+            builder.call_method(_graph_map(builder, graph, "busy"), "put", builder.tuple(handle_id, true_)),
             builder.match_of(
-                builder.call_method_no_argument(h, "kind"),
-                "__kd",
+                builder.call_method_no_argument(handle, "kind"),
+                "__kind_case",
                 None,
-                entry("struct", builder.sequence(*struct_impl)),
-                entry("union", builder.sequence(*union_impl)),
+                entry("struct", builder.sequence(*struct_implementation)),
+                entry("union", builder.sequence(*union_implementation)),
                 entry(
                     "undefined",
                     builder.module_builder.panic(
@@ -842,8 +924,11 @@ def _implement(builder, top):
                     ),
                 ),
             ),
-            builder.call_method(_gmap(builder, g, "done"), "put", builder.tuple(hid, true_)),
-            builder.if_only(builder.call_method(_gmap(builder, g, "boxes"), "has", hid), builder.sequence(*box_impl)),
+            builder.call_method(_graph_map(builder, graph, "done"), "put", builder.tuple(handle_id, true_)),
+            builder.if_only(
+                builder.call_method(_graph_map(builder, graph, "boxes"), "has", handle_id),
+                builder.sequence(*box_implementation),
+            ),
             builder.return_(builder.tuple()),
         ),
         fails=True,
@@ -853,16 +938,16 @@ def _implement(builder, top):
 
 def _build(builder, top):
     """`build(model)`: the graph (every type declared, then each implemented), a constant."""
-    g = builder.use("__g")
+    graph = builder.use("__graph")
     set_function(
         builder,
         top,
         "themodel_llvm",
         "build_h",
         builder.record(
-            entry("xx", tm.xx_type(builder)),
-            entry("loc", tm.loc_type(builder)),
-            entry("model", _tm(builder, "model", "type")),
+            entry("xx", target_mb.xx_type(builder)),
+            entry("loc", target_mb.loc_type(builder)),
+            entry("model", _themodel(builder, "model", "type")),
         ),
         object_type(builder, "graph"),
         builder.sequence(
@@ -871,25 +956,31 @@ def _build(builder, top):
                 builder.module_builder.panic(builder.string("themodel-llvm: the model is not finished")),
             ),
             # the byte vec strings and bytes are
-            builder.let("__u8", _lib(builder, "u8")),
+            builder.let("__u8", _llvm(builder, "u8")),
             *_macro(
                 builder,
                 "themodel-llvm",
                 builder.field(builder.use("vec"), "type"),
                 builder.lower(builder.use("__u8")),
-                "bv",
-                *_info_parts("vecinfo"),
+                "byte_vector",
+                *_information_parts("vecinfo"),
             ),
             builder.let(
-                "__g",
+                "__graph",
                 builder.call(
                     builder.lower(builder.field(builder.use("graph"), "new")),
                     builder.record(
                         entry("model", argument(builder, "model")),
-                        entry("bytes", _info_new(builder, "vecinfo", "bv")),
+                        entry("bytes", _information_new(builder, "vecinfo", "byte_vector")),
                         *[
-                            entry(n, builder.map_new(getattr(builder.module_builder, k)(), _lmb_t(builder, v)))
-                            for n, k, v in GRAPH_MAPS
+                            entry(
+                                map_name,
+                                builder.map_new(
+                                    getattr(builder.module_builder, key_type)(),
+                                    _lowered_builder_type(builder, value_type),
+                                ),
+                            )
+                            for map_name, key_type, value_type in GRAPH_MAPS
                         ],
                     ),
                 ),
@@ -897,23 +988,25 @@ def _build(builder, top):
             # pass 1: every declared type gets its declaration, so fields and payloads may name any of them
             builder.foreach(
                 builder.call_method_no_argument(argument(builder, "model"), "handles"),
-                "h",
+                "handle",
                 builder.sequence(
-                    builder.let("__hk", _key(builder, builder.call_method_no_argument(builder.use("h"), "id"))),
+                    builder.let(
+                        "__handle_key", _key(builder, builder.call_method_no_argument(builder.use("handle"), "id"))
+                    ),
                     builder.match_of(
-                        builder.call_method_no_argument(builder.use("h"), "kind"),
-                        "__k",
+                        builder.call_method_no_argument(builder.use("handle"), "kind"),
+                        "__kind_case",
                         None,
                         entry(
                             "struct",
                             builder.call_method(
-                                _gmap(builder, g, "types"),
+                                _graph_map(builder, graph, "types"),
                                 "put",
                                 builder.tuple(
-                                    builder.use("__hk"),
+                                    builder.use("__handle_key"),
                                     builder.call(
-                                        _lib(builder, "h_record_declare"),
-                                        builder.call_method_no_argument(builder.use("h"), "name"),
+                                        _llvm(builder, "h_record_declare"),
+                                        builder.call_method_no_argument(builder.use("handle"), "name"),
                                     ),
                                 ),
                             ),
@@ -921,19 +1014,19 @@ def _build(builder, top):
                         entry(
                             "union",
                             builder.sequence(
-                                builder.let("__cells", builder.list_new(builder.module_builder.types_expr())),
+                                builder.let("__variant_names", builder.list_new(builder.module_builder.types_expr())),
                                 builder.foreach(
-                                    builder.call_method_no_argument(builder.use("h"), "variants"),
-                                    "__v",
+                                    builder.call_method_no_argument(builder.use("handle"), "variants"),
+                                    "__variant",
                                     builder.push(
-                                        builder.use("__cells"),
+                                        builder.use("__variant_names"),
                                         _key_stage(
-                                            builder, builder.call_method_no_argument(builder.use("__v"), "name")
+                                            builder, builder.call_method_no_argument(builder.use("__variant"), "name")
                                         ),
                                     ),
                                 ),
                                 builder.let(
-                                    "__ncv",
+                                    "__names_code_value",
                                     must_ok(
                                         builder,
                                         const_eval_in(
@@ -944,7 +1037,7 @@ def _build(builder, top):
                                                 builder.eval_builtin("expr_tuple"),
                                                 builder.record(
                                                     entry("loc", loc(builder)),
-                                                    entry("elements", builder.use("__cells")),
+                                                    entry("elements", builder.use("__variant_names")),
                                                 ),
                                             ),
                                         ),
@@ -954,14 +1047,14 @@ def _build(builder, top):
                                     builder,
                                     "themodel-llvm",
                                     builder.field(builder.use("union"), "declare"),
-                                    graft(builder, builder.use("__ncv")),
-                                    "ud",
+                                    graft(builder, builder.use("__names_code_value")),
+                                    "union_declared",
                                     ["raw"],
                                 ),
                                 builder.call_method(
-                                    _gmap(builder, g, "types"),
+                                    _graph_map(builder, graph, "types"),
                                     "put",
-                                    builder.tuple(builder.use("__hk"), builder.use("ud_raw")),
+                                    builder.tuple(builder.use("__handle_key"), builder.use("union_declared_raw")),
                                 ),
                             ),
                         ),
@@ -970,7 +1063,7 @@ def _build(builder, top):
                             builder.module_builder.panic(
                                 builder.concatenate(
                                     builder.string("themodel-llvm: type "),
-                                    builder.call_method_no_argument(builder.use("h"), "name"),
+                                    builder.call_method_no_argument(builder.use("handle"), "name"),
                                     builder.string(" is not defined"),
                                 )
                             ),
@@ -981,10 +1074,13 @@ def _build(builder, top):
             # pass 2: each type implemented after the types it holds by value
             builder.foreach(
                 builder.call_method_no_argument(argument(builder, "model"), "handles"),
-                "h",
-                builder.let("__i", host_call_record(builder, "implement", *_handle_args(builder, g, builder.use("h")))),
+                "handle",
+                builder.let(
+                    "__implemented",
+                    host_call_record(builder, "implement", *_handle_arguments(builder, graph, builder.use("handle"))),
+                ),
             ),
-            builder.return_(g),
+            builder.return_(graph),
         ),
         fails=True,
         declare=False,
@@ -1000,11 +1096,11 @@ def _build(builder, top):
                 builder,
                 "themodel_llvm.build",
                 argument(builder, "argument"),
-                ("obj", builder.lower(_tm(builder, "model", "type"))),
-                "__m",
+                ("obj", builder.lower(_themodel(builder, "model", "type"))),
+                "__model",
             ),
             builder.let(
-                "__gr",
+                "__built_graph",
                 unwrap_method(
                     builder,
                     host_call_record(
@@ -1012,7 +1108,7 @@ def _build(builder, top):
                         "build_h",
                         entry("xx", xx(builder)),
                         entry("loc", loc(builder)),
-                        entry("model", builder.use("__m")),
+                        entry("model", builder.use("__model")),
                     ),
                     builder.module_builder.types_code_value(),
                 ),
@@ -1023,7 +1119,10 @@ def _build(builder, top):
                     unwrap_code_value_method(
                         builder,
                         const_eval_in(
-                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("__gr")))
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            builder.stage(builder.lower(builder.use("__built_graph"))),
                         ),
                     ),
                 )
@@ -1033,10 +1132,10 @@ def _build(builder, top):
 
 
 def _box(builder, top):
-    """`box((g, handle, value))`: `value` moved into a fresh box of the type (its box's `new`: box-llvm.atz), owned; a
-    type that is not boxed is a compile error."""
+    """`box((graph, handle, value))`: `value` moved into a fresh box of the type (its box's `new`: box-llvm.atz), owned;
+    a type that is not boxed is a compile error."""
     label = "themodel_llvm.box"
-    g = builder.use("__g")
+    graph = builder.use("__graph")
     const_function(
         builder,
         top,
@@ -1044,29 +1143,31 @@ def _box(builder, top):
         label,
         body(
             builder,
-            *tm.tuple_elements(
-                builder, label + ": the argument is (graph, handle, value)", argument(builder, "argument"), "__t", 3
+            *target_mb.tuple_elements(
+                builder, label + ": the argument is (graph, handle, value)", argument(builder, "argument"), "__tuple", 3
             ),
             *const_argument(
                 builder,
                 label,
-                builder.call_method(builder.use("__t"), "get", builder.int_of(0)),
+                builder.call_method(builder.use("__tuple"), "get", builder.int_of(0)),
                 ("obj", lowered_object_type(builder, "graph")),
-                "__g",
+                "__graph",
                 "graph",
             ),
             *const_argument(
                 builder,
                 label,
-                builder.call_method(builder.use("__t"), "get", builder.int_of(1)),
-                ("obj", builder.lower(_tm(builder, "handle", "type"))),
-                "__h",
+                builder.call_method(builder.use("__tuple"), "get", builder.int_of(1)),
+                ("obj", builder.lower(_themodel(builder, "handle", "type"))),
+                "__handle",
                 "handle",
             ),
-            builder.let("__v", builder.call_method(builder.use("__t"), "get", builder.int_of(2))),
-            builder.let("__hk", _key(builder, builder.call_method_no_argument(builder.use("__h"), "id"))),
+            builder.let("__value", builder.call_method(builder.use("__tuple"), "get", builder.int_of(2))),
+            builder.let("__handle_key", _key(builder, builder.call_method_no_argument(builder.use("__handle"), "id"))),
             builder.if_only(
-                builder.not_(builder.call_method(_gmap(builder, g, "boxes"), "has", builder.use("__hk"))),
+                builder.not_(
+                    builder.call_method(_graph_map(builder, graph, "boxes"), "has", builder.use("__handle_key"))
+                ),
                 return_method(
                     builder,
                     error_code_value(
@@ -1074,19 +1175,24 @@ def _box(builder, top):
                         loc(builder),
                         builder.concatenate(
                             builder.string(label + ": the type "),
-                            builder.call_method_no_argument(builder.use("__h"), "name"),
+                            builder.call_method_no_argument(builder.use("__handle"), "name"),
                             builder.string(" is held by value, not boxed (it does not hold itself)"),
                         ),
                     ),
                 ),
             ),
-            builder.let("__nw", builder.call_method(_gmap(builder, g, "box_news"), "get", builder.use("__hk"))),
+            builder.let(
+                "__box_new",
+                builder.call_method(_graph_map(builder, graph, "box_constructors"), "get", builder.use("__handle_key")),
+            ),
             builder.return_(
                 const_eval_in(
                     builder,
                     xx(builder),
                     loc(builder),
-                    builder.stage(builder.call(builder.lower(builder.use("__nw")), graft(builder, builder.use("__v")))),
+                    builder.stage(
+                        builder.call(builder.lower(builder.use("__box_new")), graft(builder, builder.use("__value")))
+                    ),
                 )
             ),
         ),
@@ -1094,7 +1200,7 @@ def _box(builder, top):
 
 
 def _make(builder, top):
-    """`make((g, variant, payload))`: the variant's constructor called over the payload, typed by its union."""
+    """`make((graph, variant, payload))`: the variant's constructor called over the payload, typed by its union."""
     label = "themodel_llvm.make"
     const_function(
         builder,
@@ -1103,28 +1209,36 @@ def _make(builder, top):
         label,
         body(
             builder,
-            *tm.tuple_elements(
-                builder, label + ": the argument is (graph, variant, payload)", argument(builder, "argument"), "__t", 3
+            *target_mb.tuple_elements(
+                builder,
+                label + ": the argument is (graph, variant, payload)",
+                argument(builder, "argument"),
+                "__tuple",
+                3,
             ),
             *const_argument(
                 builder,
                 label,
-                builder.call_method(builder.use("__t"), "get", builder.int_of(0)),
+                builder.call_method(builder.use("__tuple"), "get", builder.int_of(0)),
                 ("obj", lowered_object_type(builder, "graph")),
-                "__g",
+                "__graph",
                 "graph",
             ),
             *const_argument(
                 builder,
                 label,
-                builder.call_method(builder.use("__t"), "get", builder.int_of(1)),
-                ("obj", builder.lower(_tm(builder, "variant", "type"))),
-                "__v",
+                builder.call_method(builder.use("__tuple"), "get", builder.int_of(1)),
+                ("obj", builder.lower(_themodel(builder, "variant", "type"))),
+                "__variant",
                 "variant",
             ),
-            builder.let("__p", builder.call_method(builder.use("__t"), "get", builder.int_of(2))),
-            builder.let("__ctor", builder.call_method(builder.use("__g"), "ctor", builder.use("__v"))),
-            builder.let("__ut", builder.call_method(builder.use("__g"), "union_of", builder.use("__v"))),
+            builder.let("__payload", builder.call_method(builder.use("__tuple"), "get", builder.int_of(2))),
+            builder.let(
+                "__constructor", builder.call_method(builder.use("__graph"), "constructor", builder.use("__variant"))
+            ),
+            builder.let(
+                "__union_type", builder.call_method(builder.use("__graph"), "union_of", builder.use("__variant"))
+            ),
             builder.return_(
                 const_eval_in(
                     builder,
@@ -1132,8 +1246,10 @@ def _make(builder, top):
                     loc(builder),
                     builder.stage(
                         builder.module_builder.as_(
-                            builder.call(builder.lower(builder.use("__ctor")), graft(builder, builder.use("__p"))),
-                            builder.lower(builder.use("__ut")),
+                            builder.call(
+                                builder.lower(builder.use("__constructor")), graft(builder, builder.use("__payload"))
+                            ),
+                            builder.lower(builder.use("__union_type")),
                         )
                     ),
                 )
@@ -1144,28 +1260,28 @@ def _make(builder, top):
 
 def module(builder):
     top = []
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
-    top.append(builder.let("lib", builder.import_local("llvm", LLVM_FILE)))
-    for name, file_ in LIBS:
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("llvm", builder.import_local("llvm", LLVM_FILE)))
+    for name, file_ in LIBRARIES:
         top.append(builder.let(name, builder.import_local(name, file_)))
     # the boxes: box-llvm.atz's declared boxes (the failing host functions' results are unwrapped here as the module's
     # own are)
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
-    top.append(builder.let("bdecl_t", builder.field(builder.use("box"), "bdecl", "type")))
+    top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "bdecl", "type")))
     for name in ["declare", "define"]:
         top.append(builder.let("box_" + name, builder.field(builder.use("box"), "h_" + name)))
-    tm.fails_imported(builder, "box_declare", builder.use("bdecl_t"))
-    tm.fails_imported(builder, "box_define", builder.module_builder.eval_value())
-    gen.typeof_fn(builder, top, "themodel_llvm")
+    target_mb.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))
+    target_mb.fails_imported(builder, "box_define", builder.module_builder.eval_value())
+    gen.typeof_function(builder, top, "themodel_llvm")
     top.append(builder.let("d", builder.define()))
     top.append(builder.option_type_let())
-    _infos(builder, top)
-    _graph_obj(builder, top)
+    _collection_information_objects(builder, top)
+    _graph_object(builder, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     for name in FUNCTIONS:
         top.append(builder.let(name + "_b", builder.define_function(builder.use("d"), "themodel_llvm." + name)))
         top.append(builder.let(name, builder.field(builder.use(name + "_b"), "func")))
-    _ref_fns(builder, top)
+    _ref_functions(builder, top)
     _build(builder, top)
     _box(builder, top)
     _make(builder, top)
@@ -1179,8 +1295,14 @@ def module(builder):
                 entry("box", builder.field(builder.use("box_b"), "func")),
                 entry("make", builder.field(builder.use("make_b"), "func")),
                 entry("typeof", builder.field(builder.use("typeof_b"), "func")),
-                *[entry(n, builder.use(n)) for n in ["type_of", "list_of", "option_of", "option_of_type", "map_of"]],
-                *[entry(obj, builder.record(entry("type", object_type(builder, obj)))) for obj in INFOS],
+                *[
+                    entry(name, builder.use(name))
+                    for name in ["type_of", "list_of", "option_of", "option_of_type", "map_of"]
+                ],
+                *[
+                    entry(object_name, builder.record(entry("type", object_type(builder, object_name))))
+                    for object_name in COLLECTION_INFORMATION_OBJECTS
+                ],
             )
         )
     )

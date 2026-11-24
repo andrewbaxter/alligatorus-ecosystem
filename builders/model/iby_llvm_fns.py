@@ -8,14 +8,14 @@ inarybay_llvm.py).
 
 A function's body is a snippet (staged llvm code the generator evaluates in the generated reader's or writer's
 context, with the argument record's fields bound under their names in a scope nested in its own:
-inarybay_llvm_nodes `_fn_lets`), so it inlines where the generated code calls it and throws the codec's `custom`
+inarybay_llvm_nodes `_function_lets`), so it inlines where the generated code calls it and throws the codec's `custom`
 error (`llvm.throw` of `ibl.error.type`) straight out of the enclosing generated function. `LlvmFns` collects the
 declarations (the `fn_<name>` bodies and the C strings of the failure details); `names` maps the names the schemas
 use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snippet helpers: `U(name)` a setup module
-binding (one lowering: the body is staged at the module), `T(prim)` the llvm type `t_<prim>`, `n(x, prim)` a typed
-literal, `arg(field)` an argument record field (a scope use of its binding: the value, not its code again),
-`wrap(x, prim)` an int conversion, `valued(label, *stmts)` a block yielding its last element, `throw(detail)` the
-custom error at the node's position (`ctx`)."""
+binding (one lowering: the body is staged at the module), `T(primitive)` the llvm type `t_<primitive>`, `n(value,
+primitive)` a typed literal, `arg(field)` an argument record field (a scope use of its binding: the value, not its code
+again), `wrap(value, primitive)` an int conversion, `valued(label, *statements)` a block yielding its last element,
+`throw(detail)` the custom error at the node's position (`ctx`)."""
 
 from ..eco_mb import entry
 from .iby_snip import up
@@ -31,9 +31,9 @@ COMPUTE = ["ctx", "context"]
 
 
 class LlvmFns:
-    def __init__(self, builder, qual):
+    def __init__(self, builder, qualifier):
         self.builder = builder
-        self.qual = qual
+        self.qual = qualifier
         self.decls = []
         self.names = {}
         self._details = {}
@@ -44,11 +44,11 @@ class LlvmFns:
         """In a body: the module binding `name` (a body is staged inside the setup function: two lowerings)."""
         return up(self.builder, self.builder.use(name))
 
-    def T(self, prim):
-        return self.U("t_" + prim)
+    def T(self, primitive):
+        return self.U("t_" + primitive)
 
-    def n(self, x, prim):
-        return self.builder.module_builder.as_(self.builder.number(x), self.T(prim))
+    def n(self, value, primitive):
+        return self.builder.module_builder.as_(self.builder.number(value), self.T(primitive))
 
     def true(self):
         return self.builder.module_builder.as_(self.builder.boolean(True), self.T("i1"))
@@ -58,11 +58,11 @@ class LlvmFns:
 
     def arg(self, field):
         """In a body: the field of the argument record, bound under its name in the generator's nested scope where the
-        body is evaluated (inarybay_llvm_nodes `_fn_lets`): a plain scope use."""
+        body is evaluated (inarybay_llvm_nodes `_function_lets`): a plain scope use."""
         return self.builder.use(field)
 
-    def wrap(self, x, prim):
-        return self.builder.call(self.builder.field(x, "wrap"), self.T(prim))
+    def wrap(self, value, primitive):
+        return self.builder.call(self.builder.field(value, "wrap"), self.T(primitive))
 
     def new_bytes(self):
         """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
@@ -87,17 +87,17 @@ class LlvmFns:
             builder.call(builder.field(self.arg("ctors"), union, variant), payload), self.model_type(union)
         )
 
-    def valued(self, label, *stmts):
+    def valued(self, label, *statements):
         builder = self.builder
         return builder.module_builder.labeled(
-            label, builder.sequence(*stmts[:-1], builder.module_builder.return_to(label, stmts[-1]))
+            label, builder.sequence(*statements[:-1], builder.module_builder.return_to(label, statements[-1]))
         )
 
     def loop(self):
         """The llvm infinite loop value (a `foreach` over it runs until a labeled return leaves it)."""
         return up(self.builder, self.builder.field(self.builder.use("llvm"), "loop"))
 
-    def while_(self, label, cond, *stmts):
+    def while_(self, label, condition, *statements):
         builder = self.builder
         return builder.module_builder.labeled(
             label,
@@ -105,16 +105,16 @@ class LlvmFns:
                 self.loop(),
                 "_",
                 builder.sequence(
-                    builder.if_only(builder.not_(cond), builder.module_builder.return_label(label)), *stmts
+                    builder.if_only(builder.not_(condition), builder.module_builder.return_label(label)), *statements
                 ),
             ),
         )
 
-    def and_(self, x, y):
-        return self.builder.if_else(x, y, self.false())
+    def and_(self, first, second):
+        return self.builder.if_else(first, second, self.false())
 
-    def or_(self, x, y):
-        return self.builder.if_else(x, self.true(), y)
+    def or_(self, first, second):
+        return self.builder.if_else(first, self.true(), second)
 
     def throw(self, detail):
         """The codec's `custom` error with the detail text, at the node and offset of the function's `ctx`."""
@@ -135,7 +135,7 @@ class LlvmFns:
             builder.call(self.U(self._details[detail]), builder.tuple()), builder.number(0)
         )
         payload = builder.module_builder.as_(builder.record(entry("detail", text)), self.U("ekp_custom"))
-        err = builder.module_builder.as_(
+        error = builder.module_builder.as_(
             builder.record(
                 entry("kind", builder.call(self.U("ek_custom"), payload)),
                 entry("node", builder.field(self.arg("ctx"), "node")),
@@ -143,7 +143,7 @@ class LlvmFns:
             ),
             self.U("err_t"),
         )
-        return builder.call(up(builder, builder.field(builder.use("llvm"), "throw")), err)
+        return builder.call(up(builder, builder.field(builder.use("llvm"), "throw")), error)
 
     # --- module level ---
 
@@ -151,8 +151,9 @@ class LlvmFns:
         """The function `name`: a staged body (a constant `types.expr`, a host value the schema holds like the dynamic
         layer's function values) whose result is the snippet `expr` (a statement for a function yielding nothing)
         over the argument record's `fields`, read by `arg` as plain names: the generator binds them in a nested scope
-        and evaluates the body there (inarybay_llvm_nodes `node_fn`). The body is staged where the schema uses it
+        and evaluates the body there (inarybay_llvm_nodes `node_function`). The body is staged where the schema uses it
         (inside the setup function: a module-level constant lowered in would resolve the names at the module).
         Module references in it (`U`) are two lowerings. The value is the constant expression a `stage` in a constant
-        function's body yields (the schema's `value` fields hold host values; `node_fn` casts it to `types.expr`)."""
+        function's body yields (the schema's `value` fields hold host values; `node_function` casts it to `types.expr`).
+        """
         self.names[name] = self.builder.stage(expr)

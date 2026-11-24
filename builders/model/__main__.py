@@ -9,7 +9,7 @@ from ..att_files import main
 from ..registry import builds_of, file_of
 from .iby_llvm_cases import SUITES
 
-DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "model"
+TESTS_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "model"
 
 
 def test_files():
@@ -25,4 +25,4 @@ def test_files():
     return out
 
 
-main("builders.model", DIR, test_files(), [suite.prefix + "*.att" for suite in SUITES])
+main("builders.model", TESTS_DIRECTORY, test_files(), [suite.prefix + "*.att" for suite in SUITES])
