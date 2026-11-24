@@ -29,7 +29,7 @@ from . import tagged
 from ..core import elem_view, errs, values
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
-from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_impl
+from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_implementation
 from ..eco_mb import entry
 from ..target_mb import (
     bind_value_aspects,
@@ -359,7 +359,7 @@ def _objects(builder, statements):
     shape = _shape()
     base_fields = [entry(field_name, eval_type(builder)) for field_name in BASE_TYPES] + [
         entry("drops", bool_type(builder)),
-        entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+        entry("floor", builder.field(builder.use("destructor"), "floor_type")),
         entry("slots", builder.list_type(eval_type(builder))),
         entry("element_pooled", _spool_type(builder)),
     ]
@@ -552,7 +552,7 @@ def _objects(builder, statements):
             *[entry(field_name, inner_field(builder, field_name)) for field_name in BASE],
         )
     )
-    levels_impl(builder, statements, "option_type_object")
+    levels_implementation(builder, statements, "option_type_object")
     statements.append(
         builder.implement_interface(
             builder.use("option_type_object"),

@@ -55,17 +55,19 @@ def declare(library):
                                 builder.module_builder.return_label("field_iteration"),
                             ),
                             library.if_(
-                                library.not_(library.cv("first")), library.m(builder.use("tokens"), "s", library.s(","))
+                                library.not_(library.cell_value("first")),
+                                library.m(builder.use("tokens"), "s", library.s(",")),
                             ),
-                            library.cset("first", library.false()),
+                            library.cell_set("first", library.false()),
                             library.m(builder.use("tokens"), "id", library.g(builder.use("field"), "id")),
                             library.m(builder.use("tokens"), "s", library.s("integer primary key")),
                             builder.module_builder.return_label("field_iteration"),
                         ),
                         library.if_(
-                            library.not_(library.cv("first")), library.m(builder.use("tokens"), "s", library.s(","))
+                            library.not_(library.cell_value("first")),
+                            library.m(builder.use("tokens"), "s", library.s(",")),
                         ),
-                        library.cset("first", library.false()),
+                        library.cell_set("first", library.false()),
                         library.m(builder.use("tokens"), "id", library.g(builder.use("field"), "id")),
                         library.m(
                             builder.use("tokens"),
@@ -133,9 +135,10 @@ def declare(library):
                             ),
                         ),
                         library.if_(
-                            library.not_(library.cv("first")), library.m(builder.use("tokens"), "s", library.s(","))
+                            library.not_(library.cell_value("first")),
+                            library.m(builder.use("tokens"), "s", library.s(",")),
                         ),
-                        library.cset("first", library.false()),
+                        library.cell_set("first", library.false()),
                         builder.match_of(
                             library.g(builder.use("constraint"), "type"),
                             "constraint_type",
@@ -1096,7 +1099,7 @@ def declare(library):
                     library.new_list("str", library.cat("Migration to ", library.to_s(builder.use("version_number")))),
                 ),
                 builder.match_of(
-                    library.cv("previous_version_number"),
+                    library.cell_value("previous_version_number"),
                     "previous_number",
                     builder.sequence(),
                     (
@@ -1149,7 +1152,7 @@ def declare(library):
                 builder.let(
                     "previous_nodes",
                     library.match(
-                        library.cv("previous_version"),
+                        library.cell_value("previous_version"),
                         "previous",
                         [
                             (
@@ -1174,8 +1177,8 @@ def declare(library):
                         entry("statements", library.g(builder.use("state"), "statements")),
                     ),
                 ),
-                library.cset("previous_version", library.some("version", builder.use("version"))),
-                library.cset("previous_version_number", library.some("long", builder.use("version_number"))),
+                library.cell_set("previous_version", library.some("version", builder.use("version"))),
+                library.cell_set("previous_version_number", library.some("long", builder.use("version_number"))),
             ),
             library.if_(
                 library.lt(library.int_(0), library.len_(library.g(builder.use("errs"), "messages"))),

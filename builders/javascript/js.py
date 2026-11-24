@@ -8495,7 +8495,7 @@ def module(builder):
             builder.entry("funcs", builder.list_type(object_type(builder, "js_function"))),
             builder.entry("statements", object_type(builder, "js_text")),
             builder.entry("exports", builder.list_type(string_type(builder))),
-            builder.entry("frames", builder.field(builder.use("srcmap"), "table_t")),
+            builder.entry("frames", builder.field(builder.use("srcmap"), "table_type")),
             builder.entry("labels", builder.list_type(object_type(builder, "js_label"))),
             builder.entry("uses", builder.list_type(object_type(builder, "js_dependency_use"))),
         ),

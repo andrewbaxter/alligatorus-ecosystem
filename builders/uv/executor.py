@@ -2702,7 +2702,7 @@ def module(builder):
                 builder.call(
                     builder.field(use("lifetimes"), "call_of"),
                     builder.record(
-                        entry("dep", use("executor_" + name)),
+                        entry("dependency", use("executor_" + name)),
                         entry(
                             "parameters",
                             builder.tuple(

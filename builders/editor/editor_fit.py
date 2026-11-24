@@ -163,7 +163,7 @@ def module(builder):
                         builder.let(
                             "step_distance",
                             math_call(
-                                "m_hypot",
+                                "math_hypot",
                                 kit.subtract(
                                     element_field(use("track"), "x", use("j")),
                                     element_field(use("track"), "x", use("previous_index")),
@@ -230,7 +230,7 @@ def module(builder):
                     builder.let(
                         "step_distance",
                         math_call(
-                            "m_hypot",
+                            "math_hypot",
                             kit.subtract(
                                 element_field(use("track"), "x", use("j")),
                                 element_field(use("track"), "x", use("previous_index")),
@@ -286,7 +286,7 @@ def module(builder):
                     builder.let(
                         "weight",
                         math_call(
-                            "m_exp",
+                            "math_exp",
                             kit.multiply(kit.multiply(use("normalized"), use("normalized")), builder.number(-0.5)),
                         ),
                     ),
@@ -369,7 +369,7 @@ def module(builder):
                 builder.let("start_y", scratch("smoothed_y", use("start_index"))),
                 builder.let("chord_x", kit.subtract(scratch("smoothed_x", use("end_index")), use("start_x"))),
                 builder.let("chord_y", kit.subtract(scratch("smoothed_y", use("end_index")), use("start_y"))),
-                builder.let("chord_length", math_call("m_hypot", use("chord_x"), use("chord_y"))),
+                builder.let("chord_length", math_call("math_hypot", use("chord_x"), use("chord_y"))),
                 builder.let("best", f64(0)),
                 builder.let("best_index", kit.add(use("start_index"), builder.number(1))),
                 kit.for_(
@@ -392,7 +392,7 @@ def module(builder):
                                 ),
                                 use("chord_length"),
                             ),
-                            math_call("m_hypot", use("offset_x"), use("offset_y")),
+                            math_call("math_hypot", use("offset_x"), use("offset_y")),
                         ),
                     ),
                     kit.if_(

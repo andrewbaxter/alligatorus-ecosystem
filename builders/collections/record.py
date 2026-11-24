@@ -42,7 +42,7 @@ from ..memory.destructor import (
     refuse_borrow_part,
     floor_none,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
 )
 from ..core import values
 from ..memory import destructor, lifetimes
@@ -224,7 +224,7 @@ def record_handle(builder, statements, description):
     fields = [
         entry("record_fields", builder.list_type(object_type(builder, "record_field"))),
         entry("size", builder.module_builder.types_int()),
-        entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+        entry("floor", builder.field(builder.use("destructor"), "floor_type")),
         entry("layout", eval_type(builder)),
         entry("layout_pointer", eval_type(builder)),
     ]
@@ -290,7 +290,7 @@ def record_handle(builder, statements, description):
         field=field_body,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "record_handle")
+    levels_implementation(builder, statements, "record_handle")
 
 
 def codes_sequence(builder, codes):
@@ -1092,7 +1092,7 @@ def fields_parts(builder, label, type_map, fail):
                             builder.record(
                                 entry("xx", xx(builder)),
                                 entry("loc", loc(builder)),
-                                entry("acc", builder.field(builder.use("floor_cell"), "value")),
+                                entry("accumulated", builder.field(builder.use("floor_cell"), "value")),
                                 entry("type", builder.use("field_type")),
                             ),
                         ),
@@ -1245,7 +1245,7 @@ def _owned_result(builder, destroy, take):
         builder.let(
             "__owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
                 builder.record(
                     entry("under", builder.use("record_handle_type")),
                     entry("destroy", destroy),

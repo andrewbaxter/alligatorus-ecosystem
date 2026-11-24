@@ -23,7 +23,7 @@ from ..memory.destructor import (
     floor_join,
     floor_none,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
     refuse_borrow_part,
 )
 from ..target_mb import (
@@ -395,7 +395,7 @@ def _setup(builder, out, target):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -438,7 +438,7 @@ def _idmap_handle_type(builder, statements):
         entry(
             field_name,
             (
-                builder.field(builder.use("destructor"), "floor_t")
+                builder.field(builder.use("destructor"), "floor_type")
                 if field_name == "floor"
                 else builder.module_builder.eval_value() if field_name.startswith("method_") else eval_type(builder)
             ),
@@ -475,7 +475,7 @@ def _idmap_handle_type(builder, statements):
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(builder, statements, "idmap_handle")
+    levels_implementation(builder, statements, "idmap_handle")
 
     def dependency(kind):
         return builder.lower(builder.use("method_" + kind))

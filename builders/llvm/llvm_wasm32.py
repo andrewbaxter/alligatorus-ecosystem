@@ -56,7 +56,7 @@ def module(builder):
                 lowered("meta", "map"),
                 builder.map_new(
                     string_type(builder),
-                    lowered("meta", "value_t"),
+                    lowered("meta", "value_type"),
                     entry("module", builder.call(lowered("meta", "str"), argument(builder, "module"))),
                     entry("name", builder.call(lowered("meta", "str"), argument(builder, "name"))),
                 ),

@@ -115,7 +115,8 @@ def module(builder, error_variant=None):
     # the options of the hooks' optional arguments: a text, any handle (a callback interface's is one)
     top.append(
         builder.let(
-            "option_bytes", builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_t"))
+            "option_bytes",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_type")),
         )
     )
     top.append(builder.let("any_handle", builder.call(builder.field(use("webidl"), "handle_any"), builder.tuple())))

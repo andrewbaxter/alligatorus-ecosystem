@@ -317,7 +317,7 @@ def lifetime_function_dependencies(builder, target, lifetimes, name, parameters,
             builder.call(
                 builder.field(lifetimes, "call_of"),
                 builder.record(
-                    builder.entry("dep", builder.use(name + "_dep")),
+                    builder.entry("dependency", builder.use(name + "_dep")),
                     builder.entry(
                         "parameters", builder.tuple(*[builder.use(type_name) for type_name in leveled_types])
                     ),

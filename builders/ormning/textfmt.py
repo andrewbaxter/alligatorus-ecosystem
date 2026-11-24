@@ -74,16 +74,16 @@ def declare(library):
                 "byte",
                 builder.let("code", byte_to_int(builder.use("byte"))),
                 library.ifel(
-                    library.cv("in_exponent"),
+                    library.cell_value("in_exponent"),
                     [
                         library.ifel(
                             library.eq(builder.use("code"), character_code("-")),
-                            [library.cset("exponent_negative", library.true())],
+                            [library.cell_set("exponent_negative", library.true())],
                             [
-                                library.cset(
+                                library.cell_set(
                                     "exponent",
                                     library.add(
-                                        module_builder.operator_mul(library.cv("exponent"), library.int_(10)),
+                                        module_builder.operator_mul(library.cell_value("exponent"), library.int_(10)),
                                         library.sub(builder.use("code"), character_code("0")),
                                     ),
                                 )
@@ -93,21 +93,22 @@ def declare(library):
                     [
                         library.ifel(
                             library.eq(builder.use("code"), character_code("-")),
-                            [library.cset("negative", library.true())],
+                            [library.cell_set("negative", library.true())],
                             [
                                 library.ifel(
                                     library.eq(builder.use("code"), character_code(".")),
-                                    [library.cset("seen_point", library.true())],
+                                    [library.cell_set("seen_point", library.true())],
                                     [
                                         library.ifel(
                                             library.eq(builder.use("code"), character_code("E")),
-                                            [library.cset("in_exponent", library.true())],
+                                            [library.cell_set("in_exponent", library.true())],
                                             [
                                                 library.push(builder.use("digit_bytes"), builder.use("byte")),
                                                 library.if_(
-                                                    library.not_(library.cv("seen_point")),
-                                                    library.cset(
-                                                        "before", library.add(library.cv("before"), library.int_(1))
+                                                    library.not_(library.cell_value("seen_point")),
+                                                    library.cell_set(
+                                                        "before",
+                                                        library.add(library.cell_value("before"), library.int_(1)),
                                                     ),
                                                 ),
                                             ],
@@ -122,9 +123,9 @@ def declare(library):
             builder.let(
                 "exponent_value",
                 library.cond(
-                    library.cv("exponent_negative"),
-                    library.sub(library.int_(0), library.cv("exponent")),
-                    library.cv("exponent"),
+                    library.cell_value("exponent_negative"),
+                    library.sub(library.int_(0), library.cell_value("exponent")),
+                    library.cell_value("exponent"),
                 ),
             ),
             # strip leading zeros (each moves the point left) and trailing zeros
@@ -134,19 +135,21 @@ def declare(library):
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.cv("start"), library.len_(builder.use("digit_bytes")))),
+                            library.not_(
+                                library.lt(library.cell_value("start"), library.len_(builder.use("digit_bytes")))
+                            ),
                             builder.module_builder.return_label("leading_zeros"),
                         ),
                         library.if_(
                             library.not_(
                                 library.eq(
-                                    byte_to_int(library.get(builder.use("digit_bytes"), library.cv("start"))),
+                                    byte_to_int(library.get(builder.use("digit_bytes"), library.cell_value("start"))),
                                     character_code("0"),
                                 )
                             ),
                             builder.module_builder.return_label("leading_zeros"),
                         ),
-                        library.cset("start", library.add(library.cv("start"), library.int_(1))),
+                        library.cell_set("start", library.add(library.cell_value("start"), library.int_(1))),
                     )
                 ),
             ),
@@ -156,7 +159,7 @@ def declare(library):
                 builder.module_builder.loop(
                     builder.sequence(
                         library.if_(
-                            library.not_(library.lt(library.cv("start"), library.cv("end"))),
+                            library.not_(library.lt(library.cell_value("start"), library.cell_value("end"))),
                             builder.module_builder.return_label("trailing_zeros"),
                         ),
                         library.if_(
@@ -164,7 +167,8 @@ def declare(library):
                                 library.eq(
                                     byte_to_int(
                                         library.get(
-                                            builder.use("digit_bytes"), library.sub(library.cv("end"), library.int_(1))
+                                            builder.use("digit_bytes"),
+                                            library.sub(library.cell_value("end"), library.int_(1)),
                                         )
                                     ),
                                     character_code("0"),
@@ -172,18 +176,18 @@ def declare(library):
                             ),
                             builder.module_builder.return_label("trailing_zeros"),
                         ),
-                        library.cset("end", library.sub(library.cv("end"), library.int_(1))),
+                        library.cell_set("end", library.sub(library.cell_value("end"), library.int_(1))),
                     )
                 ),
             ),
             builder.let("digits", builder.list_new(module_builder.types_byte())),
             library.range_(
-                library.sub(library.cv("end"), library.cv("start")),
+                library.sub(library.cell_value("end"), library.cell_value("start")),
                 "digit_index",
                 library.push(
                     builder.use("digits"),
                     library.get(
-                        builder.use("digit_bytes"), library.add(library.cv("start"), builder.use("digit_index"))
+                        builder.use("digit_bytes"), library.add(library.cell_value("start"), builder.use("digit_index"))
                     ),
                 ),
             ),
@@ -191,12 +195,13 @@ def declare(library):
                 library.mk(
                     "float_digits",
                     entry("special", library.s("")),
-                    entry("negative", library.cv("negative")),
+                    entry("negative", library.cell_value("negative")),
                     entry("digits", builder.use("digits")),
                     entry(
                         "point",
                         library.add(
-                            library.sub(library.cv("before"), library.cv("start")), builder.use("exponent_value")
+                            library.sub(library.cell_value("before"), library.cell_value("start")),
+                            builder.use("exponent_value"),
                         ),
                     ),
                 )

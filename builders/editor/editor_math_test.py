@@ -10,24 +10,24 @@ from . import wasi_test, editor_mem
 MATH_CASES = [
     (function, arguments, getattr(math, python_function)(*arguments))
     for function, python_function, arguments in [
-        ("m_exp", "exp", [1.0]),
-        ("m_exp", "exp", [-3.25]),
-        ("m_exp", "exp", [700.5]),
-        ("m_exp", "exp", [-740.0]),
-        ("m_log", "log", [10.0]),
-        ("m_log", "log", [1e-300]),
-        ("m_log", "log", [0.7]),
-        ("m_sin", "sin", [0.5]),
-        ("m_sin", "sin", [3.0]),
-        ("m_sin", "sin", [-100.25]),
-        ("m_cos", "cos", [0.5]),
-        ("m_cos", "cos", [-2.0]),
-        ("m_cos", "cos", [1000.0]),
-        ("m_atan2", "atan2", [1.0, 2.0]),
-        ("m_atan2", "atan2", [-3.0, -0.5]),
-        ("m_atan2", "atan2", [0.3, -1.0]),
-        ("m_atan2", "atan2", [5.0, 1.0]),
-        ("m_pow", "pow", [2.5, 3.5]),
+        ("math_exp", "exp", [1.0]),
+        ("math_exp", "exp", [-3.25]),
+        ("math_exp", "exp", [700.5]),
+        ("math_exp", "exp", [-740.0]),
+        ("math_log", "log", [10.0]),
+        ("math_log", "log", [1e-300]),
+        ("math_log", "log", [0.7]),
+        ("math_sin", "sin", [0.5]),
+        ("math_sin", "sin", [3.0]),
+        ("math_sin", "sin", [-100.25]),
+        ("math_cos", "cos", [0.5]),
+        ("math_cos", "cos", [-2.0]),
+        ("math_cos", "cos", [1000.0]),
+        ("math_atan2", "atan2", [1.0, 2.0]),
+        ("math_atan2", "atan2", [-3.0, -0.5]),
+        ("math_atan2", "atan2", [0.3, -1.0]),
+        ("math_atan2", "atan2", [5.0, 1.0]),
+        ("math_pow", "pow", [2.5, 3.5]),
     ]
 ]
 
@@ -48,9 +48,9 @@ def module(builder):
             kit.set(kit.at(use("allocation"), 15), builder.number(7)),
             kit.check(kit.equal(kit.at(use("allocation"), 15), builder.number(7))),
             kit.library_call("memory", "memory_free", use("allocation")),
-            kit.check(kit.equal(math_call("m_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
-            kit.check(kit.equal(math_call("m_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
-            kit.check(kit.equal(math_call("m_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
+            kit.check(kit.equal(math_call("math_clamp", kit.f64(5), kit.f64(0), kit.f64(2)), builder.number(2))),
+            kit.check(kit.equal(math_call("math_lerp", kit.f64(2), kit.f64(4), kit.f64(0.25)), builder.number(2.5))),
+            kit.check(kit.equal(math_call("math_hypot", kit.f64(3), kit.f64(4)), builder.number(5))),
             *[
                 kit.check(
                     kit.less_equal(

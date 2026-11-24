@@ -438,7 +438,7 @@ def module(builder):
     top.append(
         builder.return_(
             builder.record(
-                entry("table_t", _table_type(builder)),
+                entry("table_type", _table_type(builder)),
                 entry("new", builder.field(builder.use("new_definition"), "func")),
                 entry("vlq", builder.use("vlq")),
             )

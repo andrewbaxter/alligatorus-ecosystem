@@ -101,7 +101,7 @@ def module(builder):
                         kit.subtract(
                             kit.library_call(
                                 "math",
-                                "m_hypot",
+                                "math_hypot",
                                 field_of(use("samples"), "x", use("i")),
                                 field_of(use("samples"), "y", use("i")),
                             ),

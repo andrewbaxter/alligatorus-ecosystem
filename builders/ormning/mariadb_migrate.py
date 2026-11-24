@@ -534,8 +534,8 @@ def declare(library):
             library.each(
                 library.g(definition, "fields"),
                 "field",
-                library.if_(library.not_(library.cv("first")), tokens_push(tokens, ",")),
-                library.cset("first", library.false()),
+                library.if_(library.not_(library.cell_value("first")), tokens_push(tokens, ",")),
+                library.cell_set("first", library.false()),
                 tokens_push_identifier(tokens, library.g(builder.use("field"), "id")),
                 tokens_push(
                     tokens,
@@ -568,8 +568,8 @@ def declare(library):
                                 ),
                             ),
                         ),
-                        library.if_(library.not_(library.cv("first")), tokens_push(tokens, ",")),
-                        library.cset("first", library.false()),
+                        library.if_(library.not_(library.cell_value("first")), tokens_push(tokens, ",")),
+                        library.cell_set("first", library.false()),
                         builder.match_of(
                             library.g(builder.use("constraint"), "type"),
                             "constraint_type",
@@ -604,8 +604,8 @@ def declare(library):
             library.each(
                 library.g(node, "indices"),
                 "index",
-                library.if_(library.not_(library.cv("first")), tokens_push(tokens, ",")),
-                library.cset("first", library.false()),
+                library.if_(library.not_(library.cell_value("first")), tokens_push(tokens, ",")),
+                library.cell_set("first", library.false()),
                 library.if_(library.g(builder.use("index"), "unique"), tokens_push(tokens, "unique")),
                 tokens_push(tokens, "index"),
                 tokens_push_identifier(tokens, library.g(builder.use("index"), "id")),
@@ -1022,11 +1022,11 @@ def declare(library):
                         lambda element: element,
                         library.tuple_element(builder.use("rename"), 1),
                     ),
-                    library.cset("swap", library.true()),
+                    library.cell_set("swap", library.true()),
                 ),
             ),
             library.if_(
-                library.and_(builder.use("merged"), library.cv("swap")),
+                library.and_(builder.use("merged"), library.cell_value("swap")),
                 builder.let("parts", library.new_list("str")),
                 library.each(
                     builder.use("renames"),
@@ -1065,7 +1065,7 @@ def declare(library):
                     library.or_(
                         library.eq(builder.use("operation_table_id"), library.s("")),
                         library.match(
-                            library.cv("table_id"),
+                            library.cell_value("table_id"),
                             "current_table_id",
                             [
                                 (
@@ -1110,8 +1110,8 @@ def declare(library):
                     library.ret0(),
                 ),
                 library.if_(
-                    library.is_tag(library.cv("table_id"), ["none"]),
-                    library.cset("table_id", library.some("str", builder.use("operation_table_id"))),
+                    library.is_tag(library.cell_value("table_id"), ["none"]),
+                    library.cell_set("table_id", library.some("str", builder.use("operation_table_id"))),
                 ),
                 library.each(
                     library.tuple_element(builder.use("operation_clauses"), 1),
@@ -1119,8 +1119,8 @@ def declare(library):
                     library.push(builder.use("statements"), builder.use("clause_group")),
                 ),
             ),
-            library.if_(library.is_tag(library.cv("table_id"), ["none"]), library.ret0()),
-            builder.let("altered_table_id", library.unwrap(library.cv("table_id"), "table id missing")),
+            library.if_(library.is_tag(library.cell_value("table_id"), ["none"]), library.ret0()),
+            builder.let("altered_table_id", library.unwrap(library.cell_value("table_id"), "table id missing")),
             library.cell("groups", builder.use("statements")),
             library.if_(
                 builder.use("merged"),
@@ -1139,10 +1139,10 @@ def declare(library):
                         ),
                     ),
                 ),
-                library.cset("groups", library.new_list(("list", "str"), builder.use("flat"))),
+                library.cell_set("groups", library.new_list(("list", "str"), builder.use("flat"))),
             ),
             library.each(
-                library.cv("groups"),
+                library.cell_value("groups"),
                 "clause_group",
                 builder.let("tokens", new_tokens()),
                 tokens_push(builder.use("tokens"), "alter table"),
@@ -1151,8 +1151,8 @@ def declare(library):
                 library.each(
                     builder.use("clause_group"),
                     "clause",
-                    library.if_(library.not_(library.cv("first")), tokens_push(builder.use("tokens"), ",")),
-                    library.cset("first", library.false()),
+                    library.if_(library.not_(library.cell_value("first")), tokens_push(builder.use("tokens"), ",")),
+                    library.cell_set("first", library.false()),
                     tokens_push(builder.use("tokens"), builder.use("clause")),
                 ),
                 library.push(context_field("statements"), library.m(builder.use("tokens"), "text")),
@@ -1407,10 +1407,10 @@ def declare(library):
                                                 "remote_key",
                                                 library.if_(
                                                     created(builder.use("remote_key")),
-                                                    library.cset("any_created", library.true()),
+                                                    library.cell_set("any_created", library.true()),
                                                 ),
                                             ),
-                                            library.cv("any_created"),
+                                            library.cell_value("any_created"),
                                         ),
                                         library.and_(
                                             library.is_tag(
@@ -2543,10 +2543,10 @@ def declare(library):
     FNV_PRIME = 0x100000001B3
 
     def fnv_step(byte_long):
-        return library.cset(
+        return library.cell_set(
             "hash",
             module_builder.operator_mul(
-                module_builder.operator_xor(library.cv("hash"), byte_long), library.long(FNV_PRIME)
+                module_builder.operator_xor(library.cell_value("hash"), byte_long), library.long(FNV_PRIME)
             ),
         )
 
@@ -2586,7 +2586,7 @@ def declare(library):
                     "nibble",
                     module_builder.operator_and(
                         module_builder.operator_ushr(
-                            library.cv("hash"),
+                            library.cell_value("hash"),
                             module_builder.as_(
                                 module_builder.operator_mul(
                                     library.sub(library.int_(15), builder.use("i")), library.int_(4)
@@ -2685,7 +2685,7 @@ def declare(library):
                     library.new_list("str", library.cat("Migration to ", library.to_s(builder.use("version_number")))),
                 ),
                 builder.match_of(
-                    library.cv("previous_number"),
+                    library.cell_value("previous_number"),
                     "previous_version_number",
                     builder.sequence(),
                     (
@@ -2741,7 +2741,7 @@ def declare(library):
                 builder.let(
                     "previous_nodes",
                     library.match(
-                        library.cv("previous"),
+                        library.cell_value("previous"),
                         "previous_version",
                         [
                             (
@@ -2769,8 +2769,8 @@ def declare(library):
                         entry("hash", library.call("statements_hash", builder.use("statements"))),
                     ),
                 ),
-                library.cset("previous", library.some("version", builder.use("version"))),
-                library.cset("previous_number", library.some("long", builder.use("version_number"))),
+                library.cell_set("previous", library.some("version", builder.use("version"))),
+                library.cell_set("previous_number", library.some("long", builder.use("version_number"))),
             ),
             library.if_(
                 library.lt(library.int_(0), library.len_(library.g(builder.use("errs"), "messages"))),

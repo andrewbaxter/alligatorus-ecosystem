@@ -566,7 +566,7 @@ def module(builder):
                 "interval_0",
                 kit.fmax(
                     kit.sqrt(
-                        math_call("m_hypot", kit.subtract(use("bx"), use("ax")), kit.subtract(use("by"), use("ay")))
+                        math_call("math_hypot", kit.subtract(use("bx"), use("ax")), kit.subtract(use("by"), use("ay")))
                     ),
                     builder.number(1e-6),
                 ),
@@ -575,7 +575,7 @@ def module(builder):
                 "interval_1",
                 kit.fmax(
                     kit.sqrt(
-                        math_call("m_hypot", kit.subtract(use("cx"), use("bx")), kit.subtract(use("cy"), use("by")))
+                        math_call("math_hypot", kit.subtract(use("cx"), use("bx")), kit.subtract(use("cy"), use("by")))
                     ),
                     builder.number(1e-6),
                 ),
@@ -584,7 +584,7 @@ def module(builder):
                 "interval_2",
                 kit.fmax(
                     kit.sqrt(
-                        math_call("m_hypot", kit.subtract(use("dx"), use("cx")), kit.subtract(use("dy"), use("cy")))
+                        math_call("math_hypot", kit.subtract(use("dx"), use("cx")), kit.subtract(use("dy"), use("cy")))
                     ),
                     builder.number(1e-6),
                 ),
@@ -712,7 +712,7 @@ def module(builder):
             builder.let("derivative_x", bezier_derivative(use("x0"), use("x1"), use("x2"), use("x3"), use("u"))),
             builder.let("derivative_y", bezier_derivative(use("y0"), use("y1"), use("y2"), use("y3"), use("u"))),
             # the unit tangent (the zero vector where the derivative vanishes: coincident nodes)
-            builder.let("derivative_length", math_call("m_hypot", use("derivative_x"), use("derivative_y"))),
+            builder.let("derivative_length", math_call("math_hypot", use("derivative_x"), use("derivative_y"))),
             builder.let(
                 "tangent_divisor",
                 kit.if_else(kit.greater(use("derivative_length"), builder.number(0)), use("derivative_length"), f64(1)),
@@ -761,7 +761,7 @@ def module(builder):
                     kit.add(
                         use("accumulated"),
                         math_call(
-                            "m_hypot",
+                            "math_hypot",
                             kit.subtract(use("next_x"), use("previous_x")),
                             kit.subtract(use("next_y"), use("previous_y")),
                         ),
@@ -806,7 +806,7 @@ def module(builder):
                     scratch("chord", use("j")),
                     kit.fmax(
                         math_call(
-                            "m_hypot",
+                            "math_hypot",
                             kit.subtract(
                                 node_x(use("spline"), use("end_index")), node_x(use("spline"), use("start_index"))
                             ),
@@ -1018,10 +1018,10 @@ def module(builder):
         ["t_f64", "t_f64"],
         "t_f64",
         builder.sequence(
-            builder.let("sine_departure", math_call("m_sin", use("departure"))),
-            builder.let("sine_arrival", math_call("m_sin", use("arrival"))),
-            builder.let("cosine_departure", math_call("m_cos", use("departure"))),
-            builder.let("cosine_arrival", math_call("m_cos", use("arrival"))),
+            builder.let("sine_departure", math_call("math_sin", use("departure"))),
+            builder.let("sine_arrival", math_call("math_sin", use("arrival"))),
+            builder.let("cosine_departure", math_call("math_cos", use("departure"))),
+            builder.let("cosine_arrival", math_call("math_cos", use("arrival"))),
             builder.return_(
                 kit.divide(
                     kit.add(
@@ -1105,9 +1105,9 @@ def module(builder):
                 ),
                 kit.set(
                     hobby_value("chord_length", use("j")),
-                    kit.fmax(math_call("m_hypot", use("chord_x"), use("chord_y")), builder.number(1e-6)),
+                    kit.fmax(math_call("math_hypot", use("chord_x"), use("chord_y")), builder.number(1e-6)),
                 ),
-                kit.set(hobby_value("chord_angle", use("j")), math_call("m_atan2", use("chord_y"), use("chord_x"))),
+                kit.set(hobby_value("chord_angle", use("j")), math_call("math_atan2", use("chord_y"), use("chord_x"))),
             ),
             # the turning angles: the angle from the previous chord to the next (atan2 of their cross and dot)
             kit.set(hobby_value("turning", builder.number(0)), f64(0)),
@@ -1143,7 +1143,7 @@ def module(builder):
                 kit.set(
                     hobby_value("turning", use("j")),
                     math_call(
-                        "m_atan2",
+                        "math_atan2",
                         kit.subtract(
                             kit.multiply(use("incoming_x"), use("outgoing_y")),
                             kit.multiply(use("incoming_y"), use("outgoing_x")),
@@ -1339,11 +1339,11 @@ def module(builder):
                         node_x(use("spline"), use("start_index")),
                         kit.add(
                             node_x(use("spline"), use("start_index")),
-                            kit.multiply(use("start_handle_length"), math_call("m_cos", use("start_direction"))),
+                            kit.multiply(use("start_handle_length"), math_call("math_cos", use("start_direction"))),
                         ),
                         kit.subtract(
                             node_x(use("spline"), use("end_index")),
-                            kit.multiply(use("end_handle_length"), math_call("m_cos", use("end_direction"))),
+                            kit.multiply(use("end_handle_length"), math_call("math_cos", use("end_direction"))),
                         ),
                         node_x(use("spline"), use("end_index")),
                     ],
@@ -1351,11 +1351,11 @@ def module(builder):
                         node_y(use("spline"), use("start_index")),
                         kit.add(
                             node_y(use("spline"), use("start_index")),
-                            kit.multiply(use("start_handle_length"), math_call("m_sin", use("start_direction"))),
+                            kit.multiply(use("start_handle_length"), math_call("math_sin", use("start_direction"))),
                         ),
                         kit.subtract(
                             node_y(use("spline"), use("end_index")),
-                            kit.multiply(use("end_handle_length"), math_call("m_sin", use("end_direction"))),
+                            kit.multiply(use("end_handle_length"), math_call("math_sin", use("end_direction"))),
                         ),
                         node_y(use("spline"), use("end_index")),
                     ],
@@ -1626,12 +1626,12 @@ def module(builder):
                 "_",
                 None,
                 entry("step", kit.return_(use("value_start"))),
-                entry("linear", kit.return_(math_call("m_lerp", use("value_start"), use("value_end"), use("u")))),
+                entry("linear", kit.return_(math_call("math_lerp", use("value_start"), use("value_end"), use("u")))),
                 entry(
                     "smooth",
                     kit.return_(
                         math_call(
-                            "m_lerp",
+                            "math_lerp",
                             use("value_start"),
                             use("value_end"),
                             kit.multiply(
@@ -1774,7 +1774,7 @@ def module(builder):
                         entry(
                             "t",
                             math_call(
-                                "m_lerp",
+                                "math_lerp",
                                 node_field(use("spline"), "t", use("i")),
                                 node_field(use("spline"), "t", kit.add(use("i"), builder.number(1))),
                                 use("u"),
@@ -1862,7 +1862,7 @@ def module(builder):
                 builder.let(
                     "distance",
                     math_call(
-                        "m_hypot",
+                        "math_hypot",
                         kit.subtract(node_x(use("spline"), use("i")), use("x")),
                         kit.subtract(node_y(use("spline"), use("i")), use("y")),
                     ),
@@ -1907,7 +1907,7 @@ def module(builder):
                     builder.let(
                         "distance",
                         math_call(
-                            "m_hypot",
+                            "math_hypot",
                             kit.subtract(builder.field(use("point"), "x"), use("x")),
                             kit.subtract(builder.field(use("point"), "y"), use("y")),
                         ),
@@ -1996,7 +1996,7 @@ def module(builder):
                 assign(
                     "best_parameter",
                     math_call(
-                        "m_clamp",
+                        "math_clamp",
                         kit.subtract(use("best_parameter"), kit.divide(use("gradient"), use("gradient_slope"))),
                         use("low"),
                         use("high"),
@@ -2033,7 +2033,7 @@ def module(builder):
             builder.let(
                 "inserted_time",
                 math_call(
-                    "m_lerp",
+                    "math_lerp",
                     node_field(use("spline"), "t", use("segment_index")),
                     node_field(use("spline"), "t", use("inserted_index")),
                     use("u"),
@@ -2070,34 +2070,35 @@ def module(builder):
             *[
                 builder.let(
                     "left_handle_" + axis,
-                    math_call("m_lerp", use("control_0_" + axis), use("control_1_" + axis), use("u")),
+                    math_call("math_lerp", use("control_0_" + axis), use("control_1_" + axis), use("u")),
                 )
                 for axis in "xy"
             ],
             *[
                 builder.let(
-                    "middle_" + axis, math_call("m_lerp", use("control_1_" + axis), use("control_2_" + axis), use("u"))
+                    "middle_" + axis,
+                    math_call("math_lerp", use("control_1_" + axis), use("control_2_" + axis), use("u")),
                 )
                 for axis in "xy"
             ],
             *[
                 builder.let(
                     "right_handle_" + axis,
-                    math_call("m_lerp", use("control_2_" + axis), use("control_3_" + axis), use("u")),
+                    math_call("math_lerp", use("control_2_" + axis), use("control_3_" + axis), use("u")),
                 )
                 for axis in "xy"
             ],
             *[
                 builder.let(
                     "left_inner_" + axis,
-                    math_call("m_lerp", use("left_handle_" + axis), use("middle_" + axis), use("u")),
+                    math_call("math_lerp", use("left_handle_" + axis), use("middle_" + axis), use("u")),
                 )
                 for axis in "xy"
             ],
             *[
                 builder.let(
                     "right_inner_" + axis,
-                    math_call("m_lerp", use("middle_" + axis), use("right_handle_" + axis), use("u")),
+                    math_call("math_lerp", use("middle_" + axis), use("right_handle_" + axis), use("u")),
                 )
                 for axis in "xy"
             ],

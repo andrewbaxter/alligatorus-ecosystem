@@ -1094,7 +1094,7 @@ def declare(library):
                 payload,
                 "element",
                 library.if_(
-                    library.lt(library.int_(0), library.cv("i")), tokens_push(library, builder.use("out"), ",")
+                    library.lt(library.int_(0), library.cell_value("i")), tokens_push(library, builder.use("out"), ",")
                 ),
                 library.if_(
                     library.is_tag(builder.use("parent"), ["in_list"]),
@@ -1117,7 +1117,7 @@ def declare(library):
                                     ),
                                     library.mk(
                                         "binding",
-                                        entry("id", library.cat("_", library.to_s(library.cv("i")))),
+                                        entry("id", library.cat("_", library.to_s(library.cell_value("i")))),
                                         entry(
                                             "table_id",
                                             builder.field(builder.use("element_binding"), "binding", "table_id"),
@@ -1130,7 +1130,7 @@ def declare(library):
                         ),
                     ),
                 ),
-                library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
             ),
             tokens_push(library, builder.use("out"), ")"),
             library.ret(built(library, builder.use("types"), text(library, builder.use("out")))),
@@ -1312,12 +1312,12 @@ def declare(library):
                     builder.module_builder.loop(
                         builder.sequence(
                             library.if_(
-                                library.not_(library.lt(library.int_(0), library.cv("j"))),
+                                library.not_(library.lt(library.int_(0), library.cell_value("j"))),
                                 builder.module_builder.return_label("insertion"),
                             ),
                             builder.let(
                                 "previous",
-                                library.get(builder.use("out"), library.sub(library.cv("j"), library.int_(1))),
+                                library.get(builder.use("out"), library.sub(library.cell_value("j"), library.int_(1))),
                             ),
                             library.if_(
                                 library.not_(
@@ -1327,13 +1327,13 @@ def declare(library):
                                 ),
                                 builder.module_builder.return_label("insertion"),
                             ),
-                            library.list_set(builder.use("out"), library.cv("j"), builder.use("previous")),
+                            library.list_set(builder.use("out"), library.cell_value("j"), builder.use("previous")),
                             library.list_set(
                                 builder.use("out"),
-                                library.sub(library.cv("j"), library.int_(1)),
+                                library.sub(library.cell_value("j"), library.int_(1)),
                                 builder.use("inserted"),
                             ),
-                            library.cset("j", library.sub(library.cv("j"), library.int_(1))),
+                            library.cell_set("j", library.sub(library.cell_value("j"), library.int_(1))),
                         )
                     ),
                 ),
@@ -1617,13 +1617,14 @@ def declare(library):
                         "operand_iteration",
                         builder.sequence(
                             library.if_(
-                                library.lt(library.int_(0), library.cv("i")),
+                                library.lt(library.int_(0), library.cell_value("i")),
                                 tokens_push(library, builder.use("out"), builder.use("token")),
                             ),
                             builder.let(
-                                "operand_path", path_push(library, path, "Operand ", library.to_s(library.cv("i")))
+                                "operand_path",
+                                path_push(library, path, "Operand ", library.to_s(library.cell_value("i"))),
                             ),
-                            library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                            library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
                             builder.let(
                                 "operand_built",
                                 build(library, context, builder.use("operand_path"), scope, builder.use("operand")),
@@ -1653,10 +1654,10 @@ def declare(library):
                                 (
                                     "some",
                                     builder.sequence(
-                                        library.cset(
+                                        library.cell_set(
                                             "any_optional",
                                             library.or_(
-                                                library.cv("any_optional"),
+                                                library.cell_value("any_optional"),
                                                 builder.field(builder.use("operand_type"), "opt"),
                                             ),
                                         ),
@@ -1724,12 +1725,12 @@ def declare(library):
                                                 primitive_debug(library, builder.use("operand_type")),
                                             ),
                                         ),
-                                        library.cset(
+                                        library.cell_set(
                                             "unified_type",
                                             library.some(
                                                 "type",
                                                 library.match(
-                                                    library.cv("unified_type"),
+                                                    library.cell_value("unified_type"),
                                                     "previous_type",
                                                     [
                                                         (
@@ -1760,12 +1761,12 @@ def declare(library):
                     "result_type",
                     library.cond(
                         library.is_tag(operator, ["like", "glob", "regexp", "match"]),
-                        simple(library, "bool", library.cv("any_optional")),
+                        simple(library, "bool", library.cell_value("any_optional")),
                         library.cond(
                             library.is_tag(operator, ["string_concat"]),
-                            simple(library, "string", library.cv("any_optional")),
+                            simple(library, "string", library.cell_value("any_optional")),
                             library.match(
-                                library.cv("unified_type"),
+                                library.cell_value("unified_type"),
                                 "unified",
                                 [("some", builder.use("unified")), ("none", simple(library, "i32"))],
                             ),
@@ -2190,18 +2191,19 @@ def declare(library):
                     (
                         "some",
                         builder.sequence(
-                            library.cset(
+                            library.cell_set(
                                 "all_optional",
                                 library.and_(
-                                    library.cv("all_optional"), builder.field(builder.use("argument_type"), "opt")
+                                    library.cell_value("all_optional"),
+                                    builder.field(builder.use("argument_type"), "opt"),
                                 ),
                             ),
-                            library.cset(
+                            library.cell_set(
                                 "unified_type",
                                 library.some(
                                     "type",
                                     library.match(
-                                        library.cv("unified_type"),
+                                        library.cell_value("unified_type"),
                                         "previous_type",
                                         [
                                             (
@@ -2226,7 +2228,7 @@ def declare(library):
                 ),
             ),
             builder.match_of(
-                library.cv("unified_type"),
+                library.cell_value("unified_type"),
                 "unified",
                 None,
                 (
@@ -2240,7 +2242,8 @@ def declare(library):
                     "some",
                     library.ret(
                         one_binding_type(
-                            library, library.with_flag(builder.use("unified"), "opt", library.cv("all_optional"))
+                            library,
+                            library.with_flag(builder.use("unified"), "opt", library.cell_value("all_optional")),
                         )
                     ),
                 ),
@@ -2414,9 +2417,11 @@ def declare(library):
                     None,
                     (
                         "some",
-                        library.cset(
+                        library.cell_set(
                             "any_optional",
-                            library.or_(library.cv("any_optional"), builder.field(builder.use("argument_type"), "opt")),
+                            library.or_(
+                                library.cell_value("any_optional"), builder.field(builder.use("argument_type"), "opt")
+                            ),
                         ),
                     ),
                     ("none", builder.sequence()),
@@ -2435,7 +2440,7 @@ def declare(library):
                                 "_",
                                 [
                                     ("never", library.false()),
-                                    ("any_arg", library.cv("any_optional")),
+                                    ("any_arg", library.cell_value("any_optional")),
                                     ("always", library.true()),
                                 ],
                             ),
@@ -2475,15 +2480,16 @@ def declare(library):
                     (
                         "some",
                         builder.sequence(
-                            library.cset(
+                            library.cell_set(
                                 "any_optional",
                                 library.or_(
-                                    library.cv("any_optional"), builder.field(builder.use("argument_type"), "opt")
+                                    library.cell_value("any_optional"),
+                                    builder.field(builder.use("argument_type"), "opt"),
                                 ),
                             ),
                             library.if_(
-                                library.not_(library.is_some(library.cv("first"))),
-                                library.cset("first", library.some("type", builder.use("argument_type"))),
+                                library.not_(library.is_some(library.cell_value("first"))),
+                                library.cell_set("first", library.some("type", builder.use("argument_type"))),
                             ),
                         ),
                     ),
@@ -2491,7 +2497,7 @@ def declare(library):
                 ),
             ),
             builder.match_of(
-                library.cv("first"),
+                library.cell_value("first"),
                 "first_type",
                 None,
                 (
@@ -2507,7 +2513,8 @@ def declare(library):
                     "some",
                     library.ret(
                         one_binding_type(
-                            library, library.with_flag(builder.use("first_type"), "opt", library.cv("any_optional"))
+                            library,
+                            library.with_flag(builder.use("first_type"), "opt", library.cell_value("any_optional")),
                         )
                     ),
                 ),

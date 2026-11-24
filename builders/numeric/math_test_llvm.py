@@ -1,6 +1,7 @@
 """math-test.atz: math-llvm.atz's functions checked on the llvm target (built for Linux and WASI, a
-file per triple): editor-math-test.atz's math checks (`m_clamp`, `m_lerp`, `m_hypot` exactly, the libm functions to
-about one ulp of Python's values); it prints `ok`, or the index of the first failed check (exit status 1)."""
+file per triple): editor-math-test.atz's math checks (`math_clamp`, `math_lerp`, `math_hypot` exactly, the libm
+functions to about one ulp of Python's values); it prints `ok`, or the index of the first failed check (exit status
+1)."""
 
 from ..llvm.kit import Kit
 from ..editor.editor_math_test import MATH_CASES
@@ -23,11 +24,11 @@ def module(builder):
         return kit.library_call("math", function, *arguments)
 
     checks = [
-        kit.equal(math_call("m_clamp", f64_value(5), f64_value(0), f64_value(2)), builder.number(2)),
-        kit.equal(math_call("m_clamp", f64_value(-1), f64_value(0), f64_value(2)), builder.number(0)),
-        kit.equal(math_call("m_clamp", f64_value(1.5), f64_value(0), f64_value(2)), builder.number(1.5)),
-        kit.equal(math_call("m_lerp", f64_value(2), f64_value(4), f64_value(0.25)), builder.number(2.5)),
-        kit.equal(math_call("m_hypot", f64_value(3), f64_value(4)), builder.number(5)),
+        kit.equal(math_call("math_clamp", f64_value(5), f64_value(0), f64_value(2)), builder.number(2)),
+        kit.equal(math_call("math_clamp", f64_value(-1), f64_value(0), f64_value(2)), builder.number(0)),
+        kit.equal(math_call("math_clamp", f64_value(1.5), f64_value(0), f64_value(2)), builder.number(1.5)),
+        kit.equal(math_call("math_lerp", f64_value(2), f64_value(4), f64_value(0.25)), builder.number(2.5)),
+        kit.equal(math_call("math_hypot", f64_value(3), f64_value(4)), builder.number(5)),
         *[
             kit.less_equal(
                 kit.library_call(

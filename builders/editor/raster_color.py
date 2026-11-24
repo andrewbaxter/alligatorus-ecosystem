@@ -216,7 +216,7 @@ def module(builder):
                 ),
                 builder.return_(
                     math_call(
-                        "m_pow",
+                        "math_pow",
                         kit.divide(kit.add(use("channel"), builder.number(0.055)), builder.number(1.055)),
                         kit.f64(2.4),
                     )
@@ -252,7 +252,9 @@ def module(builder):
                 builder.let("encoder_table", builder.call(kit.lower_use("srgb_table"), builder.tuple())),
                 builder.let(
                     "table_position",
-                    kit.multiply(math_call("m_clamp", use("channel"), f64(0), f64(1)), builder.number(SRGB_TABLE_SIZE)),
+                    kit.multiply(
+                        math_call("math_clamp", use("channel"), f64(0), f64(1)), builder.number(SRGB_TABLE_SIZE)
+                    ),
                 ),
                 # the table position (`table_position` is clamped non-negative)
                 builder.let("i", kit.call_method(kit.floor(use("table_position")), "trunc", kit.lower_use("t_usize"))),
@@ -284,7 +286,7 @@ def module(builder):
 
         def kubelka_munk_ratio(reflectance):
             """Kubelka-Munk absorption over scattering of a reflectance (kept within 0.001..0.999)."""
-            clamped = math_call("m_clamp", reflectance, f64(0.001), f64(0.999))
+            clamped = math_call("math_clamp", reflectance, f64(0.001), f64(0.999))
             return kit.divide(
                 kit.multiply(kit.subtract(builder.number(1), clamped), kit.subtract(builder.number(1), clamped)),
                 kit.multiply(builder.number(2), clamped),
@@ -336,7 +338,7 @@ def module(builder):
             ["data", "i", "ink", "amount"],
             builder.let("have", ink_channel(use("ink"), 3)),
             kit.if_(kit.less_equal(use("have"), builder.number(1e-12)), kit.return_()),
-            builder.let("clamped_amount", math_call("m_clamp", use("amount"), f64(0), f64(1))),
+            builder.let("clamped_amount", math_call("math_clamp", use("amount"), f64(0), f64(1))),
             *[
                 set_pixel_value(
                     channel,
@@ -445,7 +447,7 @@ def module(builder):
                 ink(
                     *[
                         math_call(
-                            "m_lerp",
+                            "math_lerp",
                             ink_channel(use("held"), channel),
                             ink_channel(use("refill"), channel),
                             use("fraction"),
@@ -474,7 +476,7 @@ def module(builder):
                 builder.let(
                     "stop_position",
                     kit.multiply(
-                        math_call("m_clamp", use("position"), f64(0), f64(1)),
+                        math_call("math_clamp", use("position"), f64(0), f64(1)),
                         kit.to_f64(kit.subtract(use("stop_count"), builder.number(1))),
                     ),
                 ),
@@ -498,7 +500,7 @@ def module(builder):
                     rgb(
                         *[
                             math_call(
-                                "m_lerp",
+                                "math_lerp",
                                 kit.call("color_linear", tuple_item(use("lower"), channel)),
                                 kit.call("color_linear", tuple_item(use("upper"), channel)),
                                 use("stop_fraction"),

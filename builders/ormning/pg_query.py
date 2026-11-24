@@ -321,9 +321,9 @@ def declare(library):
             library.each(
                 library.a(4),
                 "set_pair",
-                builder.let("set_path", path_push(library.a(1), "Set field ", library.to_s(library.cv("i")))),
-                library.if_(library.lt(library.int_(0), library.cv("i")), tokens_push(library.a(3), ",")),
-                library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                builder.let("set_path", path_push(library.a(1), "Set field ", library.to_s(library.cell_value("i")))),
+                library.if_(library.lt(library.int_(0), library.cell_value("i")), tokens_push(library.a(3), ",")),
+                library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
                 builder.match_of(
                     field_info_of(library, library.a(0), builder.field(builder.use("set_pair"), "field")),
                     "field_info",
@@ -384,9 +384,11 @@ def declare(library):
             library.each(
                 builder.field(with_clause, "ctes"),
                 "cte",
-                library.if_(library.lt(library.int_(0), library.cv("cte_index")), tokens_push(builder.use("out"), ",")),
-                builder.let("cte_path", path_push(path, "CTE ", library.to_s(library.cv("cte_index")))),
-                library.cset("cte_index", library.add(library.cv("cte_index"), library.int_(1))),
+                library.if_(
+                    library.lt(library.int_(0), library.cell_value("cte_index")), tokens_push(builder.use("out"), ",")
+                ),
+                builder.let("cte_path", path_push(path, "CTE ", library.to_s(library.cell_value("cte_index")))),
+                library.cell_set("cte_index", library.add(library.cell_value("cte_index"), library.int_(1))),
                 builder.let("columns", library.g(builder.use("cte"), "columns")),
                 builder.let("cte_table_id", library.g(builder.use("cte"), "table_id")),
                 tokens_push_identifier(builder.use("out"), builder.use("cte_table_id")),
@@ -396,9 +398,10 @@ def declare(library):
                     builder.use("columns"),
                     "column",
                     library.if_(
-                        library.lt(library.int_(0), library.cv("column_index")), tokens_push(builder.use("out"), ",")
+                        library.lt(library.int_(0), library.cell_value("column_index")),
+                        tokens_push(builder.use("out"), ","),
                     ),
-                    library.cset("column_index", library.add(library.cv("column_index"), library.int_(1))),
+                    library.cell_set("column_index", library.add(library.cell_value("column_index"), library.int_(1))),
                     tokens_push_identifier(builder.use("out"), builder.field(builder.use("column"), "sql_name")),
                 ),
                 tokens_push(builder.use("out"), ")"),
@@ -629,8 +632,10 @@ def declare(library):
             library.each(
                 junctions,
                 "junction",
-                builder.let("junction_path", path_push(path, "Junction ", library.to_s(library.cv("junction_index")))),
-                library.cset("junction_index", library.add(library.cv("junction_index"), library.int_(1))),
+                builder.let(
+                    "junction_path", path_push(path, "Junction ", library.to_s(library.cell_value("junction_index")))
+                ),
+                library.cell_set("junction_index", library.add(library.cell_value("junction_index"), library.int_(1))),
                 tokens_push(builder.use("out"), junction_sql(builder.field(builder.use("junction"), "op"))),
                 builder.let(
                     "junction_built",
@@ -984,20 +989,21 @@ def declare(library):
                                     builder.field(builder.use("join_source"), "args"),
                                     "argument",
                                     library.if_(
-                                        library.lt(library.int_(0), library.cv("argument_index")),
+                                        library.lt(library.int_(0), library.cell_value("argument_index")),
                                         tokens_push(builder.use("out"), ","),
                                     ),
                                     builder.let(
                                         "argument_built",
                                         library.build(
                                             context,
-                                            path_push(path, "Arg ", library.to_s(library.cv("argument_index"))),
+                                            path_push(path, "Arg ", library.to_s(library.cell_value("argument_index"))),
                                             library.call("scope_new"),
                                             builder.use("argument"),
                                         ),
                                     ),
-                                    library.cset(
-                                        "argument_index", library.add(library.cv("argument_index"), library.int_(1))
+                                    library.cell_set(
+                                        "argument_index",
+                                        library.add(library.cell_value("argument_index"), library.int_(1)),
                                     ),
                                     library.push(
                                         builder.use("argument_types"),
@@ -1055,12 +1061,12 @@ def declare(library):
                                         builder.field(builder.use("aliased_join_source"), "columns"),
                                         "column_alias",
                                         library.if_(
-                                            library.lt(library.int_(0), library.cv("column_alias_index")),
+                                            library.lt(library.int_(0), library.cell_value("column_alias_index")),
                                             tokens_push(builder.use("out"), ","),
                                         ),
-                                        library.cset(
+                                        library.cell_set(
                                             "column_alias_index",
-                                            library.add(library.cv("column_alias_index"), library.int_(1)),
+                                            library.add(library.cell_value("column_alias_index"), library.int_(1)),
                                         ),
                                         tokens_push_identifier(builder.use("out"), builder.use("column_alias")),
                                     ),
@@ -1122,9 +1128,11 @@ def declare(library):
             library.each(
                 group,
                 "group_expr",
-                builder.let("group_path", path_push(path, "Group by clause ", library.to_s(library.cv("group_index")))),
-                library.if_(library.lt(library.int_(0), library.cv("group_index")), tokens_push(out, ",")),
-                library.cset("group_index", library.add(library.cv("group_index"), library.int_(1))),
+                builder.let(
+                    "group_path", path_push(path, "Group by clause ", library.to_s(library.cell_value("group_index")))
+                ),
+                library.if_(library.lt(library.int_(0), library.cell_value("group_index")), tokens_push(out, ",")),
+                library.cell_set("group_index", library.add(library.cell_value("group_index"), library.int_(1))),
                 builder.let(
                     "group_built", library.build(context, builder.use("group_path"), scope, builder.use("group_expr"))
                 ),
@@ -1154,8 +1162,8 @@ def declare(library):
             library.each(
                 joins,
                 "join",
-                builder.let("join_path", path_push(path, "Join ", library.to_s(library.cv("join_index")))),
-                library.cset("join_index", library.add(library.cv("join_index"), library.int_(1))),
+                builder.let("join_path", path_push(path, "Join ", library.to_s(library.cell_value("join_index")))),
+                library.cell_set("join_index", library.add(library.cell_value("join_index"), library.int_(1))),
                 builder.let("join_tokens", new_tokens()),
                 tokens_push(builder.use("join_tokens"), join_sql(builder.field(builder.use("join"), "type"))),
                 tokens_push(builder.use("join_tokens"), "join"),
@@ -1310,18 +1318,21 @@ def declare(library):
                     query_get("distinct_on"),
                     "distinct_expr",
                     library.if_(
-                        library.lt(library.int_(0), library.cv("distinct_index")), tokens_push(builder.use("out"), ",")
+                        library.lt(library.int_(0), library.cell_value("distinct_index")),
+                        tokens_push(builder.use("out"), ","),
                     ),
                     builder.let(
                         "distinct_built",
                         library.build(
                             context,
-                            path_push(path, "Distinct on ", library.to_s(library.cv("distinct_index"))),
+                            path_push(path, "Distinct on ", library.to_s(library.cell_value("distinct_index"))),
                             builder.use("scope"),
                             builder.use("distinct_expr"),
                         ),
                     ),
-                    library.cset("distinct_index", library.add(library.cv("distinct_index"), library.int_(1))),
+                    library.cell_set(
+                        "distinct_index", library.add(library.cell_value("distinct_index"), library.int_(1))
+                    ),
                     tokens_push(builder.use("out"), builder.field(builder.use("distinct_built"), "sql")),
                 ),
                 tokens_push(builder.use("out"), ")"),
@@ -1509,8 +1520,8 @@ def declare(library):
             library.each(
                 query_get("lock"),
                 "lock",
-                builder.let("lock_path", path_push(path, "Lock ", library.to_s(library.cv("lock_index")))),
-                library.cset("lock_index", library.add(library.cv("lock_index"), library.int_(1))),
+                builder.let("lock_path", path_push(path, "Lock ", library.to_s(library.cell_value("lock_index")))),
+                library.cell_set("lock_index", library.add(library.cell_value("lock_index"), library.int_(1))),
                 tokens_push(
                     builder.use("out"),
                     library.match(
@@ -1527,9 +1538,10 @@ def declare(library):
                         builder.field(builder.use("lock"), "of"),
                         "of_name",
                         library.if_(
-                            library.lt(library.int_(0), library.cv("of_index")), tokens_push(builder.use("out"), ",")
+                            library.lt(library.int_(0), library.cell_value("of_index")),
+                            tokens_push(builder.use("out"), ","),
                         ),
-                        library.cset("of_index", library.add(library.cv("of_index"), library.int_(1))),
+                        library.cell_set("of_index", library.add(library.cell_value("of_index"), library.int_(1))),
                         builder.match_of(
                             library.call(
                                 "lock_source_sql_name",

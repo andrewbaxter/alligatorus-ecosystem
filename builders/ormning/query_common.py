@@ -37,9 +37,11 @@ def returning_values(library):
             builder.module_builder.labeled(
                 "returning_output",
                 builder.sequence(
-                    library.if_(library.lt(library.int_(0), library.cv("i")), tokens_push(library, out, ",")),
-                    builder.let("output_path", path_push(library, path, "Returning ", library.to_s(library.cv("i")))),
-                    library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                    library.if_(library.lt(library.int_(0), library.cell_value("i")), tokens_push(library, out, ",")),
+                    builder.let(
+                        "output_path", path_push(library, path, "Returning ", library.to_s(library.cell_value("i")))
+                    ),
+                    library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
                     *returning_one(
                         library,
                         context,
@@ -182,12 +184,12 @@ def extra_sources(library, query, context, path, field, segment):
                     "named_source_build",
                     builder.tuple(
                         context,
-                        path_push(library, path, segment, library.to_s(library.cv("source_index"))),
+                        path_push(library, path, segment, library.to_s(library.cell_value("source_index"))),
                         builder.use("extra_source"),
                     ),
                 ),
             ),
-            library.cset("source_index", library.add(library.cv("source_index"), library.int_(1))),
+            library.cell_set("source_index", library.add(library.cell_value("source_index"), library.int_(1))),
             library.each(
                 builder.field(builder.use("source_built"), "type"),
                 "source_field",
@@ -343,8 +345,8 @@ def build_query(library):
             builder.module_builder.labeled(
                 "result_column",
                 builder.sequence(
-                    builder.let("result_index", library.cv("i")),
-                    library.cset("i", library.add(library.cv("i"), library.int_(1))),
+                    builder.let("result_index", library.cell_value("i")),
+                    library.cell_set("i", library.add(library.cell_value("i"), library.int_(1))),
                     *column_checks(library, "errs"),
                 ),
             ),
@@ -423,17 +425,17 @@ def order_clause(library, out, context, path, orders, scope, segment):
         library.each(
             orders,
             "order_by",
-            library.if_(library.lt(library.int_(0), library.cv("order_index")), tokens_push(library, out, ",")),
+            library.if_(library.lt(library.int_(0), library.cell_value("order_index")), tokens_push(library, out, ",")),
             builder.let(
                 "order_built",
                 library.build(
                     context,
-                    path_push(library, path, segment, library.to_s(library.cv("order_index"))),
+                    path_push(library, path, segment, library.to_s(library.cell_value("order_index"))),
                     scope,
                     builder.field(builder.use("order_by"), "expr"),
                 ),
             ),
-            library.cset("order_index", library.add(library.cv("order_index"), library.int_(1))),
+            library.cell_set("order_index", library.add(library.cell_value("order_index"), library.int_(1))),
             tokens_push(library, out, builder.field(builder.use("order_built"), "sql")),
             tokens_push(library, out, library.call("order_sql", builder.field(builder.use("order_by"), "order"))),
         ),
@@ -450,9 +452,9 @@ def extra_sql_list(library, keyword, counter):
             builder.use("extra_sqls"),
             "extra_sql",
             library.if_(
-                library.lt(library.int_(0), library.cv(counter)), tokens_push(library, builder.use("out"), ",")
+                library.lt(library.int_(0), library.cell_value(counter)), tokens_push(library, builder.use("out"), ",")
             ),
-            library.cset(counter, library.add(library.cv(counter), library.int_(1))),
+            library.cell_set(counter, library.add(library.cell_value(counter), library.int_(1))),
             tokens_push(library, builder.use("out"), builder.use("extra_sql")),
         ),
     ]
@@ -650,10 +652,12 @@ def insert_build(library, intro, conflict):
                         builder.field(builder.use("source"), "columns"),
                         "source_column",
                         library.if_(
-                            library.lt(library.int_(0), library.cv("column_index")),
+                            library.lt(library.int_(0), library.cell_value("column_index")),
                             tokens_push(library, builder.use("out"), ","),
                         ),
-                        library.cset("column_index", library.add(library.cv("column_index"), library.int_(1))),
+                        library.cell_set(
+                            "column_index", library.add(library.cell_value("column_index"), library.int_(1))
+                        ),
                         builder.match_of(
                             table_field(builder.use("source_column")),
                             "field_info",
@@ -661,7 +665,8 @@ def insert_build(library, intro, conflict):
                             (
                                 "none",
                                 builder.sequence(
-                                    unknown_field(builder.use("source_column")), library.cset("good", library.false())
+                                    unknown_field(builder.use("source_column")),
+                                    library.cell_set("good", library.false()),
                                 ),
                             ),
                             (
@@ -707,7 +712,7 @@ def insert_build(library, intro, conflict):
                         ],
                         [
                             library.if_(
-                                library.cv("good"),
+                                library.cell_value("good"),
                                 library.range_(
                                     library.len_(builder.field(builder.use("select_built"), "type")),
                                     "element_index",
@@ -853,10 +858,10 @@ def insert_build(library, intro, conflict):
                     builder.use("column_infos"),
                     "field_info",
                     library.if_(
-                        library.lt(library.int_(0), library.cv("column_index")),
+                        library.lt(library.int_(0), library.cell_value("column_index")),
                         tokens_push(library, builder.use("out"), ","),
                     ),
-                    library.cset("column_index", library.add(library.cv("column_index"), library.int_(1))),
+                    library.cell_set("column_index", library.add(library.cell_value("column_index"), library.int_(1))),
                     tokens_push_identifier(
                         library, builder.use("out"), builder.field(builder.use("field_info"), "sql_name")
                     ),
@@ -869,8 +874,10 @@ def insert_build(library, intro, conflict):
                     builder.module_builder.labeled(
                         "insert_row",
                         builder.sequence(
-                            builder.let("row_index", library.cv("row_counter")),
-                            library.cset("row_counter", library.add(library.cv("row_counter"), library.int_(1))),
+                            builder.let("row_index", library.cell_value("row_counter")),
+                            library.cell_set(
+                                "row_counter", library.add(library.cell_value("row_counter"), library.int_(1))
+                            ),
                             library.if_(
                                 library.lt(library.int_(0), builder.use("row_index")),
                                 tokens_push(library, builder.use("out"), ","),
@@ -981,10 +988,10 @@ def conflict_target(library, context, path, query_get, table_field):
                 builder.use("conflict_fields"),
                 "field_reference",
                 library.if_(
-                    library.lt(library.int_(0), library.cv("column_index")),
+                    library.lt(library.int_(0), library.cell_value("column_index")),
                     tokens_push(library, builder.use("out"), ","),
                 ),
-                library.cset("column_index", library.add(library.cv("column_index"), library.int_(1))),
+                library.cell_set("column_index", library.add(library.cell_value("column_index"), library.int_(1))),
                 builder.match_of(
                     table_field(builder.use("field_reference")),
                     "field_info",

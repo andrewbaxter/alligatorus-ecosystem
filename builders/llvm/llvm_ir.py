@@ -7750,7 +7750,7 @@ def module(builder):
                             builder.entry("name", string_type(builder)),
                             builder.entry("type", eval_type(builder)),
                             builder.entry("attrs", string_type(builder)),
-                            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_t"))),
+                            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_type"))),
                         ),
                     ),
                 ),
@@ -7802,7 +7802,7 @@ def module(builder):
                 "variant",
                 builder.record(
                     builder.entry("tag", builder.string("other")),
-                    builder.entry("type_ref", builder.field(builder.use("meta"), "other_t")),
+                    builder.entry("type_ref", builder.field(builder.use("meta"), "other_type")),
                 ),
             ),
         )
@@ -7979,7 +7979,7 @@ def module(builder):
             # Debug info: the frame table, the metadata nodes (`!<index> = <node>`; the first six are the compile
             # unit, flags, file and subroutine type), the DILocation node of each (frame, subprogram) pair, and the
             # subprogram node of the function whose body is being rendered.
-            builder.entry("frames", builder.field(builder.use("srcmap"), "table_t")),
+            builder.entry("frames", builder.field(builder.use("srcmap"), "table_type")),
             builder.entry("debug_nodes", builder.list_type(string_type(builder))),
             builder.entry("debug_keys", builder.map_type(string_type(builder), builder.module_builder.types_int_box())),
             builder.entry("subprogram", int_type(builder)),
@@ -8213,7 +8213,7 @@ def module(builder):
             # further IR attributes of its declaration (an architecture extension's), and the metadata (`other`) a use
             # of it adds to the module (once)
             builder.entry("attrs", string_type(builder)),
-            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_t"))),
+            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_type"))),
         ),
     )
     define_interface(
@@ -10533,7 +10533,7 @@ def module(builder):
             builder.entry("type", eval_type(builder)),
             builder.entry("libs", builder.list_type(string_type(builder))),
             builder.entry("attrs", string_type(builder)),
-            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_t"))),
+            builder.entry("meta", builder.list_type(builder.field(builder.use("meta"), "other_type"))),
         ),
         eval_type(builder),
     )
@@ -16596,7 +16596,7 @@ def module(builder):
     definitions.append(builder.entry("host_float", builder.use("c_float")))
     # the extern type with attributes and metadata, for an architecture extension's imports
     definitions.append(builder.entry("host_extern_type", builder.use("c_extern_type")))
-    definitions.append(builder.entry("meta_other_t", builder.field(builder.use("meta"), "other_t")))
+    definitions.append(builder.entry("meta_other_t", builder.field(builder.use("meta"), "other_type")))
     definitions.append(builder.entry("arch", builder.use("arch")))
     definitions.append(builder.entry("meta_t", object_type(builder, "metadata")))
     definitions.append(builder.entry("meta_other", builder.use("metadata_other")))

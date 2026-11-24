@@ -1387,7 +1387,7 @@ def declare(library, ordering=False):
                                 library.and_(
                                     library.get(builder.use("ready"), builder.use("candidate")),
                                     library.or_(
-                                        library.eq(library.cv("best"), library.int_(-1)),
+                                        library.eq(library.cell_value("best"), library.int_(-1)),
                                         library.lt(
                                             library.get(
                                                 library.get(builder.use("groups"), builder.use("candidate")),
@@ -1397,9 +1397,9 @@ def declare(library, ordering=False):
                                                 library.get(
                                                     builder.use("groups"),
                                                     library.cond(
-                                                        library.eq(library.cv("best"), library.int_(-1)),
+                                                        library.eq(library.cell_value("best"), library.int_(-1)),
                                                         library.int_(0),
-                                                        library.cv("best"),
+                                                        library.cell_value("best"),
                                                     ),
                                                 ),
                                                 library.int_(0),
@@ -1407,14 +1407,14 @@ def declare(library, ordering=False):
                                         ),
                                     ),
                                 ),
-                                library.cset("best", builder.use("candidate")),
+                                library.cell_set("best", builder.use("candidate")),
                             ),
                         ),
                         library.if_(
-                            library.eq(library.cv("best"), library.int_(-1)),
+                            library.eq(library.cell_value("best"), library.int_(-1)),
                             builder.module_builder.return_label("apply"),
                         ),
-                        builder.let("group", library.cv("best")),
+                        builder.let("group", library.cell_value("best")),
                         library.list_set(builder.use("ready"), builder.use("group"), library.false()),
                         builder.let("group_operations", library.new_list("op")),
                         library.each(

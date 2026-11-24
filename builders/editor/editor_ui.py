@@ -202,7 +202,7 @@ SHARED_TYPES = (
     [
         "t_pu8",
         "string_type",
-        "str_of",
+        "string_of",
         "bytes_type",
         "bytes_ref",
         "bytes_mut",
@@ -267,7 +267,7 @@ def hook_options(builder, statements):
     """Binds the options of a hook's optional text (`opt_bytes_*`, over webidl's `bytes_type`) and boolean
     (`opt_bool_*`) arguments, in a module with `webidl`, `option` and the llvm types bound."""
     for prefix, element in [
-        ("option_bytes", builder.field(builder.use("webidl"), "bytes_t")),
+        ("option_bytes", builder.field(builder.use("webidl"), "bytes_type")),
         ("option_bool", builder.use("t_bool")),
     ]:
         statements.append(

@@ -1,11 +1,11 @@
 """iface-tagged-llvm.atz: an interface over a closed set of implementations, called through the interface
 (`S.m((x))`), its value holding the implementation's value itself.
 
-`iface.declare({methods: {m: ret, ...}, impls: {A: {self, methods: {m: f, ...}}, ...}})` declares the interface's
-methods (each without arguments, `ret` its result type) and every implementation at once: `self` the
+`iface.declare({methods: {m: ret, ...}, implementations: {A: {self, methods: {m: f, ...}}, ...}})` declares the
+interface's methods (each without arguments, `ret` its result type) and every implementation at once: `self` the
 implementation's type (a struct, an owned handle, or any type with a zero, values.atz's `zero_aspect`; two
-implementations' types must differ) and one function per method (a function dependency of type `fn([self], ret)`,
-or `fn([ref(self)], ret)` when `self` drops: the method borrows the value the interface holds). It yields `{type,
+implementations' types must differ) and one function per method (a function dependency of type `fn([self], ret)`, or
+`fn([ref(self)], ret)` when `self` drops: the method borrows the value the interface holds). It yields `{type,
 methods}`: `type` the interface type, and `methods` a map from each name to its method reference,
 `methods.get("m")((x))` calling `m` on `payload` (the flat method-reference shape: the receiver alone in a tuple).
 
@@ -26,7 +26,7 @@ from .. import target_mb
 from ..core import values
 from ..eco_mb import entry
 from ..memory import lifetimes
-from ..memory.borrows import bind_exports, binding_t, consume_through_cell
+from ..memory.borrows import bind_exports, binding_type, consume_through_cell
 from ..target_mb import (
     TargetLlvm,
     argument,
@@ -119,7 +119,7 @@ DECLARE_SPEC = (
     [
         ("methods", ("keyed", "type")),
         (
-            "impls",
+            "implementations",
             ("keyed", ("record", [("self", "type"), ("methods", ("keyed", "wrapper"))])),
         ),
     ],
@@ -337,7 +337,7 @@ def _objects(builder, statements):
                     builder,
                     interface_call(
                         builder,
-                        binding_t(builder),
+                        binding_type(builder),
                         "drop",
                         builder.call_method(builder.use("interface_cell"), "get", builder.tuple()),
                         builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
@@ -615,9 +615,9 @@ def _objects(builder, statements):
 
 
 def _declare_parts(builder):
-    """Host statements of `iface.declare` over `__argument` (`{methods, impls}`), ending in its constant result. Every
-    implementation's checks run, their errors (and the implementation count's) gathered in `declare_errors`, before they
-    leave together."""
+    """Host statements of `iface.declare` over `__argument` (`{methods, implementations}`), ending in its constant
+    result. Every implementation's checks run, their errors (and the implementation count's) gathered in
+    `declare_errors`, before they leave together."""
     fail = fail_return(builder)
     label = "iface.declare"
     expr_type = builder.module_builder.types_expr()
@@ -639,7 +639,7 @@ def _declare_parts(builder):
     )
     return [
         builder.let("methods", builder.field(builder.use("__argument"), "methods")),
-        builder.let("implementations", builder.field(builder.use("__argument"), "impls")),
+        builder.let("implementations", builder.field(builder.use("__argument"), "implementations")),
         builder.let("names", builder.list_new(builder.module_builder.types_constkey())),
         builder.let("selves", builder.list_new(eval_type(builder))),
         builder.let(

@@ -38,7 +38,7 @@ from ..core import elem_view, values
 from ..eco_mb import entry
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
-from ..memory.destructor import floor_none, levels_impl, refuse_borrow_part
+from ..memory.destructor import floor_none, levels_implementation, refuse_borrow_part
 from ..target_mb import (
     bind_value_aspects,
     drop_aspect,
@@ -190,7 +190,7 @@ def _as_pair(builder, code_value):
 def _objects(builder, statements):
     shape = _shape()
     base_fields = [entry(field_name, field_type(builder)) for field_name, field_type in BASE_TYPES] + [
-        entry("floor", builder.field(builder.use("destructor"), "floor_t"))
+        entry("floor", builder.field(builder.use("destructor"), "floor_type"))
     ]
     define_interface(builder, statements, "union_type_interface", *base_fields)
     define_object(builder, statements, "union_type", "union type", builder.record(*base_fields))
@@ -296,7 +296,7 @@ def _objects(builder, statements):
             *[entry(field_name, inner_field(builder, field_name)) for field_name in BASE],
         )
     )
-    levels_impl(builder, statements, "union_type")
+    levels_implementation(builder, statements, "union_type")
     statements.append(
         builder.implement_interface(
             builder.use("union_type"),
@@ -318,7 +318,7 @@ def _objects(builder, statements):
                     for field_name, field_type in BASE_TYPES
                     if field_name in PAYLOAD_FIELDS
                 ],
-                entry("floor", builder.field(builder.use("destructor"), "floor_t")),
+                entry("floor", builder.field(builder.use("destructor"), "floor_type")),
             ),
             builder.option_type_none(),
             builder.module_builder.option_none_type(),
@@ -820,7 +820,7 @@ def _implementation_parts(builder, fail):
                                 builder.record(
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
-                                    entry("acc", builder.field(builder.use("floor_accumulator"), "value")),
+                                    entry("accumulated", builder.field(builder.use("floor_accumulator"), "value")),
                                     entry("type", builder.use("payload_type")),
                                 ),
                             ),

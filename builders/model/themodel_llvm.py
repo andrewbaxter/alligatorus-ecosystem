@@ -24,9 +24,10 @@ implemented is the one reached while busy): `Node{next: option(Node)}` boxes `No
 option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
 `graph.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `graph.boxed(handle)`
 says whether named refs to it are boxed, `graph.box(handle)` is the declared box of a boxed type (box-llvm.atz's
-`bdecl`: `type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place (`box.get().value`), as
-the type's memory form: the record, or a union's declared view (an owned union's under). `box((graph, handle, value))`
-is the constant function moving `value` into a fresh box (owned); it is a compile error for a type that is not boxed.
+`box_declaration`: `type()` the box, `ref()`/`mut()` its borrows); a box's `get()` is the value's place
+(`box.get().value`), as the type's memory form: the record, or a union's declared view (an owned union's under).
+`box((graph, handle, value))` is the constant function moving `value` into a fresh box (owned); it is a compile error
+for a type that is not boxed.
 
 A struct with no fields is a declared record with no fields (`{}`): llvm-ir refuses a record literal cast to it (an
 empty composite has no llvm value), so its value is `values.zero(g.type(handle))` (values.atz; the aggregate's
@@ -137,16 +138,16 @@ COLLECTIONS = [
 ]
 
 # The graph's maps: name, key type, value type (builder names on `builder.module_builder`, an information object, or
-# `bdecl`: box-llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a map to a
-# constant one); `boxes` holds the boxed types' declared boxes, `box_constructors` their constructors once the types are
-# implemented.
+# `box_declaration`: box-llvm.atz's declared box). `done` and `busy` are sets of handle ids (the host has no set type: a
+# map to a constant one); `boxes` holds the boxed types' declared boxes, `box_constructors` their constructors once the
+# types are implemented.
 GRAPH_MAPS = [
     ("types", "types_constkey", "eval_type"),
     ("unions", "types_constkey", "eval_type"),
     ("constructors", "types_constkey", "types_lower_empty"),
     ("done", "types_constkey", "types_int_box"),
     ("busy", "types_constkey", "types_int_box"),
-    ("boxes", "types_constkey", "bdecl"),
+    ("boxes", "types_constkey", "box_declaration"),
     ("box_constructors", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
@@ -178,11 +179,11 @@ def _llvm_type(builder, name):
 
 
 def _builder_type(builder, name):
-    """A builder type by its `builder.module_builder` name, an information object's type or `bdecl` (at module
+    """A builder type by its `builder.module_builder` name, an information object's type or `box_declaration` (at module
     level)."""
     if name in COLLECTION_INFORMATION_OBJECTS:
         return object_type(builder, name)
-    if name == "bdecl":
+    if name == "box_declaration":
         return builder.use("box_declaration_type")
     return getattr(builder.module_builder, name)()
 
@@ -191,7 +192,7 @@ def _lowered_builder_type(builder, name):
     """`_builder_type` in a body."""
     if name in COLLECTION_INFORMATION_OBJECTS:
         return lowered_object_type(builder, name)
-    if name == "bdecl":
+    if name == "box_declaration":
         return builder.lower(builder.use("box_declaration_type"))
     return getattr(builder.module_builder, name)()
 
@@ -882,7 +883,7 @@ def _implement(builder, top):
                 "box_define",
                 entry("xx", xx(builder)),
                 entry("loc", loc(builder)),
-                entry("decl", builder.call_method(_graph_map(builder, graph, "boxes"), "get", handle_id)),
+                entry("declaration", builder.call_method(_graph_map(builder, graph, "boxes"), "get", handle_id)),
                 entry("element", builder.call_method(graph, "type", handle)),
             ),
         ),
@@ -1270,7 +1271,7 @@ def module(builder):
     # the boxes: box-llvm.atz's declared boxes (the failing host functions' results are unwrapped here as the module's
     # own are)
     top.append(builder.let("box", builder.import_local("box", box.FILES[box.BOX])))
-    top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "bdecl", "type")))
+    top.append(builder.let("box_declaration_type", builder.field(builder.use("box"), "box_declaration", "type")))
     for name in ["declare", "define"]:
         top.append(builder.let("box_" + name, builder.field(builder.use("box"), "host_" + name)))
     target_mb.fails_imported(builder, "box_declare", builder.use("box_declaration_type"))

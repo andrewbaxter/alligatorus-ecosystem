@@ -136,7 +136,7 @@ def module(builder):
                 builder.record(
                     builder.entry("methods", builder.record(builder.entry("area", builder.use("t_i32")))),
                     builder.entry(
-                        "impls",
+                        "implementations",
                         builder.record(
                             builder.entry("square", implementation("square_type", "square_area")),
                             builder.entry("rectangle", implementation("rectangle_type", "rectangle_area")),

@@ -75,10 +75,10 @@ from ..core import elem_view, values
 from . import borrows
 from .borrows import (
     root_reference_type,
-    rstate_t,
+    root_state_type,
     same_set,
     stake_type,
-    binding_t,
+    binding_type,
     binding_use,
     dispatch,
     path_type,
@@ -447,12 +447,12 @@ def _borrow_functions(builder, out):
 
 def _set_borrow_methods(builder, out):
     """The borrow tracker methods of the set (see the module doc). A root binding (`root_interface`) owns its state: the
-    list of live stakes on it (`rstate_t`), each a reservation id with the kind and path it holds. A method is given
-    the root as a `root_reference_type` (its id and the handle leading to the binding) and resolves the state in the
-    context it runs in (the current fork's), so a check sees the branch's state and a registration lands in it. A root
-    the handle no longer leads to (the binding left its scope, or is being dropped itself) refuses every check and
-    registration and makes every release a no-op (the stakes left with the root). `activations` are the receivers
-    of calls mutating them that await their mutable borrow at the call (`activate`)."""
+    list of live stakes on it (`root_state_type`), each a reservation id with the kind and path it holds. A method is
+    given the root as a `root_reference_type` (its id and the handle leading to the binding) and resolves the state in
+    the context it runs in (the current fork's), so a check sees the branch's state and a registration lands in it. A
+    root the handle no longer leads to (the binding left its scope, or is being dropped itself) refuses every check and
+    registration and makes every release a no-op (the stakes left with the root). `activations` are the receivers of
+    calls mutating them that await their mutable borrow at the call (`activate`)."""
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     counter = [0]
 
@@ -479,11 +479,11 @@ def _set_borrow_methods(builder, out):
                     target_mb.setter_get(builder, argument(builder, "root", "setter")),
                     "__root_binding",
                     None,
-                    entry("none", builder.option_none(rstate_t(builder))),
+                    entry("none", builder.option_none(root_state_type(builder))),
                     entry(
                         "some",
                         builder.option_some(
-                            rstate_t(builder),
+                            root_state_type(builder),
                             lowered_interface_call_no_argument(
                                 builder,
                                 "root_interface",
@@ -696,7 +696,7 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_new",
         builder.tuple(),
-        rstate_t(builder, module=True),
+        root_state_type(builder, module=True),
         builder.record(entry("stakes", builder.list_new(stake_type(builder)))),
     )
     # state_copy(state): a fork's state: the same stakes in a list of its own (the records are immutable).
@@ -705,8 +705,8 @@ def _set_borrow_methods(builder, out):
         out,
         "lifetime_set",
         "state_copy",
-        rstate_t(builder, module=True),
-        rstate_t(builder, module=True),
+        root_state_type(builder, module=True),
+        root_state_type(builder, module=True),
         builder.sequence(
             builder.let("__copied_stakes", builder.list_new(stake_type(builder))),
             builder.foreach(
@@ -727,12 +727,12 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_merge",
         builder.record(
-            entry("self", rstate_t(builder, module=True)),
-            entry("others", builder.list_type(rstate_t(builder, module=True))),
+            entry("self", root_state_type(builder, module=True)),
+            entry("others", builder.list_type(root_state_type(builder, module=True))),
         ),
-        rstate_t(builder, module=True),
+        root_state_type(builder, module=True),
         builder.sequence(
-            builder.let("__states", builder.list_new(rstate_t(builder), argument(builder, "self"))),
+            builder.let("__states", builder.list_new(root_state_type(builder), argument(builder, "self"))),
             builder.foreach(
                 argument(builder, "others"),
                 "__other_state",
@@ -1223,7 +1223,7 @@ def _set_borrow_methods(builder, out):
         out,
         "lifetime_set",
         "unstake",
-        builder.record(entry("state", rstate_t(builder, module=True)), entry("id", int_type(builder))),
+        builder.record(entry("state", root_state_type(builder, module=True)), entry("id", int_type(builder))),
         int_type(builder),
         builder.sequence(
             builder.let("root_state", argument(builder, "state")),
@@ -1241,7 +1241,7 @@ def _set_borrow_methods(builder, out):
         "root_drop",
         builder.record(
             entry("loc", builder.types_loc()),
-            entry("state", rstate_t(builder, module=True)),
+            entry("state", root_state_type(builder, module=True)),
             entry("what", string_type(builder)),
         ),
         eresult_int,
@@ -1614,8 +1614,8 @@ def _owner_object(builder, out):
             outer(builder),
             builder.option_none(int_type(builder)),
             inner_field(builder, "set"),
-            builder.call_method(borrows.tr(builder), "state_new", builder.tuple()),
-            builder.call_method(borrows.tr(builder), "next_id", builder.tuple()),
+            builder.call_method(borrows.tracker(builder), "state_new", builder.tuple()),
+            builder.call_method(borrows.tracker(builder), "next_id", builder.tuple()),
         ),
     )
     # An owner value outside a binding carries no level: dropping it drops the `under` value.
@@ -1695,7 +1695,7 @@ def _owner_binding_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("lifetime_owner_binding"),
-            binding_t(builder),
+            binding_type(builder),
             entry(
                 "use",
                 builder.sequence(
@@ -1798,7 +1798,7 @@ def _owner_binding_implementation(builder, out):
                                     builder,
                                     interface_call(
                                         builder,
-                                        binding_t(builder),
+                                        binding_type(builder),
                                         "drop",
                                         inner_field(builder, "inner"),
                                         record_xx_loc(builder),
@@ -1817,7 +1817,7 @@ def _owner_binding_implementation(builder, out):
                 "fork",
                 _owner_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "owner_type"),
                     inner_field(builder, "level"),
                     set_(),
@@ -1852,12 +1852,12 @@ def _owner_binding_implementation(builder, out):
                     ),
                     borrows.inner_merge(builder, "__merge_errors"),
                     target_mb.fail_gathered(
-                        builder, "__merge_errors", borrows.fail_result(builder, binding_t(builder))
+                        builder, "__merge_errors", borrows.fail_result(builder, binding_type(builder))
                     ),
                     target_mb.part_value(builder, "merged"),
                     builder.return_(
                         builder.eresult_ok(
-                            binding_t(builder),
+                            binding_type(builder),
                             _owner_binding(
                                 builder,
                                 builder.use("merged"),
@@ -2033,7 +2033,7 @@ def _owner_reference_object(builder, out):
                                 builder,
                                 under(),
                                 argument(builder, "cv"),
-                                borrows.bk(builder, False),
+                                borrows.borrow_kind(builder, False),
                                 _level_type_of(
                                     builder,
                                     _at_set(builder, argument(builder, "dest_type")),
@@ -2043,7 +2043,7 @@ def _owner_reference_object(builder, out):
                                         builder,
                                         under(),
                                         builder.option_none(eval_type(builder)),
-                                        borrows.rref(
+                                        borrows.root_reference(
                                             builder, inner_field(builder, "tracker_id"), inner_field(builder, "setter")
                                         ),
                                         code_value_type(builder),
@@ -2470,7 +2470,7 @@ def _level_type_object(builder, out):
                             type_aspect(
                                 builder,
                                 xx(builder),
-                                borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                                borrows.ref_type(builder, under(), borrows.borrow_kind(builder, False)),
                                 argument(builder, "key"),
                             ),
                         ),
@@ -2670,7 +2670,7 @@ def _level_type_object(builder, out):
                         retag_in_method(
                             builder,
                             builder.use("assigned_value"),
-                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            borrows.ref_type(builder, under(), borrows.borrow_kind(builder, False)),
                             code_value_type(builder),
                         ),
                     ),
@@ -2679,7 +2679,7 @@ def _level_type_object(builder, out):
                         retag_in_method(
                             builder,
                             argument(builder, "target"),
-                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            borrows.ref_type(builder, under(), borrows.borrow_kind(builder, False)),
                             code_value_type(builder),
                         ),
                     ),
@@ -2735,7 +2735,7 @@ def _level_type_object(builder, out):
                         retag_in_method(
                             builder,
                             argument(builder, "cv"),
-                            borrows.ref_type(builder, under(), borrows.bk(builder, False)),
+                            borrows.ref_type(builder, under(), borrows.borrow_kind(builder, False)),
                             code_type(builder),
                         ),
                     ),
@@ -2821,7 +2821,7 @@ def _level_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("level_binding"),
-            binding_t(builder),
+            binding_type(builder),
             entry(
                 "use",
                 builder.sequence(
@@ -2880,14 +2880,14 @@ def _level_type_object(builder, out):
             entry(
                 "drop",
                 interface_call(
-                    builder, binding_t(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
+                    builder, binding_type(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
                 ),
             ),
             entry(
                 "fork",
                 _level_binding(
                     builder,
-                    target_mb.fork_inner(builder, binding_t(builder), inner_field(builder, "inner")),
+                    target_mb.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "level_type"),
                     level_set(),
                     inner_field(builder, "level"),
@@ -2898,7 +2898,7 @@ def _level_type_object(builder, out):
                 "merge",
                 body(
                     builder,
-                    builder.let("inners", builder.list_new(binding_t(builder))),
+                    builder.let("inners", builder.list_new(binding_type(builder))),
                     builder.foreach(
                         argument(builder, "others"),
                         "other",
@@ -2915,17 +2915,17 @@ def _level_type_object(builder, out):
                             builder,
                             interface_call(
                                 builder,
-                                binding_t(builder),
+                                binding_type(builder),
                                 "merge",
                                 inner_field(builder, "inner"),
                                 record_xx_loc(builder, entry("others", builder.use("inners"))),
                             ),
-                            binding_t(builder),
+                            binding_type(builder),
                         ),
                     ),
                     builder.return_(
                         builder.eresult_ok(
-                            binding_t(builder),
+                            binding_type(builder),
                             _level_binding(
                                 builder,
                                 builder.use("merged"),
@@ -2996,7 +2996,7 @@ def _at_factory(builder, out):
                     argument(builder, "under"),
                     borrows.borrow_type(
                         builder,
-                        borrows.bk(builder, False),
+                        borrows.borrow_kind(builder, False),
                         argument(builder, "under"),
                         builder.option_none(eval_type(builder)),
                         builder.boolean(True),
@@ -3094,13 +3094,13 @@ def _level_objects(builder, out):
     set_fields = [entry("set", object_type(builder, "lifetime_set"))]
     define_interface(builder, out, "lifetime_owner_interface", *set_fields, entry("under", eval_type(builder)))
     # an owner binding's root in the tracker: its state and id there
-    root_fields = [entry("state", rstate_t(builder, module=True)), entry("tracker_id", int_type(builder))]
+    root_fields = [entry("state", root_state_type(builder, module=True)), entry("tracker_id", int_type(builder))]
     define_interface(
         builder,
         out,
         "lifetime_owner_reference_interface",
         entry("owner_type", eval_type(builder)),
-        entry("inner", binding_t(builder)),
+        entry("inner", binding_type(builder)),
         entry("setter", setter_type(builder)),
         entry("level", borrows.optional_int_type(builder)),
         *set_fields,
@@ -3119,7 +3119,7 @@ def _level_objects(builder, out):
         "lifetime_owner_binding",
         "lifetime owner binding",
         builder.record(
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("owner_type", eval_type(builder)),
             entry("level", borrows.optional_int_type(builder)),
             *set_fields,
@@ -3146,7 +3146,7 @@ def _level_objects(builder, out):
         "lifetime reference type",
         builder.record(
             entry("owner_type", eval_type(builder)),
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("setter", setter_type(builder)),
             entry("level", borrows.optional_int_type(builder)),
             *set_fields,
@@ -3171,7 +3171,7 @@ def _level_objects(builder, out):
         "level_binding",
         "lifetime level binding",
         builder.record(
-            entry("inner", binding_t(builder)),
+            entry("inner", binding_type(builder)),
             entry("level_type", eval_type(builder)),
             *set_fields,
             entry("level", int_type(builder)),
@@ -3192,9 +3192,9 @@ def _level_objects(builder, out):
         ),
     )
     for field_name, field_type in [
-        ("inner", binding_t(builder)),
+        ("inner", binding_type(builder)),
         ("level", borrows.optional_int_type(builder)),
-        ("state", rstate_t(builder, module=True)),
+        ("state", root_state_type(builder, module=True)),
         ("tracker_id", int_type(builder)),
     ]:
         out.append(
@@ -3212,7 +3212,7 @@ def _level_objects(builder, out):
             builder.use("level_binding"),
             "inner",
             builder.tuple(),
-            builder.option_type_some(binding_t(builder)),
+            builder.option_type_some(binding_type(builder)),
             builder.module_builder.option_none_type(),
             builder.stage(inner_field(builder, "inner")),
         )
@@ -3273,7 +3273,7 @@ def module(builder, variant="public"):
         entry("view", eval_type(builder)),
     )
     # A root binding of the tracker (an owner, borrow, payload borrow or union binding): `tracked`, its own state.
-    define_interface(builder, set_statements, "root_interface", entry("tracked", rstate_t(builder, module=True)))
+    define_interface(builder, set_statements, "root_interface", entry("tracked", root_state_type(builder, module=True)))
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
     define_interface(

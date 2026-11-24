@@ -1272,7 +1272,8 @@ def module(builder):
                     None,
                     entry("radius", kit.add(node_field(spline, "x", i), kit.multiply(first_value, scale))),
                     entry(
-                        "angle", kit.add(node_field(spline, "x", i), kit.multiply(math_call("m_cos", radians), scale))
+                        "angle",
+                        kit.add(node_field(spline, "x", i), kit.multiply(math_call("math_cos", radians), scale)),
                     ),
                     entry("point", kit.add(node_field(spline, "x", i), kit.multiply(first_value, scale))),
                 ),
@@ -1285,7 +1286,8 @@ def module(builder):
                     None,
                     entry("radius", builder.module_builder.as_(node_field(spline, "y", i), kit.lower_use("t_f64"))),
                     entry(
-                        "angle", kit.add(node_field(spline, "y", i), kit.multiply(math_call("m_sin", radians), scale))
+                        "angle",
+                        kit.add(node_field(spline, "y", i), kit.multiply(math_call("math_sin", radians), scale)),
                     ),
                     entry("point", kit.add(node_field(spline, "y", i), kit.multiply(second_value, scale))),
                 ),
@@ -1294,7 +1296,7 @@ def module(builder):
 
     def hit(point_x, point_y):
         return kit.less(
-            math_call("m_hypot", kit.subtract(point_x, use("world_x")), kit.subtract(point_y, use("world_y"))),
+            math_call("math_hypot", kit.subtract(point_x, use("world_x")), kit.subtract(point_y, use("world_y"))),
             use("tolerance"),
         )
 
@@ -1395,7 +1397,7 @@ def module(builder):
                                     builder.let(
                                         "distance",
                                         math_call(
-                                            "m_hypot",
+                                            "math_hypot",
                                             kit.subtract(
                                                 node_field(use("spline"), "x", use("nearest_node")), use("world_x")
                                             ),
@@ -1460,7 +1462,7 @@ def module(builder):
                                 builder.field(use("dragging"), "moved"),
                                 kit.greater(
                                     math_call(
-                                        "m_hypot",
+                                        "math_hypot",
                                         kit.subtract(use("world_x"), builder.field(use("dragging"), "down_x")),
                                         kit.subtract(use("world_y"), builder.field(use("dragging"), "down_y")),
                                     ),
@@ -1583,7 +1585,7 @@ def module(builder):
                                                                 descriptor_field("slot"),
                                                             ),
                                                             math_call(
-                                                                "m_hypot",
+                                                                "math_hypot",
                                                                 use("value_x"),
                                                                 use("value_y"),
                                                             ),
@@ -1599,7 +1601,7 @@ def module(builder):
                                                             ),
                                                             kit.multiply(
                                                                 math_call(
-                                                                    "m_atan2",
+                                                                    "math_atan2",
                                                                     use("value_y"),
                                                                     use("value_x"),
                                                                 ),
@@ -1724,7 +1726,7 @@ def module(builder):
                                 builder.let(
                                     "distance",
                                     math_call(
-                                        "m_hypot",
+                                        "math_hypot",
                                         kit.subtract(builder.field(use("point"), "x"), use("world_x")),
                                         kit.subtract(builder.field(use("point"), "y"), use("world_y")),
                                     ),
@@ -1848,8 +1850,8 @@ def module(builder):
                             use("canvas"),
                             use("x"),
                             use("y"),
-                            kit.add(use("x"), kit.multiply(math_call("m_cos", use("radians")), use("scale"))),
-                            kit.add(use("y"), kit.multiply(math_call("m_sin", use("radians")), use("scale"))),
+                            kit.add(use("x"), kit.multiply(math_call("math_cos", use("radians")), use("scale"))),
+                            kit.add(use("y"), kit.multiply(math_call("math_sin", use("radians")), use("scale"))),
                         ),
                     ),
                 ),

@@ -12,8 +12,8 @@ def comma_identifiers(library, tokens, list_, name, id_of):
         library.each(
             list_,
             name,
-            library.if_(library.not_(library.cv(name + "_first")), tokens_push(library, tokens, ",")),
-            library.cset(name + "_first", library.false()),
+            library.if_(library.not_(library.cell_value(name + "_first")), tokens_push(library, tokens, ",")),
+            library.cell_set(name + "_first", library.false()),
             tokens_push_identifier(library, tokens, id_of(builder.use(name))),
         ),
     )
