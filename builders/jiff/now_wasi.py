@@ -19,7 +19,7 @@ def _imports(builder, statements):
     imported = builder.record(
         entry("module", builder.field(builder.use("wasi"), "module")),
         entry("name", builder.string("clock_time_get")),
-        entry("type", builder.field(builder.use("wasi"), "clock_time_get_t")),
+        entry("type", builder.field(builder.use("wasi"), "clock_time_get_type")),
     )
     statements.append(
         builder.let(

@@ -41,14 +41,14 @@ BLOCK_BYTES = [48, 8, 110]
 _DEPTH = 1
 
 
-def _lowered_use(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
 def _raw_constant(builder, name, type_="type_i32"):
     """The raw layer's constant `name` as the type binding `type_` (an `i32` unless given), in a body."""
     return builder.module_builder.as_(
-        builder.lower(builder.field(builder.use("raw"), name)), _lowered_use(builder, type_)
+        builder.lower(builder.field(builder.use("raw"), name)), _lower_use(builder, type_)
     )
 
 
@@ -63,11 +63,11 @@ def _throw(builder, value):
 
 
 def _i32(builder, number):
-    return builder.module_builder.as_(builder.number(number), _lowered_use(builder, "type_i32"))
+    return builder.module_builder.as_(builder.number(number), _lower_use(builder, "type_i32"))
 
 
 def _cast(builder, value, type_):
-    return convert(builder, _lowered_use(builder, "pointer_cast"), value, _lowered_use(builder, type_))
+    return convert(builder, _lower_use(builder, "pointer_cast"), value, _lower_use(builder, type_))
 
 
 def _at(builder, base, offset, type_):
@@ -93,7 +93,7 @@ def _errno(builder):
 
 
 def _usize(builder, number):
-    return builder.module_builder.as_(builder.number(number), _lowered_use(builder, "type_usize"))
+    return builder.module_builder.as_(builder.number(number), _lower_use(builder, "type_usize"))
 
 
 def _count(builder, returned):
@@ -103,7 +103,7 @@ def _count(builder, returned):
 
 
 def _wrap(builder, value, type_):
-    return builder.call(builder.field(value, "wrap"), _lowered_use(builder, type_))
+    return builder.call(builder.field(value, "wrap"), _lower_use(builder, type_))
 
 
 def _loop(builder, label, *statements):
@@ -174,7 +174,7 @@ def _functions(builder):
                 builder,
                 "getaddrinfo",
                 builder.use("c_host"),
-                _lowered_use(builder, "null_pointer_u8"),
+                _lower_use(builder, "null_pointer_u8"),
                 builder.use("hints_p"),
                 builder.use("result_p"),
             ),
@@ -191,7 +191,7 @@ def _functions(builder):
             builder,
             "addresses",
             builder.if_only(
-                builder.equal(builder.use("address_info"), _lowered_use(builder, "null_pointer_void")),
+                builder.equal(builder.use("address_info"), _lower_use(builder, "null_pointer_void")),
                 builder.module_builder.return_label("addresses"),
             ),
             builder.let("address", at("address_info", 24, "type_pointer_pointer_void")),
@@ -250,7 +250,7 @@ def _functions(builder):
             builder.module_builder.operator_lt(builder.use("found"), _i32(builder, 0)),
             _throw(builder, builder.use("last")),
         ),
-        builder.let("stream", builder.module_builder.as_(builder.use("found"), _lowered_use(builder, "own_socket"))),
+        builder.let("stream", builder.module_builder.as_(builder.use("found"), _lower_use(builder, "own_socket"))),
         builder.return_(builder.call(builder.field(builder.use("stream"), "move"), builder.tuple())),
     )
     function(
@@ -276,7 +276,7 @@ def _functions(builder):
         builder.let(
             "copied",
             builder.call(
-                _lowered_use(builder, "memcpy"),
+                _lower_use(builder, "memcpy"),
                 builder.tuple(
                     _cast(
                         builder,
@@ -312,9 +312,7 @@ def _functions(builder):
             builder.module_builder.operator_lt(builder.use("descriptor"), _i32(builder, 0)),
             _throw(builder, _errno(builder)),
         ),
-        builder.let(
-            "stream", builder.module_builder.as_(builder.use("descriptor"), _lowered_use(builder, "own_socket"))
-        ),
+        builder.let("stream", builder.module_builder.as_(builder.use("descriptor"), _lower_use(builder, "own_socket"))),
         _checked(
             builder,
             _raw_call(
@@ -343,9 +341,7 @@ def _functions(builder):
         "type_pointer_u8",
         builder.let(
             "count",
-            builder.module_builder.as_(
-                builder.field(builder.use("buffer"), "len"), _lowered_use(builder, "type_usize")
-            ),
+            builder.module_builder.as_(builder.field(builder.use("buffer"), "len"), _lower_use(builder, "type_usize")),
         ),
         builder.if_only(
             builder.module_builder.operator_gt(builder.use("at"), builder.use("count")), _TARGET.trap(builder, _DEPTH)
@@ -360,7 +356,7 @@ def _functions(builder):
             builder.module_builder.operator_add(
                 _cast(
                     builder,
-                    builder.module_builder.field(builder.use("buffer"), _lowered_use(builder, "vec_data_key")),
+                    builder.module_builder.field(builder.use("buffer"), _lower_use(builder, "vec_data_key")),
                     "type_pointer_u8",
                 ),
                 builder.use("at"),
@@ -370,7 +366,7 @@ def _functions(builder):
 
     def span(buffer, at, length):
         return builder.call(
-            _lowered_use(builder, "buffer_span"),
+            _lower_use(builder, "buffer_span"),
             builder.tuple(builder.use(buffer), builder.use(at), builder.use(length)),
         )
 
@@ -508,15 +504,15 @@ def _functions(builder):
         ),
         builder.let(
             "socket_a",
-            builder.module_builder.as_(at("descriptors_p", 0, "type_pointer_i32"), _lowered_use(builder, "own_socket")),
+            builder.module_builder.as_(at("descriptors_p", 0, "type_pointer_i32"), _lower_use(builder, "own_socket")),
         ),
         builder.let(
             "socket_b",
-            builder.module_builder.as_(at("descriptors_p", 4, "type_pointer_i32"), _lowered_use(builder, "own_socket")),
+            builder.module_builder.as_(at("descriptors_p", 4, "type_pointer_i32"), _lower_use(builder, "own_socket")),
         ),
         builder.return_(
             builder.call(
-                _lowered_use(builder, "socket_pair_make"),
+                _lower_use(builder, "socket_pair_make"),
                 builder.record(
                     entry("a", builder.call(builder.field(builder.use("socket_a"), "move"), builder.tuple())),
                     entry("b", builder.call(builder.field(builder.use("socket_b"), "move"), builder.tuple())),

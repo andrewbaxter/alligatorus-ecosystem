@@ -122,7 +122,7 @@ def fails_check(builder):
 
 def llvm_setup(builder, setup):
     """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module
-    `llvm_module`, libc as `c` and `type_i32`."""
+    `llvm_module`, `libc` and `type_i32`."""
     setup.append(builder.let("llvm", builder.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(platform_let(builder))
     setup.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
@@ -138,7 +138,7 @@ def llvm_top_start(builder, top, setup):
 
 def llvm_fail_text(builder, top):
     """The `fail N` text (`fail_text`) over the level's `llvm_module` binding; returns the `printf` expression over its
-    `c`."""
+    `libc`."""
     top.append(
         builder.let(
             "fail_text", builder.call_method(builder.use("llvm_module"), "c_string", builder.string("fail %d\n"))
@@ -203,7 +203,7 @@ def coverage_app(builder, imports, instances):
     (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
     and with one that drops) made, then `llvm.dependencies_check(())`: a dependency any of them made whose body did not
     compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`,
-    `llvm_module`, `c` (libc), `type_i32`, `type_void`, `type_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and
+    `llvm_module`, `libc`, `type_i32`, `type_void`, `type_pointer_void` (ptr(void)), `vec` (vec-llvm.atz) and
     `owned_vector_type`, the owned vec of `i32` (an element that drops)."""
     top = []
     llvm_setup(builder, top)

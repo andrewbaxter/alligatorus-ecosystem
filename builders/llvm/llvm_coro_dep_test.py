@@ -95,12 +95,13 @@ def _library(builder):
     top.append(builder.let("own_token", builder.field(builder.use("token_types"), "own")))
     top.append(
         builder.let(
-            "i32_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("type_i32")], builder.use("type_i32"))
+            "i32_function_type",
+            _function_type(builder, builder.use("llvm"), [builder.use("type_i32")], builder.use("type_i32")),
         )
     )
     top.append(
         builder.let(
-            "thrower_fn_t",
+            "thrower_function_type",
             _function_type(
                 builder,
                 builder.use("llvm"),
@@ -117,7 +118,7 @@ def _library(builder):
     limit = builder.use("limit")
     coroutine(
         "count",
-        "i32_fn_t",
+        "i32_function_type",
         builder.sequence(
             builder.let("sum", i32(0)),
             builder.let("i", i32(0)),
@@ -144,7 +145,7 @@ def _library(builder):
     )
     coroutine(
         "held",
-        "i32_fn_t",
+        "i32_function_type",
         builder.sequence(
             builder.let("token", builder.module_builder.as_(limit, lower_use("own_token"))),
             builder.let("i", i32(0)),
@@ -167,7 +168,7 @@ def _library(builder):
     )
     coroutine(
         "thrower",
-        "thrower_fn_t",
+        "thrower_function_type",
         builder.sequence(
             suspend(),
             builder.if_only(
@@ -186,7 +187,7 @@ def _library(builder):
                 entry("drops", builder.use("drops")),
                 entry("own_token", builder.use("own_token")),
                 entry(
-                    "resume_fn_t",
+                    "resume_function_type",
                     _function_type(
                         builder,
                         builder.use("llvm"),
@@ -209,7 +210,7 @@ def _app(builder):
     top = []
     llvm_setup(builder, top)
     top.append(builder.let("library", builder.import_local("library", LIBRARY)))
-    for name in ["count", "held", "thrower", "drops", "own_token", "resume_fn_t"]:
+    for name in ["count", "held", "thrower", "drops", "own_token", "resume_function_type"]:
         top.append(builder.let(name, builder.field(builder.use("library"), name)))
     top.append(
         builder.let(
@@ -227,13 +228,13 @@ def _app(builder):
     )
     top.append(
         builder.let(
-            "outer_fn_t",
+            "outer_function_type",
             _function_type(builder, builder.use("llvm"), [builder.use("type_i32")], builder.use("type_i32")),
         )
     )
     top.append(
         builder.let(
-            "pair_t",
+            "pair_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(entry("first", builder.use("type_i32")), entry("second", builder.use("type_i32"))),
@@ -242,7 +243,8 @@ def _app(builder):
     )
     top.append(
         builder.let(
-            "pair_fn_t", _function_type(builder, builder.use("llvm"), [builder.use("pair_t")], builder.use("type_i32"))
+            "pair_function_type",
+            _function_type(builder, builder.use("llvm"), [builder.use("pair_type")], builder.use("type_i32")),
         )
     )
     top.append(
@@ -272,7 +274,9 @@ def _app(builder):
         made)."""
         return builder.call(
             lower_field("llvm", "pointer_to_function"),
-            builder.record(entry("value", builder.use("resume_pointer")), entry("to", lower_use("resume_fn_t"))),
+            builder.record(
+                entry("value", builder.use("resume_pointer")), entry("to", lower_use("resume_function_type"))
+            ),
         )
 
     def drive(coroutine, frame, steps_var):
@@ -302,7 +306,7 @@ def _app(builder):
             "llvm_module",
             "outer",
             ["limit"],
-            "outer_fn_t",
+            "outer_function_type",
             builder.sequence(
                 builder.let("count_frame_value", builder.call(lower_field("count", "new"), limit)),
                 builder.let("first_sum", builder.call(lower_field("count", "await"), address_of("count_frame_value"))),
@@ -328,7 +332,7 @@ def _app(builder):
             "llvm_module",
             "pair_sum",
             ["pair"],
-            "pair_fn_t",
+            "pair_function_type",
             builder.sequence(
                 builder.call(lower_field("llvm", "suspend"), builder.tuple()),
                 builder.return_(
@@ -436,7 +440,7 @@ def _app(builder):
             builder.tuple(
                 builder.use("pair_sum_frame_value"),
                 builder.module_builder.as_(
-                    builder.record(entry("first", i32(2)), entry("second", i32(5))), lower_use("pair_t")
+                    builder.record(entry("first", i32(2)), entry("second", i32(5))), lower_use("pair_type")
                 ),
             ),
         ),

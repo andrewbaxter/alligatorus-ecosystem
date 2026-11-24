@@ -1219,7 +1219,7 @@ def module(builder):
     top.append(
         builder.return_(
             builder.record(
-                entry("input_t", builder.field(builder.use("record_input"), "type")),
+                entry("input_type", builder.field(builder.use("record_input"), "type")),
                 *[entry(name, builder.field(builder.use("function_" + name), "func")) for name in EXPORTS],
             )
         )

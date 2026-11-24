@@ -23,7 +23,7 @@ def module(builder, mode=APP):
         )
     )
     for name, parameter_types, result_type in [
-        ("half_fn_t", ["type_f64"], "type_f64"),
+        ("half_function_type", ["type_f64"], "type_f64"),
         ("main_function_type", [], "type_i32"),
     ]:
         top.append(
@@ -59,7 +59,7 @@ def module(builder, mode=APP):
                     builder.record(
                         builder.entry("name", builder.string(name)),
                         builder.entry("parameters", builder.tuple(builder.string("value"))),
-                        builder.entry("type", builder.use("half_fn_t")),
+                        builder.entry("type", builder.use("half_function_type")),
                         builder.entry(
                             "body",
                             builder.stage(
@@ -82,7 +82,7 @@ def module(builder, mode=APP):
             builder.let(pointer_name, convert("function_to_pointer", lower_use(name), lower_use("type_pointer_void")))
         )
         called = builder.call(
-            convert("pointer_to_function", builder.use(pointer_name), lower_use("half_fn_t")),
+            convert("pointer_to_function", builder.use(pointer_name), lower_use("half_function_type")),
             builder.module_builder.as_(builder.number(5), lower_use("type_f64")),
         )
         checks.append(check(builder.equal(called, builder.number(2.5))))

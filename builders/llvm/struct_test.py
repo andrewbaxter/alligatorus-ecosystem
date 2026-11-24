@@ -7,9 +7,9 @@ from .. import target_mb
 from .app import AppTest
 
 BLOCKS = [
-    ("scalars_block", "scalars_t"),
-    ("nested_block", "nested_t"),
-    ("tuple_block", "tuple_field_t"),
+    ("scalars_block", "scalars_type"),
+    ("nested_block", "nested_type"),
+    ("tuple_block", "tuple_field_type"),
     ("cell", "type_i32"),
 ]
 
@@ -19,7 +19,7 @@ def _types(builder, app):
     lib = app.target_use()
     app.let("pointer_cast", builder.field(lib, "pointer_cast"))
     app.let(
-        "scalars_t",
+        "scalars_type",
         builder.call(
             builder.field(lib, "record"),
             builder.record(
@@ -31,29 +31,31 @@ def _types(builder, app):
         ),
     )
     app.let(
-        "nested_t",
+        "nested_type",
         builder.call(
             builder.field(lib, "record"),
             builder.record(
-                builder.entry("inner", builder.use("scalars_t")), builder.entry("outer", builder.use("type_i32"))
+                builder.entry("inner", builder.use("scalars_type")), builder.entry("outer", builder.use("type_i32"))
             ),
         ),
     )
     app.let(
-        "pair_t",
+        "pair_type",
         builder.call(builder.field(lib, "tuple"), builder.tuple(builder.use("type_i32"), builder.use("type_i32"))),
     )
     app.let(
-        "tuple_field_t",
+        "tuple_field_type",
         builder.call(
             builder.field(lib, "record"),
             builder.record(
-                builder.entry("pair", builder.use("pair_t")), builder.entry("word", builder.use("type_i32"))
+                builder.entry("pair", builder.use("pair_type")), builder.entry("word", builder.use("type_i32"))
             ),
         ),
     )
-    for name in ["scalars_t", "nested_t", "tuple_field_t", "f64", "u8"]:
-        app.pointer_type("type_pointer_" + name.replace("_t", ""), name if name.endswith("_t") else "type_" + name)
+    for name in ["scalars_type", "nested_type", "tuple_field_type", "f64", "u8"]:
+        app.pointer_type(
+            "type_pointer_" + name.replace("_type", ""), name if name.endswith("_type") else "type_" + name
+        )
 
 
 def _checks(builder, lower_use, check):
@@ -150,7 +152,7 @@ def _checks(builder, lower_use, check):
         check(builder.equal(element_at(view("tuple_block", "type_pointer_i32"), 2), builder.number(6))),
         builder.module_builder.set(
             field_of(element_at(builder.use("tuple_pointer"), 0), "pair"),
-            builder.module_builder.as_(builder.tuple(builder.number(8), builder.number(9)), lower_use("pair_t")),
+            builder.module_builder.as_(builder.tuple(builder.number(8), builder.number(9)), lower_use("pair_type")),
         ),
         check(builder.equal(element_at(view("tuple_block", "type_pointer_i32"), 1), builder.number(9))),
         check(builder.equal(field_of(element_at(builder.use("tuple_pointer"), 0), "word"), builder.number(6))),

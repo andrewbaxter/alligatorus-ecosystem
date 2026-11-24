@@ -20,7 +20,7 @@ def _pointer_field(builder, pointer, *names):
     return pointer
 
 
-def _lowered_use(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -53,11 +53,11 @@ def _define_value(builder, context, name, value):
 
 
 def _call_function(builder, function, argument):
-    return builder.call(_lowered_use(builder, function), argument)
+    return builder.call(_lower_use(builder, function), argument)
 
 
 def _call_function_tuple(builder, function, *arguments):
-    return builder.call(_lowered_use(builder, function), builder.tuple(*arguments))
+    return builder.call(_lower_use(builder, function), builder.tuple(*arguments))
 
 
 def _convert(builder, type_, value):
@@ -202,7 +202,7 @@ def _streams_cell(builder):
     """The global's place: the option of the streams record."""
     return builder.field(
         builder.module_builder.as_(
-            builder.call(_lowered_use(builder, "global_streams"), builder.tuple()), _lowered_use(builder, "cell_raw")
+            builder.call(_lower_use(builder, "global_streams"), builder.tuple()), _lower_use(builder, "cell_raw")
         ),
         "streams",
     )
@@ -217,13 +217,13 @@ def _stream_new(builder, stream, properties, media, category, role, name, events
             _call_function_tuple(
                 builder,
                 "properties_new",
-                _lowered_use(builder, "string_media_type"),
-                _lowered_use(builder, media),
-                _lowered_use(builder, "string_media_category"),
-                _lowered_use(builder, category),
-                _lowered_use(builder, "string_media_role"),
-                _lowered_use(builder, role),
-                _lowered_use(builder, "null_pointer"),
+                _lower_use(builder, "string_media_type"),
+                _lower_use(builder, media),
+                _lower_use(builder, "string_media_category"),
+                _lower_use(builder, category),
+                _lower_use(builder, "string_media_role"),
+                _lower_use(builder, role),
+                _lower_use(builder, "null_pointer"),
             ),
         ),
         builder.let(
@@ -232,10 +232,10 @@ def _stream_new(builder, stream, properties, media, category, role, name, events
                 builder,
                 "stream_new",
                 builder.use("pipewire_loop"),
-                _lowered_use(builder, name),
+                _lower_use(builder, name),
                 builder.call(builder.field(builder.use(properties), "move"), builder.tuple()),
-                _lowered_use(builder, events),
-                _lowered_use(builder, "null_pointer"),
+                _lower_use(builder, events),
+                _lower_use(builder, "null_pointer"),
             ),
         ),
     ]
@@ -474,14 +474,14 @@ def module(builder, mode):
                 ),
                 builder.if_only(
                     builder.module_builder.operator_ne(
-                        builder.use("buffer"), _lowered_use(builder, "null_pointer_buffer_audio")
+                        builder.use("buffer"), _lower_use(builder, "null_pointer_buffer_audio")
                     ),
                     builder.sequence(
                         builder.let("spa_data", _pointer_field(builder, builder.use("buffer"), "buffer", "datas")),
                         builder.let("out", _pointer_field(builder, builder.use("spa_data"), "data")),
                         builder.if_only(
                             builder.module_builder.operator_ne(
-                                builder.use("out"), _lowered_use(builder, "null_pointer_payload_audio")
+                                builder.use("out"), _lower_use(builder, "null_pointer_payload_audio")
                             ),
                             builder.sequence(
                                 builder.let(
@@ -515,7 +515,7 @@ def module(builder, mode):
                                 ),
                                 builder.foreach(
                                     builder.call(
-                                        _lowered_use(builder, "range_u32"),
+                                        _lower_use(builder, "range_u32"),
                                         builder.call(
                                             builder.field(builder.use("frames"), "wrap"),
                                             builder.lower(_type(builder, _references_top(builder), "type_u32")),
@@ -526,8 +526,8 @@ def module(builder, mode):
                                         builder.let(
                                             "sample",
                                             builder.module_builder.operator_mul(
-                                                _call_function(builder, "sin", _lowered_use(builder, "global_phase")),
-                                                _lowered_use(builder, "global_gate"),
+                                                _call_function(builder, "sin", _lower_use(builder, "global_phase")),
+                                                _lower_use(builder, "global_gate"),
                                             ),
                                         ),
                                         _set(
@@ -540,21 +540,21 @@ def module(builder, mode):
                                         ),
                                         _set(
                                             builder,
-                                            _lowered_use(builder, "global_phase"),
+                                            _lower_use(builder, "global_phase"),
                                             builder.module_builder.operator_add(
-                                                _lowered_use(builder, "global_phase"),
-                                                _lowered_use(builder, "global_increment"),
+                                                _lower_use(builder, "global_phase"),
+                                                _lower_use(builder, "global_increment"),
                                             ),
                                         ),
                                         builder.if_only(
                                             builder.module_builder.operator_gt(
-                                                _lowered_use(builder, "global_phase"), builder.number(TWO_PI)
+                                                _lower_use(builder, "global_phase"), builder.number(TWO_PI)
                                             ),
                                             _set(
                                                 builder,
-                                                _lowered_use(builder, "global_phase"),
+                                                _lower_use(builder, "global_phase"),
                                                 builder.module_builder.operator_sub(
-                                                    _lowered_use(builder, "global_phase"), builder.number(TWO_PI)
+                                                    _lower_use(builder, "global_phase"), builder.number(TWO_PI)
                                                 ),
                                             ),
                                         ),
@@ -587,7 +587,7 @@ def module(builder, mode):
     )
 
     midi_event = builder.if_else(
-        builder.equal(builder.use("control_type"), _lowered_use(builder, "control_midi")),
+        builder.equal(builder.use("control_type"), _lower_use(builder, "control_midi")),
         builder.sequence(
             builder.let("message_bytes", _pointer_field(builder, builder.use("control"), "body")),
             _set(
@@ -619,7 +619,7 @@ def module(builder, mode):
             _set(builder, builder.use("has_event"), builder.number(1)),
         ),
         builder.if_only(
-            builder.equal(builder.use("control_type"), _lowered_use(builder, "control_ump")),
+            builder.equal(builder.use("control_type"), _lower_use(builder, "control_ump")),
             builder.sequence(
                 builder.let(
                     "word",
@@ -669,7 +669,7 @@ def module(builder, mode):
             builder.sequence(
                 _set(
                     builder,
-                    _lowered_use(builder, "global_increment"),
+                    _lower_use(builder, "global_increment"),
                     builder.module_builder.operator_mul(
                         _call_function(
                             builder,
@@ -684,8 +684,8 @@ def module(builder, mode):
                         builder.number(TWO_PI * 440.0 / RATE),
                     ),
                 ),
-                _set(builder, _lowered_use(builder, "global_note"), builder.use("note")),
-                _set(builder, _lowered_use(builder, "global_gate"), builder.number(AMPLITUDE)),
+                _set(builder, _lower_use(builder, "global_note"), builder.use("note")),
+                _set(builder, _lower_use(builder, "global_gate"), builder.number(AMPLITUDE)),
             ),
             builder.if_only(
                 builder.module_builder.operator_or(
@@ -696,8 +696,8 @@ def module(builder, mode):
                     ),
                 ),
                 builder.if_only(
-                    builder.equal(builder.use("note"), _lowered_use(builder, "global_note")),
-                    _set(builder, _lowered_use(builder, "global_gate"), builder.number(0)),
+                    builder.equal(builder.use("note"), _lower_use(builder, "global_note")),
+                    _set(builder, _lower_use(builder, "global_gate"), builder.number(0)),
                 ),
             ),
         ),
@@ -717,7 +717,7 @@ def module(builder, mode):
                 ),
                 builder.if_only(
                     builder.module_builder.operator_ne(
-                        builder.use("buffer"), _lowered_use(builder, "null_pointer_buffer_midi")
+                        builder.use("buffer"), _lower_use(builder, "null_pointer_buffer_midi")
                     ),
                     builder.sequence(
                         builder.let(
@@ -726,23 +726,23 @@ def module(builder, mode):
                         ),
                         builder.if_only(
                             builder.module_builder.operator_ne(
-                                builder.use("sequence_pointer"), _lowered_use(builder, "null_pointer_payload_midi")
+                                builder.use("sequence_pointer"), _lower_use(builder, "null_pointer_payload_midi")
                             ),
                             builder.if_only(
                                 builder.equal(
                                     builder.field(
                                         _pointer_field(builder, builder.use("sequence_pointer"), "pod"), "type"
                                     ),
-                                    _lowered_use(builder, "pod_type_sequence"),
+                                    _lower_use(builder, "pod_type_sequence"),
                                 ),
                                 builder.sequence(
                                     builder.let(
                                         "end",
                                         target_mb.convert(
                                             builder,
-                                            _lowered_use(builder, "pointer_cast"),
+                                            _lower_use(builder, "pointer_cast"),
                                             _pointer_field(builder, builder.use("sequence_pointer"), "next"),
-                                            _lowered_use(builder, "type_pointer_control"),
+                                            _lower_use(builder, "type_pointer_control"),
                                         ),
                                     ),
                                     builder.let(
@@ -751,7 +751,7 @@ def module(builder, mode):
                                     builder.module_builder.labeled(
                                         "scan",
                                         builder.foreach(
-                                            _lowered_use(builder, "loop"),
+                                            _lower_use(builder, "loop"),
                                             "_",
                                             builder.sequence(
                                                 builder.if_only(
@@ -809,7 +809,7 @@ def module(builder, mode):
         "type_i32",
         builder.sequence(
             _call_function_tuple(
-                builder, "pw_init", _lowered_use(builder, "null_pointer"), _lowered_use(builder, "null_pointer")
+                builder, "pw_init", _lower_use(builder, "null_pointer"), _lower_use(builder, "null_pointer")
             ),
             # The PipeWire objects live in this block: the streams in the global from before the loop runs until it
             # ends (none again then: destroyed), then the loop at the block's end, before pw_deinit. The streams take
@@ -817,7 +817,7 @@ def module(builder, mode):
             builder.sequence(
                 builder.let(
                     "pipewire_main_loop",
-                    _call_function(builder, "main_loop_new", _lowered_use(builder, "null_pointer")),
+                    _call_function(builder, "main_loop_new", _lower_use(builder, "null_pointer")),
                 ),
                 builder.let(
                     "pipewire_loop", _call_function(builder, "pw_main_loop_get_loop", builder.use("pipewire_main_loop"))
@@ -846,20 +846,20 @@ def module(builder, mode):
                     builder,
                     "pw_stream_connect",
                     builder.use("audio_stream"),
-                    _lowered_use(builder, "direction_output"),
-                    _lowered_use(builder, "id_any"),
-                    _lowered_use(builder, "flags_autoconnect_map_buffers_realtime_process"),
-                    _lowered_use(builder, "parameters_audio"),
+                    _lower_use(builder, "direction_output"),
+                    _lower_use(builder, "id_any"),
+                    _lower_use(builder, "flags_autoconnect_map_buffers_realtime_process"),
+                    _lower_use(builder, "parameters_audio"),
                     builder.number(1),
                 ),
                 _call_function_tuple(
                     builder,
                     "pw_stream_connect",
                     builder.use("midi_stream"),
-                    _lowered_use(builder, "direction_input"),
-                    _lowered_use(builder, "id_any"),
-                    _lowered_use(builder, "flags_autoconnect_map_buffers_realtime_process"),
-                    _lowered_use(builder, "parameters_midi"),
+                    _lower_use(builder, "direction_input"),
+                    _lower_use(builder, "id_any"),
+                    _lower_use(builder, "flags_autoconnect_map_buffers_realtime_process"),
+                    _lower_use(builder, "parameters_midi"),
                     builder.number(1),
                 ),
                 # the callbacks reach the streams through the global
@@ -867,9 +867,9 @@ def module(builder, mode):
                     builder,
                     _streams_cell(builder),
                     builder.call(
-                        _lowered_use(builder, "streams_some"),
+                        _lower_use(builder, "streams_some"),
                         builder.call(
-                            _lowered_use(builder, "streams_new"),
+                            _lower_use(builder, "streams_new"),
                             builder.record(
                                 builder.entry(
                                     "audio",
@@ -887,7 +887,7 @@ def module(builder, mode):
                 _set(
                     builder,
                     _streams_cell(builder),
-                    builder.call(_lowered_use(builder, "streams_none"), builder.tuple()),
+                    builder.call(_lower_use(builder, "streams_none"), builder.tuple()),
                 ),
             ),
             _call_function(builder, "pw_deinit", builder.tuple()),

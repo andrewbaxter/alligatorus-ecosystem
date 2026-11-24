@@ -18,10 +18,10 @@ REFUSALS = {
 
 
 def bind_libraries(builder, kit, top):
-    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `executor`, the
-    byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
+    """libc as `libc` and glibc's own part as `libc_linux` (signals, pipes), libuv as `uv`, the executor as `executor`,
+    the byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
     top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc-linux.atz")))
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
     top.append(builder.let("executor", builder.import_local("executor", "executor-uv.atz")))
     bind_text(builder, top)
@@ -501,7 +501,7 @@ class Http:
         failed write, not the end of the process."""
         kit = self.kit
         return kit.library_call(
-            "c_linux",
+            "libc_linux",
             "signal",
             kit.lower_field("uv", "sig_pipe"),
             convert(

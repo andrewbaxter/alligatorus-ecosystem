@@ -3,7 +3,7 @@ whose destroy frees it (escape-test, landing-test, reborrow-test) or counts into
 and whose first i32 is a mark the tests read and assign through borrows. The adoption of a malloc'd pointer
 (`v as own`) is the sys surface's (destructor-sys.atz): this module is the one place the memory and collection tests
 do it, and they are registry.py `SYS_IMPORTERS` for it. Every helper is a staged expression or statement in a test
-module binding `c` (libc), `destructor` (destructor-sys.atz), `block_own` (the test's adopting type over `ptr(void)`),
+module binding `libc`, `destructor` (destructor-sys.atz), `block_own` (the test's adopting type over `ptr(void)`),
 `pointer_cast` and `type_pointer_i32`; `lower_use(name)` lowers a module binding."""
 
 from .. import target_mb

@@ -50,7 +50,7 @@ def module(builder):
     top.append(builder.let("pointer_pointer_i32", builder.call(llvm("pointer"), builder.use("pointer_i32"))))
     top.append(
         builder.let(
-            "array_3_t",
+            "array_3_type",
             builder.call(
                 llvm("array"),
                 builder.record(
@@ -61,7 +61,7 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "point_t",
+            "point_type",
             builder.call(
                 llvm("struct"),
                 builder.record(
@@ -155,7 +155,7 @@ def module(builder):
     data(
         "constant_definition",
         "constant_point",
-        builder.use("point_t"),
+        builder.use("point_type"),
         initializer(
             "aggregate",
             builder.list_new(
@@ -165,7 +165,7 @@ def module(builder):
             ),
         ),
     )
-    data("constant_definition", "constant_zero", builder.use("array_3_t"), initializer("zero"))
+    data("constant_definition", "constant_zero", builder.use("array_3_type"), initializer("zero"))
     data("constant_definition", "constant_null", builder.use("pointer_i32"), initializer("null"))
 
     def lower_use(name):

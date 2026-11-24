@@ -149,7 +149,7 @@ _VTAB_SIZE = 24
 _CURSOR_SIZE = 24
 
 
-def _lowered_use(builder, name, depth):
+def _lower_use(builder, name, depth):
     return lower_times(builder, builder.use(name), depth)
 
 
@@ -165,9 +165,7 @@ def _raw_call(builder, depth, name, *arguments):
 
 
 def _cast(builder, depth, value, type_name):
-    return convert(
-        builder, _lowered_use(builder, "pointer_cast", depth), value, _lowered_use(builder, type_name, depth)
-    )
+    return convert(builder, _lower_use(builder, "pointer_cast", depth), value, _lower_use(builder, type_name, depth))
 
 
 def _field_at(builder, pointer, field):
@@ -181,17 +179,17 @@ def _elem(builder, pointer, index):
 
 
 def _i32_constant(builder, depth, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_i32", depth))
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i32", depth))
 
 
 def _i64_constant(builder, depth, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_i64", depth))
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i64", depth))
 
 
 def _text(builder, depth, name):
     """The data pointer of the constant text dependency `name`."""
     return builder.module_builder.field(
-        builder.call(_lowered_use(builder, name, depth), builder.tuple()), builder.number(0)
+        builder.call(_lower_use(builder, name, depth), builder.tuple()), builder.number(0)
     )
 
 
@@ -199,8 +197,8 @@ def _adopt(builder, pointer, depth):
     """The block pointer `pointer` (`ptr(void)`) of an array owner given up with `forget`, adopted back as an owner (its
     drop releases that owner's count)."""
     return builder.module_builder.as_(
-        builder.module_builder.as_(pointer, _lowered_use(builder, "array_raw", depth)),
-        _lowered_use(builder, "array_own", depth),
+        builder.module_builder.as_(pointer, _lower_use(builder, "array_raw", depth)),
+        _lower_use(builder, "array_own", depth),
     )
 
 
@@ -226,7 +224,7 @@ def _value(builder, kind, depth, int_=None, real=None, bytes_=None):
             entry(
                 "real",
                 (
-                    builder.module_builder.as_(builder.number(0.0), _lowered_use(builder, "type_f64", depth))
+                    builder.module_builder.as_(builder.number(0.0), _lower_use(builder, "type_f64", depth))
                     if real is None
                     else real
                 ),
@@ -234,13 +232,13 @@ def _value(builder, kind, depth, int_=None, real=None, bytes_=None):
             entry(
                 "bytes",
                 (
-                    builder.call(_lowered_use(builder, "bytes_vec_new", depth), builder.tuple())
+                    builder.call(_lower_use(builder, "bytes_vec_new", depth), builder.tuple())
                     if bytes_ is None
                     else bytes_
                 ),
             ),
         ),
-        _lowered_use(builder, "type_value", depth),
+        _lower_use(builder, "type_value", depth),
     )
 
 
@@ -254,7 +252,7 @@ def _copied(builder, kind):
     return _push(
         builder,
         _value(builder, kind, 1, bytes_=builder.call(builder.field(builder.use("copy"), "move"), builder.tuple())),
-        builder.let("copy", builder.call(_lowered_use(builder, "bytes_vec_new", 1), builder.tuple())),
+        builder.let("copy", builder.call(_lower_use(builder, "bytes_vec_new", 1), builder.tuple())),
         builder.call(builder.field(builder.use("copy"), "extend"), builder.use("data")),
     )
 
@@ -262,8 +260,8 @@ def _copied(builder, kind):
 def _wide(builder, value, depth):
     """The i32 `value` as an i64."""
     return builder.call(
-        builder.field(builder.module_builder.as_(value, _lowered_use(builder, "type_i32", depth)), "wrap"),
-        _lowered_use(builder, "type_i64", depth),
+        builder.field(builder.module_builder.as_(value, _lower_use(builder, "type_i32", depth)), "wrap"),
+        _lower_use(builder, "type_i64", depth),
     )
 
 
@@ -272,7 +270,7 @@ def _rowid(builder, row, depth):
     one conversion of an index to SQLite's integer, lossless (a vec's length fits an `i64`)."""
     return builder.call(
         builder.field(builder.module_builder.operator_add(row, builder.number(1)), "wrap"),
-        _lowered_use(builder, "type_i64", depth),
+        _lower_use(builder, "type_i64", depth),
     )
 
 
@@ -304,7 +302,7 @@ def _functions(builder):
             builder.sequence(
                 builder.return_(
                     builder.call(
-                        _lowered_use(builder, "array_new", 1),
+                        _lower_use(builder, "array_new", 1),
                         builder.call(builder.field(builder.use("elements"), "move"), builder.tuple()),
                     )
                 )
@@ -324,7 +322,7 @@ def _functions(builder):
             "type_i64",
             builder.sequence(
                 builder.return_(
-                    _wide(builder, builder.call(_lowered_use(builder, "array_count", 1), builder.use("array_view")), 1)
+                    _wide(builder, builder.call(_lower_use(builder, "array_count", 1), builder.use("array_view")), 1)
                 )
             ),
         ),
@@ -339,7 +337,7 @@ _DEPTH = 2
 
 def _code(builder, name):
     """The raw layer's result code `name` as an `i32`, in a method."""
-    return builder.module_builder.as_(_raw_constant(builder, name, _DEPTH), _lowered_use(builder, "type_i32", _DEPTH))
+    return builder.module_builder.as_(_raw_constant(builder, name, _DEPTH), _lower_use(builder, "type_i32", _DEPTH))
 
 
 def _result_ok(builder):
@@ -350,7 +348,7 @@ def _methods(builder):
     depth = _DEPTH
 
     def lowered(name):
-        return _lowered_use(builder, name, depth)
+        return _lower_use(builder, name, depth)
 
     cursor_use = builder.use("cursor_struct")
 
@@ -532,7 +530,7 @@ def _methods(builder):
             _cast(
                 builder,
                 depth,
-                builder.module_builder.field(item("bytes"), _lowered_use(builder, "vec_data_key", depth)),
+                builder.module_builder.field(item("bytes"), _lower_use(builder, "vec_data_key", depth)),
                 "type_pointer_u8",
             ),
         ),
@@ -758,7 +756,7 @@ def _module_function(builder, statements, llvm):
     bind_array}`."""
 
     def lowered_once(name):
-        return _lowered_use(builder, name, 1)
+        return _lower_use(builder, name, 1)
 
     def function_type(parameters, return_type, throws):
         return builder.call(
@@ -780,7 +778,7 @@ def _module_function(builder, statements, llvm):
     depth = _DEPTH
 
     def lowered(name):
-        return _lowered_use(builder, name, depth)
+        return _lower_use(builder, name, depth)
 
     def throw_unless_ok():
         return builder.if_only(
@@ -834,7 +832,7 @@ def _module_function(builder, statements, llvm):
                         "sqlite3_create_module_v2",
                         builder.use("db"),
                         _text(builder, depth, "string_name"),
-                        _cast(builder, depth, _lowered_use(builder, "module_def", 1), "type_pointer_void"),
+                        _cast(builder, depth, _lower_use(builder, "module_def", 1), "type_pointer_void"),
                         lowered("null_pointer_void"),
                         lowered("null_pointer_void"),
                     ),
@@ -868,7 +866,7 @@ def _module_function(builder, statements, llvm):
                         convert(
                             builder,
                             lowered("function_to_pointer"),
-                            _lowered_use(builder, "x_free_array", 1),
+                            _lower_use(builder, "x_free_array", 1),
                             lowered("type_pointer_void"),
                         ),
                     ),

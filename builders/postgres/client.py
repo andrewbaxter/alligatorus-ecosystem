@@ -113,7 +113,7 @@ ERROR_KINDS = {
 }
 
 
-def _lowered_use(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -130,11 +130,11 @@ def _throw(builder, value):
 
 
 def _i32(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_i32"))
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i32"))
 
 
 def _usize(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_usize"))
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_usize"))
 
 
 def _wire_length(builder, name, count, type_byte):
@@ -150,7 +150,7 @@ def _wire_length(builder, name, count, type_byte):
             name,
             builder.call(
                 builder.field(builder.module_builder.operator_add(count, builder.number(4)), "wrap"),
-                _lowered_use(builder, "type_i32"),
+                _lower_use(builder, "type_i32"),
             ),
         ),
     ]
@@ -159,15 +159,15 @@ def _wire_length(builder, name, count, type_byte):
 def _body_length(builder, length_field):
     """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`,
     not negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
-    return builder.call(builder.field(length_field, "wrap"), _lowered_use(builder, "type_usize"))
+    return builder.call(builder.field(length_field, "wrap"), _lower_use(builder, "type_usize"))
 
 
 def _u8(builder, value):
-    return builder.module_builder.as_(builder.number(value), _lowered_use(builder, "type_u8"))
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_u8"))
 
 
 def _i1(builder, boolean):
-    return builder.module_builder.as_(builder.boolean(boolean), _lowered_use(builder, "type_i1"))
+    return builder.module_builder.as_(builder.boolean(boolean), _lower_use(builder, "type_i1"))
 
 
 def _error(builder, kind, **fields):
@@ -175,7 +175,7 @@ def _error(builder, kind, **fields):
     return _throw(
         builder,
         builder.call(
-            _lowered_use(builder, "error_" + kind),
+            _lower_use(builder, "error_" + kind),
             builder.record(*[entry(key, value) for key, value in fields.items()]),
         ),
     )
@@ -190,7 +190,7 @@ def _io_rethrown_value(builder, expr):
     """`expr` (a statement, or the value it yields), a socket failure (an `i32`) rethrown as `io`."""
     return builder.module_builder.try_catch_finally(
         expr,
-        ("__io_error", _lowered_use(builder, "type_i32"), _error(builder, "io", code=builder.use("__io_error"))),
+        ("__io_error", _lower_use(builder, "type_i32"), _error(builder, "io", code=builder.use("__io_error"))),
         None,
     )
 
@@ -203,14 +203,14 @@ def _read(builder, prefix, source, type_byte):
             builder.call(
                 _inarybay_field(builder, "read"),
                 builder.tuple(
-                    _lowered_use(builder, "codec"),
+                    _lower_use(builder, "codec"),
                     builder.string(prefix),
                     builder.call(builder.field(source, "slice"), builder.tuple()),
                 ),
             ),
             "value",
         ),
-        ("__protocol_error", _lowered_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
+        ("__protocol_error", _lower_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
         None,
     )
 
@@ -222,15 +222,15 @@ def _write(builder, prefix, value, type_byte):
     return builder.module_builder.try_catch_finally(
         builder.call(
             _inarybay_field(builder, "write"),
-            builder.tuple(_lowered_use(builder, "codec"), builder.string(prefix), value),
+            builder.tuple(_lower_use(builder, "codec"), builder.string(prefix), value),
         ),
-        ("__protocol_error", _lowered_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
+        ("__protocol_error", _lower_use(builder, "reader_error_type"), _error(builder, "protocol", type=type_byte)),
         None,
     )
 
 
 def _call(builder, name, *arguments):
-    return builder.call(_lowered_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
+    return builder.call(_lower_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
 
 def _slice(builder, v):
@@ -239,15 +239,15 @@ def _slice(builder, v):
 
 
 def _new_buffer(builder, name):
-    return builder.let(name, builder.call(_lowered_use(builder, "buffer_new"), builder.tuple()))
+    return builder.let(name, builder.call(_lower_use(builder, "buffer_new"), builder.tuple()))
 
 
 def _new_fields(builder):
-    return builder.call(_lowered_use(builder, "fields_new"), builder.tuple())
+    return builder.call(_lower_use(builder, "fields_new"), builder.tuple())
 
 
 def _new_rows(builder):
-    return builder.call(_lowered_use(builder, "rows_new"), builder.tuple())
+    return builder.call(_lower_use(builder, "rows_new"), builder.tuple())
 
 
 def _next_statement(builder):
@@ -337,7 +337,7 @@ def _functions(builder):
             "header_value",
             builder.module_builder.as_(
                 builder.record(entry("type", builder.use("type")), entry("length", builder.use("wire_length"))),
-                _lowered_use(builder, "type_Header"),
+                _lower_use(builder, "type_Header"),
             ),
         ),
         builder.let("header_bytes", _write(builder, "header", builder.use("header_value"), builder.use("type"))),
@@ -366,7 +366,7 @@ def _functions(builder):
                     entry("user", _call(builder, "buffer_of", builder.use("user"))),
                     entry("database", _call(builder, "buffer_of", builder.use("database"))),
                 ),
-                _lowered_use(builder, "type_Startup"),
+                _lower_use(builder, "type_Startup"),
             ),
         ),
         builder.let("body", _write(builder, "startup", builder.use("startup_value"), _u8(builder, 0))),
@@ -374,7 +374,7 @@ def _functions(builder):
         builder.let(
             "length_value",
             builder.module_builder.as_(
-                builder.record(entry("length", builder.use("wire_length"))), _lowered_use(builder, "type_StartupLength")
+                builder.record(entry("length", builder.use("wire_length"))), _lower_use(builder, "type_StartupLength")
             ),
         ),
         builder.let("header_bytes", _write(builder, "startup_length", builder.use("length_value"), _u8(builder, 0))),
@@ -442,7 +442,7 @@ def _functions(builder):
                 builder.record(
                     entry("type", builder.field(builder.use("header"), "type")), entry("body", builder.use("body"))
                 ),
-                _lowered_use(builder, "message"),
+                _lower_use(builder, "message"),
             )
         ),
     )
@@ -524,7 +524,7 @@ def _functions(builder):
                                             builder.record(
                                                 entry("password", _call(builder, "buffer_of", builder.use("password")))
                                             ),
-                                            _lowered_use(builder, "type_Password"),
+                                            _lower_use(builder, "type_Password"),
                                         ),
                                     ),
                                     builder.let(
@@ -587,7 +587,7 @@ def _functions(builder):
             "query_value",
             builder.module_builder.as_(
                 builder.record(entry("query", _call(builder, "buffer_of", builder.use("sql")))),
-                _lowered_use(builder, "type_Query"),
+                _lower_use(builder, "type_Query"),
             ),
         ),
         builder.let(
@@ -701,7 +701,7 @@ def _functions(builder):
                     entry("rows", builder.use("rows")),
                     entry("tag", builder.use("tag")),
                 ),
-                _lowered_use(builder, "result"),
+                _lower_use(builder, "result"),
             )
         ),
     )

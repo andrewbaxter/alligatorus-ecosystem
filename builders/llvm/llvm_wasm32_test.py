@@ -25,9 +25,9 @@ def module(builder):
         app.primitive(primitive)
     app.pointer_type("type_pointer_void", "type_void")
     app.pointer_type("type_pointer_i32", "type_i32")
-    app.let("pair_t", kit.record_type([("a", "type_i32"), ("b", "type_i32")]))
-    app.function_type("pair_fn_t", [], "pair_t")
-    app.function_type("add_fn_t", ["type_i32", "type_i32"], "type_i32")
+    app.let("pair_type", kit.record_type([("a", "type_i32"), ("b", "type_i32")]))
+    app.function_type("pair_function_type", [], "pair_type")
+    app.function_type("add_function_type", ["type_i32", "type_i32"], "type_i32")
     app.block("slot", "type_pointer_void")
     check = app.top_start()
     # the exported function with the aggregate result
@@ -40,12 +40,12 @@ def module(builder):
                     builder.entry("module", use("llvm_module")),
                     builder.entry("name", builder.string("pair_of")),
                     builder.entry("parameters", builder.list_new(builder.module_builder.types_string())),
-                    builder.entry("type", use("pair_fn_t")),
+                    builder.entry("type", use("pair_function_type")),
                     builder.entry(
                         "body",
                         builder.stage(
                             builder.sequence(
-                                builder.return_(kit.make("pair_t", a=kit.i32(PAIR[0]), b=kit.i32(PAIR[1])))
+                                builder.return_(kit.make("pair_type", a=kit.i32(PAIR[0]), b=kit.i32(PAIR[1])))
                             )
                         ),
                     ),
@@ -54,7 +54,10 @@ def module(builder):
         )
     )
     app.function(
-        "add", ["left", "right"], "add_fn_t", builder.sequence(builder.return_(kit.add(use("left"), use("right"))))
+        "add",
+        ["left", "right"],
+        "add_function_type",
+        builder.sequence(builder.return_(kit.add(use("left"), use("right")))),
     )
 
     def memory_call(name, *arguments):
@@ -72,7 +75,7 @@ def module(builder):
         builder.let(
             "added",
             builder.call(
-                kit.function_of(kit.at(kit.global_pointer("slot")), "add_fn_t"),
+                kit.function_of(kit.at(kit.global_pointer("slot")), "add_function_type"),
                 builder.tuple(kit.i32(ADDENDS[0]), kit.i32(ADDENDS[1])),
             ),
         ),

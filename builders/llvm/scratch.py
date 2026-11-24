@@ -26,7 +26,7 @@ from .extern import bind_types, llvm_field_accessor
 SLOT = 8
 
 
-def _lowered_use(builder, name):
+def _lower_use(builder, name):
     return builder.lower(builder.use(name))
 
 
@@ -110,7 +110,7 @@ def block(builder, name, size):
             name,
             builder.call(
                 builder.lower(builder.field(builder.use("values"), "zero")),
-                _lowered_use(builder, f"type_scratch_{_words(size)}"),
+                _lower_use(builder, f"type_scratch_{_words(size)}"),
             ),
         ),
         builder.let(
@@ -118,7 +118,7 @@ def block(builder, name, size):
             builder.call(
                 builder.lower(builder.field(builder.use("llvm"), "address_of")),
                 builder.record(
-                    entry("value", builder.use(name)), entry("to", _lowered_use(builder, "type_pointer_void"))
+                    entry("value", builder.use(name)), entry("to", _lower_use(builder, "type_pointer_void"))
                 ),
             ),
         ),
@@ -144,9 +144,9 @@ def c_string_copy(builder, name, bytes_name):
             name,
             convert(
                 builder,
-                _lowered_use(builder, "pointer_cast"),
-                builder.module_builder.field(builder.use(vector_name), _lowered_use(builder, "vec_data_key")),
-                _lowered_use(builder, "type_pointer_u8"),
+                _lower_use(builder, "pointer_cast"),
+                builder.module_builder.field(builder.use(vector_name), _lower_use(builder, "vec_data_key")),
+                _lower_use(builder, "type_pointer_u8"),
             ),
         ),
         # an empty slice may have no data pointer, which memcpy must not be given
@@ -156,19 +156,19 @@ def c_string_copy(builder, name, bytes_name):
                 builder.let(
                     name + "_c",
                     builder.call(
-                        _lowered_use(builder, "memcpy"),
+                        _lower_use(builder, "memcpy"),
                         builder.tuple(
                             convert(
                                 builder,
-                                _lowered_use(builder, "pointer_cast"),
+                                _lower_use(builder, "pointer_cast"),
                                 builder.use(name),
-                                _lowered_use(builder, "type_pointer_void"),
+                                _lower_use(builder, "type_pointer_void"),
                             ),
                             convert(
                                 builder,
-                                _lowered_use(builder, "pointer_cast"),
+                                _lower_use(builder, "pointer_cast"),
                                 builder.field(builder.use(bytes_name), "data"),
-                                _lowered_use(builder, "type_pointer_void"),
+                                _lower_use(builder, "type_pointer_void"),
                             ),
                             length,
                         ),
@@ -178,6 +178,6 @@ def c_string_copy(builder, name, bytes_name):
         ),
         builder.let(
             name + "_whole",
-            builder.equal(builder.call(_lowered_use(builder, "strlen"), builder.use(name)), length),
+            builder.equal(builder.call(_lower_use(builder, "strlen"), builder.use(name)), length),
         ),
     ]

@@ -250,7 +250,7 @@ def _exports_const_function(builder, statements):
                     builder,
                     builder.stage(
                         builder.lower(
-                            builder.concatenate(builder.field(builder.use("function"), "key"), builder.string("_t"))
+                            builder.concatenate(builder.field(builder.use("function"), "key"), builder.string("_type"))
                         )
                     ),
                     builder.stage(builder.lower(builder.field(builder.use("function"), "value"))),

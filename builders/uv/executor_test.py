@@ -128,7 +128,7 @@ def module(builder, mode=APP):
         check(kit.equal(io.event_wait(use("event")), builder.number(0))),
         io.print_("string_woken"),
         let("signal", io.executor_call("signal", kit.lower_field("uv", "sig_usr1"))),
-        kit.library_call("c_linux", "raise", kit.lower_field("uv", "sig_usr1")),
+        kit.library_call("libc_linux", "raise", kit.lower_field("uv", "sig_usr1")),
         check(
             kit.equal(
                 io.await_operation(builder.call(builder.field(use("signal"), "move"), builder.tuple())),

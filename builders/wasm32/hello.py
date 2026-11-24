@@ -31,7 +31,7 @@ def module(builder):
                     builder.record(
                         builder.entry("module", builder.field(builder.use("wasi"), "module")),
                         builder.entry("name", builder.string(name)),
-                        builder.entry("type", builder.field(builder.use("wasi"), name + "_t")),
+                        builder.entry("type", builder.field(builder.use("wasi"), name + "_type")),
                     ),
                 ),
             )

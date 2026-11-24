@@ -343,7 +343,7 @@ def module(builder):
     kit.bind(top)
     top.append(builder.let("uv", builder.import_local("uv", "libuv-1.52.atz")))
     top.append(builder.let("libc", builder.import_local("libc", "libc-hosted.atz")))
-    top.append(builder.let("c_linux", builder.import_local("libc_linux", "libc-linux.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc-linux.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("vec", builder.import_local("vec", vec.FILE_SYS)))
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec"), "data_key")))
@@ -534,7 +534,7 @@ def module(builder):
             kit.set(state("stdio_held"), i32(1)),
             *[
                 kit.if_(
-                    kit.less(kit.library_call("c_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
+                    kit.less(kit.library_call("libc_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
                     kit.if_(
                         kit.not_equal(
                             libc_call("open", kit.c_string("string_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)),

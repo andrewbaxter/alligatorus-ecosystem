@@ -77,21 +77,21 @@ def module(builder, mode=APP):
         )
     signatures = [
         ("main_function_type", [], "type_i32"),
-        ("print_f80_fn_t", ["type_pointer_u8"], "type_void"),
-        ("divide_fn_t", ["type_u16", "type_f80", "type_f80"], "type_f80"),
-        ("control_word_fn_t", ["type_u16"], "type_void"),
-        ("truncate_fn_t", ["type_u16", "type_f80"], "type_f32"),
-        ("unary_fn_t", ["type_f80"], "type_f80"),
-        ("binary_fn_t", ["type_f80", "type_f80"], "type_f80"),
-        ("compare_fn_t", ["type_f80", "type_f80"], "type_i32"),
-        ("integer_to_f80_fn_t", ["type_i64"], "type_f80"),
-        ("f80_to_integer_fn_t", ["type_f80"], "type_i64"),
-        ("f64_to_f80_fn_t", ["type_f64"], "type_f80"),
-        ("divide_f64_fn_t", ["type_f64", "type_f64"], "type_f64"),
-        ("divide_f32_fn_t", ["type_f32", "type_f32"], "type_f32"),
-        ("asm_control_word_fn_t", ["type_pointer_u16"], "type_void"),
-        ("plain_fn_t", ["type_f80", "type_f80"], "type_f80"),
-        ("integer_f80_fn_t", ["type_i64", "type_f80"], "type_f80"),
+        ("print_f80_function_type", ["type_pointer_u8"], "type_void"),
+        ("divide_function_type", ["type_u16", "type_f80", "type_f80"], "type_f80"),
+        ("control_word_function_type", ["type_u16"], "type_void"),
+        ("truncate_function_type", ["type_u16", "type_f80"], "type_f32"),
+        ("unary_function_type", ["type_f80"], "type_f80"),
+        ("binary_function_type", ["type_f80", "type_f80"], "type_f80"),
+        ("compare_function_type", ["type_f80", "type_f80"], "type_i32"),
+        ("integer_to_f80_function_type", ["type_i64"], "type_f80"),
+        ("f80_to_integer_function_type", ["type_f80"], "type_i64"),
+        ("f64_to_f80_function_type", ["type_f64"], "type_f80"),
+        ("divide_f64_function_type", ["type_f64", "type_f64"], "type_f64"),
+        ("divide_f32_function_type", ["type_f32", "type_f32"], "type_f32"),
+        ("asm_control_word_function_type", ["type_pointer_u16"], "type_void"),
+        ("plain_function_type", ["type_f80", "type_f80"], "type_f80"),
+        ("integer_f80_function_type", ["type_i64", "type_f80"], "type_f80"),
     ]
     for name, parameter_types, result_type in signatures:
         top.append(builder.let(name, _function_type(builder, llvm, parameter_types, result_type)))
@@ -160,7 +160,7 @@ def module(builder, mode=APP):
         func(
             "plain",
             ["left", "right"],
-            "plain_fn_t",
+            "plain_function_type",
             builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
             "internal_function",
         )
@@ -194,10 +194,10 @@ def module(builder, mode=APP):
         )
     )
 
-    asm("fldcw", "fldcw $0", "*m,~{fpcr},~{memory}", "asm_control_word_fn_t", [0])
-    asm("fnstcw", "fnstcw $0", "=*m,~{memory}", "asm_control_word_fn_t", [0])
-    asm("fsin", "fsin", "={st},0", "unary_fn_t", [])
-    asm("fyl2x", "fyl2x", "={st},0,{st(1)},~{st(1)}", "binary_fn_t", [])
+    asm("fldcw", "fldcw $0", "*m,~{fpcr},~{memory}", "asm_control_word_function_type", [0])
+    asm("fnstcw", "fnstcw $0", "=*m,~{memory}", "asm_control_word_function_type", [0])
+    asm("fsin", "fsin", "={st},0", "unary_function_type", [])
+    asm("fyl2x", "fyl2x", "={st},0,{st(1)},~{st(1)}", "binary_function_type", [])
 
     c_string("string_hex_byte", "%02x")
     c_string("string_hex_word", "%08x\n")
@@ -210,7 +210,7 @@ def module(builder, mode=APP):
     func(
         "print_f80",
         ["label"],
-        "print_f80_fn_t",
+        "print_f80_function_type",
         builder.sequence(
             builder.call(printf, builder.tuple(builder.use("label"))),
             *[
@@ -239,7 +239,7 @@ def module(builder, mode=APP):
     func(
         "divide_control_word",
         ["control_word", "left", "right"],
-        "divide_fn_t",
+        "divide_function_type",
         builder.sequence(
             *load_control_word(builder.use("control_word")),
             builder.let("result", builder.module_builder.operator_div(builder.use("left"), builder.use("right"))),
@@ -251,7 +251,7 @@ def module(builder, mode=APP):
     func(
         "control_word_read",
         ["control_word"],
-        "control_word_fn_t",
+        "control_word_function_type",
         builder.sequence(
             *load_control_word(builder.use("control_word")),
             call("fnstcw", pointer(_lower_use(builder, "global_control_word_read"), "type_pointer_u16")),
@@ -262,7 +262,7 @@ def module(builder, mode=APP):
     func(
         "truncate_control_word",
         ["control_word", "left"],
-        "truncate_fn_t",
+        "truncate_function_type",
         builder.sequence(
             *load_control_word(builder.use("control_word")),
             builder.let(
@@ -276,7 +276,7 @@ def module(builder, mode=APP):
     func(
         "less_than",
         ["left", "right"],
-        "compare_fn_t",
+        "compare_function_type",
         builder.if_else(
             builder.module_builder.operator_lt(builder.use("left"), builder.use("right")),
             builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32")),
@@ -287,21 +287,21 @@ def module(builder, mode=APP):
     func(
         "i2f",
         ["value"],
-        "integer_to_f80_fn_t",
+        "integer_to_f80_function_type",
         builder.module_builder.as_(builder.use("value"), _lower_use(builder, "type_f80")),
         "internal_strict_function",
     )
     func(
         "f2i",
         ["value"],
-        "f80_to_integer_fn_t",
+        "f80_to_integer_function_type",
         builder.call(builder.field(builder.use("value"), "trunc"), _lower_use(builder, "type_i64")),
         "internal_strict_function",
     )
     func(
         "d2f",
         ["value"],
-        "f64_to_f80_fn_t",
+        "f64_to_f80_function_type",
         builder.module_builder.as_(builder.use("value"), _lower_use(builder, "type_f80")),
         "internal_strict_function",
     )
@@ -309,7 +309,7 @@ def module(builder, mode=APP):
     func(
         "mix",
         ["left", "right"],
-        "binary_fn_t",
+        "binary_function_type",
         builder.module_builder.operator_neg(
             builder.module_builder.operator_add(
                 builder.module_builder.operator_div(
@@ -328,21 +328,21 @@ def module(builder, mode=APP):
     func(
         "integer_mix",
         ["left", "right"],
-        "integer_f80_fn_t",
+        "integer_f80_function_type",
         builder.module_builder.operator_add(builder.use("left"), builder.use("right")),
         "internal_strict_function",
     )
     func(
         "divide_f64",
         ["left", "right"],
-        "divide_f64_fn_t",
+        "divide_f64_function_type",
         builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
         "internal_strict_function",
     )
     func(
         "divide_f32",
         ["left", "right"],
-        "divide_f32_fn_t",
+        "divide_f32_function_type",
         builder.module_builder.operator_div(builder.use("left"), builder.use("right")),
         "internal_strict_function",
     )

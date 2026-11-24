@@ -14,7 +14,7 @@ def module(builder):
     llvm_setup(builder, top)
     top.append(
         builder.let(
-            "point_t",
+            "point_type",
             builder.call(
                 builder.field(builder.use("llvm"), "record"),
                 builder.record(
@@ -25,7 +25,7 @@ def module(builder):
     )
     top.append(
         builder.let(
-            "pair_t",
+            "pair_type",
             builder.call(
                 builder.field(builder.use("llvm"), "tuple"),
                 builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
@@ -33,9 +33,9 @@ def module(builder):
         )
     )
     for name, parameter_types, result_type in [
-        ("make_point_fn_t", ["type_i32"], "point_t"),
-        ("sum_fn_t", ["point_t"], "type_i32"),
-        ("difference_fn_t", ["pair_t"], "type_i32"),
+        ("make_point_function_type", ["type_i32"], "point_type"),
+        ("sum_function_type", ["point_type"], "type_i32"),
+        ("difference_function_type", ["pair_type"], "type_i32"),
         ("main_function_type", [], "type_i32"),
     ]:
         top.append(
@@ -51,9 +51,9 @@ def module(builder):
             )
         )
     for name, parameter, function_type in [
-        ("make_point", "number", "make_point_fn_t"),
-        ("sum", "point", "sum_fn_t"),
-        ("difference", "pair", "difference_fn_t"),
+        ("make_point", "number", "make_point_function_type"),
+        ("sum", "point", "sum_function_type"),
+        ("difference", "pair", "difference_function_type"),
     ]:
         top.append(
             builder.let(
@@ -92,7 +92,7 @@ def module(builder):
                 builder.entry("second", builder.module_builder.operator_add(number, builder.number(2))),
                 builder.entry("first", number),
             ),
-            lower_use("point_t"),
+            lower_use("point_type"),
         ),
     )
     implement_record(
@@ -144,7 +144,7 @@ def module(builder):
                         builder.record(
                             builder.entry("first", builder.number(1)), builder.entry("second", builder.number(2))
                         ),
-                        lower_use("point_t"),
+                        lower_use("point_type"),
                     ),
                 ),
                 builder.number(3),
