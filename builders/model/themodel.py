@@ -24,11 +24,11 @@ has `id`, `handles` (in declaration order) and `finished`.
 
 A ref (`ref.type`) is an object whose `view(())` (`ref.view_type`, a union read with `match`) is one of: `bool`, `int`
 (`{signed, bits}`: a bool and 8, 16, 32 or 64), `float` (`{bits}`: 32 or 64), `string` (text), `bytes` (a byte
-sequence), `list` (`{elem}`), `map` (`{key, value}`: any key ref; a target or format that cannot key by it rejects the
-model), `option` (`{elem}`) and `named` (`{handle}`). The constructors are `ref.bool(())`, `ref.int({signed, bits})`,
-`ref.float({bits})`, `ref.string(())`, `ref.bytes(())`, `ref.list(elem)`, `ref.map((key, value))`, `ref.option(elem)`
-and `ref.named(handle)`, each yielding a ref; a ref is an object (not the union itself) so that a generator can
-lower it into the code it makes.
+sequence), `list` (`{element}`), `map` (`{key, value}`: any key ref; a target or format that cannot key by it rejects
+the model), `option` (`{element}`) and `named` (`{handle}`). The constructors are `ref.bool(())`,
+`ref.int({signed, bits})`, `ref.float({bits})`, `ref.string(())`, `ref.bytes(())`, `ref.list(element)`,
+`ref.map((key, value))`, `ref.option(element)` and `ref.named(handle)`, each yielding a ref; a ref is an object (not the
+union itself) so that a generator can lower it into the code it makes.
 
 `ref_text(ref)` is a ref's description (`list(option(named(Point)))`), `model_text(model)` a model's, one line per
 type and one indented line per field or variant, in declaration order: what a test logs and a reader checks.
@@ -166,9 +166,9 @@ def _refs(builder, top):
             entry("signed", builder.module_builder.types_bool()), entry("bits", builder.module_builder.types_int())
         ),
         "float": builder.record(entry("bits", builder.module_builder.types_int())),
-        "list": builder.record(entry("elem", object_type(builder, "ref"))),
+        "list": builder.record(entry("element", object_type(builder, "ref"))),
         "map": builder.record(entry("key", object_type(builder, "ref")), entry("value", object_type(builder, "ref"))),
-        "option": builder.record(entry("elem", object_type(builder, "ref"))),
+        "option": builder.record(entry("element", object_type(builder, "ref"))),
     }
     payloads = {}
     for tag, field_types in fields.items():
@@ -297,8 +297,8 @@ def _ref_constructors(builder, top):
             ),
         ),
     )
-    constructor("list", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
-    constructor("option", object_type(builder, "ref"), builder.record(entry("elem", builder.use("arg"))))
+    constructor("list", object_type(builder, "ref"), builder.record(entry("element", builder.use("arg"))))
+    constructor("option", object_type(builder, "ref"), builder.record(entry("element", builder.use("arg"))))
     constructor(
         "map",
         builder.tuple(object_type(builder, "ref"), object_type(builder, "ref")),
@@ -559,8 +559,8 @@ def _check_ref(builder, top):
             ),
             "__view",
             builder.sequence(),
-            entry("list", check(builder.field(builder.use("__view"), "elem"))),
-            entry("option", check(builder.field(builder.use("__view"), "elem"))),
+            entry("list", check(builder.field(builder.use("__view"), "element"))),
+            entry("option", check(builder.field(builder.use("__view"), "element"))),
             entry(
                 "map",
                 builder.sequence(
@@ -812,7 +812,7 @@ def _texts(builder, top):
                         "list",
                         builder.concatenate(
                             builder.string("list("),
-                            ref_text_of(builder.field(builder.use("__view"), "elem")),
+                            ref_text_of(builder.field(builder.use("__view"), "element")),
                             builder.string(")"),
                         ),
                     ),
@@ -820,7 +820,7 @@ def _texts(builder, top):
                         "option",
                         builder.concatenate(
                             builder.string("option("),
-                            ref_text_of(builder.field(builder.use("__view"), "elem")),
+                            ref_text_of(builder.field(builder.use("__view"), "element")),
                             builder.string(")"),
                         ),
                     ),

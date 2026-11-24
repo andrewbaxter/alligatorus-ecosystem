@@ -15,12 +15,12 @@ Types:
   the functions take (an owned connection passes as one). The backend key data (process id, cancellation key) is
   read and dropped.
 - `bytes` is socket.atz's byte slice: what text is passed as. `buffer` is the owned byte vec (themodel-llvm's
-  `bytes` vecinfo) text and column values come back as (`buffer_new`, `buffer_ref` its parts).
+  `bytes` vector information) text and column values come back as (`buffer_new`, `buffer_ref` its parts).
 - `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
   RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
   vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
-  `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vecinfos of those
-  vecs (`fields_ref`, `fields_new` and the `rows_*` their parts).
+  `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vector information
+  objects of those vecs (`fields_ref`, `fields_new` and the `rows_*` their parts).
 - The model's types are `t_<Type>` and the union variants `variant_<Union>_<variant>` (postgres-proto.atz), `graph` its
   themodel-llvm graph (for `make`), `codec` its inarybay-llvm codec.
 
@@ -45,8 +45,8 @@ Functions (each throws `error`):
   ...);
 - `server {fields}`: an ErrorResponse: `fields` is the owned vec of its `ErrorField`s, each `field {code, value}`
   (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`; the error owns it, so it drops with the error
-  wherever that goes (caught and dropped, or unwinding). `error_fields` is that vec's vecinfo (`error_fields_ref`,
-  `error_fields_new` its parts).
+  wherever that goes (caught and dropped, or unwinding). `error_fields` is that vec's vector information
+  (`error_fields_ref`, `error_fields_new` its parts).
 
 Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
 with a length under the header's own 4 bytes is a `protocol` error, as is sending a body too long for the Int32
@@ -72,7 +72,7 @@ FILE = "postgres.atz"
 
 _TARGET = TargetLlvm()
 # the module-level imports the constant function's body lowers in
-IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "sockets", "tm", "themodel_llvm", "inarybay_llvm"]
+IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "sockets", "themodel", "themodel_llvm", "inarybay_llvm"]
 
 MODEL_TYPES = [
     "Header",
@@ -727,7 +727,7 @@ def module(builder):
     top = []
     _TARGET.imports(builder, top, heap=True, libraries=("slice", "vec", "option", "union"))
     top.append(builder.let("sockets", builder.import_local("socket", socket.FILE)))
-    top.append(builder.let("tm", builder.import_local("tm", themodel.FILE)))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
     top.append(builder.let("protocol", builder.import_local("protocol", proto.FILE)))
@@ -740,16 +740,16 @@ def client_body(builder):
     functions) and the names of the record it yields."""
     library_statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS]
 
-    # the protocol setup: its graph, codec, vecinfos, types and variant handles as host values
+    # the protocol setup: its graph, codec, vector information objects, types and variant handles as host values
     def object_type(*path):
         return ("object", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))
 
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
         ("codec", object_type("inarybay_llvm", "codec")),
-        ("lists", ("map", object_type("themodel_llvm", "vecinfo"))),
+        ("lists", ("map", object_type("themodel_llvm", "vector_information"))),
         ("types", ("map", "type")),
-        ("variants", ("map", object_type("tm", "variant"))),
+        ("variants", ("map", object_type("themodel", "variant"))),
     ]
     library_statements += const_argument(
         builder,
@@ -785,10 +785,12 @@ def client_body(builder):
         ("rows", builder.call_method(builder.field(setup, "lists"), "get", builder.string("rows"))),
         ("error_fields", builder.call_method(builder.field(setup, "lists"), "get", builder.string("error_fields"))),
     ]:
-        library_statements.append(builder.let(name + "_vecinfo", info))
+        library_statements.append(builder.let(name + "_vector_information", info))
         for part in ["type", "ref", "new"]:
             library_statements.append(
-                builder.let(f"{name}_{part}", builder.call_method_no_argument(builder.use(name + "_vecinfo"), part))
+                builder.let(
+                    f"{name}_{part}", builder.call_method_no_argument(builder.use(name + "_vector_information"), part)
+                )
             )
         library_statements.append(builder.let(name, builder.use(name + "_type")))
     for name in ["bytes", "bytes_of", "socket", "socket_ref"]:

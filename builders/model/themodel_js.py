@@ -355,7 +355,7 @@ def _graph_object(builder, top):
                         _js_call(
                             builder,
                             "host_array",
-                            entry("element", type_of(builder.field(builder.use("__view"), "elem"))),
+                            entry("element", type_of(builder.field(builder.use("__view"), "element"))),
                         ),
                     ),
                     entry(
@@ -370,7 +370,7 @@ def _graph_object(builder, top):
                                     _entry(
                                         builder,
                                         builder.string("some"),
-                                        type_of(builder.field(builder.use("__view"), "elem")),
+                                        type_of(builder.field(builder.use("__view"), "element")),
                                     ),
                                     _entry(builder, builder.string("none"), _js(builder, "undefined")),
                                 ),

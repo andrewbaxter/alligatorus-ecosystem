@@ -9,10 +9,10 @@ code of its result: inarybay_llvm.py).
 A function's body is a snippet (staged llvm code the generator evaluates in the generated reader's or writer's
 context, with the argument record's fields bound under their names in a scope nested in its own:
 inarybay_llvm_nodes `_function_lets`), so it inlines where the generated code calls it and throws the codec's `custom`
-error (`llvm.throw` of `ibl.error.type`) straight out of the enclosing generated function. `LlvmFunctions` collects the
-declarations (the `fn_<name>` bodies and the C strings of the failure details); `names` maps the names the schemas
-use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snippet helpers: `module_use(name)` a setup
-module binding (one lowering: the body is staged at the module), `primitive_type(primitive)` the llvm type
+error (`llvm.throw` of `inarybay_llvm.error.type`) straight out of the enclosing generated function. `LlvmFunctions`
+collects the declarations (the `fn_<name>` bodies and the C strings of the failure details); `names` maps the names the
+schemas use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snippet helpers: `module_use(name)` a
+setup module binding (one lowering: the body is staged at the module), `primitive_type(primitive)` the llvm type
 `t_<primitive>`, `number(value, primitive)` a typed literal, `argument(field)` an argument record field (a scope use of
 its binding: the value, not its code again), `wrap(value, primitive)` an int conversion, `valued(label, *statements)` a
 block yielding its last element, `throw(detail)` the custom error at the node's position (`node_context`)."""
@@ -21,7 +21,7 @@ from ..eco_mb import entry
 from .iby_snip import up
 
 # The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
-# `bytes_new` (`LlvmFunctions.new_bytes`); a custom node's `types`, `constructors` and `lists` too
+# `new_bytes` (`LlvmFunctions.new_bytes`); a custom node's `types`, `constructors` and `lists` too
 # (`LlvmFunctions.model_type`, `make`, `list_new`).
 READ = ["node_context", "inputs", "context", "types", "constructors", "lists"]
 WRITE = ["node_context", "value", "context", "types", "constructors", "lists"]
@@ -65,9 +65,9 @@ class LlvmFunctions:
         return self.builder.call(self.builder.field(value, "wrap"), self.primitive_type(primitive))
 
     def new_bytes(self):
-        """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
+        """In a body: a new owned byte vec (the argument record's `new_bytes`)."""
         builder = self.builder
-        return builder.call(self.argument("bytes_new"), builder.tuple())
+        return builder.call(self.argument("new_bytes"), builder.tuple())
 
     def list_new(self, port):
         """In a custom node's body: a new owned vec of the list-typed port `port` of the node (`output` the value's;
@@ -120,7 +120,7 @@ class LlvmFunctions:
         """The codec's `custom` error with the detail text, at the node and offset of the function's `node_context`."""
         builder = self.builder
         if detail not in self._details:
-            name = f"s_detail_{len(self._details)}"
+            name = f"string_detail_{len(self._details)}"
             self._details[detail] = name
             self.declarations.append(
                 builder.let(
@@ -134,14 +134,16 @@ class LlvmFunctions:
         text = builder.module_builder.field(
             builder.call(self.module_use(self._details[detail]), builder.tuple()), builder.number(0)
         )
-        payload = builder.module_builder.as_(builder.record(entry("detail", text)), self.module_use("ekp_custom"))
+        payload = builder.module_builder.as_(
+            builder.record(entry("detail", text)), self.module_use("error_kind_payload_custom")
+        )
         error = builder.module_builder.as_(
             builder.record(
-                entry("kind", builder.call(self.module_use("ek_custom"), payload)),
+                entry("kind", builder.call(self.module_use("error_kind_custom"), payload)),
                 entry("node", builder.field(self.argument("node_context"), "node")),
                 entry("offset", builder.field(self.argument("node_context"), "offset")),
             ),
-            self.module_use("err_t"),
+            self.module_use("type_error"),
         )
         return builder.call(up(builder, builder.field(builder.use("llvm"), "throw")), error)
 

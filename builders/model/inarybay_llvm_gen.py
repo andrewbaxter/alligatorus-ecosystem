@@ -28,7 +28,7 @@ from ..target_mb import (
     unwrap_method,
     xx,
 )
-from .gen import cf_impl, codec_lookup, gen_body, parts_object
+from .gen import constant_function_implementation, codec_lookup, gen_body, parts_object
 from .iby_snip import (
     constant_call,
     snippet,
@@ -206,7 +206,7 @@ def codec_object(builder, top):
     fields = [
         ("schema", inarybay_type("schema")),
         ("graph", builder.field(builder.use("themodel_llvm"), "graph", "type")),
-        ("bytes", builder.field(builder.use("themodel_llvm"), "vecinfo", "type")),
+        ("bytes", builder.field(builder.use("themodel_llvm"), "vector_information", "type")),
         ("nets", builder.map_type(constkey_type, inarybay_type("net"))),
         ("scopes", builder.map_type(constkey_type, inarybay_type("scope"))),
         ("nodes", builder.map_type(constkey_type, inarybay_type("node"))),
@@ -310,7 +310,7 @@ def codec_object(builder, top):
         lookup("writers", builder.use("arg"), "the prefix"),
     )
     method(
-        "wval",
+        "write_value",
         builder.module_builder.types_string(),
         builder.module_builder.eval_type(),
         lookup("write_values", builder.use("arg"), "the prefix"),
@@ -557,7 +557,7 @@ def _generate_body(builder, name, *extra):
 
 
 def build(builder, top):
-    """`build_h({xx, loc, schema, graph})` (a failing host function): the codec (a host object: the constant
+    """`build_host({xx, loc, schema, graph})` (a failing host function): the codec (a host object: the constant
     functions of a caller lower it into the code they make), the schema validated, every type made in the context
     `xx`, the generated functions declared (dependencies: a module gets each when its code first uses it). A
     schema is a record (no constant), so a caller builds it where it calls this: in a constant function's body."""
@@ -695,7 +695,7 @@ def build(builder, top):
                 builder.use("__result_fields"),
                 "put",
                 builder.tuple(
-                    key(builder, builder.string("pos")),
+                    key(builder, builder.string("position")),
                     builder.module_builder.as_(llvm_member("usize"), builder.module_builder.eval_type()),
                 ),
             ),
@@ -932,7 +932,7 @@ def build(builder, top):
         builder.let(
             "bytes_type", builder.call_method_no_argument(builder.call_method_no_argument(codec, "bytes"), "type")
         ),
-        # a procedure's reader `{value, pos}` from the input (`__data`, `__end`) at `__position_start` and writer
+        # a procedure's reader `{value, position}` from the input (`__data`, `__end`) at `__position_start` and writer
         # appending its value to `__out0`, each taking the parameters after those (by name, a borrow of each value). A
         # dependency with a body compiles it at once, and a procedure's body calls procedures (itself included), so
         # every procedure is declared first (`host_function_declare`, the codec holding the dependency; declaring cannot
@@ -1075,8 +1075,8 @@ def build(builder, top):
                 ),
             )
         ),
-        # the functions: a top level scope's reader `{value, pos}` from a borrowed byte slice and writer appending the
-        # value to a byte vec; a procedure's reader and writer (parameters after those)
+        # the functions: a top level scope's reader `{value, position}` from a borrowed byte slice and writer appending
+        # the value to a byte vec; a procedure's reader and writer (parameters after those)
         builder.foreach(
             builder.field(builder.use("schema"), "tops"),
             "schema_scope",
@@ -1212,7 +1212,7 @@ def build(builder, top):
         builder,
         top,
         "inarybay_llvm",
-        "build_h",
+        "build_host",
         builder.record(
             entry("xx", target_mb.xx_type(builder)),
             entry("loc", target_mb.loc_type(builder)),
@@ -1241,7 +1241,7 @@ def scopes(builder, top):
             builder.use("field_code_values"), "put", builder.tuple(field_key, ok_code(code_value))
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_init",
@@ -1340,7 +1340,7 @@ def scopes(builder, top):
     _scope_functions(builder, top)
     # generate_nodes((codec, scope, pass)): the scope's nodes' code in the pass's order (the stream phase: the serial
     # nodes in stream order)
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_nodes",
@@ -1554,7 +1554,7 @@ def _scope_functions(builder, top):
             ),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_scope",
@@ -1567,7 +1567,7 @@ def _scope_functions(builder, top):
             builder.if_else(builder.use("write"), writing([]), builder.sequence(*read_code([]))),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_scope_stop",
@@ -1615,7 +1615,7 @@ def _scope_functions(builder, top):
             builder.boolean(True),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_scope_tag",
@@ -1778,7 +1778,7 @@ def and_(builder, left, right):
 
 
 def bytes_lets(builder):
-    """Host lets in a constant function (`codec` bound): the byte vec's constructor `new_bytes` (`bytes_new`) and type
+    """Host lets in a constant function (`codec` bound): the byte vec's constructor `new_bytes`, its type
     `bytes_type`."""
     return [
         builder.let(
@@ -2236,7 +2236,7 @@ def values(builder, top):
             entry("bits", builder.sequence(*segment_lets(builder.use("__store")), *bits_value(write))),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_value",
@@ -2252,7 +2252,7 @@ def values(builder, top):
             builder.if_else(builder.use("write"), value_body(True), value_body(False)),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_named",
@@ -2265,7 +2265,7 @@ def values(builder, top):
             *named_value(),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_take",
@@ -2511,7 +2511,7 @@ def values(builder, top):
             ),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_assign",
@@ -2569,7 +2569,7 @@ def values(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_equal",
@@ -2648,13 +2648,13 @@ def values(builder, top):
 
 def tops(builder, top):
     """`generate_read_top((codec, scope, input))`: a top level scope's reader body: the input the bytes the borrowed
-    byte slice `input` views (read in place), the scope read from its start, `{value, pos}` its value and where it
+    byte slice `input` views (read in place), the scope read from its start, `{value, position}` its value and where it
     ended; `generate_write_top((codec, scope, written_value))`: its writer's body (a procedure's too): the value
     `written_value` (the root lent: a borrow, the caller's value untouched) the root's binding, the scope written into
     its buffer, which is the result (a new owned byte vec); `generate_procedure_read((codec,
     scope))` a procedure reader's body: the input its parameters `__data`, `__end` and `__position_start` (where it
     starts), its parameters bound by name (`root_name`)."""
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_procedure_read",
@@ -2685,7 +2685,7 @@ def tops(builder, top):
                                 builder.module_builder.as_(
                                     builder.record(
                                         entry("value", builder.use("__scope_value")),
-                                        entry("pos", builder.use("__position")),
+                                        entry("position", builder.use("__position")),
                                     ),
                                     lower_use(builder, "type_result"),
                                 ),
@@ -2696,7 +2696,7 @@ def tops(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_read_top",
@@ -2735,7 +2735,7 @@ def tops(builder, top):
                                 builder.module_builder.as_(
                                     builder.record(
                                         entry("value", builder.use("__scope_value")),
-                                        entry("pos", builder.use("__position")),
+                                        entry("position", builder.use("__position")),
                                     ),
                                     lower_use(builder, "type_result"),
                                 ),
@@ -2746,7 +2746,7 @@ def tops(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_write_top",
@@ -2802,9 +2802,9 @@ def tops(builder, top):
 def sugar(builder, top):
     """`read((codec, prefix, input))`: the top level scope `prefix` read from the byte slice `input` (slice-llvm.atz's
     slice of u8, a view: a byte vec's `slice()`, or `(ptr, len) as of` over any bytes) from its start: the result
-    `{value, pos}` (it throws the codec's error); `write((codec, prefix, written_value))`: the value `written_value`
-    (taken) written: a new owned byte vec."""
-    cf_impl(
+    `{value, position}` (it throws the codec's error); `write((codec, prefix, written_value))`: the value
+    `written_value` (taken) written: a new owned byte vec."""
+    constant_function_implementation(
         builder,
         top,
         "read",
@@ -2828,7 +2828,7 @@ def sugar(builder, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "write",
@@ -2840,7 +2840,9 @@ def sugar(builder, top):
                 [("codec", codec_spec(builder)), ("prefix", "string"), ("written_value", None)],
             ),
             builder.let("function", builder.call_method(builder.use("codec"), "writer", builder.use("prefix"))),
-            builder.let("value_type_written", builder.call_method(builder.use("codec"), "wval", builder.use("prefix"))),
+            builder.let(
+                "value_type_written", builder.call_method(builder.use("codec"), "write_value", builder.use("prefix"))
+            ),
             return_code(
                 builder,
                 snippet(

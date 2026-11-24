@@ -663,7 +663,7 @@ def _events_body(builder):
                             json_dynamic_constructor("reader"),
                             builder.record(
                                 builder.entry("bytes", target_mb.unsigned_bytes(builder, builder.use("event_file"))),
-                                builder.entry("pos", builder.int_of(0)),
+                                builder.entry("position", builder.int_of(0)),
                             ),
                         ),
                     ),

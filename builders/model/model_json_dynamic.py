@@ -217,7 +217,7 @@ def _view(builder):
 
 
 def _part(builder, kind, field):
-    """The ref's `field` part (a list's `elem`, a map's `key` or `value`), the ref being a `kind`."""
+    """The ref's `field` part (a list's `element`, a map's `key` or `value`), the ref being a `kind`."""
     return builder.match_of(
         _view(builder),
         "__view",
@@ -409,7 +409,7 @@ def _operator_bodies(builder):
         "parse_number": _parse_number_body(builder),
         "list_new": builder.sequence(
             builder.let(
-                "element_type", builder.call_method(builder.use("graph"), "type_of", _part(builder, "list", "elem"))
+                "element_type", builder.call_method(builder.use("graph"), "type_of", _part(builder, "list", "element"))
             ),
             _code(
                 builder,
@@ -456,7 +456,7 @@ def _operator_bodies(builder):
                     _up(builder, builder.field(builder.use("json_dynamic"), "reader", "new")),
                     builder.record(
                         entry("bytes", builder.call(_up(builder, builder.use("utf8")), grafted("text"))),
-                        entry("pos", builder.int_of(0)),
+                        entry("position", builder.int_of(0)),
                     ),
                 ),
             ),

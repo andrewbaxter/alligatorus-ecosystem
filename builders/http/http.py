@@ -277,7 +277,7 @@ def lib_body(builder, instrumented):
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
         ("codec", object_type("inarybay_llvm", "codec")),
-        ("lists", ("map", object_type("themodel_llvm", "vecinfo"))),
+        ("lists", ("map", object_type("themodel_llvm", "vector_information"))),
         ("types", ("map", "type")),
         ("handles", ("map", object_type("themodel", "handle"))),
     ]
@@ -312,7 +312,9 @@ def lib_body(builder, instrumented):
         )
     # the heads' borrows: the codec's lent root types (what its `write` takes: the message is serialized from them)
     for name in ["request", "response"]:
-        library_statements.append(let(name + "_ref", builder.call_method(use("codec"), "wval", builder.string(name))))
+        library_statements.append(
+            let(name + "_ref", builder.call_method(use("codec"), "write_value", builder.string(name)))
+        )
     for name, info in [
         ("bytes", builder.call_method_no_argument(use("graph"), "bytes")),
         ("headers", builder.call_method(builder.field(setup, "lists"), "get", builder.string("headers"))),
@@ -1553,7 +1555,7 @@ def lib_body(builder, instrumented):
 
     def parse(label, prefix, again, *on_value):
         """A loop parsing the message `prefix` in place from the buffered bytes: `on_value` statements over `parsed`
-        (`{value, pos}`), which leave the loop. The codec runs once, over the bytes up to the message's terminator
+        (`{value, position}`), which leave the loop. The codec runs once, over the bytes up to the message's terminator
         (an empty line's CRLF, a chunk line's CRLF: `terminator_find`, searched from where the last round stopped,
         the connection's `scan`): until it has arrived the head is read further (`more` set and the loop `again`
         next: this one, starting with `more_read`, or an enclosing one that does), so a head arriving a byte at a
@@ -1705,7 +1707,7 @@ def lib_body(builder, instrumented):
 
     def consumed():
         """Statement: the parsed head's bytes taken off the buffer (the codec's position, a usize)."""
-        return kit.set(state_field("start"), kit.add(state_field("start"), builder.field(use("parsed"), "pos")))
+        return kit.set(state_field("start"), kit.add(state_field("start"), builder.field(use("parsed"), "position")))
 
     def body_unfinished_refused():
         """Statement: a head read while the body before it is unfinished is the application's misuse (it reads or

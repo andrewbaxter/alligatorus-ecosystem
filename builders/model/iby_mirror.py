@@ -3,8 +3,10 @@ the way the crate's build scripts write it (`s.scope(...)`, `serial.fixed_range(
 and enums named by type name) and run twice. The first run infers every port's type as the crate does (a net's
 type is fixed by its first connection, an object field or a variant takes the type of what it is connected to)
 and records the model the crate would generate: each object's fields and each enum's variants with their types.
-The second run emits the statements: the themodel.atz model first (handles `h_<Name>`, fields `f_<Name>_<field>`,
-variants `v_<Name>_<Variant>`), then the inarybay.atz calls building the schema (`ib` bound).
+The second run emits the statements (bindings prefixed by the schema's name): the themodel.atz model first (the
+model `<name>_model`, handles `<name>_handle_<Name>`, fields `<name>_field_<Name>_<field>`, variants
+`<name>_variant_<Name>_<Variant>`), then the inarybay.atz calls building the schema `<name>_schema` (`themodel` and
+`inarybay` bound).
 
 Types are tuples: ("bytes", n) a fixed byte array, ("bits", n) a bit field, ("int", signed, bits), ("bool",),
 ("float", bits), ("string",), ("vec",) a byte list, ("list", t), ("option", t), ("named", name). Values for a
@@ -151,13 +153,13 @@ class Mirror:
 
     def inarybay_call(self, name, *arguments):
         builder = self.builder
-        function = builder.field(builder.use("ib"), name)
+        function = builder.field(builder.use("inarybay"), name)
         if len(arguments) == 1:
             return builder.call(function, arguments[0])
         return builder.call(function, builder.tuple(*arguments))
 
-    def h(self, name):
-        return self.builder.use(f"{self.name}_h_{name}")
+    def handle(self, name):
+        return self.builder.use(f"{self.name}_handle_{name}")
 
     def ref(self, type_):
         """The themodel ref of a mirror type."""
@@ -165,7 +167,7 @@ class Mirror:
 
         def constructor(variant, *payload):
             return builder.call(
-                builder.field(builder.use("tm"), "ref", variant), payload[0] if payload else builder.tuple()
+                builder.field(builder.use("themodel"), "ref", variant), payload[0] if payload else builder.tuple()
             )
 
         type_ = data_of(type_)
@@ -187,13 +189,13 @@ class Mirror:
         if type_[0] == "option":
             return constructor("option", self.ref(type_[1]))
         if type_[0] == "named":
-            return constructor("named", self.h(type_[1]))
+            return constructor("named", self.handle(type_[1]))
         raise ValueError(type_)
 
     # --- running ---
 
     def run(self, build):
-        """Runs `build(self)` twice; yields the statements (the model, then the schema bound as `<name>_s`)."""
+        """Runs `build(self)` twice; yields the statements (the model, then the schema bound as `<name>_schema`)."""
         head, rest = run_parts(self, build)
         return head + rest
 
@@ -206,20 +208,22 @@ class Mirror:
         self.statements = []
         if emitting:
             self.statements.append(
-                self.builder.let(f"{self.name}_s", self.inarybay_call("schema", self.builder.tuple()))
+                self.builder.let(f"{self.name}_schema", self.inarybay_call("schema", self.builder.tuple()))
             )
         return self
 
     def _emit_model(self):
         builder = self.builder
-        model_binding = f"{self.name}_m"
+        model_binding = f"{self.name}_model"
         self.statements.append(
-            builder.let(model_binding, builder.call(builder.field(builder.use("tm"), "model", "new"), builder.tuple()))
+            builder.let(
+                model_binding, builder.call(builder.field(builder.use("themodel"), "model", "new"), builder.tuple())
+            )
         )
         for name in list(self.records) + list(self.unions):
             self.statements.append(
                 builder.let(
-                    f"{self.name}_h_{name}",
+                    f"{self.name}_handle_{name}",
                     builder.call_method(
                         builder.use(model_binding),
                         "declare",
@@ -228,15 +232,15 @@ class Mirror:
                 )
             )
         for name, fields in self.records.items():
-            self.statements.append(builder.call_method(self.h(name), "struct", builder.tuple()))
+            self.statements.append(builder.call_method(self.handle(name), "struct", builder.tuple()))
             for field_name, type_ in fields:
                 if type_ is None:
                     raise ValueError(f"{self.name}: field {name}.{field_name} has no type")
                 self.statements.append(
                     builder.let(
-                        f"{self.name}_f_{name}_{field_name}",
+                        f"{self.name}_field_{name}_{field_name}",
                         builder.call_method(
-                            self.h(name),
+                            self.handle(name),
                             "field",
                             builder.record(
                                 entry("name", builder.string(field_name)),
@@ -247,9 +251,9 @@ class Mirror:
                     )
                 )
         for name, variants in self.unions.items():
-            self.statements.append(builder.call_method(self.h(name), "union", builder.tuple()))
+            self.statements.append(builder.call_method(self.handle(name), "union", builder.tuple()))
             option_ref = builder.call(
-                builder.module_builder.types_option(), builder.field(builder.use("tm"), "ref", "type")
+                builder.module_builder.types_option(), builder.field(builder.use("themodel"), "ref", "type")
             )
             for variant_name, type_ in variants:
                 payload = (
@@ -259,9 +263,9 @@ class Mirror:
                 )
                 self.statements.append(
                     builder.let(
-                        f"{self.name}_v_{name}_{variant_name}",
+                        f"{self.name}_variant_{name}_{variant_name}",
                         builder.call_method(
-                            self.h(name),
+                            self.handle(name),
                             "variant",
                             builder.record(
                                 entry("name", builder.string(variant_name)),
@@ -278,11 +282,11 @@ class Mirror:
     def scope(self, id_, prefix="", read=True, write=True):
         builder = self.builder
         binding = self.let(
-            "sc",
+            "scope_",
             self.inarybay_call(
                 "scope",
                 builder.record(
-                    entry("schema", builder.use(f"{self.name}_s")),
+                    entry("schema", builder.use(f"{self.name}_schema")),
                     entry("id", builder.string(id_)),
                     entry("prefix", builder.string(prefix)),
                     entry("read", builder.boolean(read)),
@@ -300,7 +304,7 @@ class Mirror:
             "procedure",
             self.inarybay_call(
                 "procedure",
-                builder.record(entry("schema", builder.use(f"{self.name}_s")), entry("id", builder.string(id_))),
+                builder.record(entry("schema", builder.use(f"{self.name}_schema")), entry("id", builder.string(id_))),
             ),
         )
         return Scope(self, binding, procedure=True)
@@ -375,7 +379,7 @@ class Custom(Node):
         args = [entry("node", builder.field(builder.use(self.binding), "node")), entry("name", builder.string(name))]
         if type_ is not None:
             args.append(entry("type", mirror.ref(type_)))
-        binding = mirror.let("in", mirror.inarybay_call(function_name, builder.record(*args)))
+        binding = mirror.let("input_", mirror.inarybay_call(function_name, builder.record(*args)))
         port = Port(
             mirror,
             lambda: builder.use(binding),
@@ -411,12 +415,12 @@ class ObjectNode(Node):
         mirror, builder = self.mirror, self.mirror.builder
         if mirror.emitting:
             binding = mirror.let(
-                "fp",
+                "field_port_",
                 mirror.inarybay_call(
                     "field",
                     builder.record(
                         entry("obj", builder.field(builder.use(self.binding), "node")),
-                        entry("field", builder.use(f"{mirror.name}_f_{self.type_name}_{name}")),
+                        entry("field", builder.use(f"{mirror.name}_field_{self.type_name}_{name}")),
                     ),
                 ),
             )
@@ -424,7 +428,7 @@ class ObjectNode(Node):
             known = dict(mirror.records[self.type_name])[name]
             port.net.type = known
         else:
-            mirror.let("fp", None)
+            mirror.let("field_port_", None)
             port = Port(mirror, lambda: None, True, name=f"{self.binding}.{name}")
         self.fields[name] = port
         self.order.append(name)
@@ -454,7 +458,7 @@ class Enum(Node):
     def variant(self, id_, name, tag):
         mirror, builder = self.mirror, self.mirror.builder
         binding = mirror.let(
-            "vs",
+            "variant_scope_",
             mirror.inarybay_call(
                 "variant",
                 builder.record(
@@ -462,7 +466,11 @@ class Enum(Node):
                     entry("id", builder.string(id_)),
                     entry(
                         "variant",
-                        builder.use(f"{mirror.name}_v_{self.type_name}_{name}") if mirror.emitting else builder.tuple(),
+                        (
+                            builder.use(f"{mirror.name}_variant_{self.type_name}_{name}")
+                            if mirror.emitting
+                            else builder.tuple()
+                        ),
                     ),
                     entry("tag", self._tag_value(tag)),
                 ),
@@ -481,7 +489,11 @@ class Enum(Node):
                     entry("enum_", builder.field(builder.use(self.binding), "node")),
                     entry(
                         "variant",
-                        builder.use(f"{mirror.name}_v_{self.type_name}_{name}") if mirror.emitting else builder.tuple(),
+                        (
+                            builder.use(f"{mirror.name}_variant_{self.type_name}_{name}")
+                            if mirror.emitting
+                            else builder.tuple()
+                        ),
                     ),
                     entry("tag", self._tag_value(tag)),
                 ),
@@ -493,7 +505,7 @@ class Enum(Node):
         mirror, builder = self.mirror, self.mirror.builder
         tag_type = self._tag.type()
         binding = mirror.let(
-            "dv",
+            "default_variant_",
             mirror.inarybay_call(
                 "default",
                 builder.record(
@@ -501,7 +513,11 @@ class Enum(Node):
                     entry("id", builder.string(id_)),
                     entry(
                         "variant",
-                        builder.use(f"{mirror.name}_v_{self.type_name}_{name}") if mirror.emitting else builder.tuple(),
+                        (
+                            builder.use(f"{mirror.name}_variant_{self.type_name}_{name}")
+                            if mirror.emitting
+                            else builder.tuple()
+                        ),
                     ),
                 ),
             ),
@@ -618,7 +634,9 @@ class Scope:
             function_name,
             mirror.inarybay_call(
                 function_name,
-                self._scope_id(id_, entry("type", mirror.h(type_name) if mirror.emitting else mirror.builder.tuple())),
+                self._scope_id(
+                    id_, entry("type", mirror.handle(type_name) if mirror.emitting else mirror.builder.tuple())
+                ),
             ),
         )
 
@@ -707,7 +725,7 @@ class Scope:
     def const_(self, id_, serial, value):
         mirror = self.mirror
         mirror.let(
-            "co",
+            "constant_",
             mirror.inarybay_call(
                 "const_", self._scope_id(id_, entry("serial", serial.expr()), entry("value", tag_value(mirror, value)))
             ),
@@ -742,7 +760,7 @@ class Range:
 
     def port(self):
         mirror, builder = self.mirror, self.mirror.builder
-        binding = mirror.let("rp", mirror.inarybay_call("range_port", builder.use(self.binding)))
+        binding = mirror.let("range_port_", mirror.inarybay_call("range_port", builder.use(self.binding)))
         return Port(
             mirror, lambda: builder.use(binding), False, type_=("bytes", self.length), name=f"{self.binding}.port"
         )
@@ -816,7 +834,8 @@ class Serial:
     def fixed_range(self, id_, node):
         mirror = self.mirror
         binding = mirror.let(
-            "fr", mirror.inarybay_call("fixed_range", self._scope_id(id_, entry("bytes", mirror.builder.int_of(node))))
+            "fixed_range_",
+            mirror.inarybay_call("fixed_range", self._scope_id(id_, entry("bytes", mirror.builder.int_of(node)))),
         )
         return Range(self.scope, binding, node)
 
@@ -1049,7 +1068,7 @@ def value(mirror, setup, type_, python_value):
             builder.field(builder.use("themodel_dynamic"), "make"),
             builder.tuple(
                 builder.field(setup, "graph_" + mirror.name),
-                builder.field(setup, f"{mirror.name}_v_{name}_{python_value.variant}"),
+                builder.field(setup, f"{mirror.name}_variant_{name}_{python_value.variant}"),
                 payload,
             ),
         )
@@ -1087,19 +1106,22 @@ def exports(mirror):
         out.append(
             entry(
                 f"{mirror.name}_type_{name}",
-                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.h(name)),
+                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.handle(name)),
             )
         )
     for name, variants in mirror.unions.items():
         out.append(
             entry(
                 f"{mirror.name}_type_{name}",
-                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.h(name)),
+                builder.call_method(builder.use("graph_" + mirror.name), "type", mirror.handle(name)),
             )
         )
         for variant_name, _ in variants:
             out.append(
-                entry(f"{mirror.name}_v_{name}_{variant_name}", builder.use(f"{mirror.name}_v_{name}_{variant_name}"))
+                entry(
+                    f"{mirror.name}_variant_{name}_{variant_name}",
+                    builder.use(f"{mirror.name}_variant_{name}_{variant_name}"),
+                )
             )
     return out
 

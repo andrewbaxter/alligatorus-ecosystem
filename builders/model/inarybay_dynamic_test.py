@@ -57,9 +57,9 @@ def setup(builder, cases, functions=None):
     own definition set), each case's model and schema, graph and codec; the record of what the tests use
     (`codec_<case>`, `graph_<case>`, the types and variant handles) is returned. Yields (statements, mirrors)."""
     block = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     if functions is not None:
@@ -77,7 +77,7 @@ def setup(builder, cases, functions=None):
         block.append(
             builder.let(
                 "graph_" + name,
-                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_m")),
+                builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use(name + "_model")),
             )
         )
         block.append(
@@ -86,7 +86,7 @@ def setup(builder, cases, functions=None):
                 builder.call(
                     builder.field(builder.use("inarybay_dynamic"), "build"),
                     builder.record(
-                        entry("schema", builder.use(name + "_s")), entry("graph", builder.use("graph_" + name))
+                        entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))
                     ),
                 ),
             )

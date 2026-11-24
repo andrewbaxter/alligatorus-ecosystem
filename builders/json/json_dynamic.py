@@ -3,7 +3,7 @@ and written on the host at compile time.
 
 - `event`: the union of parse events and its constructors: `end`, `error` (an int code), `null`, `bool` (a bool),
   `number`, `string`, `key` (a `list(ubyte)`), `object_begin`, `object_end`, `array_begin`, `array_end`.
-- `reader`: an object reading a `list(ubyte)`: `reader.new({bytes, pos})`.
+- `reader`: an object reading a `list(ubyte)`: `reader.new({bytes, position})`.
 - `parser`: `parser.new(reader)` is a parser over the reader `reader`; `parser.next()` consumes one value or structural
   token and yields its event (`end` at the end of the document and after; `error` once the document is malformed and
   after).
@@ -202,7 +202,8 @@ def _reader(builder, top):
         builder.object_implementation(
             builder.use("reader"),
             builder.record(
-                builder.entry("bytes", _bytes_type(builder)), builder.entry("pos", builder.module_builder.types_int())
+                builder.entry("bytes", _bytes_type(builder)),
+                builder.entry("position", builder.module_builder.types_int()),
             ),
         )
     )
@@ -218,19 +219,21 @@ def _reader(builder, top):
             builder.let("byte", builder.int_of(-1)),
             builder.if_only(
                 builder.module_builder.operator_lt(
-                    _inner_field(builder, "pos"), builder.field(_inner_field(builder, "bytes"), "len")
+                    _inner_field(builder, "position"), builder.field(_inner_field(builder, "bytes"), "len")
                 ),
                 builder.sequence(
                     builder.module_builder.set(
                         builder.use("byte"),
                         builder.module_builder.as_(
-                            builder.call_method(_inner_field(builder, "bytes"), "get", _inner_field(builder, "pos")),
+                            builder.call_method(
+                                _inner_field(builder, "bytes"), "get", _inner_field(builder, "position")
+                            ),
                             builder.module_builder.types_int(),
                         ),
                     ),
                     builder.module_builder.set(
-                        _inner_field(builder, "pos"),
-                        builder.module_builder.operator_add(_inner_field(builder, "pos"), builder.int_of(1)),
+                        _inner_field(builder, "position"),
+                        builder.module_builder.operator_add(_inner_field(builder, "position"), builder.int_of(1)),
                     ),
                 ),
             ),

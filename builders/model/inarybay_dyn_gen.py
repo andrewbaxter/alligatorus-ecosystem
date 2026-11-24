@@ -20,7 +20,7 @@ from ..target_mb import (
     object_type,
     xx,
 )
-from .gen import cf_impl, codec_lookup
+from .gen import constant_function_implementation, codec_lookup
 from .iby_snip import (
     constant_call,
     snippet,
@@ -612,7 +612,7 @@ def values(builder, library, top):
             ),
         )
 
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_value",
@@ -736,7 +736,7 @@ def values(builder, library, top):
             ),
         ),
     )
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_assign",
@@ -805,7 +805,7 @@ def values(builder, library, top):
     # generate_equal((codec, net, left, right)): byte lists element-wise, scalars by `==`; other values can't be
     # compared (the schema's error: the constant function's)
     del graph
-    cf_impl(
+    constant_function_implementation(
         builder,
         top,
         "generate_equal",
