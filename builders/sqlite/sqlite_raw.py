@@ -12,7 +12,7 @@ cover.
 Constants (`int`s that take the integer type they meet): `result_<name>` for the primary result codes,
 `type_<name>` for the fundamental datatypes (`integer`, `float`, `text`, `blob`, `null`), `open_<name>` for the
 `sqlite3_open_v2` flags, `prepare_<name>` for the `sqlite3_prepare_v3` flags, `limit_<name>` for the
-`sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `enc_<name>`
+`sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `encoding_<name>`
 for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: the last argument of `sqlite3_bind_text64` and
 `sqlite3_result_text64`) and `index_constraint_<name>` for the operators of a virtual table's `sqlite3_index_info`
 constraints (`eq`, `gt`, ..., `function`).
@@ -222,7 +222,7 @@ CONSTANTS = (
     + [("prepare_" + name, value) for name, value in PREPARES]
     + [("limit_" + name, value) for name, value in LIMITS]
     + [("blob_" + name, value) for name, value in BLOBS]
-    + [("enc_" + name, value) for name, value in ENCODINGS]
+    + [("encoding_" + name, value) for name, value in ENCODINGS]
     + [("index_constraint_" + name, value) for name, value in INDEX_CONSTRAINTS]
 )
 
@@ -236,10 +236,11 @@ def module(builder):
     statements.append(builder.let("t_ppu8", builder.call(llvm("ptr"), builder.use("t_pu8"))))
     fields = []
     for extern in EXTERNS:
-        statements.append(builder.let(extern.name + "_fn_t", extern.fn_type(builder, llvm)))
+        statements.append(builder.let(extern.name + "_function_type", extern.fn_type(builder, llvm)))
         fields.append(
             builder.entry(
-                extern.name, extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_fn_t"), LIBRARY)
+                extern.name,
+                extern.declare(builder, llvm("extern_fn"), builder.use(extern.name + "_function_type"), LIBRARY),
             )
         )
     for name, value in CONSTANTS:

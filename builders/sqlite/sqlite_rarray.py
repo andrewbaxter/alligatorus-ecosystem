@@ -13,20 +13,20 @@ order; a cursor reading one holds an owner of its own while it scans.
 
 The module record (no target module argument: these are dependencies, `func_dep`):
 - `values_new(())`: no elements, as an owned `values`.
-- `push_null(vs)`, `push_int64(vs, v)` (`i64`), `push_double(vs, v)` (`f64`), `push_text(vs, b)` and
-  `push_blob(vs, b)` (sqlite-3.51.atz's `bytes`, copied) append an element to `vs` (a `values_mut`); an empty text or
-  blob is the empty text or blob, never NULL.
-- `new(vs)`: the elements `vs` (moved) as an owned `array`.
-- `len(a)` (`usize`): the number of elements; `refs(a)` (`i64`): the number of owners of the array (the bindings', one
-  per statement parameter it is bound to, one per cursor reading it; rusqlite's `Rc::strong_count`, shared's
-  `count`).
+- `push_null(elements)`, `push_int64(elements, value)` (`i64`), `push_double(elements, value)` (`f64`),
+  `push_text(elements, data)` and `push_blob(elements, data)` (sqlite-3.51.atz's `bytes`, copied) append an element to
+  `elements` (a `values_mut`); an empty text or blob is the empty text or blob, never NULL.
+- `new(elements)`: the elements `elements` (moved) as an owned `array`.
+- `len(array_view)` (`usize`): the number of elements; `reference_count(array_view)` (`i64`): the number of owners of
+  the array (the bindings', one per statement parameter it is bound to, one per cursor reading it; rusqlite's
+  `Rc::strong_count`, shared's `count`).
 - `module(ll)` (`ll` the llvm module of the app) defines the virtual table's methods (C functions SQLite calls) and
   its `sqlite3_module` (a constant struct) in `ll`, and yields `{register, bind_array}`, functions of `ll`:
   `register(db)` (`db` sqlite-3.51.atz's `db_ref`) registers the eponymous-only module `rarray` on the connection
-  (`sqlite3_create_module_v2`), and `bind_array(s, i, a)` (`s` a `stmt_mut`, `i` an `i32`, `a` an `array_ref`)
-  binds the array to parameter `i` (`sqlite3_bind_pointer` under the pointer type `rarray`: a clone given up to
-  SQLite with destructor-sys.atz's `forget`, its destructor adopting it back and dropping it); both throw the
-  SQLite result code (an `i32`), `bind_array` `result_range` for an index out of range.
+  (`sqlite3_create_module_v2`), and `bind_array(statement, index, array_view)` (`statement` a `stmt_mut`, `index` an
+  `i32`, `array_view` an `array_ref`) binds the array to parameter `index` (`sqlite3_bind_pointer` under the pointer
+  type `rarray`: a clone given up to SQLite with destructor-sys.atz's `forget`, its destructor adopting it back and
+  dropping it); both throw the SQLite result code (an `i32`), `bind_array` `result_range` for an index out of range.
 
 The table is rusqlite's: `create table x(value, pointer hidden)`, eponymous only (`xCreate` NULL, `xConnect`
 declaring the table). The query planner's `xBestIndex` takes a usable `pointer = ?` constraint as the filter's one
@@ -239,17 +239,17 @@ def _value(builder, kind, depth, int_=None, real=None, bytes_=None):
 
 
 def _push(builder, value, *before):
-    """The body of a push onto `vs`: `before` statements, then `value` appended."""
-    return builder.sequence(*before, builder.call(builder.field(builder.use("vs"), "push"), value))
+    """The body of a push onto `elements`: `before` statements, then `value` appended."""
+    return builder.sequence(*before, builder.call(builder.field(builder.use("elements"), "push"), value))
 
 
 def _copied(builder, kind):
-    """The body of a push of the bytes `b` (bound) as an element of the kind `kind`: a byte vec copy of them."""
+    """The body of a push of the bytes `data` (bound) as an element of the kind `kind`: a byte vec copy of them."""
     return _push(
         builder,
         _value(builder, kind, 1, bytes_=builder.call(builder.field(builder.use("copy"), "move"), builder.tuple())),
         builder.let("copy", builder.call(_lowered_use(builder, "bytes_vec_new", 1), builder.tuple())),
-        builder.call(builder.field(builder.use("copy"), "extend"), builder.use("b")),
+        builder.call(builder.field(builder.use("copy"), "extend"), builder.use("data")),
     )
 
 
@@ -273,52 +273,52 @@ def _rowid(builder, row, depth):
 def _functions(builder):
     """(name, parameter names, parameter type bindings, result type binding, body): the module's dependencies."""
     functions = [
-        ("push_null", ["vs"], ["values_mut"], "t_void", _push(builder, _value(builder, "null", 1))),
+        ("push_null", ["elements"], ["values_mut"], "t_void", _push(builder, _value(builder, "null", 1))),
         (
             "push_int64",
-            ["vs", "v"],
+            ["elements", "value"],
             ["values_mut", "t_i64"],
             "t_void",
-            _push(builder, _value(builder, "integer", 1, int_=builder.use("v"))),
+            _push(builder, _value(builder, "integer", 1, int_=builder.use("value"))),
         ),
         (
             "push_double",
-            ["vs", "v"],
+            ["elements", "value"],
             ["values_mut", "t_f64"],
             "t_void",
-            _push(builder, _value(builder, "float", 1, real=builder.use("v"))),
+            _push(builder, _value(builder, "float", 1, real=builder.use("value"))),
         ),
-        ("push_text", ["vs", "b"], ["values_mut", "bytes"], "t_void", _copied(builder, "text")),
-        ("push_blob", ["vs", "b"], ["values_mut", "bytes"], "t_void", _copied(builder, "blob")),
+        ("push_text", ["elements", "data"], ["values_mut", "bytes"], "t_void", _copied(builder, "text")),
+        ("push_blob", ["elements", "data"], ["values_mut", "bytes"], "t_void", _copied(builder, "blob")),
         (
             "new",
-            ["vs"],
+            ["elements"],
             ["values"],
             "array",
             builder.sequence(
                 builder.return_(
                     builder.call(
                         _lowered_use(builder, "array_new", 1),
-                        builder.call(builder.field(builder.use("vs"), "move"), builder.tuple()),
+                        builder.call(builder.field(builder.use("elements"), "move"), builder.tuple()),
                     )
                 )
             ),
         ),
         (
             "len",
-            ["a"],
+            ["array_view"],
             ["array_ref"],
             "t_usize",
-            builder.sequence(builder.return_(builder.field(_values(builder, builder.use("a")), "len"))),
+            builder.sequence(builder.return_(builder.field(_values(builder, builder.use("array_view")), "len"))),
         ),
         (
-            "refs",
-            ["a"],
+            "reference_count",
+            ["array_view"],
             ["array_ref"],
             "t_i64",
             builder.sequence(
                 builder.return_(
-                    _wide(builder, builder.call(_lowered_use(builder, "array_count", 1), builder.use("a")), 1)
+                    _wide(builder, builder.call(_lowered_use(builder, "array_count", 1), builder.use("array_view")), 1)
                 )
             ),
         ),
@@ -346,17 +346,17 @@ def _methods(builder):
     def lowered(name):
         return _lowered_use(builder, name, depth)
 
-    cursor_use = builder.use("cur")
+    cursor_use = builder.use("cursor_struct")
 
     def cursor():
-        return builder.let("cur", _cast(builder, depth, builder.use("cursor"), "t_pcursor"))
+        return builder.let("cursor_struct", _cast(builder, depth, builder.use("cursor"), "t_pcursor"))
 
     def allocate(size, out):
         """A zeroed block of `size` bytes from `sqlite3_malloc64` written to the out-parameter `out`, or
-        `result_nomem` returned; binds `blk`."""
+        `result_nomem` returned; binds `block`."""
         return [
             builder.let(
-                "blk",
+                "block",
                 _raw_call(
                     builder,
                     depth,
@@ -365,26 +365,27 @@ def _methods(builder):
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.use("blk"), lowered("null_pv")), builder.return_(_code(builder, "result_nomem"))
+                builder.equal(builder.use("block"), lowered("null_pointer_void")),
+                builder.return_(_code(builder, "result_nomem")),
             ),
             builder.let(
                 "zeroed",
                 builder.call(
                     lower_times(builder, builder.field(builder.use("heap"), "memset"), depth),
                     builder.tuple(
-                        builder.use("blk"),
+                        builder.use("block"),
                         _i32_constant(builder, depth, 0),
                         builder.module_builder.as_(builder.number(size), lowered("t_u64")),
                     ),
                 ),
             ),
-            builder.module_builder.set(pointer_at(builder, builder.use(out), builder.number(0)), builder.use("blk")),
+            builder.module_builder.set(pointer_at(builder, builder.use(out), builder.number(0)), builder.use("block")),
         ]
 
-    info = builder.use("ix")
+    info = builder.use("info_struct")
     best_index = builder.sequence(
-        builder.let("ix", _cast(builder, depth, builder.use("info"), "t_pinfo")),
-        builder.let("ptr_idx", builder.module_builder.as_(builder.boolean(False), lowered("t_i1"))),
+        builder.let("info_struct", _cast(builder, depth, builder.use("info"), "t_pinfo")),
+        builder.let("pointer_index", builder.module_builder.as_(builder.boolean(False), lowered("t_i1"))),
         builder.let("i", _i32_constant(builder, depth, 0)),
         builder.module_builder.labeled(
             "constraints",
@@ -396,33 +397,38 @@ def _methods(builder):
                         builder.equal(builder.use("i"), _field_at(builder, info, "nConstraint")),
                         builder.module_builder.return_label("constraints"),
                     ),
-                    builder.let("c", _elem(builder, _field_at(builder, info, "aConstraint"), builder.use("i"))),
+                    builder.let(
+                        "constraint", _elem(builder, _field_at(builder, info, "aConstraint"), builder.use("i"))
+                    ),
                     builder.if_only(
-                        builder.not_(builder.equal(_field_at(builder, builder.use("c"), "usable"), builder.number(0))),
+                        builder.not_(
+                            builder.equal(_field_at(builder, builder.use("constraint"), "usable"), builder.number(0))
+                        ),
                         builder.if_only(
                             builder.equal(
-                                _field_at(builder, builder.use("c"), "op"),
+                                _field_at(builder, builder.use("constraint"), "op"),
                                 _raw_constant(builder, "index_constraint_eq", depth),
                             ),
                             builder.if_only(
                                 builder.equal(
-                                    _field_at(builder, builder.use("c"), "iColumn"), builder.number(_COLUMN_POINTER)
+                                    _field_at(builder, builder.use("constraint"), "iColumn"),
+                                    builder.number(_COLUMN_POINTER),
                                 ),
                                 builder.sequence(
                                     builder.module_builder.set(
-                                        builder.use("ptr_idx"),
+                                        builder.use("pointer_index"),
                                         builder.module_builder.as_(builder.boolean(True), lowered("t_i1")),
                                     ),
                                     builder.let(
-                                        "u",
+                                        "usage",
                                         _elem(builder, _field_at(builder, info, "aConstraintUsage"), builder.use("i")),
                                     ),
                                     builder.module_builder.set(
-                                        _field_at(builder, builder.use("u"), "argvIndex"),
+                                        _field_at(builder, builder.use("usage"), "argvIndex"),
                                         _i32_constant(builder, depth, 1),
                                     ),
                                     builder.module_builder.set(
-                                        _field_at(builder, builder.use("u"), "omit"),
+                                        _field_at(builder, builder.use("usage"), "omit"),
                                         builder.module_builder.as_(builder.number(1), lowered("t_u8")),
                                     ),
                                 ),
@@ -436,7 +442,7 @@ def _methods(builder):
             ),
         ),
         builder.if_else(
-            builder.use("ptr_idx"),
+            builder.use("pointer_index"),
             builder.sequence(
                 builder.module_builder.set(
                     _field_at(builder, info, "estimatedCost"),
@@ -462,11 +468,13 @@ def _methods(builder):
     )
 
     def held():
-        """The cursor's array (its owner's raw handle), bound as `h`."""
-        return builder.let("h", builder.module_builder.as_(_field_at(builder, cursor_use, "arr"), lowered("array_raw")))
+        """The cursor's array (its owner's raw handle), bound as `held_array`."""
+        return builder.let(
+            "held_array", builder.module_builder.as_(_field_at(builder, cursor_use, "arr"), lowered("array_raw"))
+        )
 
     def has_array():
-        return builder.not_(builder.equal(_field_at(builder, cursor_use, "arr"), lowered("null_pv")))
+        return builder.not_(builder.equal(_field_at(builder, cursor_use, "arr"), lowered("null_pointer_void")))
 
     def release():
         """The cursor's owner of its array (if any) dropped."""
@@ -474,29 +482,29 @@ def _methods(builder):
             has_array(),
             builder.sequence(
                 builder.let("__held", _adopt(builder, _field_at(builder, cursor_use, "arr"), depth)),
-                builder.module_builder.set(_field_at(builder, cursor_use, "arr"), lowered("null_pv")),
+                builder.module_builder.set(_field_at(builder, cursor_use, "arr"), lowered("null_pointer_void")),
             ),
         )
 
     def row_length():
-        """The cursor's array's length (0 for none), bound as `n`."""
+        """The cursor's array's length (0 for none), bound as `length`."""
         return [
-            builder.let("n", builder.module_builder.as_(builder.number(0), lowered("t_usize"))),
+            builder.let("length", builder.module_builder.as_(builder.number(0), lowered("t_usize"))),
             builder.if_only(
                 has_array(),
                 builder.sequence(
                     held(),
                     builder.module_builder.set(
-                        builder.use("n"), builder.field(_values(builder, builder.use("h")), "len")
+                        builder.use("length"), builder.field(_values(builder, builder.use("held_array")), "len")
                     ),
                 ),
             ),
         ]
 
     def item(field, *more):
-        """The field `field` (then each of `more`) of the cursor's row's element (`h` and `row` bound)."""
+        """The field `field` (then each of `more`) of the cursor's row's element (`held_array` and `row` bound)."""
         place = builder.field(
-            builder.call(builder.field(_values(builder, builder.use("h")), "at"), builder.use("row")), field
+            builder.call(builder.field(_values(builder, builder.use("held_array")), "at"), builder.use("row")), field
         )
         for member in more:
             place = builder.field(place, member)
@@ -505,14 +513,14 @@ def _methods(builder):
     transient = convert(builder, lowered("int_to_ptr"), _i64_constant(builder, depth, -1), lowered("t_pv"))
     column = builder.sequence(
         cursor(),
-        builder.if_only(builder.equal(builder.use("i"), builder.number(_COLUMN_POINTER)), _result_ok(builder)),
+        builder.if_only(builder.equal(builder.use("column"), builder.number(_COLUMN_POINTER)), _result_ok(builder)),
         builder.if_only(builder.not_(has_array()), _result_ok(builder)),
         held(),
         builder.let("row", _field_at(builder, cursor_use, "row")),
         builder.let("kind", item("kind")),
-        builder.let("blen", item("bytes", "len")),
+        builder.let("bytes_length", item("bytes", "len")),
         builder.let(
-            "bdata",
+            "bytes_data",
             _cast(
                 builder,
                 depth,
@@ -522,51 +530,51 @@ def _methods(builder):
         ),
         builder.if_only(
             builder.equal(builder.use("kind"), builder.number(_KINDS["null"])),
-            _raw_call(builder, depth, "sqlite3_result_null", builder.use("ctx")),
+            _raw_call(builder, depth, "sqlite3_result_null", builder.use("context")),
         ),
         builder.if_only(
             builder.equal(builder.use("kind"), builder.number(_KINDS["integer"])),
-            _raw_call(builder, depth, "sqlite3_result_int64", builder.use("ctx"), item("int")),
+            _raw_call(builder, depth, "sqlite3_result_int64", builder.use("context"), item("int")),
         ),
         builder.if_only(
             builder.equal(builder.use("kind"), builder.number(_KINDS["float"])),
-            _raw_call(builder, depth, "sqlite3_result_double", builder.use("ctx"), item("real")),
+            _raw_call(builder, depth, "sqlite3_result_double", builder.use("context"), item("real")),
         ),
         builder.if_only(
             builder.equal(builder.use("kind"), builder.number(_KINDS["text"])),
             builder.sequence(
-                builder.let("tdata", builder.use("bdata")),
+                builder.let("text_data", builder.use("bytes_data")),
                 # the empty text may have no data, which SQLite would read as NULL: it is a constant
                 builder.if_only(
-                    builder.equal(builder.use("blen"), builder.number(0)),
-                    builder.module_builder.set(builder.use("tdata"), _text(builder, depth, "s_empty")),
+                    builder.equal(builder.use("bytes_length"), builder.number(0)),
+                    builder.module_builder.set(builder.use("text_data"), _text(builder, depth, "string_empty")),
                 ),
                 _raw_call(
                     builder,
                     depth,
                     "sqlite3_result_text64",
-                    builder.use("ctx"),
-                    builder.use("tdata"),
-                    builder.module_builder.as_(builder.use("blen"), lowered("t_u64")),
+                    builder.use("context"),
+                    builder.use("text_data"),
+                    builder.module_builder.as_(builder.use("bytes_length"), lowered("t_u64")),
                     transient,
-                    _raw_constant(builder, "enc_utf8", depth),
+                    _raw_constant(builder, "encoding_utf8", depth),
                 ),
             ),
         ),
         builder.if_only(
             builder.equal(builder.use("kind"), builder.number(_KINDS["blob"])),
             builder.if_else(
-                builder.equal(builder.use("blen"), builder.number(0)),
+                builder.equal(builder.use("bytes_length"), builder.number(0)),
                 _raw_call(
-                    builder, depth, "sqlite3_result_zeroblob", builder.use("ctx"), _i32_constant(builder, depth, 0)
+                    builder, depth, "sqlite3_result_zeroblob", builder.use("context"), _i32_constant(builder, depth, 0)
                 ),
                 _raw_call(
                     builder,
                     depth,
                     "sqlite3_result_blob64",
-                    builder.use("ctx"),
-                    _cast(builder, depth, builder.use("bdata"), "t_pv"),
-                    builder.module_builder.as_(builder.use("blen"), lowered("t_u64")),
+                    builder.use("context"),
+                    _cast(builder, depth, builder.use("bytes_data"), "t_pv"),
+                    builder.module_builder.as_(builder.use("bytes_length"), lowered("t_u64")),
                     transient,
                 ),
             ),
@@ -581,14 +589,18 @@ def _methods(builder):
             "t_i32",
             builder.sequence(
                 builder.let(
-                    "rc",
+                    "result_code",
                     _raw_call(
-                        builder, depth, "sqlite3_declare_vtab", builder.use("db"), _text(builder, depth, "s_schema")
+                        builder,
+                        depth,
+                        "sqlite3_declare_vtab",
+                        builder.use("db"),
+                        _text(builder, depth, "string_schema"),
                     ),
                 ),
                 builder.if_only(
-                    builder.not_(builder.equal(builder.use("rc"), _raw_constant(builder, "result_ok", depth))),
-                    builder.return_(builder.use("rc")),
+                    builder.not_(builder.equal(builder.use("result_code"), _raw_constant(builder, "result_ok", depth))),
+                    builder.return_(builder.use("result_code")),
                 ),
                 *allocate(_VTAB_SIZE, "pp_vtab"),
                 _result_ok(builder),
@@ -640,18 +652,20 @@ def _methods(builder):
                                 depth,
                                 "sqlite3_value_pointer",
                                 pointer_at(builder, builder.use("argv"), builder.number(0)),
-                                _text(builder, depth, "s_name"),
+                                _text(builder, depth, "string_name"),
                             ),
                         ),
                         builder.if_only(
-                            builder.not_(builder.equal(builder.use("bound"), lowered("null_pv"))),
+                            builder.not_(builder.equal(builder.use("bound"), lowered("null_pointer_void"))),
                             builder.sequence(
-                                builder.let("stmt_owner", _adopt(builder, builder.use("bound"), depth)),
-                                builder.let("mine", builder.call(lowered("array_clone"), builder.use("stmt_owner"))),
+                                builder.let("statement_owner", _adopt(builder, builder.use("bound"), depth)),
+                                builder.let(
+                                    "mine", builder.call(lowered("array_clone"), builder.use("statement_owner"))
+                                ),
                                 builder.module_builder.set(
                                     _field_at(builder, cursor_use, "arr"), _forget(builder, builder.use("mine"), depth)
                                 ),
-                                _forget(builder, builder.use("stmt_owner"), depth),
+                                _forget(builder, builder.use("statement_owner"), depth),
                             ),
                         ),
                     ),
@@ -686,13 +700,13 @@ def _methods(builder):
                 cursor(),
                 *row_length(),
                 builder.if_only(
-                    builder.module_builder.operator_ge(_field_at(builder, cursor_use, "row"), builder.use("n")),
+                    builder.module_builder.operator_ge(_field_at(builder, cursor_use, "row"), builder.use("length")),
                     builder.return_(_i32_constant(builder, depth, 1)),
                 ),
                 builder.return_(_i32_constant(builder, depth, 0)),
             ),
         ),
-        ("x_column", ["cursor", "ctx", "i"], ["t_pv", "t_pv", "t_i32"], "t_i32", column),
+        ("x_column", ["cursor", "context", "column"], ["t_pv", "t_pv", "t_i32"], "t_i32", column),
         (
             "x_rowid",
             ["cursor", "p_rowid"],
@@ -710,10 +724,10 @@ def _methods(builder):
         # the bound array's destructor: drops the statement's owner
         (
             "x_free_array",
-            ["p"],
+            ["pointer"],
             ["t_pv"],
             "t_void",
-            builder.sequence(builder.let("__owner", _adopt(builder, builder.use("p"), depth))),
+            builder.sequence(builder.let("__owner", _adopt(builder, builder.use("pointer"), depth))),
         ),
     ]
 
@@ -737,8 +751,8 @@ def _module_function(builder, statements, llvm):
     def function(name, parameters, types, return_type, throws, function_body):
         """Statements defining the function `name` in `ll` (`arg`) under its type `<name>_fn_t`."""
         return [
-            builder.let(name + "_fn_t", function_type(types, return_type, throws)),
-            func_fn(builder, "ll_lib", "arg", name, parameters, name + "_fn_t", function_body),
+            builder.let(name + "_function_type", function_type(types, return_type, throws)),
+            func_fn(builder, "llvm_library", "arg", name, parameters, name + "_function_type", function_body),
         ]
 
     depth = _DEPTH
@@ -748,11 +762,13 @@ def _module_function(builder, statements, llvm):
 
     def throw_unless_ok():
         return builder.if_only(
-            builder.not_(builder.equal(builder.use("rc"), _raw_constant(builder, "result_ok", depth))),
-            builder.call(lower_times(builder, builder.field(builder.use("lib"), "throw"), depth), builder.use("rc")),
+            builder.not_(builder.equal(builder.use("result_code"), _raw_constant(builder, "result_ok", depth))),
+            builder.call(
+                lower_times(builder, builder.field(builder.use("lib"), "throw"), depth), builder.use("result_code")
+            ),
         )
 
-    body = [builder.let("ll_lib", builder.lower(builder.use("lib")))]
+    body = [builder.let("llvm_library", builder.lower(builder.use("lib")))]
     for name, parameters, types, return_type, function_body in _methods(builder):
         body += function(name, parameters, types, return_type, False, function_body)
 
@@ -786,16 +802,16 @@ def _module_function(builder, statements, llvm):
             True,
             builder.sequence(
                 builder.let(
-                    "rc",
+                    "result_code",
                     _raw_call(
                         builder,
                         depth,
                         "sqlite3_create_module_v2",
                         builder.use("db"),
-                        _text(builder, depth, "s_name"),
+                        _text(builder, depth, "string_name"),
                         _cast(builder, depth, _lowered_use(builder, "module_def", 1), "t_pv"),
-                        lowered("null_pv"),
-                        lowered("null_pv"),
+                        lowered("null_pointer_void"),
+                        lowered("null_pointer_void"),
                     ),
                 ),
                 throw_unless_ok(),
@@ -805,25 +821,25 @@ def _module_function(builder, statements, llvm):
     body.extend(
         function(
             "bind_array",
-            ["s", "i", "a"],
+            ["statement", "index", "array_view"],
             ["stmt_mut", "t_i32", "array_ref"],
             "t_void",
             True,
             builder.sequence(
                 # the statement's owner, given up to SQLite, which drops it through the destructor (also when
                 # binding fails)
-                builder.let("stmt_owner", builder.call(lowered("array_clone"), builder.use("a"))),
-                builder.let("raw_a", _forget(builder, builder.use("stmt_owner"), depth)),
+                builder.let("statement_owner", builder.call(lowered("array_clone"), builder.use("array_view"))),
+                builder.let("raw_array", _forget(builder, builder.use("statement_owner"), depth)),
                 builder.let(
-                    "rc",
+                    "result_code",
                     _raw_call(
                         builder,
                         depth,
                         "sqlite3_bind_pointer",
-                        builder.use("s"),
-                        builder.use("i"),
-                        builder.use("raw_a"),
-                        _text(builder, depth, "s_name"),
+                        builder.use("statement"),
+                        builder.use("index"),
+                        builder.use("raw_array"),
+                        _text(builder, depth, "string_name"),
                         convert(
                             builder, lowered("fn_to_ptr"), _lowered_use(builder, "x_free_array", 1), lowered("t_pv")
                         ),
@@ -840,10 +856,12 @@ def _module_function(builder, statements, llvm):
     )
     statements.append(builder.let("d", builder.define()))
     statements.append(builder.option_type_let())
-    statements.append(builder.let("module_b", builder.define_function(builder.use("d"), "sqlite_rarray.module")))
+    statements.append(
+        builder.let("module_definition", builder.define_function(builder.use("d"), "sqlite_rarray.module"))
+    )
     statements.append(
         builder.function_implementation(
-            builder.use("module_b"),
+            builder.use("module_definition"),
             llvm("mod_t"),
             builder.option_type_some(
                 builder.record(
@@ -867,7 +885,7 @@ def module(builder):
     statements.append(builder.let("vec_data_key", builder.field(builder.use("vec_sys"), "data_key")))
     statements.append(builder.let("shared", builder.import_local("shared", box.FILES[box.SHARED])))
     statements.append(builder.let("raw", builder.import_local("sqlite", sqlite_raw.FILE)))
-    statements.append(builder.let("sq", builder.import_local("sqlite", sqlite.FILE)))
+    statements.append(builder.let("sqlite", builder.import_local("sqlite", sqlite.FILE)))
     statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_top(builder)
     statements.append(builder.let("llvm", builder.use("lib")))
@@ -878,7 +896,7 @@ def module(builder):
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr", "fn_to_ptr"]:
         statements.append(builder.let(name, llvm(name)))
     for name in ["bytes", "db_ref", "stmt_mut"]:
-        statements.append(builder.let(name, builder.field(builder.use("sq"), name)))
+        statements.append(builder.let(name, builder.field(builder.use("sqlite"), name)))
     statements.append(builder.let("t_ppv", builder.call(llvm("ptr"), builder.use("t_pv"))))
     statements.append(builder.let("t_pi64", builder.call(llvm("ptr"), builder.use("t_i64"))))
     for struct_name, fields in _STRUCTS:
@@ -923,7 +941,7 @@ def module(builder):
             ),
         )
     )
-    for name, type_name in [("null_pv", "t_pv")]:
+    for name, type_name in [("null_pointer_void", "t_pv")]:
         statements.append(
             builder.let(
                 name,
@@ -936,7 +954,7 @@ def module(builder):
     for name, text in [("empty", ""), ("name", NAME), ("schema", SCHEMA)]:
         statements.append(
             builder.let(
-                "s_" + name,
+                "string_" + name,
                 builder.call(
                     llvm("cstr_dep"),
                     builder.record(
@@ -947,10 +965,10 @@ def module(builder):
         )
     # the elements: a byte vec per text or blob, a vec of the elements built up, then shared as the array
     statements.append(
-        builder.let("bytes_vec_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8")))
+        builder.let("bytes_vec_info", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_u8")))
     )
-    statements.append(builder.let("bytes_vec", builder.field(builder.use("bytes_vec_r"), "type")))
-    statements.append(builder.let("bytes_vec_new", builder.field(builder.use("bytes_vec_r"), "new")))
+    statements.append(builder.let("bytes_vec", builder.field(builder.use("bytes_vec_info"), "type")))
+    statements.append(builder.let("bytes_vec_new", builder.field(builder.use("bytes_vec_info"), "new")))
     statements.append(
         builder.let(
             "t_value",
@@ -960,12 +978,12 @@ def module(builder):
         )
     )
     statements.append(
-        builder.let("values_r", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_value")))
+        builder.let("values_info", builder.call(builder.field(builder.use("vec"), "type"), builder.use("t_value")))
     )
     for name, part in [("values", "type"), ("values_ref", "ref"), ("values_mut", "mut"), ("values_new", "new")]:
-        statements.append(builder.let(name, builder.field(builder.use("values_r"), part)))
+        statements.append(builder.let(name, builder.field(builder.use("values_info"), part)))
     statements.append(
-        builder.let("array_r", builder.call(builder.field(builder.use("shared"), "type"), builder.use("values")))
+        builder.let("array_info", builder.call(builder.field(builder.use("shared"), "type"), builder.use("values")))
     )
     for name, part in [
         ("array", "type"),
@@ -974,7 +992,7 @@ def module(builder):
         ("array_clone", "clone"),
         ("array_count", "count"),
     ]:
-        statements.append(builder.let(name, builder.field(builder.use("array_r"), part)))
+        statements.append(builder.let(name, builder.field(builder.use("array_info"), part)))
     statements.append(
         builder.let(
             "array_parts", builder.call(builder.field(builder.use("destructor"), "owner_parts"), builder.use("array"))
@@ -991,16 +1009,16 @@ def module(builder):
                 entry("ret", builder.use(return_type)),
             ),
         )
-        statements.append(builder.let(name + "_fn_t", function_type))
+        statements.append(builder.let(name + "_function_type", function_type))
         library_function_dependency(
-            builder, statements, "lib", name, parameters, builder.use(name + "_fn_t"), function_body
+            builder, statements, "lib", name, parameters, builder.use(name + "_function_type"), function_body
         )
     _module_function(builder, statements, llvm)
     members = ["array", "array_ref", "values", "values_ref", "values_mut", "values_new"] + [
         name for name, *_ in functions
     ]
     fields = [entry(method, builder.use(method)) for method in members] + [
-        entry("module", builder.field(builder.use("module_b"), "func"))
+        entry("module", builder.field(builder.use("module_definition"), "func"))
     ]
     statements.append(builder.return_(builder.record(*fields)))
     return statements
