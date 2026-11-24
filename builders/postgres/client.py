@@ -819,7 +819,7 @@ def client_body(builder):
         builder.let(
             "error_implementation",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     entry("union", builder.field(builder.use("error_declaration"), "raw")),
                     entry("payloads", builder.record(*payloads)),

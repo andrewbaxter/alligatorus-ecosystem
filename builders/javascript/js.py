@@ -146,7 +146,7 @@ DEFINITION_KINDS = [
     "gen_fn",
     "variable_fn",
     "h_fn",
-    "h_ctor",
+    "host_constructor",
     "fn",
     "ctor",
     "array",
@@ -1983,7 +1983,7 @@ def _any_type(builder, out):
 
 
 def _host_callable(builder, out, host_name, object_name):
-    """`h_fn`/`h_ctor{params, ret, throws}`: a function (constructor) type over host values."""
+    """`h_fn`/`host_constructor{params, ret, throws}`: a function (constructor) type over host values."""
     target_mb.function_definition(
         builder,
         out,
@@ -8073,9 +8073,9 @@ def _declaration_functions(builder, out):
         ),
     )
     # `h_fn{params, ret, throws}`: a function type from a host list of parameter types (`fn` takes a tuple: this is
-    # for host code building signatures from lists, as a library building glue over a spec does); `h_ctor` the same
-    # for a constructor's type.
-    for host_name, object_name in [("h_fn", "type_function"), ("h_ctor", "type_constructor")]:
+    # for host code building signatures from lists, as a library building glue over a spec does); `host_constructor` the
+    # same for a constructor's type.
+    for host_name, object_name in [("h_fn", "type_function"), ("host_constructor", "type_constructor")]:
         _host_callable(builder, out, host_name, object_name)
     target_mb.function_definition(
         builder,

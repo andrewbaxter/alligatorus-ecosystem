@@ -7,7 +7,7 @@ failing host function `build_h({xx, loc, model})` does the same where a model is
 function's body that makes the model (and what needs it, as inarybay-llvm.atz's codecs do). A
 struct is a declared llvm record (`record_declare`, then `record_impl` with its fields by name: a value is made by
 casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a union
-a declared union (`union.declare` over its variant names, then `union.impl` with each variant's payload type, the
+a declared union (`union.declare` over its variant names, then `union.implement` with each variant's payload type, the
 target's unit for a variant carrying nothing). Every type is declared before any is implemented, then each is
 implemented after the types its fields and payloads hold by value. Refs map to: `i1` for bools; `i8`..`i64`
 and `u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for strings and bytes the owned byte vec
@@ -818,7 +818,7 @@ def _implement(builder, top):
         *_macro(
             builder,
             "themodel-llvm",
-            builder.field(builder.use("union"), "impl"),
+            builder.field(builder.use("union"), "implement"),
             builder.record(
                 entry("union", builder.lower(builder.call_method(graph, "type", handle))),
                 entry("payloads", graft(builder, builder.use("__payloads_code_value"))),

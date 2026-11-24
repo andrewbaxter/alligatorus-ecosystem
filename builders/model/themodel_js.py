@@ -207,7 +207,7 @@ def _new_map(builder, key_type, value_type):
                                 "ty",
                                 _js_call(
                                     builder,
-                                    "h_ctor",
+                                    "host_constructor",
                                     entry("params", builder.list_new(builder.module_builder.eval_type())),
                                     entry("ret", builder.use("__map_type")),
                                     entry("throws", builder.option_none(builder.module_builder.eval_type())),

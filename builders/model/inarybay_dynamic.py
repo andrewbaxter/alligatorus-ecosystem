@@ -23,16 +23,16 @@ and `write((codec, prefix, value))` -> bytes run the reader or writer of the top
 `prefix` over a byte list (`codec` a constant: lowered into the caller's code; the prefix a constant string); both
 throw `error.type`.
 
-Custom nodes' functions (target functions, called by the generated code) take one record; `ctx` is `ctx.type`
-`{node, offset, writing}` (for errors), `inputs`/`context` the value of the node's single input (context input),
-a tuple of them in creation order when there are several, `()` when there are none:
-- `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
-  tuple; nothing without inputs);
-- `serial_custom`: read `{ctx, reader, inputs, context}` -> the value (reading from the reader); write `{ctx,
-  writer, value, context}` -> the inputs (writing the node's bytes to the writer);
-- `derive`: `{ctx, context}` -> the value, in both passes; `check`: `{ctx, inputs}` (its context inputs) when
-  reading; `computed`: check `{ctx, inputs, context}` when reading, compute `{ctx, context}` -> the inputs when
-  writing.
+Custom nodes' functions (target functions, called by the generated code) take one record; `node_context` is
+`node_context.type` `{node, offset, writing}` (for errors), `inputs`/`context` the value of the node's single input
+(context input), a tuple of them in creation order when there are several, `()` when there are none:
+- `custom`: read `{node_context, inputs, context}` -> the value; write `{node_context, value, context}` -> the inputs
+  (one value or a tuple; nothing without inputs);
+- `serial_custom`: read `{node_context, reader, inputs, context}` -> the value (reading from the reader); write
+  `{node_context, writer, value, context}` -> the inputs (writing the node's bytes to the writer);
+- `derive`: `{node_context, context}` -> the value, in both passes; `check`: `{node_context, inputs}` (its context
+  inputs) when reading; `computed`: check `{node_context, inputs, context}` when reading, compute `{node_context,
+  context}` -> the inputs when writing.
 
 Generation follows the crate (see inarybay_dyn_code.py for the two write phases): each pass is a traversal of each
 scope's nodes in `inarybay.order`, each node's code emitted once after its dependencies'. Values live in per-scope
@@ -109,7 +109,7 @@ def module(builder):
                         entry("custom", builder.use("custom_error")),
                     ),
                 ),
-                entry("ctx", builder.record(entry("type", library.record_type("context")))),
+                entry("node_context", builder.record(entry("type", library.record_type("context")))),
                 entry(
                     "reader",
                     builder.record(

@@ -269,7 +269,7 @@ def _union(builder, out, setup_body, name, variants):
         builder.let(
             "union_implementation_" + name,
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     entry("union", builder.field(builder.use("union_declaration_" + name), "raw")),
                     entry("payloads", builder.record(*payloads)),

@@ -23,8 +23,8 @@ node functions `http_headers_read`, moving each line's header out of the lines, 
 end line, and `http_headers_write`, the lines of the headers lent to it, copied, then the end line), so a head never
 holds the terminator and an application never writes one. Those two functions make the model's values (the header
 and line vecs, `Header` records, `HeaderLine` union values) through the constructors their argument record holds
-(inarybay-llvm's `types`, `ctors`, `lists`): the model and its graph live in the setup body, which a node function's
-staged body cannot lower from.
+(inarybay-llvm's `types`, `constructors`, `lists`): the model and its graph live in the setup body, which a node
+function's staged body cannot lower from.
 
 Reading and writing refuse what RFC 9112 does not allow (the node functions' failures are the codec's `custom`
 error): a method or a header name that is not a token (RFC 9110 5.6.2: no whitespace, `:`, CR, LF or other

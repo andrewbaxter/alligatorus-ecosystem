@@ -2010,7 +2010,7 @@ def module(builder):
             builder.let(
                 union_name,
                 builder.call(
-                    builder.field(builder.use("union"), "impl"),
+                    builder.field(builder.use("union"), "implement"),
                     builder.record(
                         entry("union", builder.field(builder.use(union_name + "_declaration"), "raw")),
                         entry(

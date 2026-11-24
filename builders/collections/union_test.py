@@ -443,7 +443,7 @@ def _union(builder, top, bind, names, payloads):
         builder.let(
             bind,
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use(bind + "_declaration"), "raw")),
                     builder.entry(
@@ -516,7 +516,7 @@ def _union_lets(builder, top, library):
 
 def _owned_union_lets(builder, top, library):
     """Top-level statements: the union of an owned block or nothing (from the lowered block type: a type made
-    dynamically, so `impl` takes its host-dynamic twin), its constructors and consumers (`eat_lets`); a union over
+    dynamically, so `implement` takes its host-dynamic twin), its constructors and consumers (`eat_lets`); a union over
     an llvm array (a type with no zero: the storage holds a payload whole, so a payload needs none)."""
     _union(
         builder,

@@ -3197,14 +3197,14 @@ def _stream_arms(builder):
 def function_arguments(builder, top):
     """`generate_arguments((codec, scope, node, mode))`: the argument record of the node's function (see
     ARGUMENT_MODES): a procedure's call `(__data, __end, __position, <params>)` reading, `(value, <params>)` writing; a
-    function's `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
-    of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the function
-    owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function making
-    bytes or text; a custom node's `types`, `ctors` and `lists` (`model_code_values`), for a function making a list, an
-    object or a union value of the model; a serial function's input `data` (at the position) and `len` (what remains
-    of the region), its output `out`, the segment's buffer `__writer_inner`). `generate_results((codec, scope, node,
-    res))`: a writing function's result stored to the node's inputs (one value, or each element of a tuple);
-    `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a binding) stored."""
+    function's `{node_context, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a
+    tuple of several, `()` for none; a custom node's read inputs taken: a dropping one moved out of its slot (the
+    function owns it), a plain one copied; `bytes_new` the codec's byte vec constructor (an owner out), for a function
+    making bytes or text; a custom node's `types`, `constructors` and `lists` (`model_code_values`), for a function
+    making a list, an object or a union value of the model; a serial function's input `data` (at the position) and `len`
+    (what remains of the region), its output `out`, the segment's buffer `__writer_inner`). `generate_results((codec,
+    scope, node, res))`: a writing function's result stored to the node's inputs (one value, or each element of a
+    tuple); `generate_spread((codec, scope, node, r))` the elements of the tuple `r` (a binding) stored."""
     constkey_type = builder.module_builder.types_constkey()
 
     def put(name, code_value):
@@ -3361,11 +3361,11 @@ def function_arguments(builder, top):
         return tuple_code_value(inarybay_call(builder, "inputs_of", builder.use("node")), write, take)
 
     def model_code_values():
-        """Host statements: a custom node's `types`, `ctors` and `lists` (every one a record of constants lowered in,
-        empty when the model has none): `types` the llvm type of each named type of the model by name; `ctors` the
-        constructors of each union's variants, by union name then variant name (a function over the payload, as
-        `bytes_new` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port name
-        (`output` the value's)."""
+        """Host statements: a custom node's `types`, `constructors` and `lists` (every one a record of constants lowered
+        in, empty when the model has none): `types` the llvm type of each named type of the model by name;
+        `constructors` the constructors of each union's variants, by union name then variant name (a function over the
+        payload, as `bytes_new` is one over `()`); `lists` the constructors of the node's list-typed ports' vecs by port
+        name (`output` the value's)."""
         code_value_result_type = builder.call(
             builder.module_builder.types_eresult(), builder.module_builder.types_code_value()
         )
@@ -3437,7 +3437,7 @@ def function_arguments(builder, top):
                 ),
             ),
             put("types", record_target(builder, builder.use("__model_types"))),
-            put("ctors", record_target(builder, builder.use("__model_constructors"))),
+            put("constructors", record_target(builder, builder.use("__model_constructors"))),
             builder.let("__model_lists", builder.map_new(constkey_type, code_value_result_type)),
             builder.foreach(
                 builder.field(builder.use("node"), "ports"),
@@ -3605,7 +3605,7 @@ def function_arguments(builder, top):
             ),
             mode(
                 "serial_read",
-                put("ctx", context_value(False)),
+                put("node_context", context_value(False)),
                 put("data", snippet(builder, _here(builder))),
                 put(
                     "len",
@@ -3619,14 +3619,14 @@ def function_arguments(builder, top):
             mode(
                 "serial_write",
                 *value_lets,
-                put("ctx", context_value(True)),
+                put("node_context", context_value(True)),
                 put("out", output_mutable),
                 put("value", value),
                 put("context", contexts(True)),
             ),
             mode(
                 "custom_read",
-                put("ctx", context_value(False)),
+                put("node_context", context_value(False)),
                 put("inputs", inputs(False, True)),
                 put("context", contexts(False)),
                 *model_code_values(),
@@ -3634,21 +3634,21 @@ def function_arguments(builder, top):
             mode(
                 "custom_write",
                 *value_lets,
-                put("ctx", context_value(True)),
+                put("node_context", context_value(True)),
                 put("value", value),
                 put("context", contexts(True)),
                 *model_code_values(),
             ),
-            mode("derive", put("ctx", context_value(False)), put("context", contexts(False))),
-            mode("derive_write", put("ctx", context_value(True)), put("context", contexts(True))),
-            mode("check", put("ctx", context_value(False)), put("inputs", contexts(False))),
+            mode("derive", put("node_context", context_value(False)), put("context", contexts(False))),
+            mode("derive_write", put("node_context", context_value(True)), put("context", contexts(True))),
+            mode("check", put("node_context", context_value(False)), put("inputs", contexts(False))),
             mode(
                 "computed_check",
-                put("ctx", context_value(False)),
+                put("node_context", context_value(False)),
                 put("inputs", inputs(False)),
                 put("context", contexts(False)),
             ),
-            mode("computed_compute", put("ctx", context_value(True)), put("context", contexts(True))),
+            mode("computed_compute", put("node_context", context_value(True)), put("context", contexts(True))),
             return_code(builder, record_value),
         ),
     )

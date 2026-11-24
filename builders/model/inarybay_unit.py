@@ -386,7 +386,7 @@ def _scaled_functions(builder, top):
     """The context case's conversion: the element times the outer length, and back."""
     ubyte = builder.module_builder.builtin("types", "ubyte")
     ushort = builder.module_builder.builtin("types", "ushort")
-    context_type = builder.field(builder.use("inarybay_dynamic"), "ctx", "type")
+    context_type = builder.field(builder.use("inarybay_dynamic"), "node_context", "type")
     top += [builder.let("definer", builder.define()), builder.option_type_let()]
 
     def argument_field(*keys):
@@ -397,7 +397,7 @@ def _scaled_functions(builder, top):
         top,
         "inarybay_unit",
         "scaled_read",
-        builder.record(entry("ctx", context_type), entry("inputs", ubyte), entry("context", ubyte)),
+        builder.record(entry("node_context", context_type), entry("inputs", ubyte), entry("context", ubyte)),
         ushort,
         builder.sequence(
             builder.return_(
@@ -413,7 +413,7 @@ def _scaled_functions(builder, top):
         top,
         "inarybay_unit",
         "scaled_write",
-        builder.record(entry("ctx", context_type), entry("value", ushort), entry("context", ubyte)),
+        builder.record(entry("node_context", context_type), entry("value", ushort), entry("context", ubyte)),
         ubyte,
         builder.sequence(
             builder.return_(

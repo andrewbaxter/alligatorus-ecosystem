@@ -285,7 +285,7 @@ def module(builder):
         builder.let(
             "painting",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     entry("union", builder.field(builder.use("painting_declaration"), "raw")),
                     entry(

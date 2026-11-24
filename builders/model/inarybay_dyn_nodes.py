@@ -2379,10 +2379,10 @@ def stream_node(builder, library, top):
 
 def function_arguments(builder, library, top):
     """`generate_arguments((codec, scope, node, state, io, mode))`: the argument record of the node's function (see
-    ARGUMENT_MODES): `{ctx, inputs, context}` and kin, `inputs`/`context` the value of a single port, a tuple of
-    several, `()` for none; a procedure call's `{reader, offset, <params>}` or `{writer, value, <params>}`.
-    `generate_results((codec, scope, node, state, result))`: a write function's result stored to the node's inputs
-    (one value, or a tuple stored in the node's result slot first, each input then taking its element)."""
+    ARGUMENT_MODES): `{node_context, inputs, context}` and kin, `inputs`/`context` the value of a single port, a tuple
+    of several, `()` for none; a procedure call's `{reader, offset, <params>}` or `{writer, value, <params>}`.
+    `generate_results((codec, scope, node, state, result))`: a write function's result stored to the node's inputs (one
+    value, or a tuple stored in the node's result slot first, each input then taking its element)."""
     constkey_type = builder.module_builder.types_constkey()
     state_use = builder.use("state")
 
@@ -2544,14 +2544,14 @@ def function_arguments(builder, library, top):
             ),
             mode(
                 "serial_read",
-                put("ctx", context(False)),
+                put("node_context", context(False)),
                 put("reader", snippet(builder, io)),
                 put("inputs", inputs),
                 put("context", contexts),
             ),
             mode(
                 "serial_write",
-                put("ctx", context(True)),
+                put("node_context", context(True)),
                 put("writer", snippet(builder, io)),
                 builder.let(
                     "port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))
@@ -2559,20 +2559,22 @@ def function_arguments(builder, library, top):
                 put("value", output_value),
                 put("context", contexts),
             ),
-            mode("custom_read", put("ctx", context(False)), put("inputs", inputs), put("context", contexts)),
+            mode("custom_read", put("node_context", context(False)), put("inputs", inputs), put("context", contexts)),
             mode(
                 "custom_write",
-                put("ctx", context(True)),
+                put("node_context", context(True)),
                 builder.let(
                     "port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))
                 ),
                 put("value", output_value),
                 put("context", contexts),
             ),
-            mode("derive", put("ctx", context(False)), put("context", contexts)),
-            mode("check", put("ctx", context(False)), put("inputs", contexts)),
-            mode("computed_check", put("ctx", context(False)), put("inputs", inputs), put("context", contexts)),
-            mode("computed_compute", put("ctx", context(True)), put("context", contexts)),
+            mode("derive", put("node_context", context(False)), put("context", contexts)),
+            mode("check", put("node_context", context(False)), put("inputs", contexts)),
+            mode(
+                "computed_check", put("node_context", context(False)), put("inputs", inputs), put("context", contexts)
+            ),
+            mode("computed_compute", put("node_context", context(True)), put("context", contexts)),
             return_code(builder, record_value),
         ),
     )

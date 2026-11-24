@@ -317,7 +317,7 @@ def module(builder, mode=APP):
         builder.let(
             "row_union",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use("row_union_declaration"), "raw")),
                     builder.entry(
@@ -380,7 +380,7 @@ def module(builder, mode=APP):
         builder.let(
             "block_union",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use("block_union_declaration"), "raw")),
                     builder.entry(
@@ -416,7 +416,7 @@ def module(builder, mode=APP):
         builder.let(
             "nested_union",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use("nested_union_declaration"), "raw")),
                     builder.entry(
@@ -471,7 +471,7 @@ def module(builder, mode=APP):
         builder.let(
             "option_union",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use("option_union_declaration"), "raw")),
                     builder.entry(

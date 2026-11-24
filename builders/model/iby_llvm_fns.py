@@ -2,9 +2,9 @@
 (inarybay_llvm_formats_test.py, inarybay_llvm_network_test.py): the crate's `quote!` closures as staged bodies
 (constant `types.expr` values the test's setup module binds as `fn_<name>`: the schema's `value`-typed function
 fields hold them where the dynamic layer holds function values), in inarybay-llvm.atz's calling convention (a
-node's function takes one record of code values, `{ctx, inputs, context}` reading, `{ctx, value, context}` writing,
-`{ctx, context}` deriving or computing, `{ctx, inputs}` checking, and yields the code of its result:
-inarybay_llvm.py).
+node's function takes one record of code values, `{node_context, inputs, context}` reading, `{node_context, value,
+context}` writing, `{node_context, context}` deriving or computing, `{node_context, inputs}` checking, and yields the
+code of its result: inarybay_llvm.py).
 
 A function's body is a snippet (staged llvm code the generator evaluates in the generated reader's or writer's
 context, with the argument record's fields bound under their names in a scope nested in its own:
@@ -15,19 +15,19 @@ use to the bodies lowered into the setup body (iby_mirror.Mirror's `fns`). Snipp
 binding (one lowering: the body is staged at the module), `T(primitive)` the llvm type `t_<primitive>`, `n(value,
 primitive)` a typed literal, `arg(field)` an argument record field (a scope use of its binding: the value, not its code
 again), `wrap(value, primitive)` an int conversion, `valued(label, *statements)` a block yielding its last element,
-`throw(detail)` the custom error at the node's position (`ctx`)."""
+`throw(detail)` the custom error at the node's position (`node_context`)."""
 
 from ..eco_mb import entry
 from .iby_snip import up
 
 # The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
-# `bytes_new` (`LlvmFns.new_bytes`); a custom node's `types`, `ctors` and `lists` too (`LlvmFns.model_type`, `make`,
-# `list_new`).
-READ = ["ctx", "inputs", "context", "types", "ctors", "lists"]
-WRITE = ["ctx", "value", "context", "types", "ctors", "lists"]
-DERIVE = ["ctx", "context"]
-CHECK = ["ctx", "inputs", "context"]
-COMPUTE = ["ctx", "context"]
+# `bytes_new` (`LlvmFns.new_bytes`); a custom node's `types`, `constructors` and `lists` too (`LlvmFns.model_type`,
+# `make`, `list_new`).
+READ = ["node_context", "inputs", "context", "types", "constructors", "lists"]
+WRITE = ["node_context", "value", "context", "types", "constructors", "lists"]
+DERIVE = ["node_context", "context"]
+CHECK = ["node_context", "inputs", "context"]
+COMPUTE = ["node_context", "context"]
 
 
 class LlvmFns:
@@ -81,10 +81,10 @@ class LlvmFns:
 
     def make(self, union, variant, payload):
         """In a custom node's body: the union value of the model union `union`'s variant `variant` over `payload`
-        (the argument record's `ctors`; `()` for a variant carrying nothing), typed by the union."""
+        (the argument record's `constructors`; `()` for a variant carrying nothing), typed by the union."""
         builder = self.builder
         return builder.module_builder.as_(
-            builder.call(builder.field(self.arg("ctors"), union, variant), payload), self.model_type(union)
+            builder.call(builder.field(self.arg("constructors"), union, variant), payload), self.model_type(union)
         )
 
     def valued(self, label, *statements):
@@ -117,7 +117,7 @@ class LlvmFns:
         return self.builder.if_else(first, self.true(), second)
 
     def throw(self, detail):
-        """The codec's `custom` error with the detail text, at the node and offset of the function's `ctx`."""
+        """The codec's `custom` error with the detail text, at the node and offset of the function's `node_context`."""
         builder = self.builder
         if detail not in self._details:
             name = f"s_detail_{len(self._details)}"
@@ -138,8 +138,8 @@ class LlvmFns:
         error = builder.module_builder.as_(
             builder.record(
                 entry("kind", builder.call(self.U("ek_custom"), payload)),
-                entry("node", builder.field(self.arg("ctx"), "node")),
-                entry("offset", builder.field(self.arg("ctx"), "offset")),
+                entry("node", builder.field(self.arg("node_context"), "node")),
+                entry("offset", builder.field(self.arg("node_context"), "offset")),
             ),
             self.U("err_t"),
         )

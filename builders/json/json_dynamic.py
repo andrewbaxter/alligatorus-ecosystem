@@ -329,12 +329,12 @@ def _parser(builder, top):
 
 def _writer(builder, top):
     top.append(builder.let("writer", builder.define_object(builder.use("definer"), "json writer")))
-    # The fields are what json.atz touches: `ctx`, passed to the sink (the out buffer), and `pending`.
+    # The fields are what json.atz touches: `context`, passed to the sink (the out buffer), and `pending`.
     top.append(
         builder.object_implementation(
             builder.use("writer"),
             builder.record(
-                builder.entry("ctx", object_type(builder, "byte_buffer")),
+                builder.entry("context", object_type(builder, "byte_buffer")),
                 builder.entry("pending", builder.module_builder.types_int()),
             ),
         )
@@ -413,7 +413,7 @@ def _writer(builder, top):
         builder.tuple(),
         None,
         builder.sequence(
-            builder.call_method(_inner_field(builder, "ctx"), "clear", builder.tuple()),
+            builder.call_method(_inner_field(builder, "context"), "clear", builder.tuple()),
             builder.module_builder.set(_inner_field(builder, "pending"), builder.int_of(0)),
         ),
     )
@@ -427,7 +427,7 @@ def _writer(builder, top):
         builder.sequence(
             builder.let("signed", builder.list_new(builder.module_builder.types_byte())),
             builder.foreach(
-                builder.call_method(_inner_field(builder, "ctx"), "slice", builder.tuple()),
+                builder.call_method(_inner_field(builder, "context"), "slice", builder.tuple()),
                 "byte",
                 builder.push(
                     builder.use("signed"),
@@ -459,7 +459,7 @@ def _writer(builder, top):
                     builder.lower(builder.field(builder.use("writer"), "new")),
                     builder.record(
                         builder.entry(
-                            "ctx", _byte_buffer_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0))
+                            "context", _byte_buffer_new(builder, builder.list_new(_ubyte(builder)), builder.int_of(0))
                         ),
                         builder.entry("pending", builder.int_of(0)),
                     ),

@@ -62,7 +62,7 @@ def next_event(kit, builder, parser):
 def written(builder, writer):
     """Builders: the bytes the writer `writer` (a writer or its borrow) wrote into, in place (its buffer's mutable
     borrow, live while the writer is)."""
-    return builder.field(writer, "ctx")
+    return builder.field(writer, "context")
 
 
 def expect(kit, builder, parser, kind, *then):

@@ -2,7 +2,7 @@
 
 `union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of constant
 keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a
-pointer or an owned handle; `union.impl({union: raw, payloads: {idle: unit, painting: paint_t, ...}})` gives it its
+pointer or an owned handle; `union.implement({union: raw, payloads: {idle: unit, painting: paint_t, ...}})` gives it its
 payloads (a map from each name to its type; the target's unit for a variant without one) and yields `{type, ref, mut,
 make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of that
 variant over `v` (a function value, as option.atz's `some`). Both take the function at the caller's compile time for
@@ -705,8 +705,8 @@ def _reaches_unimplemented(builder, statements):
 
 
 def _implementation_parts(builder, fail):
-    """Host statements of `union.impl` over `__argument` (`{union, payloads}`): the payloads in the declared order, the
-    tuple type, the destroy dependency, the owned type and the constructors; binds `result_type`, `reference_type`,
+    """Host statements of `union.implement` over `__argument` (`{union, payloads}`): the payloads in the declared order,
+    the tuple type, the destroy dependency, the owned type and the constructors; binds `result_type`, `reference_type`,
     `mutable_type`, `view_type` and `make`. Past the union's own check, every error (implemented twice, the payload
     count, each variant's payload) is gathered in `implement_errors` and they leave by `fail` together."""
     # an independent check: its error is gathered and the checks go on
@@ -722,7 +722,7 @@ def _implementation_parts(builder, fail):
             builder.not_(has_aspect(builder, xx(builder), builder.use("view_type"), "union_type_interface")),
             fail(
                 builder.concatenate(
-                    builder.string("union.impl: union must be a declared union, not "),
+                    builder.string("union.implement: union must be a declared union, not "),
                     type_description(builder, builder.use("view_type")),
                 )
             ),
@@ -735,7 +735,7 @@ def _implementation_parts(builder, fail):
             aspect_call(builder, xx(builder), builder.use("view_type"), "union_type_interface", "implemented"),
             check_fail(
                 builder.concatenate(
-                    builder.string("union.impl: "),
+                    builder.string("union.implement: "),
                     type_description(builder, builder.use("view_type")),
                     builder.string(" is implemented twice"),
                 )
@@ -754,7 +754,7 @@ def _implementation_parts(builder, fail):
             ),
             check_fail(
                 builder.concatenate(
-                    builder.string("union.impl: the payloads must name exactly the variants of "),
+                    builder.string("union.implement: the payloads must name exactly the variants of "),
                     type_description(builder, builder.use("view_type")),
                 )
             ),
@@ -775,7 +775,7 @@ def _implementation_parts(builder, fail):
                         builder.not_(builder.call_method(builder.use("payloads"), "has", builder.use("name"))),
                         variant_fail(
                             builder.concatenate(
-                                builder.string("union.impl: no payload for the variant "),
+                                builder.string("union.implement: no payload for the variant "),
                                 target_mb.key_string(builder, builder.use("name")),
                             )
                         ),
@@ -792,7 +792,7 @@ def _implementation_parts(builder, fail):
                         ),
                         variant_fail(
                             builder.concatenate(
-                                builder.string("union.impl: the payload of "),
+                                builder.string("union.implement: the payload of "),
                                 target_mb.key_string(builder, builder.use("name")),
                                 builder.string(", "),
                                 type_description(builder, builder.use("payload_type")),
@@ -804,7 +804,7 @@ def _implementation_parts(builder, fail):
                     ),
                     refuse_borrow_part(
                         builder,
-                        "union.impl",
+                        "union.implement",
                         builder.concatenate(
                             builder.string("the payload of "), target_mb.key_string(builder, builder.use("name"))
                         ),
@@ -927,7 +927,7 @@ def _implementation_parts(builder, fail):
 
 
 def _stored_lets(builder):
-    """`union.impl` statements before the variants: each variant's part indices (`pooled`: the storage, part 0,
+    """`union.implement` statements before the variants: each variant's part indices (`pooled`: the storage, part 0,
     or none for a unit payload) and the payloads the storage holds (`stored`)."""
     return [
         builder.let(
@@ -939,8 +939,8 @@ def _stored_lets(builder):
 
 
 def _variant_stored(builder):
-    """`union.impl`'s statements placing the variant's payload `payload_type`: a unit payload has no storage, any other
-    is all of the storage."""
+    """`union.implement`'s statements placing the variant's payload `payload_type`: a unit payload has no storage, any
+    other is all of the storage."""
     return [
         builder.if_else(
             is_equal(builder, xx(builder), builder.use("payload_type"), builder.use("unit")),
@@ -959,7 +959,7 @@ def _variant_stored(builder):
 
 
 def _storage(builder):
-    """`union.impl` statements past the payload checks: `parts`, the storage sized and aligned for the largest
+    """`union.implement` statements past the payload checks: `parts`, the storage sized and aligned for the largest
     payload (the target's `union_storage`), none when no variant has a payload."""
     return [
         builder.let("parts", builder.list_new(eval_type(builder))),
@@ -1089,12 +1089,12 @@ def module(builder):
     const_function(
         builder,
         statements,
-        "impl_definition",
-        "union.impl",
+        "implement_definition",
+        "union.implement",
         body(
             builder,
             *const_argument(
-                builder, "union.impl", argument(builder, "argument"), implementation_specification, "__argument"
+                builder, "union.implement", argument(builder, "argument"), implementation_specification, "__argument"
             ),
             *_implementation_parts(builder, fail_return(builder)),
             const_result(
@@ -1113,7 +1113,7 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("declare", builder.field(builder.use("declare_definition"), "func")),
-                entry("impl", builder.field(builder.use("impl_definition"), "func")),
+                entry("implement", builder.field(builder.use("implement_definition"), "func")),
             )
         )
     )

@@ -1302,7 +1302,7 @@ def _type(builder, statements):
 
 def _over(builder, statements):
     """`record.over(S)`, `S` a struct type (an `llvm.record` of the declared field types): the handle type `raw`
-    (for a drop dependency declared over it, `record.owning`), `ptr` (its representation, the struct's pointer type:
+    (for a drop dependency declared over it, `record.owning`), `pointer` (its representation, the struct's pointer type:
     a handle over the record takes that for its own representation, the one the record's layout stores, and views it
     as `raw` for the fields), the `store` constructor (storing the fields from a
     host tuple into a record pointer), `destroy` (the staged body dropping the owned fields and freeing the record,
@@ -1369,7 +1369,7 @@ def _over(builder, statements):
         target_mb.const_result(
             builder,
             ("raw", builder.use("record_handle_type")),
-            ("ptr", builder.use("layout_pointer")),
+            ("pointer", builder.use("layout_pointer")),
             ("store", builder.use("store_constructor")),
             ("destroy", builder.use("destroy")),
             ("drop", builder.use("drop")),
@@ -1386,7 +1386,7 @@ def _over(builder, statements):
             "record",
             [
                 ("raw", "type"),
-                ("ptr", "type"),
+                ("pointer", "type"),
                 ("store", "wrapper"),
                 ("destroy", "expr"),
                 ("drop", "wrapper"),

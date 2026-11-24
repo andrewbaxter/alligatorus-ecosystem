@@ -772,7 +772,7 @@ def _declare_parts(builder):
             check_fail("iface.declare: an interface needs an implementation"),
         ),
         target_mb.fail_gathered(builder, "declare_errors", fail),
-        # The union over the implementations (union.declare over the names, union.impl with each self as its
+        # The union over the implementations (union.declare over the names, union.implement with each self as its
         # variant's payload: both in the caller's context, as the kits call them) and the interface type over it.
         builder.let(
             "names_code_value",
@@ -815,7 +815,7 @@ def _declare_parts(builder):
         *target_mb.macro_types(
             builder,
             label,
-            builder.field(builder.use("union"), "impl"),
+            builder.field(builder.use("union"), "implement"),
             builder.record(
                 entry("union", builder.lower(builder.use("declared_union_raw"))),
                 entry("payloads", graft(builder, builder.use("payloads_code_value"))),

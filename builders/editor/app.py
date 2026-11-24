@@ -289,7 +289,7 @@ class App:
                 name + "_upcast",
                 builder.field(
                     builder.call(
-                        builder.field(use("interface"), "impl"),
+                        builder.field(use("interface"), "implement"),
                         builder.record(
                             entry("iface", self._type(interface)),
                             # over the cell's address: the implementations own nothing (the app is the cell's)

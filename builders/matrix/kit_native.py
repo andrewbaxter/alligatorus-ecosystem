@@ -132,7 +132,7 @@ def _declaration(builder, native, out, declaration, declarations, body):
             builder.let(
                 "union_" + key,
                 builder.call(
-                    builder.field(builder.use("union"), "impl"),
+                    builder.field(builder.use("union"), "implement"),
                     builder.record(
                         builder.entry("union", builder.field(builder.use("union_declaration_" + key), "raw")),
                         builder.entry("payloads", payloads),

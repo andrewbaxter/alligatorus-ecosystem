@@ -24,7 +24,7 @@ class Functions:
         self.late = {}
 
     def context_type(self):
-        return self.builder.field(self.builder.use("inarybay_dynamic"), "ctx", "type")
+        return self.builder.field(self.builder.use("inarybay_dynamic"), "node_context", "type")
 
     def error_type(self):
         return self.builder.field(self.builder.use("inarybay_dynamic"), "error", "type")
@@ -32,7 +32,7 @@ class Functions:
     def throw(self, detail):
         """In a body: the codec's `custom` error at the context's node and offset (`arg.ctx`)."""
         builder = self.builder
-        context = builder.field(builder.use("arg"), "ctx")
+        context = builder.field(builder.use("arg"), "node_context")
         offset = builder.if_else(
             builder.field(context, "writing"),
             builder.call_method(
@@ -64,7 +64,7 @@ class Functions:
             self.statements,
             self.qualifier,
             "function_" + name,
-            builder.record(entry("ctx", self.context_type()), *argument_fields),
+            builder.record(entry("node_context", self.context_type()), *argument_fields),
             result,
             body_,
             self.error_type(),
@@ -98,7 +98,7 @@ class Functions:
             out,
             self.qualifier,
             "function_" + name,
-            builder.record(entry("ctx", self.context_type()), *argument_fields),
+            builder.record(entry("node_context", self.context_type()), *argument_fields),
             result,
             body_,
             self.error_type(),

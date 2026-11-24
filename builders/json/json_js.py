@@ -436,7 +436,7 @@ def _writer(builder, js, declaration, top):
         declaration,
         "JsonWriterState",
         "writer_state_type",
-        [("ctx", "buffer_type"), ("pending", "number"), ("encoder", "encoder_type"), ("decoder", "decoder_type")],
+        [("context", "buffer_type"), ("pending", "number"), ("encoder", "encoder_type"), ("decoder", "decoder_type")],
         [],
     )
     methods = [(method, parameters, None) for method, parameters, _ in WRITER_PIECES]
@@ -506,7 +506,7 @@ def _writer(builder, js, declaration, top):
             "clear",
             [],
             builder.sequence(
-                builder.call(builder.field(inner, "ctx", "clear"), builder.tuple()),
+                builder.call(builder.field(inner, "context", "clear"), builder.tuple()),
                 module_builder.set(builder.field(inner, "pending"), _number(builder, js, 0)),
             ),
         )
@@ -515,7 +515,7 @@ def _writer(builder, js, declaration, top):
         (
             "text",
             [],
-            builder.sequence(builder.return_(builder.call(builder.field(inner, "ctx", "slice"), builder.tuple()))),
+            builder.sequence(builder.return_(builder.call(builder.field(inner, "context", "slice"), builder.tuple()))),
         )
     )
     _implementation(builder, js, top, "writer", "JsonWriterImplementation", "writer_type", "writer_state_type", bodies)
@@ -536,7 +536,7 @@ def _writer(builder, js, declaration, top):
                         module_builder.as_(
                             builder.record(
                                 builder.entry(
-                                    "ctx",
+                                    "context",
                                     _buffer_of(
                                         builder,
                                         builder.call(

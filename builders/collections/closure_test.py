@@ -187,7 +187,9 @@ def module(builder, mode=APP):
             builder.field(
                 builder.call(
                     builder.field(builder.use("closure"), "of"),
-                    builder.record(entry("callable", builder.use("callable_type")), entry("fn", builder.use("double"))),
+                    builder.record(
+                        entry("callable", builder.use("callable_type")), entry("function", builder.use("double"))
+                    ),
                 ),
                 "make",
             ),

@@ -360,7 +360,7 @@ def lib_body(builder, instrumented):
             let(
                 name + "_union",
                 builder.call(
-                    builder.field(use("union"), "impl"),
+                    builder.field(use("union"), "implement"),
                     builder.record(
                         entry("union", builder.field(use(name + "_declaration"), "raw")),
                         entry(

@@ -16,10 +16,9 @@ body cannot see the enclosing function's locals: a capture is a value copied (or
 owned callable value runs the closure's destroy: the dropping captures' drops, then the record's `free`. A closure
 without captures has no record (a null object pointer).
 
-`closure.of({callable, fn})` yields `{make}` for a plain function `fn` (a dependency, given as its type) of type
-`fn([ptr(void), arg], ret)`
-(`fn([ptr(void)], ret)` for a `void` arg): `make(())` is an owned callable value over a null object pointer with a
-no-op destroy; its receiver parameter is the null pointer.
+`closure.of({callable, function})` yields `{make}` for a plain function `function` (a dependency, given as its type) of
+type `fn([ptr(void), arg], ret)` (`fn([ptr(void)], ret)` for a `void` arg): `make(())` is an owned callable value over a
+null object pointer with a no-op destroy; its receiver parameter is the null pointer.
 
 `closure.callback_of(callable)`, for an owned callable value `callable` taken by move (a temporary: a binding is moved
 out, `callback_of(binding.move())`; a reference or a borrow is refused: a callback outlives the scope that lends), is
@@ -629,7 +628,7 @@ def _of(builder, statements):
                 builder.let(
                     "function_code_value",
                     target_mb.unwrap_or(
-                        builder, builder.call_method(builder.use("fields"), "get", builder.string("fn")), fail
+                        builder, builder.call_method(builder.use("fields"), "get", builder.string("function")), fail
                     ),
                 ),
                 *target_mb.const_argument(
@@ -743,7 +742,7 @@ def _of(builder, statements):
         "closure.of",
         body(builder, *parts),
         result=("record", [("make", "wrapper")]),
-        argument_spec=("record", [("callable", "type"), ("fn", "wrapper")]),
+        argument_spec=("record", [("callable", "type"), ("function", "wrapper")]),
     )
 
 

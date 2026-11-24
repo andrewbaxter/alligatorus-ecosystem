@@ -37,28 +37,27 @@ string). `error.make` holds each kind's constructor (`error.make.custom`, ...), 
 types.
 
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
-one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position reading, `none` writing),
-`inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order when there
-are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the graph's
-byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
-- `custom`: read `{ctx, inputs, context, types, ctors, lists}` -> the value, its inputs the function's own (a
+one record; `node_context` is `node_context.type` `{node, offset}` (`offset` `some` input position reading, `none`
+writing), `inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order
+when there are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the
+graph's byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
+- `custom`: read `{node_context, inputs, context, types, ctors, lists}` -> the value, its inputs the function's own (a
   dropping input is moved out of its slot: the raw form the node presents, which nothing reads after it, so the
-  function moves its parts into what it yields; a plain one is a copy); write `{ctx, value, context, types, ctors,
-  lists}` -> the inputs (one value or a tuple; nothing without inputs); `types`, `ctors` and `lists` are records of
-  the model's constructors lowered in, so a function making a value of the model reaches them: `types` the llvm type
-  of each named type by name (`types.Header`: what a record literal casts to, what `values.zero` takes for an empty
-  struct), `ctors` each union's variant constructors by union then variant name (`ctors.HeaderLine.Field(payload)`,
-  `()` for a variant carrying nothing; the value is the union's), `lists` the vec constructor of each list-typed
-  port of the node by port name (`lists.output(())` a new owned vec of the value's type, `lists.<input>(())` of an
-  input's; a function making a list);
-- `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte
+  function moves its parts into what it yields; a plain one is a copy); write `{node_context, value, context, types,
+  ctors, lists}` -> the inputs (one value or a tuple; nothing without inputs); `types`, `constructors` and `lists` are
+  records of the model's constructors lowered in, so a function making a value of the model reaches them: `types` the
+  llvm type of each named type by name (`types.Header`: what a record literal casts to, what `values.zero` takes for an
+  empty struct), `constructors` each union's variant constructors by union then variant name
+  (`constructors.HeaderLine.Field(payload)`, `()` for a variant carrying nothing; the value is the union's), `lists` the
+  vec constructor of each list-typed port of the node by port name (`lists.output(())` a new owned vec of the value's
+  type, `lists.<input>(())` of an input's; a function making a list);
+- `serial_custom`: read `{node_context, data, len, inputs, context}` (`data` the input at the node's position, a byte
   pointer, `len` the bytes left in the region, a usize) -> `{value, len}` (`len` the bytes it consumed, an integer
-  checked to a usize: a `range` error when negative or past usize); write `{ctx, out,
+  checked to a usize: a `range` error when negative or past usize); write `{node_context, out,
   value, context}` (`out` the node's bytes, a mutably borrowed byte vec) -> the inputs;
-- `derive`: `{ctx, context}` -> the value, in both passes; `check`: `{ctx, inputs}` (its context inputs) when
-  reading; `computed`: check `{ctx, inputs, context}` when reading, compute `{ctx, context}` -> the inputs when
-  writing.
-A function fails by throwing `error.type` (`custom` its own kind).
+- `derive`: `{node_context, context}` -> the value, in both passes; `check`: `{node_context, inputs}` (its context
+  inputs) when reading; `computed`: check `{node_context, inputs, context}` when reading, compute `{node_context,
+  context}` -> the inputs when writing. A function fails by throwing `error.type` (`custom` its own kind).
 
 Generation follows the crate as inarybay-dynamic.atz does: each pass is a traversal of each scope's nodes in
 `inarybay.order`, each node's code emitted once after its dependencies'. Each scope run keeps its state in a local
@@ -152,7 +151,7 @@ def module(builder):
                         ),
                     ),
                 ),
-                entry("ctx", builder.record(entry("type", builder.use("type_context")))),
+                entry("node_context", builder.record(entry("type", builder.use("type_context")))),
                 entry("build_h", builder.use("build_h")),
                 entry("read", builder.field(builder.use("read_definition"), "func")),
                 entry("write", builder.field(builder.use("write_definition"), "func")),

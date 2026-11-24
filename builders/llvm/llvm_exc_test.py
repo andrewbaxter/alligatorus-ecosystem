@@ -193,7 +193,7 @@ def module(builder, mode=APP):
         builder.let(
             "union_implementation",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     builder.entry("union", builder.field(builder.use("union_declaration"), "raw")),
                     builder.entry(

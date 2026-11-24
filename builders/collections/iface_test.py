@@ -153,7 +153,7 @@ def module(builder):
                 name + "_upcast",
                 builder.field(
                     builder.call(
-                        builder.field(builder.use("iface"), "impl"),
+                        builder.field(builder.use("iface"), "implement"),
                         builder.record(
                             entry("iface", builder.use("counter_type")),
                             entry("self", builder.use(self_type)),

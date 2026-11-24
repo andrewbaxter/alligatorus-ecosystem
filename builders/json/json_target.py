@@ -25,10 +25,10 @@ first uses them, once per reader however many parsers it makes.
 `writer({name, write, context})` yields `{type, ref, mut, new, into, clear, <piece>...}` for a constant sink `write`, a
 target function `(context, i32) -> void` taking a byte of output, `context` the type of its first argument, and a
 constant string `name` naming it:
-- a writer is an owned record: the sink's argument (`ctx`) and the comma state;
+- a writer is an owned record: the sink's argument (`context`) and the comma state;
 - `new(context)` yields a writer writing through `write(writer.ctx, byte)`, the value `context` moved into it;
 - `into(writer)` consumes the writer `writer` (moved: a use of its binding after is a compile error) and yields its
-  `ctx`;
+  `context`;
 - the pieces, each taking the writer's mutable borrow first: `null(writer)`, `bool((writer, value))`, `int((writer,
   value))`, `number((writer, content))` (the raw bytes of a number, a byte slice), `string((writer, content))` and
   `key((writer, content))` (utf-8 bytes, escaped as json needs; a key ends with its colon), `object_begin(writer)`,
@@ -1177,7 +1177,7 @@ def _writer_new_body(builder):
             builder.call(
                 lower_times(builder, builder.use("writer_record_new"), BODY_HOST),
                 builder.record(
-                    entry("ctx", builder.use("context")),
+                    entry("context", builder.use("context")),
                     entry(
                         "pending",
                         builder.module_builder.as_(
@@ -1201,7 +1201,7 @@ def _writer_const_function(builder, statements, target):
         parts.append(builder.let(name, builder.lower(builder.use(name))))
     # The writer: a record owning the sink's argument, with the comma state.
     parts += _record_of(
-        builder, label, "writer_record", [("ctx", builder.use("context_type")), ("pending", builder.use("i32"))]
+        builder, label, "writer_record", [("context", builder.use("context_type")), ("pending", builder.use("i32"))]
     )
     parts.append(
         builder.let(
@@ -1242,7 +1242,7 @@ def _writer_const_function(builder, statements, target):
             builder.return_(
                 builder.call(
                     lower_times(builder, builder.use("writer_record_take"), BODY_HOST),
-                    builder.tuple(builder.use("writer"), builder.string("ctx")),
+                    builder.tuple(builder.use("writer"), builder.string("context")),
                 )
             )
         ),

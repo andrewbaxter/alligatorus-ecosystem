@@ -510,7 +510,7 @@ def module(builder):
                     model_name + "_upcast",
                     builder.field(
                         builder.call(
-                            builder.field(builder.use("interface"), "impl"),
+                            builder.field(builder.use("interface"), "implement"),
                             builder.record(
                                 entry("iface", builder.use("color_type")),
                                 # a model is stateless: implemented over the null pointer, owning nothing

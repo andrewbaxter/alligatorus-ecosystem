@@ -36,7 +36,7 @@ the next call), `bool` with the target's boolean, and the container events. Ther
 grows.
 
 The `write_*` functions each stage one piece of json over `write` ((ctx, byte) -> (), a byte of output) and `writer`,
-the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
+the writer's state, a value (without code of its own) whose fields are `context`, passed to every write, and
 `pending`, an assignable int place that is 1 when a comma is due before the next value (zeroed before the first
 value and never touched again by the caller):
 
@@ -876,7 +876,7 @@ def _write_byte(builder, byte):
     return _statement(
         builder,
         builder.call(
-            _operation(builder, "write"), builder.tuple(_writer_field(builder, "ctx"), builder.number(ord(byte)))
+            _operation(builder, "write"), builder.tuple(_writer_field(builder, "context"), builder.number(ord(byte)))
         ),
     )
 
@@ -884,7 +884,7 @@ def _write_byte(builder, byte):
 def _write_value(builder, value):
     """Writes `value`, an int."""
     return _statement(
-        builder, builder.call(_operation(builder, "write"), builder.tuple(_writer_field(builder, "ctx"), value))
+        builder, builder.call(_operation(builder, "write"), builder.tuple(_writer_field(builder, "context"), value))
     )
 
 

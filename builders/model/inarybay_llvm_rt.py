@@ -240,7 +240,9 @@ def errors(builder, top):
     `type_error`, the record `{kind, node, offset}` (`node` the failing node's id, a C string; `offset`
     (`type_option_usize`) `some` of the byte offset in the input where the node started reading, `none` for a write
     error: a writer has no input position); `error_kind_<kind>` each kind's constructor; `type_context`, the record a
-    node's function is given as its `ctx`: `{node, offset}` (`offset` `some` input position reading, `none` writing)."""
+    node's function is given as its `node_context`: `{node, offset}` (`offset` `some` input position reading, `none`
+    writing).
+    """
     top.append(
         builder.let(
             "error_kind_declaration",
@@ -269,7 +271,7 @@ def errors(builder, top):
         builder.let(
             "error_kind_implementation",
             builder.call(
-                builder.field(builder.use("union"), "impl"),
+                builder.field(builder.use("union"), "implement"),
                 builder.record(
                     entry("union", builder.field(builder.use("error_kind_declaration"), "raw")),
                     entry("payloads", builder.record(*payloads)),

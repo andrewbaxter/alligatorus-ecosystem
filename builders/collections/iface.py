@@ -9,7 +9,7 @@ order, then to the implementation's destroy; an entry is the function's pointer 
 object through the vtable's last entry. A method's `arg` is one target type (`void` for none) and `ret` one target type
 (`void` for none).
 
-`iface.impl({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
+`iface.implement({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
 (`fn([under], ret)` for a `void` arg), `under` what `self` reads as (an owner type's under, lifetimes'
 `owner_interface`; else `self` itself) yields `{upcast}`: `upcast(object)` (a function dependency) is the owned
@@ -650,11 +650,11 @@ def _declare(builder, statements):
 
 
 def _implement(builder, statements):
-    """`iface.impl`: checks the implementation's functions against the declaration, makes the vtable segment and
+    """`iface.implement`: checks the implementation's functions against the declaration, makes the vtable segment and
     the upcast dependency (`upcast(under)` yields the OWNED interface value, like every constructor).
     """
     parts = []
-    parts += argument_fields(builder, "iface.impl", "fields")
+    parts += argument_fields(builder, "iface.implement", "fields")
     parts.append(
         builder.let("owned_interface", builder.lower(builder.field(builder.use("destructor"), "owned_interface")))
     )
@@ -670,7 +670,7 @@ def _implement(builder, statements):
             lambda fail: [
                 *const_type_argument(
                     builder,
-                    "iface.impl",
+                    "iface.implement",
                     target_mb.unwrap_or(
                         builder, builder.call_method(builder.use("fields"), "get", builder.string("iface")), fail
                     ),
@@ -687,7 +687,7 @@ def _implement(builder, statements):
                     ),
                     fail(
                         builder.concatenate(
-                            builder.string("iface.impl: iface must be the owned interface type, not "),
+                            builder.string("iface.implement: iface must be the owned interface type, not "),
                             type_description(builder, builder.use("interface_type")),
                         )
                     ),
@@ -703,7 +703,7 @@ def _implement(builder, statements):
             eval_type(builder),
             lambda fail: const_type_argument(
                 builder,
-                "iface.impl",
+                "iface.implement",
                 target_mb.unwrap_or(
                     builder, builder.call_method(builder.use("fields"), "get", builder.string("self")), fail
                 ),
@@ -746,7 +746,7 @@ def _implement(builder, statements):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("iface.impl: iface is not an interface: "),
+                        builder.string("iface.implement: iface is not an interface: "),
                         type_description(builder, builder.use("raw")),
                     ),
                 ),
@@ -813,7 +813,7 @@ def _implement(builder, statements):
         )
     )
     parts.append(builder.let("methods_code_value", field(builder, builder.use("fields"), "methods")))
-    parts += record_fields(builder, "iface.impl", builder.use("methods_code_value"), "method_fields")
+    parts += record_fields(builder, "iface.implement", builder.use("methods_code_value"), "method_fields")
     parts.append(builder.let("keys", builder.list_new(builder.lower(builder.field(builder.use("lib"), "fnkey_t")))))
     parts.append(
         builder.let(
@@ -843,7 +843,7 @@ def _implement(builder, statements):
             builder.not_(is_equal(builder, xx(builder), key_function(key), expected)),
             fail(
                 builder.concatenate(
-                    builder.string("iface.impl: "),
+                    builder.string("iface.implement: "),
                     what,
                     builder.string(" has type "),
                     type_description(builder, key_function(key)),
@@ -897,7 +897,7 @@ def _implement(builder, statements):
                 ),
                 *target_mb.const_argument(
                     builder,
-                    "iface.impl",
+                    "iface.implement",
                     builder.use("function_code_value"),
                     "wrapper",
                     "function_wrapper",
@@ -1016,8 +1016,8 @@ def _implement(builder, statements):
     const_function(
         builder,
         statements,
-        "impl_definition",
-        "iface.impl",
+        "implement_definition",
+        "iface.implement",
         body(builder, *parts),
         result=("record", [("upcast", "wrapper")]),
         argument_spec=(
@@ -1085,7 +1085,7 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("declare", builder.field(builder.use("declare_definition"), "func")),
-                entry("impl", builder.field(builder.use("impl_definition"), "func")),
+                entry("implement", builder.field(builder.use("implement_definition"), "func")),
                 entry("interface_value_interface", object_type(builder, "interface_value_interface")),
             )
         )

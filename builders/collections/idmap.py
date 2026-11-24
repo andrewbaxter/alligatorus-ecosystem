@@ -6,7 +6,7 @@ yields an owned empty map (destructor.atz). An idmap is a record (record-llvm.at
 `{map, order}`) holding the owned map and the owned vec of its ids in ascending order: `new` allocates it and moves a
 new map and a new order into its fields, the methods reach them as the fields' in-place uses (mutable borrows), and
 dropping an owned idmap is the record's destroy (the map, destroying the values, and the order dropped, then the
-record freed). The idmap handle's representation is the record's struct pointer (`over(S).ptr`), viewed as the
+record freed). The idmap handle's representation is the record's struct pointer (`over(S).pointer`), viewed as the
 record handle for its fields. On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz:
 `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it
 has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
@@ -318,11 +318,10 @@ def _setup(builder, out, target):
             ),
         ),
         "storage",
-        ["raw", "ptr"],
+        ["raw", "pointer"],
         ["store", "destroy", "size"],
     )
     out.append(builder.let("storage_record", builder.use("storage_raw")))
-    out.append(builder.let("storage_pointer", builder.use("storage_ptr")))
     library = builder.lower(builder.use("lib"))
     for name, parameters, function_parameter_types, return_type, body_maker in [
         (
