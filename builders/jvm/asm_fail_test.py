@@ -15,25 +15,25 @@ NOPS = 70000
 
 def module(builder, kind):
     string_type = builder.module_builder.types_string()
-    assembler = lambda *fs: builder.field(builder.use("assembler"), *fs)  # noqa: E731
-    opcode = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
+    assembler = lambda *path: builder.field(builder.use("assembler"), *path)  # noqa: E731
+    opcode = lambda name: builder.field(builder.use("opcodes"), name)  # noqa: E731
 
     def method_call(name, argument):
-        return builder.call_method(builder.use("m"), name, argument)
+        return builder.call_method(builder.use("method_builder"), name, argument)
 
     def opcode_instruction(name):
         return method_call("op", opcode(name))
 
     if kind == LIMIT:
-        insns = [
+        instructions = [
             builder.let("i", builder.int_of(0)),
             builder.module_builder.labeled(
-                "nops",
+                "nop_loop",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
                             builder.not_(builder.module_builder.operator_lt(builder.use("i"), builder.int_of(NOPS))),
-                            builder.module_builder.return_label("nops"),
+                            builder.module_builder.return_label("nop_loop"),
                         ),
                         opcode_instruction("nop"),
                         builder.increment(builder.use("i")),
@@ -43,13 +43,13 @@ def module(builder, kind):
             opcode_instruction("return"),
         ]
     elif kind == UNMARKED:
-        insns = [
-            builder.let("l", method_call("label", builder.tuple())),
-            method_call("jump", builder.tuple(opcode("goto"), builder.use("l"))),
+        instructions = [
+            builder.let("label", method_call("label", builder.tuple())),
+            method_call("jump", builder.tuple(opcode("goto"), builder.use("label"))),
             opcode_instruction("return"),
         ]
     elif kind == DEAD:
-        insns = [
+        instructions = [
             opcode_instruction("return"),
             opcode_instruction("iconst_0"),
             opcode_instruction("pop"),
@@ -59,7 +59,7 @@ def module(builder, kind):
         raise ValueError(kind)
     body = [
         builder.let(
-            "c",
+            "class_builder",
             builder.call(
                 assembler("class_new"),
                 builder.record(
@@ -79,9 +79,9 @@ def module(builder, kind):
             ),
         ),
         builder.let(
-            "m",
+            "method_builder",
             builder.call_method(
-                builder.use("c"),
+                builder.use("class_builder"),
                 "method",
                 builder.record(
                     entry("name", builder.string("run")),
@@ -96,22 +96,24 @@ def module(builder, kind):
                 ),
             ),
         ),
-        *insns,
-        builder.return_(builder.field(builder.call_method(builder.use("c"), "bytes", builder.tuple()), "len")),
+        *instructions,
+        builder.return_(
+            builder.field(builder.call_method(builder.use("class_builder"), "bytes", builder.tuple()), "len")
+        ),
     ]
     block = [
         builder.let("assembler", builder.import_local("assembler", asm.FILE)),
-        builder.let("ops", builder.field(builder.use("assembler"), "ops")),
+        builder.let("opcodes", builder.field(builder.use("assembler"), "opcodes")),
         builder.let("access", builder.field(builder.use("assembler"), "access")),
         builder.return_(
             builder.module_builder.try_catch_finally(
                 builder.sequence(*body),
                 (
-                    "err",
+                    "error",
                     assembler("error_type"),
                     builder.module_builder.panic(
                         builder.concatenate(
-                            builder.string("assembler error: "), builder.field(builder.use("err"), "message")
+                            builder.string("assembler error: "), builder.field(builder.use("error"), "message")
                         )
                     ),
                 ),
@@ -119,4 +121,4 @@ def module(builder, kind):
             )
         ),
     ]
-    return [builder.let("k", builder.lower(builder.sequence(*block))), builder.return_(builder.use("k"))]
+    return [builder.let("result", builder.lower(builder.sequence(*block))), builder.return_(builder.use("result"))]

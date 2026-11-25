@@ -427,4 +427,6 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
 
 
 # the instructions named in the log (the others print as `.`)
-_TRACED = [(name, op, shape) for name, op, shape in opcodes.OPCODES if shape not in (opcodes.NONE, opcodes.U8_LOCAL)]
+_TRACED = [
+    (name, opcode, shape) for name, opcode, shape in opcodes.OPCODES if shape not in (opcodes.NONE, opcodes.U8_LOCAL)
+]
