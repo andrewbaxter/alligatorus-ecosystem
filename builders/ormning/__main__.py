@@ -8,7 +8,7 @@ import pathlib
 from ..att_files import main
 from . import pg_db_spec
 
-DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "ormning"
+DIRECTORY = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "ormning"
 
 
 def _test(case):
@@ -22,4 +22,4 @@ def _test(case):
     return name + ".att", json.dumps(test, indent=2) + "\n"
 
 
-main("builders.ormning", DIR, dict(_test(c) for c in pg_db_spec.CASES), ["good_ormning_pg_db_*.att"])
+main("builders.ormning", DIRECTORY, dict(_test(case) for case in pg_db_spec.CASES), ["good_ormning_pg_db_*.att"])
