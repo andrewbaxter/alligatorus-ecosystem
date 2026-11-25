@@ -209,8 +209,8 @@ def function_dependency_fields(builder):
     return [
         ("id", target_builder.unique_type(builder)),
         ("name", string_type(builder)),
-        ("params", builder.list_type(string_type(builder))),
-        ("ty", eval_type(builder)),
+        ("parameters", builder.list_type(string_type(builder))),
+        ("type", eval_type(builder)),
         ("cell", object_type(builder, "vcell")),
     ]
 
@@ -220,12 +220,12 @@ def function_dependency_type(builder, statements, shorthands):
     target_builder.fdep_type(
         builder,
         statements,
-        "vfdep",
+        "java_function_dependency",
         "java",
-        "vfdep_m",
+        "java_function_dependency_interface",
         "vcell",
         function_dependency_fields(builder),
-        stand_in_dispatch(builder, "vfdep_m", inner_field(builder, "ty")),
+        stand_in_dispatch(builder, "java_function_dependency_interface", inner_field(builder, "type")),
         DEPENDENCY,
         lambda type_, symbol: java_value(builder, type_, shorthands.operand("sym", name=symbol)),
         "$",
@@ -402,7 +402,7 @@ def record_type(builder, statements, shorthands):
                 ),
                 "en",
                 builder.sequence(
-                    builder.increment(builder.field(builder.use("rn"), "v")),
+                    builder.increment(builder.field(builder.use("rn"), "value")),
                     builder.let(
                         "pt",
                         target_builder.member_type(builder, keys, elements, builder.field(builder.use("en"), "key")),
@@ -428,7 +428,7 @@ def record_type(builder, statements, shorthands):
             count_let(builder, "kn"),
             target_builder.count_loop(builder, "kn", keys),
             builder.return_(
-                builder.equal(builder.field(builder.use("rn"), "v"), builder.field(builder.use("kn"), "v"))
+                builder.equal(builder.field(builder.use("rn"), "value"), builder.field(builder.use("kn"), "value"))
             ),
         ),
         body(
@@ -437,9 +437,9 @@ def record_type(builder, statements, shorthands):
                 is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("mod", current_module(builder)),
+            builder.let("module", current_module(builder)),
             _use_unit(
-                builder, builder.use("mod"), inner_field(builder, "unit"), type_description(builder, outer(builder))
+                builder, builder.use("module"), inner_field(builder, "unit"), type_description(builder, outer(builder))
             ),
             builder.let("rf", target_builder.composite_parts(builder, argument(builder, "cv"), "record")),
             builder.let("out", instructions_new(builder)),
@@ -480,7 +480,7 @@ def record_type(builder, statements, shorthands):
                     ),
                 ),
             ),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), outer(builder))),
+            builder.let("__rl", fresh_local(builder, builder.use("module"), outer(builder))),
             target_builder.push(
                 builder, builder.use("out"), shorthands.type_instruction("new", inner_field(builder, "sym"))
             ),
@@ -588,7 +588,7 @@ def record_type(builder, statements, shorthands):
                     builder.let(
                         "ol",
                         host_call(
-                            builder, "h_local_index", builder.call_method(builder.use("rv"), "src", builder.tuple())
+                            builder, "host_local_index", builder.call_method(builder.use("rv"), "src", builder.tuple())
                         ),
                     ),
                     count_let(builder, "ri"),
@@ -616,7 +616,7 @@ def record_type(builder, statements, shorthands):
                                                 obj=builder.use("ol"),
                                                 owner=inner_field(builder, "sym"),
                                                 name=builder.call_method(
-                                                    names, "get", builder.field(builder.use("ri"), "v")
+                                                    names, "get", builder.field(builder.use("ri"), "value")
                                                 ),
                                                 desc=descriptor_of(builder, xx(builder), builder.use("pt")),
                                             ),
@@ -624,7 +624,7 @@ def record_type(builder, statements, shorthands):
                                     ),
                                 ),
                             ),
-                            builder.increment(builder.field(builder.use("ri"), "v")),
+                            builder.increment(builder.field(builder.use("ri"), "value")),
                         ),
                     ),
                     builder.return_(builder.use("fs")),
@@ -714,17 +714,17 @@ def record_type(builder, statements, shorthands):
                             ),
                         ),
                     ),
-                    builder.let("mod", current_module(builder)),
+                    builder.let("module", current_module(builder)),
                     _use_unit(
                         builder,
-                        builder.use("mod"),
+                        builder.use("module"),
                         inner_field(builder, "unit"),
                         type_description(builder, outer(builder)),
                     ),
                     builder.let("out", instructions_new(builder)),
                     append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
                     *ensure_local(
-                        builder, shorthands, builder.use("out"), builder.use("mod"), builder.use("v"), outer(builder)
+                        builder, shorthands, builder.use("out"), builder.use("module"), builder.use("v"), outer(builder)
                     ),
                     builder.return_(
                         ok_code_value(
@@ -839,7 +839,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                             builder.concatenate(
                                 builder.field(builder.use("__bnames"), "v"),
                                 builder.if_else(
-                                    builder.equal(builder.field(builder.use("__fi"), "v"), builder.int_of(0)),
+                                    builder.equal(builder.field(builder.use("__fi"), "value"), builder.int_of(0)),
                                     builder.module_builder.as_(builder.string(""), string_type(builder)),
                                     builder.module_builder.as_(builder.string(";"), string_type(builder)),
                                 ),
@@ -859,7 +859,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                                 itf=shorthands.L.false(),
                             ),
                         ),
-                        builder.increment(builder.field(builder.use("__fi"), "v")),
+                        builder.increment(builder.field(builder.use("__fi"), "value")),
                     ),
                 ),
                 builder.let(
@@ -919,7 +919,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
 
 def variant_class(builder, symbol, key):
     """The class name of the variant `key` of the union class `sym`: `sym$<field name of key>`."""
-    return builder.concatenate(symbol, builder.string("$"), host_call(builder, "h_field_name", key))
+    return builder.concatenate(symbol, builder.string("$"), host_call(builder, "host_field_name", key))
 
 
 def is_unit(builder, type_):
@@ -1022,17 +1022,17 @@ def tagged_type(builder, statements, shorthands):
         builder.let(
             "vcls", variant_class(builder, inner_field(builder, "sym"), builder.field(builder.use("vr"), "key"))
         ),
-        builder.let("mod", current_module(builder)),
+        builder.let("module", current_module(builder)),
         *use_units(
             builder,
-            builder.use("mod"),
+            builder.use("module"),
             inner_field(builder, "unit"),
             inner_field(builder, "vunits"),
             type_description(builder, outer(builder)),
         ),
         builder.let("out", instructions_new(builder)),
         append_code(builder, builder.use("out"), code_value_code(builder, builder.use("b"))),
-        *ensure_local(builder, shorthands, builder.use("out"), builder.use("mod"), builder.use("b"), outer(builder)),
+        *ensure_local(builder, shorthands, builder.use("out"), builder.use("module"), builder.use("b"), outer(builder)),
     ]
     statements.append(
         builder.implement_interface(
@@ -1068,7 +1068,7 @@ def tagged_type(builder, statements, shorthands):
                     builder,
                     *picked,
                     builder.let("bt", java_bool_type(builder)),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("bt"))),
+                    builder.let("__rl", fresh_local(builder, builder.use("module"), builder.use("bt"))),
                     target_builder.push(builder, builder.use("out"), shorthands.local("aload", builder.use("__ol"))),
                     target_builder.push(
                         builder, builder.use("out"), shorthands.type_instruction("instanceof", builder.use("vcls"))
@@ -1109,7 +1109,7 @@ def tagged_type(builder, statements, shorthands):
                             ),
                         ),
                     ),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), outer(builder))),
+                    builder.let("__rl", fresh_local(builder, builder.use("module"), outer(builder))),
                     target_builder.push(builder, builder.use("out"), shorthands.local("aload", builder.use("__ol"))),
                     target_builder.push(
                         builder, builder.use("out"), shorthands.type_instruction("checkcast", builder.use("vcls"))
@@ -1338,20 +1338,20 @@ def variant_type(builder, statements, shorthands):
                     ),
                 ),
             ),
-            builder.let("mod", current_module(builder)),
+            builder.let("module", current_module(builder)),
             builder.let("tt", reinterpret(builder, inner_field(builder, "ty"), "vt_tagged")),
             builder.let("sym", builder.call_method(builder.use("tt"), "sym", builder.tuple())),
             builder.let("vcls", variant_class(builder, builder.use("sym"), inner_field(builder, "key"))),
             *use_units(
                 builder,
-                builder.use("mod"),
+                builder.use("module"),
                 builder.call_method(builder.use("tt"), "unit", builder.tuple()),
                 builder.call_method(builder.use("tt"), "vunits", builder.tuple()),
                 type_description(builder, inner_field(builder, "ty")),
             ),
             builder.let("out", instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), inner_field(builder, "ty"))),
+            builder.let("__rl", fresh_local(builder, builder.use("module"), inner_field(builder, "ty"))),
             target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.use("vcls"))),
             target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
             builder.if_else(
@@ -1530,7 +1530,7 @@ def declared_object_type(builder, statements, shorthands):
                                                 entry("itf", inner_field(builder, "itf")),
                                                 entry("unit", inner_field(builder, "unit")),
                                                 entry(
-                                                    "recv",
+                                                    "receiver",
                                                     target_builder.code_value_of(
                                                         builder,
                                                         code_none(builder, loc(builder)),
@@ -1550,15 +1550,15 @@ def declared_object_type(builder, statements, shorthands):
                         builder.if_only(
                             builder.equal(_member_key(builder, builder.use("ff")), argument(builder, "key")),
                             builder.sequence(
-                                builder.let("mod", current_module(builder)),
-                                use_unit_option(builder, builder.use("mod"), inner_field(builder, "unit")),
+                                builder.let("module", current_module(builder)),
+                                use_unit_option(builder, builder.use("module"), inner_field(builder, "unit")),
                                 builder.let("out", instructions_new(builder)),
                                 append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
                                 *ensure_local(
                                     builder,
                                     shorthands,
                                     builder.use("out"),
-                                    builder.use("mod"),
+                                    builder.use("module"),
                                     builder.use("v"),
                                     outer(builder),
                                 ),
@@ -1647,8 +1647,8 @@ def _method_call(
         return_type,
         [
             builder.let("__sig", inner_field(builder, "sig")),
-            builder.let("mod", current_module(builder)),
-            use_unit_option(builder, builder.use("mod"), unit_option),
+            builder.let("module", current_module(builder)),
+            use_unit_option(builder, builder.use("module"), unit_option),
         ]
         + (
             [
@@ -1910,14 +1910,14 @@ def implementation_new_type(builder, statements, shorthands):
                     ),
                 ),
             ),
-            builder.let("mod", current_module(builder)),
+            builder.let("module", current_module(builder)),
             builder.call_method(
-                builder.use("mod"), "use_unit", builder.call_method(builder.use("io"), "unit", builder.tuple())
+                builder.use("module"), "use_unit", builder.call_method(builder.use("io"), "unit", builder.tuple())
             ),
             builder.let("sym", builder.call_method(builder.use("io"), "sym", builder.tuple())),
             builder.let("out", instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), implementation)),
+            builder.let("__rl", fresh_local(builder, builder.use("module"), implementation)),
             target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.use("sym"))),
             target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
             load(builder, builder.use("out"), builder.use("v")),
@@ -2014,11 +2014,11 @@ def raise_types(builder, statements, shorthands):
                 ),
             ),
         ),
-        builder.let("mod", current_module(builder)),
+        builder.let("module", current_module(builder)),
         builder.let("out", instructions_new(builder)),
         append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
         load(builder, builder.use("out"), builder.use("v")),
-        exception_transfer(builder, shorthands, builder.use("out"), builder.use("dest"), builder.use("mod")),
+        exception_transfer(builder, shorthands, builder.use("out"), builder.use("dest"), builder.use("module")),
         builder.return_(
             ok_code_value(
                 builder,
@@ -2060,7 +2060,7 @@ def raise_types(builder, statements, shorthands):
             )
         ),
     )
-    target_builder.raise_types(builder, statements, "java", "v", "vebinding", throw_call, panic_call)
+    target_builder.raise_types(builder, statements, "java", "java_", "vebinding", throw_call, panic_call)
 
 
 def exception_transfer(builder, shorthands, out, next_option, module):
@@ -2135,10 +2135,10 @@ def host_new_type(builder, statements, shorthands):
         inner_field(builder, "parameters"),
         class_name,
         [
-            builder.let("mod", current_module(builder)),
+            builder.let("module", current_module(builder)),
             use_unit_option(
                 builder,
-                builder.use("mod"),
+                builder.use("module"),
                 builder.call_method(reinterpret(builder, class_name, "vt_obj"), "unit", builder.tuple()),
             ),
             builder.let("__cn", class_of(builder, xx(builder), class_name)),

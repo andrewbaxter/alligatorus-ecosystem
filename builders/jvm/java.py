@@ -112,9 +112,9 @@ DEFINITION_KINDS = [
     "fn_throws",
     "record",
     "record_declare",
-    "record_impl",
+    "record_implementation",
     "exception_declare",
-    "exception_impl",
+    "exception_implementation",
     "tagged_declare",
     "tagged_impl",
     "variant",
@@ -123,9 +123,9 @@ DEFINITION_KINDS = [
     "host_interface",
     "host_new",
     "members",
-    "method_ref",
+    "method_reference",
     "impl",
-    "impl_new",
+    "implementation_new",
     "static_fn",
     "static_iface_fn",
     "static_field",
@@ -135,7 +135,7 @@ DEFINITION_KINDS = [
     "is",
     "cast",
 ]
-DEPENDENCY_FUNCTIONS = ["func_declare", "func_impl"]
+DEPENDENCY_FUNCTIONS = [("func_declare", "c_function_declare"), ("func_impl", "c_function_implementation")]
 HOST_FUNCTIONS = ["jar"]
 # zip_read's error type and text, exported for the callers of `jar` (a malformed archive throws it)
 JAR_ERROR = [("jar_error", ("error", "type")), ("jar_error_text", ("error", "text"))]
@@ -192,7 +192,7 @@ def _canonical(builder, keyed, label):
                     builder, builder.use("descs"), descriptor_of(builder, xx(builder), builder.use("__t"))
                 ),
                 target_builder.push(
-                    builder, builder.use("names"), host_call(builder, "h_field_name", builder.use("__k"))
+                    builder, builder.use("names"), host_call(builder, "host_field_name", builder.use("__k"))
                 ),
             ),
         ),
@@ -245,7 +245,7 @@ def definition_functions(builder, statements, shorthands):
         ),
     ]
     for kind, with_throws in [("fn", False), ("fn_throws", True)]:
-        fields = [("params", ("tuple", "type", eval_type(builder))), ("ret", "type")] + (
+        fields = [("parameters", ("tuple", "type", eval_type(builder))), ("ret", "type")] + (
             [("throws", "type")] if with_throws else []
         )
         define(
@@ -369,7 +369,7 @@ def definition_functions(builder, statements, shorthands):
             ),
         )
         define(
-            kind + "_impl",
+            kind + "_implementation",
             ("record", [(what, "type"), ("fields", ("keyed", "type"))]),
             builder.if_only(
                 builder.not_(
@@ -391,7 +391,7 @@ def definition_functions(builder, statements, shorthands):
                     ),
                 ),
             ),
-            *_canonical(builder, specification_field("fields"), "java " + kind + "_impl"),
+            *_canonical(builder, specification_field("fields"), "java " + kind + "_implementation"),
             builder.let("__rt", reinterpret(builder, specification_field(what), "vt_rec")),
             builder.call_method(
                 builder.use("__rt"),
@@ -541,10 +541,10 @@ def definition_functions(builder, statements, shorthands):
                 builder.if_only(
                     builder.equal(builder.field(builder.use("__v"), "key"), specification_field("key")),
                     builder.module_builder.set(
-                        builder.field(builder.use("__ix"), "v"), builder.field(builder.use("__vi"), "v")
+                        builder.field(builder.use("__ix"), "v"), builder.field(builder.use("__vi"), "value")
                     ),
                 ),
-                builder.increment(builder.field(builder.use("__vi"), "v")),
+                builder.increment(builder.field(builder.use("__vi"), "value")),
             ),
         ),
         builder.if_only(
@@ -779,7 +779,7 @@ def definition_functions(builder, statements, shorthands):
             return_method(
                 builder,
                 target_builder.error_code_value(
-                    builder, loc(builder), "java method_ref: object must be a java.object type"
+                    builder, loc(builder), "java method_reference: object must be a java.object type"
                 ),
             ),
         ),
@@ -803,7 +803,7 @@ def definition_functions(builder, statements, shorthands):
                 target_builder.error_code_value(
                     builder,
                     loc(builder),
-                    builder.concatenate(builder.string("java method_ref: no method "), specification_field("name")),
+                    builder.concatenate(builder.string("java method_reference: no method "), specification_field("name")),
                 ),
             ),
         ),
@@ -826,14 +826,14 @@ def definition_functions(builder, statements, shorthands):
             builder.not_(has_aspect(builder, xx(builder), specification_field("ty"), "vimpl_m")),
             return_method(
                 builder,
-                target_builder.error_code_value(builder, loc(builder), "java impl_new: ty must be a java.impl type"),
+                target_builder.error_code_value(builder, loc(builder), "java implementation_new: ty must be a java.impl type"),
             ),
         ),
         return_wrapper(builder, construct(builder, "vt_inew", entry("ty", specification_field("ty")))),
     )
     define(
         "host_new",
-        ("record", [("cls", "type"), ("params", ("tuple", "type", eval_type(builder)))]),
+        ("record", [("cls", "type"), ("parameters", ("tuple", "type", eval_type(builder)))]),
         builder.if_only(
             builder.not_(
                 target_builder.and_bool(
@@ -919,7 +919,7 @@ def definition_functions(builder, statements, shorthands):
     ]
     define(
         "array",
-        ("record", [("elem", "type")]),
+        ("record", [("element", "type")]),
         *element_checks,
         return_type_object(
             builder,
@@ -933,7 +933,7 @@ def definition_functions(builder, statements, shorthands):
     )
     define(
         "array_new",
-        ("record", [("elem", "type")]),
+        ("record", [("element", "type")]),
         *element_checks,
         return_wrapper(
             builder,
@@ -1061,7 +1061,7 @@ def _function_return(
                     builder.foreach(
                         host_call_record(
                             builder,
-                            "h_load",
+                            "host_load",
                             entry("xx", module_context),
                             entry(
                                 "v",
@@ -1079,7 +1079,7 @@ def _function_return(
                         shorthands.symbolic_instruction(
                             "op",
                             opcode=host_call_record(
-                                builder, "h_return_op", entry("xx", module_context), entry("ty", return_type)
+                                builder, "host_return_opcode", entry("xx", module_context), entry("ty", return_type)
                             ),
                         ),
                     ),
@@ -1096,7 +1096,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
     local 1, `inner` after them), its errors the definition's; the class unit's needs are the methods' merged."""
     methods_specification = (
         "map",
-        ("record", [("params", ("tuple", "string", string_type(builder))), ("body", "expr")]),
+        ("record", [("parameters", ("tuple", "string", string_type(builder))), ("body", "expr")]),
     )
     signature_method = builder.use("__sm")
     signature = builder.field(signature_method, "ty")
@@ -1801,7 +1801,7 @@ def module_methods(builder, statements, shorthands):
             builder.let(
                 "tgt",
                 builder.module_builder.as_(
-                    construct(builder, "vtarget", entry("mod", outer(builder))), builder.module_builder.eval_target()
+                    construct(builder, "vtarget", entry("module", outer(builder))), builder.module_builder.eval_target()
                 ),
             ),
             builder.let(
@@ -2240,7 +2240,7 @@ def module_methods(builder, statements, shorthands):
         return builder.match_eresult(
             host_call_record(
                 builder,
-                "h_class_bytes",
+                "host_class_bytes",
                 entry("spec", specification),
                 entry("holders", builder.use("holders")),
                 entry("supers", builder.use("supers")),
@@ -2334,7 +2334,7 @@ def module_methods(builder, statements, shorthands):
                 builder.field(builder.use("fmethods"), "len"),
                 builder.let(
                     "__pb",
-                    host_call(builder, "h_pool_bound", shorthands.get(builder.use("fmethods"), builder.use("__fi"))),
+                    host_call(builder, "host_pool_bound", shorthands.get(builder.use("fmethods"), builder.use("__fi"))),
                 ),
                 builder.if_only(
                     target_builder.and_bool(
@@ -2513,7 +2513,7 @@ def module_methods(builder, statements, shorthands):
                             ),
                         ),
                         (
-                            "__err",
+                            "__error",
                             builder.lower(builder.field(builder.use("cf"), "error_type")),
                             builder.module_builder.panic(
                                 builder.concatenate(
@@ -2543,7 +2543,7 @@ def module(builder):
     statements.append(builder.let("jar", builder.import_local("jar", jar_module.FILE)))
     statements.append(builder.let("zr", builder.import_local("zr", zip_read.FILE)))
     statements.append(builder.let("ibd", builder.import_local("ibd", "inarybay_dynamic.atz")))
-    statements.append(builder.let("d", builder.define()))
+    statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
     library = Library(builder, "java", "java")
     shorthands = JavaShorthands(builder, library)
@@ -2575,7 +2575,7 @@ def module(builder):
     module_methods(builder, statements, shorthands)
     definition_functions(builder, statements, shorthands)
     jar_functions(builder, statements, shorthands)
-    statements.append(builder.let("java_b", builder.define_function(builder.use("d"), "java")))
+    statements.append(builder.let("java_b", builder.define_function(builder.use("definer"), "java")))
     statements.append(
         builder.function_implementation(
             builder.use("java_b"),
@@ -2590,19 +2590,19 @@ def module(builder):
             ),
         )
     )
-    statements.append(builder.finish(builder.use("d")))
+    statements.append(builder.finish(builder.use("definer")))
     inner_exports = [
         entry("new", builder.field(builder.use("java_b"), "func")),
         entry("module_type", object_type(builder, "vmod")),
     ]
     for _, object_name in TYPE_EXPORTS:
         inner_exports.append(entry(object_name + "_new", builder.field(builder.use(object_name), "new")))
-    for object_name in ["vthrow", "vpanic"]:
+    for object_name in ["java_throw", "java_panic"]:
         inner_exports.append(entry(object_name + "_new", builder.field(builder.use(object_name), "new")))
     for kind in DEFINITION_KINDS + JAR_KINDS:
         inner_exports.append(entry(kind, builder.field(builder.use(kind + "_b"), "func")))
-    for name in DEPENDENCY_FUNCTIONS:
-        inner_exports.append(entry("c_" + name, builder.use("c_" + name)))
+    for _, host_name in DEPENDENCY_FUNCTIONS:
+        inner_exports.append(entry(host_name, builder.use(host_name)))
     for name in HOST_FUNCTIONS:
         inner_exports.append(entry(name, builder.use(name)))
     for name, path in JAR_ERROR:
@@ -2624,7 +2624,7 @@ def module(builder):
                 ),
             )
         )
-    for name, object_name in [("throw", "vthrow"), ("panic", "vpanic")]:
+    for name, object_name in [("throw", "java_throw"), ("panic", "java_panic")]:
         exported.append(name)
         host_statements.append(
             builder.let(
@@ -2637,15 +2637,15 @@ def module(builder):
     for kind in DEFINITION_KINDS + JAR_KINDS:
         exported.append(kind)
         host_statements.append(builder.let(kind, builder.field(builder.use("k"), kind)))
-    for name in DEPENDENCY_FUNCTIONS:
+    for name, host_name in DEPENDENCY_FUNCTIONS:
         exported.append(name)
-        host_statements.append(builder.let(name, builder.field(builder.use("k"), "c_" + name)))
+        host_statements.append(builder.let(name, builder.field(builder.use("k"), host_name)))
     for name in HOST_FUNCTIONS + [name for name, _ in JAR_ERROR]:
         exported.append(name)
         host_statements.append(builder.let(name, builder.field(builder.use("k"), name)))
-    host_statements.append(builder.let("d", builder.define()))
+    host_statements.append(builder.let("definer", builder.define()))
     host_statements.append(builder.option_type_let())
-    host_statements.append(builder.let("module_object", builder.define_object(builder.use("d"), "java module")))
+    host_statements.append(builder.let("module_object", builder.define_object(builder.use("definer"), "java module")))
     host_statements.append(
         builder.object_implementation(
             builder.use("module_object"), builder.record(entry("m", builder.field(builder.use("k"), "module_type")))
@@ -2683,7 +2683,7 @@ def module(builder):
             builder.stage(inner_field(builder, "m")),
         )
     )
-    host_statements.append(builder.let("java_b", builder.define_function(builder.use("d"), "java")))
+    host_statements.append(builder.let("java_b", builder.define_function(builder.use("definer"), "java")))
     host_statements.append(
         builder.function_implementation(
             builder.use("java_b"),
@@ -2701,7 +2701,7 @@ def module(builder):
             ),
         )
     )
-    host_statements.append(builder.finish(builder.use("d")))
+    host_statements.append(builder.finish(builder.use("definer")))
     host_exports = [
         entry("new", builder.field(builder.use("java_b"), "func")),
         entry("module_type", builder.field(builder.use("module_object"), "type")),
@@ -2711,6 +2711,6 @@ def module(builder):
     host_statements.append(builder.return_(builder.record(*host_exports)))
 
     top = [builder.let("k", builder.lower(builder.module_builder.sequence(host_statements)))]
-    exports = [entry(name, builder.field(builder.use("k"), name)) for name in ["new", "mod_t"] + exported]
+    exports = [entry(name, builder.field(builder.use("k"), name)) for name in ["new", "module_type"] + exported]
     top.append(builder.return_(builder.record(*exports)))
     return top

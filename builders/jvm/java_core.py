@@ -3,7 +3,7 @@ declarations (java_decls.py), its hooks (java_hooks.py) and its module (java.py)
 
 Code is a list of symbolic JVM instructions (`vinsn`: opcodes with their operands, labels as ints, members by
 name and descriptor, function symbols by name), replayed into a jvm_asm.atz method builder when the application
-assembles its classes (`h_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
+assembles its classes (`host_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
 stores its result into a fresh local, so the operand stack is empty between statements and control flow never
 crosses a non-empty stack; a `vval` names a value's type and where it is (`vsrc`: a local, a constant, a static
 field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK
@@ -142,12 +142,12 @@ OPERAND_KINDS = {
     "clong": [("v", "long")],
     "cfloat": [("bits", "uint")],
     "cdouble": [("bits", "ulong")],
-    "cstr": [("v", "str")],
+    "constant_string": [("v", "str")],
     "cnull": [],
     "sfield": [("owner", "str"), ("name", "str"), ("desc", "str")],
     "field": [("obj", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
     # an element of the array in local `arr` at the index in local `index` (`desc`: the element's)
-    "elem": [("arr", "int"), ("index", "int"), ("desc", "str")],
+    "element": [("arr", "int"), ("index", "int"), ("desc", "str")],
     # a function value: a function's symbol, or a JDK static method (`itf`: declared on an interface)
     "sym": [("name", "str")],
     "smethod": [("owner", "str"), ("name", "str"), ("itf", "bool")],
@@ -242,7 +242,7 @@ def java_value_operand(builder, code_value):
 
 
 def append_code(builder, out, code):
-    return host_call_record(builder, "h_append", entry("out", out), entry("code", code))
+    return host_call_record(builder, "host_append", entry("out", out), entry("code", code))
 
 
 def host_call(builder, name, argument_value):
@@ -260,7 +260,7 @@ def code_of(builder, instructions):
 def load(builder, out, code_value):
     """Appends the loads of the value `cv` to `out` (its code is appended by the caller)."""
     return builder.foreach(
-        host_call_record(builder, "h_load", entry("xx", xx(builder)), entry("v", java_value_of(builder, code_value))),
+        host_call_record(builder, "host_load", entry("xx", xx(builder)), entry("v", java_value_of(builder, code_value))),
         "__li",
         target_builder.push(builder, out, builder.use("__li")),
     )
@@ -282,7 +282,7 @@ def current_module_in(builder, result_inner):
             ),
             result_inner,
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
@@ -293,7 +293,7 @@ def current_module_must(builder, xx_):
             builder.module_builder.must_reinterpret(),
             builder.tuple(builder.field(xx_, "target"), lowered_object_type(builder, "vtarget")),
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
@@ -313,11 +313,11 @@ def method_descriptor_of(builder, xx_, type_):
 
 def class_of(builder, xx_, type_):
     """The internal class name of the reference type `typ`."""
-    return host_call(builder, "h_class_of_desc", descriptor_of(builder, xx_, type_))
+    return host_call(builder, "host_class_of_descriptor", descriptor_of(builder, xx_, type_))
 
 
 def width_of(builder, xx_, type_):
-    return host_call(builder, "h_width", sort_of(builder, xx_, type_))
+    return host_call(builder, "host_width", sort_of(builder, xx_, type_))
 
 
 def fresh_local(builder, module, type_):
@@ -331,13 +331,13 @@ def store_into(builder, out, index, type_):
         builder,
         out,
         host_call_record(
-            builder, "h_store", entry("index", index), entry("sort", sort_of(builder, xx(builder), type_))
+            builder, "host_store", entry("index", index), entry("sort", sort_of(builder, xx(builder), type_))
         ),
     )
 
 
 def is_java(builder, xx_, code_value):
-    return host_call_record(builder, "h_is_java", entry("xx", xx_), entry("cv", code_value))
+    return host_call_record(builder, "host_is_java", entry("xx", xx_), entry("cv", code_value))
 
 
 def converted_to(builder, type_, code_value):
@@ -361,8 +361,8 @@ def value_type(builder, xx_, type_):
     """The java type holding the values of `typ`: a declaration's stand-in (a dependency, a static) is the type it
     names; any other type is itself."""
     return builder.if_else(
-        has_aspect(builder, xx_, type_, "vfdep_m"),
-        aspect_call(builder, xx_, type_, "vfdep_m", "ty"),
+        has_aspect(builder, xx_, type_, "java_function_dependency_interface"),
+        aspect_call(builder, xx_, type_, "java_function_dependency_interface", "type"),
         builder.if_else(
             has_aspect(builder, xx_, type_, "vstatic_m"), aspect_call(builder, xx_, type_, "vstatic_m", "ty"), type_
         ),
@@ -568,8 +568,8 @@ def objects(builder, library, shorthands, statements):
     target_builder.define_interface(builder, statements, "vcast_m", entry("ty", eval_type(builder)))
     target_builder.define_interface(builder, statements, "vmod_m")
     target_builder.define_interface(builder, statements, "vbinding_m")
-    target_builder.define_interface(builder, statements, "vthrow_m")
-    target_builder.define_interface(builder, statements, "vpanic_m")
+    target_builder.define_interface(builder, statements, "java_throw_interface")
+    target_builder.define_interface(builder, statements, "java_panic_interface")
     define_object(
         builder,
         statements,
@@ -595,7 +595,7 @@ def objects(builder, library, shorthands, statements):
         "vval",
         "java value",
         builder.record(
-            entry("ty", eval_type(builder)),
+            entry("type", eval_type(builder)),
             entry("src", builder.use("vsrc_t")),
             entry("temp", shorthands.bool),
             entry("place", shorthands.bool),
@@ -617,7 +617,7 @@ def objects(builder, library, shorthands, statements):
             ),
         )
     )
-    accessor(builder, statements, "vval", "ty", eval_type(builder))
+    accessor(builder, statements, "vval", "type", eval_type(builder))
     accessor(builder, statements, "vval", "src", builder.use("vsrc_t"))
     accessor(builder, statements, "vval", "temp", shorthands.bool)
     accessor(builder, statements, "vval", "place", shorthands.bool)
@@ -689,11 +689,11 @@ def objects(builder, library, shorthands, statements):
     target_builder.define_interface(
         builder,
         statements,
-        "vfdep_m",
+        "java_function_dependency_interface",
         entry("id", target_builder.unique_type(builder)),
         entry("name", string_type(builder)),
         entry("parameters", builder.list_type(string_type(builder))),
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
         entry("cell", object_type(builder, "vcell")),
     )
     target_builder.define_interface(
@@ -765,9 +765,9 @@ def objects(builder, library, shorthands, statements):
         ),
     )
     define_object(
-        builder, statements, "vtarget", "java target", builder.record(entry("mod", object_type(builder, "vmod")))
+        builder, statements, "vtarget", "java target", builder.record(entry("module", object_type(builder, "vmod")))
     )
-    accessor(builder, statements, "vtarget", "mod", object_type(builder, "vmod"))
+    accessor(builder, statements, "vtarget", "module", object_type(builder, "vmod"))
     accessor(builder, statements, "vmod", "id", target_builder.unique_type(builder))
     accessor(builder, statements, "vmod", "funcs", builder.list_type(object_type(builder, "vunit")))
     accessor(builder, statements, "vmod", "uses", builder.list_type(object_type(builder, "vdepuse")))
@@ -796,8 +796,8 @@ def objects(builder, library, shorthands, statements):
         ("vt_string", "java string type"),
         ("vt_void", "java void type"),
         ("vt_unit", "java unit type"),
-        ("vthrow", "java throw"),
-        ("vpanic", "java panic"),
+        ("java_throw", "java throw"),
+        ("java_panic", "java panic"),
     ]:
         define_object(builder, statements, object_name, descriptor, builder.tuple())
     define_object(
@@ -1020,7 +1020,7 @@ def module_new_statements(builder, id_expr):
                 entry("exc_cls", builder.option_none(string_type(builder))),
             ),
         ),
-        builder.let("tgt", construct(builder, "vtarget", entry("mod", builder.use("m")))),
+        builder.let("tgt", construct(builder, "vtarget", entry("module", builder.use("m")))),
         builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
             "sc",
@@ -1062,8 +1062,8 @@ DEPENDENCY = target_builder.DependencyCompile(
 
 
 def host_functions(builder, library, shorthands, statements):
-    """`h_insts`, `h_code`, `h_append`, `h_is_java`, `h_width`, `h_load`, `h_store`, `h_store_to`, the array element
-    opcodes, `h_class_of_desc`, `h_const_str`, `h_fn_desc`, `h_pool_bound`, `h_class_bytes`."""
+    """`host_instructions`, `host_code`, `host_append`, `host_is_java`, `host_width`, `host_load`, `host_store`, `host_store_to`, the array element
+    opcodes, `host_class_of_descriptor`, `host_constant_string`, `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`."""
     target_builder.function_definition(
         builder, statements, TARGET, "host_instructions", code_type(builder), builder.list_type(builder.use("vinsn_t"))
     )
@@ -1071,10 +1071,10 @@ def host_functions(builder, library, shorthands, statements):
         builder, statements, TARGET, "host_code", builder.list_type(builder.use("vinsn_t")), code_type(builder)
     )
     statements.append(
-        builder.let("host_append_definition", builder.define_function(builder.use("d"), TARGET + ".h_append"))
+        builder.let("host_append_definition", builder.define_function(builder.use("definer"), TARGET + ".host_append"))
     )
-    statements.append(builder.let("h_append", builder.field(builder.use("host_append_definition"), "func")))
-    builder.function_signatures["h_append"] = [
+    statements.append(builder.let("host_append", builder.field(builder.use("host_append_definition"), "func")))
+    builder.function_signatures["host_append"] = [
         builder.record(entry("out", builder.list_type(builder.use("vinsn_t"))), entry("code", code_type(builder))),
         builder.option_type_none(),
         builder.option_type_none(),
@@ -1083,12 +1083,12 @@ def host_functions(builder, library, shorthands, statements):
         builder,
         statements,
         TARGET,
-        "h_is_java",
+        "host_is_java",
         builder.record(entry("xx", xx_type(builder)), entry("cv", code_value_type(builder))),
         builder.module_builder.types_bool(),
     )
-    target_builder.function_definition(builder, statements, TARGET, "h_width", shorthands.int, shorthands.int)
-    for name in ["h_load_op", "h_store_op", "h_return_op"]:
+    target_builder.function_definition(builder, statements, TARGET, "host_width", shorthands.int, shorthands.int)
+    for name in ["host_load_opcode", "host_store_opcode", "host_return_opcode"]:
         target_builder.function_definition(
             builder,
             statements,
@@ -1101,7 +1101,7 @@ def host_functions(builder, library, shorthands, statements):
         builder,
         statements,
         TARGET,
-        "h_load",
+        "host_load",
         builder.record(entry("xx", xx_type(builder)), entry("v", object_type(builder, "vval"))),
         builder.list_type(builder.use("vinsn_t")),
     )
@@ -1109,27 +1109,27 @@ def host_functions(builder, library, shorthands, statements):
         builder,
         statements,
         TARGET,
-        "h_store",
+        "host_store",
         builder.record(entry("index", shorthands.int), entry("sort", shorthands.int)),
         builder.use("vinsn_t"),
     )
-    for name in ["h_aload_op", "h_astore_op"]:
+    for name in ["host_array_load_opcode", "host_array_store_opcode"]:
         target_builder.function_definition(builder, statements, TARGET, name, shorthands.str, shorthands.int)
     target_builder.function_definition(
-        builder, statements, TARGET, "h_array_new", shorthands.str, builder.use("vinsn_t")
+        builder, statements, TARGET, "host_array_new", shorthands.str, builder.use("vinsn_t")
     )
-    target_builder.function_definition(builder, statements, TARGET, "h_class_of_desc", shorthands.str, shorthands.str)
+    target_builder.function_definition(builder, statements, TARGET, "host_class_of_descriptor", shorthands.str, shorthands.str)
     target_builder.function_definition(
-        builder, statements, TARGET, "h_field_name", builder.module_builder.types_constkey(), shorthands.str
+        builder, statements, TARGET, "host_field_name", builder.module_builder.types_constkey(), shorthands.str
     )
     target_builder.function_definition(
-        builder, statements, TARGET, "h_local_index", builder.use("vsrc_t"), shorthands.int
+        builder, statements, TARGET, "host_local_index", builder.use("vsrc_t"), shorthands.int
     )
     target_builder.function_definition(
         builder,
         statements,
         TARGET,
-        "h_store_to",
+        "host_store_to",
         builder.record(
             entry("xx", xx_type(builder)),
             entry("place", object_type(builder, "vval")),
@@ -1146,13 +1146,13 @@ def host_functions(builder, library, shorthands, statements):
         shorthands.str,
     )
     target_builder.function_definition(
-        builder, statements, TARGET, "h_pool_bound", library.record_type("vmethod"), shorthands.int
+        builder, statements, TARGET, "host_pool_bound", library.record_type("vmethod"), shorthands.int
     )
     target_builder.function_definition(
         builder,
         statements,
         TARGET,
-        "h_class_bytes",
+        "host_class_bytes",
         builder.record(
             entry("spec", library.record_type("vclass")),
             entry("holders", builder.map_type(shorthands.str, shorthands.str)),
@@ -1166,7 +1166,7 @@ def host_functions(builder, library, shorthands, statements):
         builder,
         statements,
         TARGET,
-        "h_fn_desc",
+        "host_function_descriptor",
         builder.record(
             entry("xx", xx_type(builder)),
             entry("parameters", builder.list_type(eval_type(builder))),
@@ -1177,7 +1177,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_fn_desc",
+        "host_function_descriptor",
         body(
             builder,
             builder.let("__ds", builder.list_new(shorthands.str)),
@@ -1242,7 +1242,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_append",
+        "host_append",
         body(
             builder,
             builder.foreach(
@@ -1255,7 +1255,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_is_java",
+        "host_is_java",
         body(
             builder,
             builder.return_(
@@ -1272,7 +1272,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_width",
+        "host_width",
         body(
             builder,
             builder.return_(
@@ -1304,7 +1304,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_aload_op",
+        "host_array_load_opcode",
         body(
             builder,
             builder.return_(
@@ -1315,7 +1315,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_astore_op",
+        "host_array_store_opcode",
         body(
             builder,
             builder.return_(
@@ -1328,14 +1328,14 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_array_new",
+        "host_array_new",
         body(
             builder,
             builder.return_(
                 by_desc(
                     builder.use("arg"),
                     lambda opcodes: shorthands.symbolic_instruction("newarray", atype=shorthands.n(opcodes[2])),
-                    shorthands.type_instruction("anewarray", host_call(builder, "h_class_of_desc", builder.use("arg"))),
+                    shorthands.type_instruction("anewarray", host_call(builder, "host_class_of_descriptor", builder.use("arg"))),
                 )
             ),
         ),
@@ -1352,11 +1352,11 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_load",
+        "host_load",
         body(
             builder,
             builder.let("__out", instructions_new(builder)),
-            builder.let("__t", builder.call_method(argument(builder, "v"), "ty", builder.tuple())),
+            builder.let("__t", builder.call_method(argument(builder, "v"), "type", builder.tuple())),
             builder.return_(
                 shorthands.match(
                     builder.call_method(argument(builder, "v"), "src", builder.tuple()),
@@ -1370,7 +1370,7 @@ def host_functions(builder, library, shorthands, statements):
                                         "local",
                                         opcode=host_call_record(
                                             builder,
-                                            "h_load_op",
+                                            "host_load_opcode",
                                             entry("xx", argument(builder, "xx")),
                                             entry("ty", builder.use("__t")),
                                         ),
@@ -1408,7 +1408,7 @@ def host_functions(builder, library, shorthands, statements):
                             ),
                         ),
                         (
-                            "cstr",
+                            "constant_string",
                             ret_out(
                                 out_push(shorthands.symbolic_instruction("push_str", v=builder.field(operand, "v")))
                             ),
@@ -1442,13 +1442,13 @@ def host_functions(builder, library, shorthands, statements):
                             ),
                         ),
                         (
-                            "elem",
+                            "element",
                             ret_out(
                                 out_push(shorthands.local("aload", builder.field(operand, "arr"))),
                                 out_push(shorthands.local("iload", builder.field(operand, "index"))),
                                 out_push(
                                     shorthands.symbolic_instruction(
-                                        "op", opcode=host_call(builder, "h_aload_op", builder.field(operand, "desc"))
+                                        "op", opcode=host_call(builder, "host_array_load_opcode", builder.field(operand, "desc"))
                                     )
                                 ),
                             ),
@@ -1488,7 +1488,7 @@ def host_functions(builder, library, shorthands, statements):
         ),
     )
     # the load/store/return opcodes of a type, by its sort (read off the type's `vtype_m` in the caller's context)
-    for name, table in [("h_load_op", LOAD_OPCODES), ("h_store_op", STORE_OPCODES), ("h_return_op", RETURN_OPCODES)]:
+    for name, table in [("host_load_opcode", LOAD_OPCODES), ("host_store_opcode", STORE_OPCODES), ("host_return_opcode", RETURN_OPCODES)]:
         target_builder.function_implementation(
             builder,
             statements,
@@ -1502,7 +1502,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_store",
+        "host_store",
         body(
             builder,
             builder.return_(
@@ -1518,7 +1518,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_class_of_desc",
+        "host_class_of_descriptor",
         body(
             builder,
             builder.let(
@@ -1565,7 +1565,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_field_name",
+        "host_field_name",
         body(
             builder,
             builder.let("__can", builder.call(builder.eval_builtin("constkey_canonical"), builder.use("arg"))),
@@ -1645,7 +1645,7 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_local_index",
+        "host_local_index",
         body(
             builder,
             builder.return_(
@@ -1665,16 +1665,16 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_store_to",
+        "host_store_to",
         body(
             builder,
             builder.let("__out", instructions_new(builder)),
-            builder.let("__ty", builder.call_method(argument(builder, "place"), "ty", builder.tuple())),
+            builder.let("__ty", builder.call_method(argument(builder, "place"), "type", builder.tuple())),
             builder.let("__srt", sort_of(builder, argument(builder, "xx"), builder.use("__ty"))),
             builder.let(
                 "__loads",
                 host_call_record(
-                    builder, "h_load", entry("xx", argument(builder, "xx")), entry("v", argument(builder, "value"))
+                    builder, "host_load", entry("xx", argument(builder, "xx")), entry("v", argument(builder, "value"))
                 ),
             ),
             shorthands.match(
@@ -1688,7 +1688,7 @@ def host_functions(builder, library, shorthands, statements):
                             out_push(
                                 host_call_record(
                                     builder,
-                                    "h_store",
+                                    "host_store",
                                     entry("index", builder.field(operand, "index")),
                                     entry("sort", builder.use("__srt")),
                                 )
@@ -1725,14 +1725,14 @@ def host_functions(builder, library, shorthands, statements):
                         ),
                     ),
                     (
-                        "elem",
+                        "element",
                         builder.sequence(
                             out_push(shorthands.local("aload", builder.field(operand, "arr"))),
                             out_push(shorthands.local("iload", builder.field(operand, "index"))),
                             loads,
                             out_push(
                                 shorthands.symbolic_instruction(
-                                    "op", opcode=host_call(builder, "h_astore_op", builder.field(operand, "desc"))
+                                    "op", opcode=host_call(builder, "host_array_store_opcode", builder.field(operand, "desc"))
                                 )
                             ),
                         ),
@@ -1778,7 +1778,7 @@ def host_functions(builder, library, shorthands, statements):
 
 
 def _pool_bound(builder, library, shorthands, statements):
-    """`h_pool_bound(vmethod)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
+    """`host_pool_bound(vmethod)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
     instruction naming a member, class, string, function or handle, 2 per long or double constant, 1 per int constant
     outside the `sipush` range, 2 for the method's name and descriptor."""
     pool_kinds = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
@@ -1786,7 +1786,7 @@ def _pool_bound(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_pool_bound",
+        "host_pool_bound",
         body(
             builder,
             builder.let("__n", builder.record(entry("v", shorthands.n(2)))),
@@ -1860,7 +1860,7 @@ def _pool_bound(builder, library, shorthands, statements):
 
 
 def _class_bytes(builder, library, shorthands, statements):
-    """`h_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_asm with the hierarchy `supers`:
+    """`host_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_asm with the hierarchy `supers`:
     each method's instructions replayed into a method builder, labels mapped as they are met, function symbols
     relocated into their holder classes (`holders`: symbol to class); a class file limit exceeded is a compile error
     at `loc`."""
@@ -1935,7 +1935,7 @@ def _class_bytes(builder, library, shorthands, statements):
     target_builder.function_implementation(
         builder,
         statements,
-        "h_class_bytes",
+        "host_class_bytes",
         body(
             builder,
             builder.let("__spec", builder.field(builder.use("arg"), "spec")),
@@ -2186,7 +2186,7 @@ def _class_bytes(builder, library, shorthands, statements):
                 builder.module_builder.try_catch_finally(
                     builder.eresult_ok(bytes_type, builder.call_method(builder.use("__c"), "bytes", builder.tuple())),
                     (
-                        "__err",
+                        "__error",
                         assembler_field("error_type"),
                         builder.eresult_error(
                             bytes_type,
@@ -2243,7 +2243,7 @@ def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names
                         shorthands.symbolic_instruction(
                             "local",
                             opcode=host_call_record(
-                                builder, "h_load_op", entry("xx", xx_), entry("ty", builder.use("__ct"))
+                                builder, "host_load_opcode", entry("xx", xx_), entry("ty", builder.use("__ct"))
                             ),
                             index=builder.field(builder.use("__cslot"), "v"),
                         ),
@@ -2390,7 +2390,7 @@ def function_type_of(builder, xx_, parameters, return_type, throws):
             entry(
                 "mdesc",
                 host_call_record(
-                    builder, "h_fn_desc", entry("xx", xx_), entry("parameters", parameters), entry("ret", return_type)
+                    builder, "host_function_descriptor", entry("xx", xx_), entry("parameters", parameters), entry("ret", return_type)
                 ),
             ),
         ),
@@ -2460,7 +2460,7 @@ def _needs_gather(builder, library, shorthands, statements):
         "gather",
         builder.record(
             entry("seen", builder.list_type(target_builder.unique_type(builder))),
-            entry("ns", builder.list_type(object_type(builder, "vneeds"))),
+            entry("needs_met", builder.list_type(object_type(builder, "vneeds"))),
             entry("units", builder.list_type(object_type(builder, "vunit"))),
         ),
         target_builder.empty_eresult_type(builder),
@@ -2480,7 +2480,7 @@ def _needs_gather(builder, library, shorthands, statements):
                 return_method(builder, builder.eresult_ok(builder.tuple(), builder.tuple())),
             ),
             target_builder.push(builder, argument(builder, "seen"), inner_field(builder, "id")),
-            target_builder.push(builder, argument(builder, "ns"), outer(builder)),
+            target_builder.push(builder, argument(builder, "needs_met"), outer(builder)),
             target_builder.gather_let(builder, "__gc"),
             builder.foreach(
                 inner_field(builder, "funcs"),

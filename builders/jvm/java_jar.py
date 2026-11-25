@@ -299,7 +299,7 @@ def _key_in(builder, members, key):
 
 
 def define_jar(builder, statements, shorthands):
-    """The jar object's methods (`load`: a class decoded at its first use, memoized) and `h_jar_skip`."""
+    """The jar object's methods (`load`: a class decoded at its first use, memoized) and `host_jar_skip`."""
 
     def zip_read_field(*fields):
         return builder.lower(builder.field(builder.use("zr"), *fields))
@@ -763,7 +763,7 @@ def define_jar(builder, statements, shorthands):
                 builder.module_builder.try_catch_finally(
                     builder.call(class_file_field("read_class"), builder.use("__cb")),
                     (
-                        "__ce",
+                        "__error",
                         class_file_field("error_type"),
                         jar_error(
                             builder.call(
@@ -1206,13 +1206,13 @@ def define_jar(builder, statements, shorthands):
             ok(view_type(builder), builder.call_method(views, "get", decoded_name)),
         ),
     )
-    # h_jar_skip(name): whether a jar entry is left out of the application: directories, the manifest, signatures
-    target_builder.function_definition(builder, statements, TARGET, "h_jar_skip", shorthands.str, shorthands.bool)
+    # host_jar_skip(name): whether a jar entry is left out of the application: directories, the manifest, signatures
+    target_builder.function_definition(builder, statements, TARGET, "host_jar_skip", shorthands.str, shorthands.bool)
     name_bytes = builder.use("__nb")
     target_builder.function_implementation(
         builder,
         statements,
-        "h_jar_skip",
+        "host_jar_skip",
         builder.module_builder.labeled(
             "__js",
             builder.sequence(
@@ -1581,7 +1581,7 @@ def jar_views(builder, statements):
                             entry(
                                 "parameters",
                                 aspect_call(
-                                    builder, xx(builder), builder.field(found, "m", "ty"), "vfn_m", "parameters"
+                                    builder, xx(builder), builder.field(found, "member", "ty"), "vfn_m", "parameters"
                                 ),
                             ),
                         ),
@@ -1639,10 +1639,10 @@ def jar_views(builder, statements):
                             builder,
                             "vstatic",
                             entry("owner", name_(constructors_view)),
-                            entry("name", builder.field(found, "m", "name")),
-                            entry("ty", builder.field(found, "m", "ty")),
-                            entry("is_field", builder.field(found, "m", "is_field")),
-                            entry("is_iface", builder.field(found, "m", "is_iface")),
+                            entry("name", builder.field(found, "member", "name")),
+                            entry("ty", builder.field(found, "member", "ty")),
+                            entry("is_field", builder.field(found, "member", "is_field")),
+                            entry("is_iface", builder.field(found, "member", "is_iface")),
                             entry(
                                 "unit",
                                 builder.option_some(
@@ -1711,7 +1711,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
                         builder.let("__entry", builder.field(builder.use("__je"), "key")),
                         builder.let("__ent", builder.field(builder.use("__je"), "value")),
                         builder.if_only(
-                            builder.not_(host_call(builder, "h_jar_skip", zip_entry)),
+                            builder.not_(host_call(builder, "host_jar_skip", zip_entry)),
                             builder.if_else(
                                 builder.call_method(names, "has", zip_entry),
                                 out(

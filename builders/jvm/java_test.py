@@ -54,7 +54,7 @@ def module(builder):
                     builder.record(
                         entry("name", builder.string(name)),
                         entry("parameters", builder.tuple(*parameters)),
-                        entry("ty", type_),
+                        entry("type", type_),
                     ),
                 ),
             ),
@@ -112,7 +112,7 @@ def module(builder):
             builder.call(java_field("exception_declare"), builder.record(entry("name", builder.string("MyErr")))),
         ),
         builder.call(
-            java_field("exception_impl"),
+            java_field("exception_implementation"),
             builder.record(
                 entry("exc", builder.use("err_t")), entry("fields", builder.record(entry("code", java_field("int"))))
             ),
