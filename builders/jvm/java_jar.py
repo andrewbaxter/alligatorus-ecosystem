@@ -206,7 +206,7 @@ def _imported(builder, flags):
 
 
 def _string_bytes(builder, text):
-    """The UTF-8 bytes of the string `s` as a `list(byte)`."""
+    """The UTF-8 bytes of the string `text` as a `list(byte)`."""
     return builder.call(
         builder.eval_builtin("bytes_to_list"), builder.call(builder.module_builder.eval_str_utf8(), text)
     )

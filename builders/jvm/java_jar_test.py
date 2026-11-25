@@ -65,21 +65,21 @@ def module(builder, kind):
     def jar_value():
         return builder.lower(
             builder.sequence(
-                builder.let("jh", builder.import_local("jh", java.FILE)),
+                builder.let("java", builder.import_local("java", java.FILE)),
                 builder.return_(
                     builder.module_builder.try_catch_finally(
                         builder.call(
-                            builder.field(builder.use("jh"), "jar"),
+                            builder.field(builder.use("java"), "jar"),
                             builder.record(entry("bytes", hex_bytes(builder, JAR.read_bytes()))),
                         ),
                         (
                             "__jar_error",
-                            builder.field(builder.use("jh"), "jar_error"),
+                            builder.field(builder.use("java"), "jar_error"),
                             builder.module_builder.panic(
                                 builder.concatenate(
                                     builder.string("jar: "),
                                     builder.call(
-                                        builder.field(builder.use("jh"), "jar_error_text"), builder.use("__jar_error")
+                                        builder.field(builder.use("java"), "jar_error_text"), builder.use("__jar_error")
                                     ),
                                 )
                             ),
@@ -95,7 +95,7 @@ def module(builder, kind):
 
     top = [
         builder.let("java", builder.import_local("java", java.FILE)),
-        builder.let("m", builder.call(java_field("new"), builder.tuple())),
+        builder.let("java_module", builder.call(java_field("new"), builder.tuple())),
         builder.let(
             "print_stream_type",
             builder.call(
@@ -224,9 +224,9 @@ def module(builder, kind):
             builder.module_builder.try_catch_finally(
                 builder.call_method(base, "fail", int_of(1)),
                 (
-                    "ex",
+                    "exception",
                     builder.lower(builder.use("fix_exception_type")),
-                    println(builder.field(builder.use("ex"), "code")),
+                    println(builder.field(builder.use("exception"), "code")),
                 ),
                 None,
             ),
@@ -273,12 +273,12 @@ def module(builder, kind):
         ]
     top.append(
         target_builder.module_must(
-            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body)))
+            builder, builder.call_method(builder.use("java_module"), "run", builder.stage(builder.sequence(*body)))
         )
     )
     top.append(
         builder.return_(
-            target_builder.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))
+            target_builder.module_must(builder, builder.call_method(builder.use("java_module"), "app", builder.tuple()))
         )
     )
     return top
