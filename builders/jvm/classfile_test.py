@@ -133,8 +133,8 @@ QUAL = "jvm_classfile_test"
 
 
 def module(builder):
-    class_file_field = lambda *fs: builder.field(builder.use("cf"), *fs)  # noqa: E731
-    inarybay_dynamic_field = lambda *fs: builder.field(builder.use("ibd"), *fs)  # noqa: E731
+    class_file_field = lambda *fs: builder.field(builder.use("class_file"), *fs)  # noqa: E731
+    inarybay_dynamic_field = lambda *fs: builder.field(builder.use("inarybay_dynamic"), *fs)  # noqa: E731
 
     def log(*parts):
         return builder.call(builder.module_builder.log(), builder.concatenate(*parts) if len(parts) > 1 else parts[0])
@@ -169,15 +169,15 @@ def module(builder):
     for name in CLASSES:
         checks.append(builder.sequence(*_class_checks(builder, name, class_file_field, log, read, write, utf8, same)))
     body = [
-        builder.let("cf", builder.import_local("cf", classfile.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("class_file", builder.import_local("class_file", classfile.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     hex_function(builder, body)
     body.append(
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (
-                "__err",
+                "__error",
                 inarybay_dynamic_field("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
@@ -271,7 +271,7 @@ def _class_name(builder, pool, index):
     """The name index of the `Class` entry at `index`."""
     return builder.module_builder.match_of(
         builder.call(
-            builder.field(builder.use("cf"), "attr", "entry_at"),
+            builder.field(builder.use("class_file"), "attr", "entry_at"),
             builder.tuple(pool, builder.call_method(index, "wrap", builder.module_builder.types_int())),
         ),
         builder.string("__c"),

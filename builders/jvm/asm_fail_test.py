@@ -15,7 +15,7 @@ NOPS = 70000
 
 def module(builder, kind):
     string_type = builder.module_builder.types_string()
-    assembler = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
+    assembler = lambda *fs: builder.field(builder.use("assembler"), *fs)  # noqa: E731
     opcode = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
 
     def method_call(name, argument):
@@ -100,9 +100,9 @@ def module(builder, kind):
         builder.return_(builder.field(builder.call_method(builder.use("c"), "bytes", builder.tuple()), "len")),
     ]
     block = [
-        builder.let("asm", builder.import_local("asm", asm.FILE)),
-        builder.let("ops", builder.field(builder.use("asm"), "ops")),
-        builder.let("access", builder.field(builder.use("asm"), "access")),
+        builder.let("assembler", builder.import_local("assembler", asm.FILE)),
+        builder.let("ops", builder.field(builder.use("assembler"), "ops")),
+        builder.let("access", builder.field(builder.use("assembler"), "access")),
         builder.return_(
             builder.module_builder.try_catch_finally(
                 builder.sequence(*body),

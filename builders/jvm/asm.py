@@ -123,7 +123,7 @@ POOL_FUNCTIONS = [
     "p_double",
     "p_nat",
     "p_field_ref",
-    "p_method_ref",
+    "p_method_reference",
     "p_handle",
     "p_indy",
     "p_const",
@@ -224,14 +224,14 @@ class A:
 
     def class_file(self, *path):
         """A member of the class file library, lowered into a body."""
-        return self.builder.lower(self.builder.field(self.builder.use("cf"), *path))
+        return self.builder.lower(self.builder.field(self.builder.use("class_file"), *path))
 
     def class_file_type(self, name):
         return self.class_file("types", name)
 
     def class_file_signature_type(self, name):
         """A type of the class file library in a signature (module level: not lowered)."""
-        return self.builder.field(self.builder.use("cf"), "types", name)
+        return self.builder.field(self.builder.use("class_file"), "types", name)
 
     def construct(self, union, variant, payload):
         return self.builder.call(self.class_file("constructors", union + "_" + variant), payload)
@@ -420,7 +420,7 @@ def records(builder, library, shorthands, top):
     library.implement(
         top,
         "pstate",
-        entry("entries", builder.list_type(builder.field(builder.use("cf"), "types", "CpEntry"))),
+        entry("entries", builder.list_type(builder.field(builder.use("class_file"), "types", "CpEntry"))),
         entry("keys", builder.map_type(shorthands.str, shorthands.int_box)),
         entry("slots", shorthands.int_list),
     )
@@ -702,7 +702,7 @@ def pool_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "p_method_ref",
+        "p_method_reference",
         builder.tuple(pool_state_type, shorthands.str, shorthands.str, shorthands.str, shorthands.bool),
         shorthands.int,
         builder.sequence(
@@ -788,7 +788,7 @@ def pool_functions(builder, library, shorthands, top):
                                                 handle_field("desc"),
                                             ),
                                             call(
-                                                "p_method_ref",
+                                                "p_method_reference",
                                                 handle_field("owner"),
                                                 handle_field("name"),
                                                 handle_field("desc"),
@@ -2641,7 +2641,7 @@ def layout_functions(builder, library, shorthands, top):
                                 builder.sequence(
                                     u1(shorthands.n(OP["tableswitch"])),
                                     library.for_range(
-                                        "__tuple_parts",
+                                        "__tableswitch_padding",
                                         "__z",
                                         shorthands.padding(shorthands.add(offset, shorthands.n(1))),
                                         u1(shorthands.n(0)),
@@ -2661,7 +2661,7 @@ def layout_functions(builder, library, shorthands, top):
                                 builder.sequence(
                                     u1(shorthands.n(OP["lookupswitch"])),
                                     library.for_range(
-                                        "__lpd",
+                                        "__lookupswitch_padding",
                                         "__z",
                                         shorthands.padding(shorthands.add(offset, shorthands.n(1))),
                                         u1(shorthands.n(0)),
@@ -3225,7 +3225,8 @@ def _attribute(builder, library, shorthands, name, body_value):
                         builder.concatenate(
                             builder.string("attribute " + name + ": "),
                             builder.call(
-                                builder.lower(builder.field(builder.use("ibd"), "error", "text")), builder.use("__ae")
+                                builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "text")),
+                                builder.use("__ae"),
                             ),
                         ),
                     ),
@@ -3253,7 +3254,7 @@ def method_object(builder, library, shorthands, top):
         entry("bsms", builder.list_type(library.record_type("bsm_entry"))),
         entry("bsm_keys", builder.map_type(shorthands.str, shorthands.int_box)),
     )
-    top.append(builder.let("ob_method", builder.define_object(builder.use("d"), QUALIFIER + ".method")))
+    top.append(builder.let("ob_method", builder.define_object(builder.use("definer"), QUALIFIER + ".method")))
     top.append(builder.object_implementation(builder.use("ob_method"), inner_type))
 
     def method(name, argument_type, return_type, body_, exception=None):
@@ -3998,7 +3999,7 @@ def class_object(builder, library, shorthands, top):
         entry("source", builder.list_type(shorthands.str)),
         entry("permitted", builder.list_type(shorthands.str)),
     )
-    top.append(builder.let("ob_cls", builder.define_object(builder.use("d"), QUALIFIER + ".class")))
+    top.append(builder.let("ob_cls", builder.define_object(builder.use("definer"), QUALIFIER + ".class")))
     top.append(builder.object_implementation(builder.use("ob_cls"), inner_type))
 
     def method(name, argument_type, return_type, body_, exception=None):
@@ -4366,12 +4367,12 @@ def class_object(builder, library, shorthands, top):
                         ),
                     ),
                     (
-                        "__ce",
+                        "__error",
                         shorthands.class_file("error_type"),
                         fail(
                             builder.string("class file codec: "),
                             builder.call(
-                                builder.lower(builder.field(builder.use("ibd"), "error", "text")),
+                                builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "text")),
                                 builder.use("__error"),
                             ),
                         ),
@@ -4459,9 +4460,9 @@ def top_functions(builder, library, shorthands, top):
 
 def module(builder):
     top = [
-        builder.let("cf", builder.import_local("cf", classfile.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("class_file", builder.import_local("class_file", classfile.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     library = Library(builder, QUALIFIER, "jvm_asm")
@@ -4477,7 +4478,7 @@ def module(builder):
     method_object(builder, library, shorthands, top)
     class_object(builder, library, shorthands, top)
     top_functions(builder, library, shorthands, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     constants = ["c_int", "c_long", "c_float", "c_double", "c_string", "c_class", "c_mtype", "c_handle"]
     argument_types = [
         "class_args",

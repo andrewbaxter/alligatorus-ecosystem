@@ -25,7 +25,7 @@ CLASSES = ["Base", "Pt2", "Pt3", "Main"]
 def module(builder):
     int_type = builder.module_builder.types_int()
     string_type = builder.module_builder.types_string()
-    assembler = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
+    assembler = lambda *fs: builder.field(builder.use("assembler"), *fs)  # noqa: E731
     opcode = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
 
     def access(*names):
@@ -320,12 +320,12 @@ def module(builder):
             "sw",
             "(I)I",
             access("public", "static"),
-            *labels("d", "c1", "c2", "c3"),
+            *labels("definer", "c1", "c2", "c3"),
             local("iload", 0),
             method_call(
                 "tableswitch",
                 builder.record(
-                    entry("default", builder.use("d")),
+                    entry("default", builder.use("definer")),
                     entry("low", builder.int_of(1)),
                     entry("high", builder.int_of(3)),
                     entry(
@@ -335,7 +335,7 @@ def module(builder):
             ),
             *[
                 builder.sequence(mark(n), push(v), opcode_instruction("ireturn"))
-                for n, v in [("c1", 10), ("c2", 20), ("c3", 30), ("d", -1)]
+                for n, v in [("c1", 10), ("c2", 20), ("c3", 30), ("definer", -1)]
             ],
         ),
         # sw2(x): 1 -> 1, 1000 -> 2, 1000000 -> 3, else 0 (lookupswitch)
@@ -343,12 +343,12 @@ def module(builder):
             "sw2",
             "(I)I",
             access("public", "static"),
-            *labels("d", "c1", "c2", "c3"),
+            *labels("definer", "c1", "c2", "c3"),
             local("iload", 0),
             method_call(
                 "lookupswitch",
                 builder.record(
-                    entry("default", builder.use("d")),
+                    entry("default", builder.use("definer")),
                     entry(
                         "matches",
                         builder.list_new(int_type, builder.int_of(1), builder.int_of(1000), builder.int_of(1000000)),
@@ -360,7 +360,7 @@ def module(builder):
             ),
             *[
                 builder.sequence(mark(n), push(v), opcode_instruction("ireturn"))
-                for n, v in [("c1", 1), ("c2", 2), ("c3", 3), ("d", 0)]
+                for n, v in [("c1", 1), ("c2", 2), ("c3", 3), ("definer", 0)]
             ],
         ),
         # safe(a, b): a / b, or -1 on ArithmeticException
@@ -835,13 +835,13 @@ def module(builder):
         ),
     )
     block = [
-        builder.let("asm", builder.import_local("asm", asm.FILE)),
+        builder.let("assembler", builder.import_local("assembler", asm.FILE)),
         builder.let("jar", builder.import_local("jar", jar.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
-        builder.let("ops", builder.field(builder.use("asm"), "ops")),
-        builder.let("access", builder.field(builder.use("asm"), "access")),
-        builder.let("handle_kinds", builder.field(builder.use("asm"), "handle_kinds")),
-        builder.let("array_types", builder.field(builder.use("asm"), "array_types")),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.let("ops", builder.field(builder.use("assembler"), "ops")),
+        builder.let("access", builder.field(builder.use("assembler"), "access")),
+        builder.let("handle_kinds", builder.field(builder.use("assembler"), "handle_kinds")),
+        builder.let("array_types", builder.field(builder.use("assembler"), "array_types")),
         builder.let(
             "entries",
             builder.module_builder.try_catch_finally(
@@ -863,11 +863,13 @@ def module(builder):
                 app,
                 (
                     "jerr",
-                    builder.field(builder.use("ibd"), "error", "type"),
+                    builder.field(builder.use("inarybay_dynamic"), "error", "type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("jar error: "),
-                            builder.call(builder.field(builder.use("ibd"), "error", "text"), builder.use("jerr")),
+                            builder.call(
+                                builder.field(builder.use("inarybay_dynamic"), "error", "text"), builder.use("jerr")
+                            ),
                         )
                     ),
                 ),

@@ -144,7 +144,7 @@ def _functions(builder, top, library, mirror):
         builder.module_builder.builtin("types", "uint"),
     )
     bytes_type = library.ubytes_type()
-    type_of = lambda name: builder.call_method(builder.use("g"), "type", mirror.handle(name))  # noqa: E731
+    type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
     # text as bytes (archive names and the manifest are ASCII; UTF-8 for anything else is what zip readers assume)
     set_function(
         builder,
@@ -242,7 +242,7 @@ def _functions(builder, top, library, mirror):
                     entry(
                         "crc",
                         builder.call(
-                            builder.lower(builder.field(builder.use("crc"), "crc32")), library.argument_element(1)
+                            builder.lower(builder.field(builder.use("crc32"), "crc32")), library.argument_element(1)
                         ),
                     ),
                     entry("csize", builder.field(library.argument_element(1), "len")),
@@ -422,12 +422,12 @@ def _functions(builder, top, library, mirror):
             ),
             builder.return_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("ibd"), "write")),
+                    builder.lower(builder.field(builder.use("inarybay_dynamic"), "write")),
                     builder.tuple(builder.lower(builder.use("codec")), builder.string("jar"), builder.use("__zip")),
                 )
             ),
         ),
-        builder.field(builder.use("ibd"), "error", "type"),
+        builder.field(builder.use("inarybay_dynamic"), "error", "type"),
     )
     library.define_function(
         top,
@@ -443,7 +443,7 @@ def _functions(builder, top, library, mirror):
             ),
             builder.return_(builder.use("__out")),
         ),
-        builder.field(builder.use("ibd"), "error", "type"),
+        builder.field(builder.use("inarybay_dynamic"), "error", "type"),
     )
     library.define_function(
         top,
@@ -472,32 +472,36 @@ def _functions(builder, top, library, mirror):
                 ),
             ),
         ),
-        builder.field(builder.use("ibd"), "error", "type"),
+        builder.field(builder.use("inarybay_dynamic"), "error", "type"),
     )
 
 
 def module(builder):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
-        builder.let("crc", builder.import_local("crc", crc32.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.let("crc32", builder.import_local("crc32", crc32.FILE)),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     library = Library(builder, QUALIFIER, "jvm_jar")
     mirror = Mirror(builder, "zip", big=False)
     head, schemas = inarybay_mirror.run_multi(mirror, [("jar", zip_schema)])
     top += head
-    top.append(builder.let("g", builder.call(builder.field(builder.use("tmd"), "build"), builder.use("zip_m"))))
+    top.append(
+        builder.let(
+            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("zip_m"))
+        )
+    )
     top += schemas["jar"]
     top.append(
         builder.let(
             "codec",
             builder.call(
-                builder.field(builder.use("ibd"), "build"),
-                builder.record(entry("schema", builder.use("zip_jar_s")), entry("graph", builder.use("g"))),
+                builder.field(builder.use("inarybay_dynamic"), "build"),
+                builder.record(entry("schema", builder.use("zip_jar_s")), entry("graph", builder.use("graph"))),
             ),
         )
     )
@@ -521,13 +525,13 @@ def module(builder):
         entry("entries", builder.list_type(library.record_type("entry"))),
     )
     _functions(builder, top, library, mirror)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
                 entry("entry_type", library.record_type("entry")),
                 entry("args_type", library.record_type("jar_args")),
-                entry("crc32", builder.field(builder.use("crc"), "crc32")),
+                entry("crc32", builder.field(builder.use("crc32"), "crc32")),
                 *[
                     entry(name, builder.use(name))
                     for name in [

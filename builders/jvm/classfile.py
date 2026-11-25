@@ -550,9 +550,9 @@ def functions(builder, mirror):
     ubyte, ushort = library.ubyte_type(), builder.module_builder.builtin("types", "ushort")
     ubyte_constant = lambda value: integer_constant(builder, value, library.ubyte_type)  # noqa: E731
     int_type = library.int_type()
-    reader_type = builder.field(builder.use("ibd"), "reader", "type")
-    writer_type = builder.field(builder.use("ibd"), "writer", "type")
-    entry_type = builder.call_method(builder.use("g"), "type", mirror.handle("CpEntry"))
+    reader_type = builder.field(builder.use("inarybay_dynamic"), "reader", "type")
+    writer_type = builder.field(builder.use("inarybay_dynamic"), "writer", "type")
+    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("CpEntry"))
     entries_type = builder.list_type(entry_type)
     argument = lambda *fs: builder.field(builder.use("arg"), *fs)  # noqa: E731
     pool_entry_reader = builder.lower(
@@ -620,7 +620,7 @@ def functions(builder, mirror):
         ubyte,
         body(
             builder,
-            builder.let("__pad", padding_of(builder.call_method_no_argument(argument("reader"), "pos"))),
+            builder.let("__pad", padding_of(builder.call_method_no_argument(argument("reader"), "position"))),
             builder.match_of(
                 builder.call_method(argument("reader"), "read", builder.use("__pad")),
                 "__got",
@@ -1110,7 +1110,7 @@ def _modified_utf8(builder, out, library):
 
 def _pool_functions(builder, out, library, mirror):
     """`utf8_at((pool, index))` and `attr_name_index((pool, name))`."""
-    entry_type = builder.call_method(builder.use("g"), "type", mirror.handle("CpEntry"))
+    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("CpEntry"))
     entries_type = builder.list_type(entry_type)
     int_type, ushort = library.int_type(), builder.module_builder.builtin("types", "ushort")
     # the entry at a slot index: a Long or Double takes two slots
@@ -1222,7 +1222,7 @@ def _pool_functions(builder, out, library, mirror):
 
 def _attribute_functions(builder, out, library, mirror):
     """`attr_decode((pool, attribute))` -> AttrBody and `attr_encode((pool, body))` -> Attribute, over the codec."""
-    type_of = lambda name: builder.call_method(builder.use("g"), "type", mirror.handle(name))  # noqa: E731
+    type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
     pool_type = builder.list_type(type_of("CpEntry"))
     attribute_type = type_of("Attribute")
     body_type = library.union_type("attr_body")
@@ -1230,18 +1230,18 @@ def _attribute_functions(builder, out, library, mirror):
 
     def read(prefix, bytes_):
         return builder.call(
-            builder.lower(builder.field(builder.use("ibd"), "read")),
+            builder.lower(builder.field(builder.use("inarybay_dynamic"), "read")),
             builder.tuple(codec, builder.string(prefix), bytes_),
         )
 
     def write(prefix, value):
         return builder.call(
-            builder.lower(builder.field(builder.use("ibd"), "write")),
+            builder.lower(builder.field(builder.use("inarybay_dynamic"), "write")),
             builder.tuple(codec, builder.string(prefix), value),
         )
 
     info = builder.field(library.argument_element(1), "info")
-    error_type = builder.field(builder.use("ibd"), "error", "type")
+    error_type = builder.field(builder.use("inarybay_dynamic"), "error", "type")
     decoded = library.union_value(
         "attr_body",
         "Other",
@@ -1328,19 +1328,19 @@ def _attribute_functions(builder, out, library, mirror):
 def _codec_functions(builder, out, library, mirror):
     """`read_class(bytes)` -> ClassFile, `write_class(class_file)` -> bytes, `read_insns(bytes)` -> list(Insn),
     `write_insns(insns)` -> bytes; each throws the codec's error type."""
-    type_of = lambda name: builder.call_method(builder.use("g"), "type", mirror.handle(name))  # noqa: E731
-    error_type = builder.field(builder.use("ibd"), "error", "type")
+    type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
+    error_type = builder.field(builder.use("inarybay_dynamic"), "error", "type")
     codec = builder.lower(builder.use("codec"))
 
     def read(prefix):
         return builder.call(
-            builder.lower(builder.field(builder.use("ibd"), "read")),
+            builder.lower(builder.field(builder.use("inarybay_dynamic"), "read")),
             builder.tuple(codec, builder.string(prefix), builder.use("arg")),
         )
 
     def write(prefix):
         return builder.call(
-            builder.lower(builder.field(builder.use("ibd"), "write")),
+            builder.lower(builder.field(builder.use("inarybay_dynamic"), "write")),
             builder.tuple(codec, builder.string(prefix), builder.use("arg")),
         )
 
@@ -1369,11 +1369,11 @@ ATTRIBUTE_BODY_FUNCTIONS = ["entry_at", "utf8_at", "attr_name_index", "attr_deco
 
 def module(builder):
     top = [
-        builder.let("tm", builder.import_local("tm", themodel.FILE)),
-        builder.let("tmd", builder.import_local("tmd", themodel_dynamic.FILE)),
-        builder.let("ib", builder.import_local("ib", inarybay.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     library = Library(builder, QUALIFIER, "jvm_classfile")
@@ -1386,17 +1386,21 @@ def module(builder):
         "frame_has_stack",
         "frame_tag_check",
     ]
-    mirror = Mirror(builder, "cf", {name: builder.use("fn_" + name) for name in function_names}, big=True)
+    mirror = Mirror(builder, "cf", {name: builder.use("function_" + name) for name in function_names}, big=True)
     head, schemas = inarybay_mirror.run_multi(mirror, [("cp", constant_pool_entry), ("file", file_schema)])
     top += head
-    top.append(builder.let("g", builder.call(builder.field(builder.use("tmd"), "build"), builder.use("cf_m"))))
+    top.append(
+        builder.let(
+            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("cf_model"))
+        )
+    )
     top += schemas["cp"]
     top.append(
         builder.let(
             "cp_codec",
             builder.call(
-                builder.field(builder.use("ibd"), "build"),
-                builder.record(entry("schema", builder.use("cf_cp_s")), entry("graph", builder.use("g"))),
+                builder.field(builder.use("inarybay_dynamic"), "build"),
+                builder.record(entry("schema", builder.use("cf_cp_s")), entry("graph", builder.use("graph"))),
             ),
         )
     )
@@ -1404,28 +1408,28 @@ def module(builder):
     functions_ = functions(builder, mirror)
     top += functions_.statements
     _modified_utf8(builder, top, library)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top += schemas["file"]
     top.append(
         builder.let(
             "codec",
             builder.call(
-                builder.field(builder.use("ibd"), "build"),
-                builder.record(entry("schema", builder.use("cf_file_s")), entry("graph", builder.use("g"))),
+                builder.field(builder.use("inarybay_dynamic"), "build"),
+                builder.record(entry("schema", builder.use("cf_file_s")), entry("graph", builder.use("graph"))),
             ),
         )
     )
     # the attribute body union and the functions over the codec: a second set
-    top.append(builder.let("d2", builder.define()))
+    top.append(builder.let("second_definer", builder.define()))
     # Lib binds `d`: the second set is `d` to these statements, made in a block of their own
-    block = [builder.let("d", builder.use("d2"))]
+    block = [builder.let("definer", builder.use("second_definer"))]
     library.union(block, "attr_body")
     for name in ATTRIBUTES:
         library.record(block, "body_" + name)
         library.implement(
             block,
             "body_" + name,
-            entry("v", builder.call_method(builder.use("g"), "type", mirror.handle(ATTRIBUTE_TYPES[name]))),
+            entry("v", builder.call_method(builder.use("graph"), "type", mirror.handle(ATTRIBUTE_TYPES[name]))),
         )
         library.variant(block, "attr_body", name, "body_" + name)
     library.record(block, "body_Other")
@@ -1439,26 +1443,29 @@ def module(builder):
     _pool_functions(builder, block, library, mirror)
     _attribute_functions(builder, block, library, mirror)
     _codec_functions(builder, block, library, mirror)
-    block.append(builder.finish(builder.use("d")))
+    block.append(builder.finish(builder.use("definer")))
     block.append(
         builder.return_(
             builder.record(
                 entry("attr_body_t", library.union_type("attr_body")),
-                *[entry("body_" + name, builder.use("body_" + name + "_r")) for name in ATTRIBUTES + ["Other"]],
-                *[entry("attr_bodyv_" + name, builder.use("attr_bodyv_" + name)) for name in ATTRIBUTES + ["Other"]],
+                *[entry("body_" + name, builder.use("body_" + name + "_record")) for name in ATTRIBUTES + ["Other"]],
+                *[
+                    entry("attr_body_variant_" + name, builder.use("attr_body_variant_" + name))
+                    for name in ATTRIBUTES + ["Other"]
+                ],
                 *[entry(name, builder.use(name)) for name in ATTRIBUTE_BODY_FUNCTIONS + CODEC_FUNCTIONS],
             )
         )
     )
-    top.append(builder.let("k2", builder.sequence(*block)))
+    top.append(builder.let("attribute_module", builder.sequence(*block)))
     types = [
-        entry(name, builder.call_method(builder.use("g"), "type", mirror.handle(name)))
+        entry(name, builder.call_method(builder.use("graph"), "type", mirror.handle(name)))
         for name in list(mirror.records) + list(mirror.unions)
     ]
     constructors = [
         entry(
             f"{union}_{variant_name}",
-            builder.call_method(builder.use("g"), "ctor", builder.use(f"cf_v_{union}_{variant_name}")),
+            builder.call_method(builder.use("graph"), "constructor", builder.use(f"cf_variant_{union}_{variant_name}")),
         )
         for union, variants in mirror.unions.items()
         for variant_name, _ in variants
@@ -1468,16 +1475,19 @@ def module(builder):
             builder.record(
                 entry("types", builder.record(*types)),
                 entry("constructors", builder.record(*constructors)),
-                entry("error_type", builder.field(builder.use("ibd"), "error", "type")),
+                entry("error_type", builder.field(builder.use("inarybay_dynamic"), "error", "type")),
                 entry("attr_names", builder.string_list(*[builder.string(name) for name in ATTRIBUTES])),
                 entry("mutf8_encode", builder.use("mutf8_encode")),
                 entry("mutf8_decode", builder.use("mutf8_decode")),
-                *[entry(name, builder.field(builder.use("k2"), name)) for name in CODEC_FUNCTIONS],
+                *[entry(name, builder.field(builder.use("attribute_module"), name)) for name in CODEC_FUNCTIONS],
                 entry(
                     "attr",
                     builder.record(
-                        entry("body_type", builder.field(builder.use("k2"), "attr_body_t")),
-                        *[entry(name, builder.field(builder.use("k2"), name)) for name in ATTRIBUTE_BODY_FUNCTIONS],
+                        entry("body_type", builder.field(builder.use("attribute_module"), "attr_body_t")),
+                        *[
+                            entry(name, builder.field(builder.use("attribute_module"), name))
+                            for name in ATTRIBUTE_BODY_FUNCTIONS
+                        ],
                         entry(
                             "bodies",
                             builder.record(
@@ -1485,8 +1495,16 @@ def module(builder):
                                     entry(
                                         name,
                                         builder.record(
-                                            entry("type", builder.field(builder.use("k2"), "body_" + name, "type")),
-                                            entry("variant", builder.field(builder.use("k2"), "attr_bodyv_" + name)),
+                                            entry(
+                                                "type",
+                                                builder.field(builder.use("attribute_module"), "body_" + name, "type"),
+                                            ),
+                                            entry(
+                                                "variant",
+                                                builder.field(
+                                                    builder.use("attribute_module"), "attr_body_variant_" + name
+                                                ),
+                                            ),
                                         ),
                                     )
                                     for name in ATTRIBUTES + ["Other"]
