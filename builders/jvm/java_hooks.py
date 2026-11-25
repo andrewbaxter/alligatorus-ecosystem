@@ -67,16 +67,16 @@ def _exit_local(builder, key, type_, module=None):
     )
 
 
-def _arm_statements(builder, shorthands, cv_var, fail):
+def _arm_statements(builder, shorthands, code_value_name, fail):
     """Appends an arm's code to `bo` and, for a valued arm, the store of its value into the result local (allocated
     by the first valued arm, typed by it): `tm.arm_stmts`."""
     return target_builder.arm_stmts(
         builder,
-        cv_var,
+        code_value_name,
         fail,
         lambda code_value: is_java(builder, xx(builder), code_value),
         lambda type_: value_type(builder, xx(builder), type_),
-        lambda bv: [
+        lambda binding_value: [
             builder.if_only(
                 builder.module_builder.operator_lt(builder.field(builder.use("st"), "res"), builder.int_of(0)),
                 builder.module_builder.set(
@@ -84,7 +84,7 @@ def _arm_statements(builder, shorthands, cv_var, fail):
                     fresh_local(builder, builder.use("mod"), builder.field(builder.use("st"), "ty", "value")),
                 ),
             ),
-            load(builder, builder.use("bo"), bv),
+            load(builder, builder.use("bo"), binding_value),
             store_into(
                 builder,
                 builder.use("bo"),
@@ -95,14 +95,14 @@ def _arm_statements(builder, shorthands, cv_var, fail):
     )
 
 
-def _arms_layout(builder, shorthands, *pre, cast_conditions):
+def _arms_layout(builder, shorthands, *prefix, cast_conditions):
     """A structured `if`/`match` over `arms` (`{condition, body}`) and `els`: each condition's code, its load and a
     jump over the arm when false; a valued arm stores into the result local and jumps to the end."""
     return body(
         builder,
         builder.let("mod", current_module(builder)),
         builder.let("out", instructions_new(builder)),
-        *pre,
+        *prefix,
         target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
         builder.let("end", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
         target_builder.gather_let(builder, "__arc"),
@@ -193,7 +193,7 @@ def _arms_layout(builder, shorthands, *pre, cast_conditions):
                     builder,
                     code_of(builder, builder.use("out")),
                     builder.field(builder.use("st"), "ty", "value"),
-                    shorthands.src("local", index=builder.field(builder.use("st"), "res")),
+                    shorthands.operand("local", index=builder.field(builder.use("st"), "res")),
                 ),
             )
         ),
@@ -203,20 +203,24 @@ def _arms_layout(builder, shorthands, *pre, cast_conditions):
 def if_hook(builder, shorthands):
     return target_builder.if_arms(
         builder,
-        lambda builder, *pre, cast_conditions: _arms_layout(builder, shorthands, *pre, cast_conditions=cast_conditions),
+        lambda builder, *prefix, cast_conditions: _arms_layout(
+            builder, shorthands, *prefix, cast_conditions=cast_conditions
+        ),
     )
 
 
 def match_hook(builder, shorthands):
     return target_builder.match_arms(
         builder,
-        lambda builder, *pre, cast_conditions: _arms_layout(builder, shorthands, *pre, cast_conditions=cast_conditions),
+        lambda builder, *prefix, cast_conditions: _arms_layout(
+            builder, shorthands, *prefix, cast_conditions=cast_conditions
+        ),
         "java",
     )
 
 
 def exception_hooks(builder, shorthands):
-    opt_code_t = builder.call(builder.module_builder.types_option(), code_type(builder))
+    option_code_type = builder.call(builder.module_builder.types_option(), code_type(builder))
     return [
         entry(
             "jump",
@@ -248,7 +252,7 @@ def exception_hooks(builder, shorthands):
                 target_builder.push(
                     builder,
                     builder.use("out"),
-                    shorthands.insn(
+                    shorthands.symbolic_instruction(
                         "guard",
                         start=builder.use("s"),
                         end=builder.use("en"),
@@ -278,7 +282,7 @@ def exception_hooks(builder, shorthands):
                         builder,
                         code_none(builder, loc(builder)),
                         argument(builder, "callee_exc"),
-                        shorthands.src("local", index=builder.use("xl")),
+                        shorthands.operand("local", index=builder.use("xl")),
                         True,
                     ),
                 ),
@@ -290,12 +294,14 @@ def exception_hooks(builder, shorthands):
                         ),
                         "__r",
                         builder.use("__r"),
-                        return_method(builder, builder.eresult_errors(opt_code_t, builder.use("__r"))),
+                        return_method(builder, builder.eresult_errors(option_code_type, builder.use("__r"))),
                     ),
                 ),
                 builder.if_only(
                     builder.not_(is_target_code(builder, code_value_code(builder, builder.use("v")))),
-                    return_method(builder, builder.eresult_ok(opt_code_t, builder.option_none(code_type(builder)))),
+                    return_method(
+                        builder, builder.eresult_ok(option_code_type, builder.option_none(code_type(builder)))
+                    ),
                 ),
                 builder.call_method(
                     builder.use("mod"),
@@ -317,7 +323,7 @@ def exception_hooks(builder, shorthands):
                 ),
                 builder.return_(
                     builder.eresult_ok(
-                        opt_code_t, builder.option_some(code_type(builder), code_of(builder, builder.use("out")))
+                        option_code_type, builder.option_some(code_type(builder), code_of(builder, builder.use("out")))
                     )
                 ),
             ),
@@ -366,7 +372,7 @@ def exception_hooks(builder, shorthands):
                         target_builder.push(
                             builder,
                             builder.use("out"),
-                            shorthands.insn(
+                            shorthands.symbolic_instruction(
                                 "local",
                                 opcode=load_opcode(builder, builder.use("at")),
                                 index=_exit_local(builder, argument(builder, "key"), builder.use("at")),
@@ -511,7 +517,7 @@ def try_hook(builder, shorthands):
                     builder,
                     code_of(builder, builder.use("bo")),
                     builder.field(builder.use("st"), "ty", "value"),
-                    shorthands.src("local", index=builder.field(builder.use("st"), "res")),
+                    shorthands.operand("local", index=builder.field(builder.use("st"), "res")),
                 ),
             )
         ),
@@ -580,7 +586,7 @@ def target_implementation(builder, statements, shorthands):
                                 builder,
                                 code_of(builder, builder.use("out")),
                                 builder.use("at"),
-                                shorthands.src(
+                                shorthands.operand(
                                     "local", index=_exit_local(builder, argument(builder, "dest"), builder.use("at"))
                                 ),
                             ),
