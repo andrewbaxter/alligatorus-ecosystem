@@ -1,6 +1,6 @@
-"""jvm_asm_test.atz: classes assembled with jvm_asm.atz, run with `java` as the module compiles (the output logged)
-and exported as an executable jar app, which tests/jvm/jvm_asm_test.att runs. The JVM verifies the classes as it
-loads them: the frames, the stack depths and the locals the assembler computed must hold. `Main`'s methods cover a
+"""jvm_assembler_test.atz: classes assembled with jvm_asm.atz, run with `java` as the module compiles (the output
+logged) and exported as an executable jar app, which tests/jvm/jvm_assembler_test.att runs. The JVM verifies the classes
+as it loads them: the frames, the stack depths and the locals the assembler computed must hold. `Main`'s methods cover a
 counted loop (conditional jumps, `iinc`), a `tableswitch` and a `lookupswitch`, an exception handler and nested
 handlers, a jump past 32 KB of code (widened to `goto_w` behind an inverted condition), long and double constants,
 long locals beside int locals across a branch, a string concatenation through `invokedynamic`, a static field, two
@@ -13,7 +13,7 @@ common superclass through `supers`."""
 from ..source_builder import entry
 from ..model import inarybay_dynamic
 from . import asm, jar
-from .test_util import exec_
+from .test_utilities import exec_
 
 MAJOR = 65  # Java 21
 FAR = 17000  # pairs of iconst_0/pop: 34000 bytes, past a 16-bit branch
@@ -383,8 +383,8 @@ def module(builder):
             push(-1),
             opcode_instruction("ireturn"),
         ),
-        # nested(dividend, divisor): dividend / divisor; an ArithmeticException's handler throws null, which the outer handler (covering the
-        # inner one, catching everything) turns into -2
+        # nested(dividend, divisor): dividend / divisor; an ArithmeticException's handler throws null, which the outer
+        # handler (covering the inner one, catching everything) turns into -2
         method(
             "nested",
             "(II)I",
@@ -503,7 +503,8 @@ def module(builder):
             ),
             opcode_instruction("areturn"),
         ),
-        # pick(value, which): new Times2(value) or new Times3(value) into one local, then Base.get() on it (the join is Base)
+        # pick(value, which): new Times2(value) or new Times3(value) into one local, then Base.get() on it (the join is
+        # Base)
         method(
             "pick",
             "(II)I",

@@ -7,7 +7,7 @@ specification says."""
 from ..source_builder import entry
 from ..model import inarybay_dynamic
 from . import jar
-from .test_util import class_bytes, check, exec_
+from .test_utilities import class_bytes, check, exec_
 
 CLASS = "HelloFromAJarWhoseNameMakesTheManifestMainClassLineLongerThanSeventyTwoBytes"
 JAVA = r"""

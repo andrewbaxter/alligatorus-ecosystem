@@ -1,5 +1,5 @@
-"""jvm-asm-fail-<kind>.atz: a class jvm_asm.atz refuses, one module per refusal, each a `build_fail` test
-(tests/jvm/jvm-asm-fail-<kind>.att). `limit`: a method whose code is longer than 65535 bytes, the assembler's
+"""jvm_assembler_fail_<kind>.atz: a class jvm_asm.atz refuses, one module per refusal, each a `build_fail` test
+(tests/jvm/jvm_assembler_fail_<kind>.att). `limit`: a method whose code is longer than 65535 bytes, the assembler's
 captured error (`error_type`) caught and reported; `unmarked`: a jump to a label that is never marked (a panic);
 `dead`: an instruction after a `return` that nothing reaches (a panic)."""
 

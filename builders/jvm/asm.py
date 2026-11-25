@@ -16,19 +16,19 @@ that two object types joining at a control-flow merge get their nearest common s
 A method builder `m` (an abstract or native method gets no Code attribute and must have no instructions):
 - `m.label(())` -> a label (an int); `m.mark(label)` places it at the current position; `m.line(n)` records the
   source line of what follows; `m.throws(name)` adds an Exceptions entry;
-- `m.op(opcode)`: an instruction without operands (`ops.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
+- `m.op(opcode)`: an instruction without operands (`opcodes.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
   `iload`..`astore` (the `wide` form when the index needs it); `m.iinc((index, delta))`; `m.push_int(n)`:
   the shortest of `iconst_*`, `bipush`, `sipush`, `ldc`; `m.push_long(n)`, `m.push_float(bits)`,
   `m.push_double(bits)`, `m.push_string(s)`, `m.push_class(name)` (`ldc`/`ldc_w`/`ldc2_w` of a pool constant);
-  `m.ldc(const)` for any `const` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
-  `c_class(name)`, `c_mtype(desc)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`; kind 9 implies
-  `itf`);
-- `m.field((opcode, owner, name, desc))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
-  `m.invoke((opcode, owner, name, desc, itf))`: `invokevirtual`, `invokespecial`, `invokestatic`,
-  `invokeinterface` (`itf`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
+  `m.ldc(constant)` for any `constant` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
+  `c_class(name)`, `c_method_type(descriptor)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`;
+  kind 9 implies `itf`);
+- `m.field((opcode, owner, name, descriptor))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
+  `m.invoke((opcode, owner, name, descriptor, interface))`: `invokevirtual`, `invokespecial`, `invokestatic`,
+  `invokeinterface` (`interface`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
   args})`: `invokedynamic` with a bootstrap method handle (`c_handle`) and its arguments (`const`s);
   `m.type_op((opcode, name))`: `new`, `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)`
-  (`array_types.<name>`); `m.multianewarray((desc, dims))`;
+  (`array_types.<name>`); `m.multianewarray((descriptor, dimensions))`;
 - `m.jump((opcode, label))`: `goto`, `ifeq`.. `ifnonnull`; `m.tableswitch({default, low, high, targets})`;
   `m.lookupswitch({default, matches, targets})` (matches strictly increasing); `m.try_catch({start, end, handler,
   catch})` (labels, `start` before `end`; `catch` an option of a class name: none catches everything).
@@ -48,7 +48,7 @@ or a `line` after the last instruction, an empty handler range, code no path rea
 or native method, a method without instructions, `jsr`/`ret`, a class version below 50.
 
 A record is copied when passed to a function here, so the mutable state of a frame (its stack's height and depth),
-the stats and the pool's next slot live in lists."""
+the statistics and the pool's next slot live in lists."""
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
@@ -324,7 +324,7 @@ class A:
         return self.builder.field(self.builder.use("inner"), *path)
 
     def statistic_max(self, statistics, index, value):
-        """`stats[index] = max(stats[index], v)` (stats: [max_stack, max_locals])."""
+        """`statistics[index] = max(statistics[index], value)` (statistics: [max_stack, max_locals])."""
         return self.builder.if_only(
             self.gt(value, self.get(statistics, self.n(index))), self.set_at(statistics, self.n(index), value)
         )
@@ -342,7 +342,7 @@ class A:
         return self.set_at(self.builder.field(frame, "height_depth"), self.n(1), value)
 
     def padding(self, position):
-        """The padding to a 4-byte boundary at `pos`."""
+        """The padding to a 4-byte boundary at `position`."""
         return self.remainder(self.sub(self.n(4), self.remainder(position, self.n(4))), self.n(4))
 
 
@@ -540,12 +540,12 @@ def records(builder, library, shorthands, top):
     )
 
 
-# --- the constant pool: functions over `pstate` ---
+# --- the constant pool: functions over `pool_state` ---
 
 
 def pool_functions(builder, library, shorthands, top):
-    """`pstate {entries, keys, slots: [next]}` interns constant pool entries by a canonical key; a `Long` or `Double`
-    takes two slots. `p_<kind>((st, ...))` -> the entry's index."""
+    """`pool_state {entries, keys, slots: [next]}` interns constant pool entries by a canonical key; a `Long` or
+    `Double` takes two slots. `pool_<kind>((state, ...))` -> the entry's index."""
     pool_state_type = library.record_type("pool_state")
     pool_state = shorthands.argument_element(0)
     library.define_function(
@@ -1006,7 +1006,7 @@ def helper_functions(builder, library, shorthands, top):
         return builder.call_method(shorthands.get(bytes_, index), "wrap", shorthands.int)
 
     def semicolon(bytes_, start):
-        """The index of the `;` at or after `i`."""
+        """The index of the `;` at or after `start`."""
         suffix = _unique_suffix()
         return library.block(
             "__semicolon_block_" + suffix,
@@ -1025,7 +1025,7 @@ def helper_functions(builder, library, shorthands, top):
     def name_of(bytes_, start, end):
         return builder.call(shorthands.class_file("mutf8_decode"), library.call("byte_slice", bytes_, start, end))
 
-    # one field type of a descriptor's bytes at `i`: its verification type and the index after it
+    # one field type of a descriptor's bytes at an index: its verification type and the index after it
     library.define_function(
         top,
         "descriptor_type",
@@ -1119,7 +1119,7 @@ def helper_functions(builder, library, shorthands, top):
             )
         ),
     )
-    # a method descriptor's signature, parsed once per descriptor (`sigs` the cache shared by a class's methods)
+    # a method descriptor's signature, parsed once per descriptor (`signatures` the cache shared by a class's methods)
     signatures_type = builder.map_type(shorthands.str, library.record_type("signature"))
     library.define_function(
         top,
@@ -1436,7 +1436,7 @@ def helper_functions(builder, library, shorthands, top):
                 builder.if_else(builder.use("__first_is_array"), library.true(), builder.use("__second_is_array")),
                 return_method(builder, builder.string_constant(OBJECT)),
             ),
-            # the chain of x up to java/lang/Object, then the first of y's chain in it
+            # the chain of the first name up to java/lang/Object, then the first of the second name's chain in it
             builder.let("__chain", builder.list_new(shorthands.str, shorthands.argument_element(0))),
             builder.let("__ancestor", shorthands.argument_element(0)),
             library.while_(
@@ -1553,7 +1553,7 @@ def helper_functions(builder, library, shorthands, top):
             ),
         ),
     )
-    # merges `src` into `dst` (both frames); whether `dst` changed
+    # merges `source` into `destination` (both frames); whether `destination` changed
     library.define_function(
         top,
         "frame_merge",
@@ -2464,7 +2464,7 @@ def layout_functions(builder, library, shorthands, top):
     )
 
     def marked(label, usage):
-        """Panics when `label` (an expression) has no mark (`use`: how it is used)."""
+        """Panics when `label` (an expression) has no mark (`usage`: how it is used)."""
         return builder.if_only(
             shorthands.lt(shorthands.get(builder.field(layout, "label_indexes"), label), shorthands.n(0)),
             library.panic(
@@ -2848,7 +2848,7 @@ def analyze_function(builder, library, shorthands, top):
         return shorthands.get(builder.field(layout, "label_indexes"), label)
 
     def enqueue(index):
-        """Appends `s` to the worklist (`__pending` holds `__pn[0]` entries)."""
+        """Appends `index` to the worklist (`__pending` holds `__pending_count[0]` entries)."""
         return builder.sequence(
             builder.if_else(
                 shorthands.lt(
@@ -2868,7 +2868,7 @@ def analyze_function(builder, library, shorthands, top):
         )
 
     def merge_into(index, frame):
-        """The frame `f` flows into instruction `s`."""
+        """The frame `frame` flows into instruction `index`."""
         suffix = _unique_suffix()
         index_use = builder.use("__successor_" + suffix)
         return builder.sequence(

@@ -1,14 +1,14 @@
-"""jvm_classfile_test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
+"""jvm_class_file_test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
 its class files with jvm_classfile.atz, logs what it holds (the pool, each member with its attributes, each method's
 instruction count and frames, decoded attribute by attribute, each re-encoded and compared) and writes it back: the
-bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm_classfile_test.att compares the
+bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm_class_file_test.att compares the
 log (the expected text is JDK 21's javac output, which is what the test environment has)."""
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
 from ..model.inarybay_dynamic_test import hex_, hex_function
 from . import classfile, opcodes
-from .test_util import check, class_bytes, exec_
+from .test_utilities import check, class_bytes, exec_
 
 # Every constant pool kind javac emits for plain code (Long and Double take two slots), both switch forms, a
 # handler, invokedynamic for a lambda and a string concatenation, nested loops, a static field with a ConstantValue
@@ -129,7 +129,7 @@ public class T {
 # the class files read back (javac's names for the nested classes; `T$1` the anonymous Runnable)
 CLASSES = ["T", "T$Point", "T$Shape", "T$1"]
 
-QUALIFIER = "jvm_classfile_test"
+QUALIFIER = "jvm_class_file_test"
 
 
 def module(builder):
