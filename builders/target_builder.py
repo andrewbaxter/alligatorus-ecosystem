@@ -6942,7 +6942,7 @@ def thread_aspects(builder, out, object_name, send=None, sync=None, detach=None)
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
-                builder.field(builder.use("values"), name + "_count"),
+                builder.field(builder.use("values"), name + "_i"),
                 builder.entry(name, answer),
             )
         )
@@ -9665,7 +9665,7 @@ def fdep_type(builder, out, object_name, target, marker, cell_object, fields, di
 
 def raise_types(builder, out, target, prefix, binding_object, throw_call, panic_call):
     """`throw` and `panic` of a target: callable types whose value is `()` cast to them (`<prefix>throw`,
-    `<prefix>panic`; markers `<prefix>throw_m`, `<prefix>panic_m`), with the function aspects `throw_call` and
+    `<prefix>panic`; markers `<prefix>throw_interface`, `<prefix>panic_interface`), with the function aspects `throw_call` and
     `panic_call` (bodies)."""
     for object_name, description in [(prefix + "throw", target + " throw"), (prefix + "panic", target + " panic")]:
         marker = object_name + "_interface"
