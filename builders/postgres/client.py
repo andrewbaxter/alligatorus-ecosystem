@@ -914,7 +914,7 @@ def client_body(builder, io):
         library_statements.append(
             builder.let(
                 "column_" + name,
-                builder.call_method(builder.use("graph"), "ctor", builder.use("variant_Column_" + name)),
+                builder.call_method(builder.use("graph"), "constructor", builder.use("variant_Column_" + name)),
             )
         )
     # the vecs: bytes (text and column values), then the protocol's lists
