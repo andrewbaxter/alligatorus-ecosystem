@@ -1064,9 +1064,9 @@ DEPENDENCY = target_builder.DependencyCompile(
 
 
 def host_functions(builder, library, shorthands, statements):
-    """`host_instructions`, `host_code`, `host_append`, `host_is_java`, `host_width`, `host_load`, `host_store`, `host_store_to`, the array element
-    opcodes, `host_class_of_descriptor`, `host_constant_string`, `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`.
-    """
+    """`host_instructions`, `host_code`, `host_append`, `host_is_java`, `host_width`, `host_load`, `host_store`,
+    `host_store_to`, the array element opcodes, `host_class_of_descriptor`, `host_constant_string`,
+    `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`."""
     target_builder.function_definition(
         builder, statements, TARGET, "host_instructions", code_type(builder), builder.list_type(builder.use("vinsn_t"))
     )
