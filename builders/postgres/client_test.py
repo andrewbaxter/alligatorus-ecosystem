@@ -44,7 +44,8 @@ INVALID_BINARY = "22P03"
 DIVISION_BY_ZERO = "22012"
 # type oids (pg_type)
 INT4, INT8, TEXT, BYTEA, BOOL, FLOAT8 = 23, 20, 25, 17, 16, 701
-# the binary parameters of `string_parameters_query_1` ((oid, bytes; None a NULL)), which the server sends back as they are
+# the binary parameters of `string_parameters_query_1` ((oid, bytes; None a NULL)), which the server sends back as they
+# are
 PARAMETERS = [
     (INT4, struct.pack(">i", 42)),
     (INT8, struct.pack(">q", -2)),
@@ -311,7 +312,11 @@ def checks(builder, harness):
     def query_parameters(name, sql):
         """The parameterized query `sql` (a text name) over the vecs `parameters(name, ...)` bound."""
         return call(
-            "query_parameters", builder.use("connection"), Text(sql), builder.use(name + "_types"), builder.use(name + "_values")
+            "query_parameters",
+            builder.use("connection"),
+            Text(sql),
+            builder.use(name + "_types"),
+            builder.use(name + "_values"),
         )
 
     trusted = builder.sequence(
@@ -379,7 +384,11 @@ def checks(builder, harness):
         check(builder.equal(builder.field(field("parameters_result_1", 5), "type_oid"), builder.number(FLOAT8))),
         check(builder.equal(builder.field(field("parameters_result_1", 0), "format"), builder.number(BINARY))),
         check(length_is(builder.field(builder.use("parameters_result_1"), "rows"), 1)),
-        *[check(column_is("parameters_result_1", 0, i, data)) for i, (_, data) in enumerate(PARAMETERS) if data is not None],
+        *[
+            check(column_is("parameters_result_1", 0, i, data))
+            for i, (_, data) in enumerate(PARAMETERS)
+            if data is not None
+        ],
         *[check(column_null("parameters_result_1", 0, i)) for i, (_, data) in enumerate(PARAMETERS) if data is None],
         check(same(builder.field(builder.use("parameters_result_1"), "tag"), "SELECT 1")),
         # no parameters
@@ -395,10 +404,22 @@ def checks(builder, harness):
         check(length_is(builder.field(builder.use("parameters_result_5"), "rows"), 0)),
         # a parameter the server refuses at Bind (an int4 of 5 bytes), a failure at Execute: the connection usable
         *parameters("parameters_4", [(INT4, b"\0\0\0\0\0")]),
-        *server_error("bind", builder.sequence(builder.let("__parameters_result_4", query_parameters("parameters_4", "string_parameters_query_4"))), INVALID_BINARY),
+        *server_error(
+            "bind",
+            builder.sequence(
+                builder.let("__parameters_result_4", query_parameters("parameters_4", "string_parameters_query_4"))
+            ),
+            INVALID_BINARY,
+        ),
         check(builder.use("bind")),
         *parameters("parameters_3", [(INT4, struct.pack(">i", 0))]),
-        *server_error("execute", builder.sequence(builder.let("__parameters_result_3", query_parameters("parameters_3", "string_parameters_query_3"))), DIVISION_BY_ZERO),
+        *server_error(
+            "execute",
+            builder.sequence(
+                builder.let("__parameters_result_3", query_parameters("parameters_3", "string_parameters_query_3"))
+            ),
+            DIVISION_BY_ZERO,
+        ),
         check(builder.use("execute")),
         builder.let("parameters_result_6", query_parameters("parameters_2", "string_parameters_query_2")),
         check(column_is("parameters_result_6", 0, 0, struct.pack(">i", 2))),

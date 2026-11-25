@@ -28,8 +28,8 @@ Types:
   `fields`, `rows`, `error_fields`, `columns` (a vec of `Column`: `query_parameters`'s parameters, a row's columns) and
   `oids` (a vec of i32: `query_parameters`'s parameter types).
 - `column_null(())` and `column_value(value)` make a `Column` (`value` an owned `buffer`, moved into it): a parameter.
-- The model's types are `type_<Type>` and the union variants `variant_<Union>_<variant>` (postgres_protocol.atz), `graph`
-  its themodel_llvm graph (for `make`), `codec` its inarybay_llvm codec.
+- The model's types are `type_<Type>` and the union variants `variant_<Union>_<variant>` (postgres_protocol.atz),
+  `graph` its themodel_llvm graph (for `make`), `codec` its inarybay_llvm codec.
 
 Functions (each throws `error`):
 - `connect((path, user, database, password))` -> owned `connection`: connects to the socket file `path` (bytes, as
@@ -72,10 +72,10 @@ length field (lengths are `usize`, converted at the length field). Frontend mess
 and written at once.
 
 Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `authentication`), TCP and TLS connections
-(Unix domain sockets only), named prepared statements and portals (every `query_parameters` parses its statement again), row
-limits and PortalSuspended, text-format parameters or results in `query_parameters`, binary encoding or decoding of values
-(the caller's: the bytes go as they are), cancel requests (the backend key data is dropped), COPY, and asynchronous
-notifications (a NotificationResponse is a `protocol` error).
+(Unix domain sockets only), named prepared statements and portals (every `query_parameters` parses its statement again),
+row limits and PortalSuspended, text-format parameters or results in `query_parameters`, binary encoding or decoding of
+values (the caller's: the bytes go as they are), cancel requests (the backend key data is dropped), COPY, and
+asynchronous notifications (a NotificationResponse is a `protocol` error).
 """
 
 from ..source_builder import entry
@@ -201,8 +201,8 @@ def _wire_length(builder, name, length, type_byte):
 
 
 def _body_length(builder, length_field):
-    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`, not
-    negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
+    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `length_field` (an `i32`,
+    not negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
     return builder.call(builder.field(length_field, "wrap"), _lower_use(builder, "type_usize"))
 
 
@@ -318,7 +318,11 @@ class Socket:
         builder = self.builder
         for name in ["bytes", "bytes_of", "socket", "socket_ref"]:
             library_statements.append(builder.let(name, builder.field(builder.use("sockets"), name)))
-        for name, of in [("connection", "socket"), ("connection_ref", "socket_ref"), ("connection_argument", "socket_ref")]:
+        for name, of in [
+            ("connection", "socket"),
+            ("connection_ref", "socket_ref"),
+            ("connection_argument", "socket_ref"),
+        ]:
             library_statements.append(builder.let(name, builder.use(of)))
         for name in ["text", "span"]:
             library_statements.append(builder.let(name, builder.use("bytes")))
@@ -351,7 +355,8 @@ class Socket:
         return self._io_rethrown(self._socket_field("write_all", connection, _slice(self.builder, out)))
 
     def read_into(self, connection, destination, count):
-        """Statement: the next `count` (a usize) bytes from the connection `connection` into the fresh empty byte vec `destination`."""
+        """Statement: the next `count` (a usize) bytes from the connection `connection` into the fresh empty byte vec
+        `destination`."""
         builder = self.builder
         return builder.sequence(
             builder.call(builder.field(destination, "zeroed"), count),
@@ -493,8 +498,8 @@ def _results(builder, io, arms):
 
 
 def _message_loop(builder, io, label, arms, otherwise):
-    """A loop receiving messages into `received` (`{type, body}`), its type byte as `type_byte`, dispatching on it: `arms` is
-    (backend message name, statements) pairs, `otherwise` the statements for any other type."""
+    """A loop receiving messages into `received` (`{type, body}`), its type byte as `type_byte`, dispatching on it:
+    `arms` is (backend message name, statements) pairs, `otherwise` the statements for any other type."""
     dispatch = otherwise
     for name, statements in reversed(arms):
         dispatch = builder.if_else(_is_message(builder, "type_byte", name), builder.sequence(*statements), dispatch)
@@ -787,9 +792,7 @@ def _functions(builder, io):
                 _lower_use(builder, "type_Parse"),
             ),
         ),
-        builder.let(
-            "parse_bytes", _write(builder, "parse", builder.use("parse_value"), _frontend(builder, "parse"))
-        ),
+        builder.let("parse_bytes", _write(builder, "parse", builder.use("parse_value"), _frontend(builder, "parse"))),
         builder.let(
             "parse_types_bytes", _write(builder, "parse_types", builder.use("types"), _frontend(builder, "parse"))
         ),
@@ -910,7 +913,8 @@ def client_body(builder, io):
     for name in ["null", "value"]:
         library_statements.append(
             builder.let(
-                "column_" + name, builder.call_method(builder.use("graph"), "ctor", builder.use("variant_Column_" + name))
+                "column_" + name,
+                builder.call_method(builder.use("graph"), "ctor", builder.use("variant_Column_" + name)),
             )
         )
     # the vecs: bytes (text and column values), then the protocol's lists

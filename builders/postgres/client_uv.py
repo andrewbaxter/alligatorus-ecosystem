@@ -2,8 +2,8 @@
 (postgres_protocol.atz's messages, the same functions and results) generated from the same builder (client.py) over the
 executor's streams instead of socket.atz's blocking calls. Nothing here schedules: an application spawns its own
 tasks (`executor.task`), runs the executor and awaits these coroutines from its own, each by its `call`, a plain call
-in the application's coroutine (`postgres.query.call(connection, sql)`, which lends a borrowed argument for the await and moves an
-owned one in).
+in the application's coroutine (`postgres.query.call(connection, sql)`, which lends a borrowed argument for the await
+and moves an owned one in).
 
 The constant function `client(setup)` makes the client over the protocol `setup` (postgres_protocol.atz's `setup(())`,
 re-exported here) and yields it as a record of constants: a module using it makes it at its top level,
@@ -11,16 +11,17 @@ re-exported here) and yields it as a record of constants: a module using it make
 
 Types:
 - `connection` is the connection: an owned record `{stream, buffer, state}` of the executor stream connected to the
-  server (`executor.stream`, a pipe), its read buffer (8192 bytes: messages are read through it, so a read from the stream takes
-  what the server has sent, many messages at once) and the buffer's state (a record: what of the buffer is unread,
-  assigned through the connection's mutable borrow); dropping a connection closes its stream without a Terminate
+  server (`executor.stream`, a pipe), its read buffer (8192 bytes: messages are read through it, so a read from the
+  stream takes what the server has sent, many messages at once) and the buffer's state (a record: what of the buffer is
+  unread, assigned through the connection's mutable borrow); dropping a connection closes its stream without a Terminate
   message. `connection_ref`/`connection_mut` are lifetimes.atz's borrows of it; the coroutines take
   `connection_mut`.
 - Texts (the socket path, user, database, password, SQL) are borrowed byte vecs, `buffer_ref`: `buffer` is the owned
   byte vec (themodel_llvm's `bytes` vector information, the same vec as `executor.buffer`; `buffer_new(())` an empty
-  one, `buffer_mut` its mutable borrow), what text and column values come back as. The client copies what it sends: nothing is held past a call.
-- `result`, the model's types and variants (`type_<Type>`, `variant_<Union>_<variant>`), `graph`, `codec`, the vecs (`fields`,
-  `rows`, `error_fields`, `columns`, `oids` and their `_ref`/`_mut`/`_new`) and the column constructors
+  one, `buffer_mut` its mutable borrow), what text and column values come back as. The client copies what it sends:
+  nothing is held past a call.
+- `result`, the model's types and variants (`type_<Type>`, `variant_<Union>_<variant>`), `graph`, `codec`, the vecs
+  (`fields`, `rows`, `error_fields`, `columns`, `oids` and their `_ref`/`_mut`/`_new`) and the column constructors
   (`column_null`, `column_value`) are postgres.atz's.
 
 Coroutines (each throws `error`; postgres.atz's functions, with the same messages, results and failures):
@@ -31,8 +32,8 @@ Coroutines (each throws `error`; postgres.atz's functions, with the same message
   `connect`.
 - `query(connection, sql)` -> `result`: the simple query protocol (postgres.atz's `query`).
 - `query_parameters(connection, sql, types, parameters)` -> `result`: the extended query protocol (postgres.atz's
-  `query_parameters`: `types` an `oids_ref`, `parameters` a `columns_ref`, both borrowed for the call; binary parameters and
-  results).
+  `query_parameters`: `types` an `oids_ref`, `parameters` a `columns_ref`, both borrowed for the call; binary parameters
+  and results).
 - `close(connection)`: Terminate sent over the owned connection (taken), which is then dropped.
 No call has a deadline: a server that stops answering leaves the awaiting task suspended until the connection is
 dropped (an executor `run` ending with tasks left destroys them, which closes their streams).
@@ -109,7 +110,9 @@ class Executor:
                 builder.call(
                     builder.field(use("lib"), "record"),
                     builder.record(
-                        entry("stream", use("stream")), entry("buffer", use("buffer")), entry("state", use("type_state"))
+                        entry("stream", use("stream")),
+                        entry("buffer", use("buffer")),
+                        entry("state", use("type_state")),
                     ),
                 ),
             )

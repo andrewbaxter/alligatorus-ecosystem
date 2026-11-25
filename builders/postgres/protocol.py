@@ -2,9 +2,9 @@
 themodel.atz model, generated for the llvm target (inarybay_llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel_llvm) and the codec (inarybay_llvm) in its body and yields them with the
 types, as constants: `{graph, codec, types, variants, lists}` (`types` the llvm type of each model type by name,
-`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vector informations `fields`, `error_fields`,
-`rows`, `columns` and `oids` of `list(Field)`, `list(ErrorField)`, `list(DataRow)`, `list(Column)` and `list(i32)`:
-what postgres.atz's results and errors hold and what its parameterized queries take).
+`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vector informations `fields`,
+`error_fields`, `rows`, `columns` and `oids` of `list(Field)`, `list(ErrorField)`, `list(DataRow)`, `list(Column)` and
+`list(i32)`: what postgres.atz's results and errors hold and what its parameterized queries take).
 
 Every message but the startup is a type byte and a big endian i32 length counting itself and the body; the schema
 has one top-level scope per message *body* (its prefix the message's name), so a client frames: it reads the five
@@ -276,7 +276,11 @@ def schema(protocol_mirror):
     # data row: a counted array of columns
     scope = protocol_mirror.scope("data_row", "data_row")
     _struct_object(
-        protocol_mirror, scope, "data_row_object", "DataRow", [("columns", _columns(protocol_mirror, scope, "data_row"))]
+        protocol_mirror,
+        scope,
+        "data_row_object",
+        "DataRow",
+        [("columns", _columns(protocol_mirror, scope, "data_row"))],
     )
     # error and notice fields: coded strings to the end, the last one the code 0
     scope = protocol_mirror.scope("fields", "fields")
