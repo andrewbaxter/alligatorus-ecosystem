@@ -549,7 +549,7 @@ def try_hook(builder, shorthands):
 
 
 def target_implementation(builder, statements, shorthands):
-    """The `vtarget` object's implementation of `eval.target`."""
+    """The `java_target` object's implementation of `eval.target`."""
     statements.append(
         builder.implement_interface(
             builder.use("java_target"),

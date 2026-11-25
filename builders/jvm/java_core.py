@@ -1,17 +1,17 @@
 """java.atz, part one: the representation the java target compiles to, shared by its types (java_types.py), its
 declarations (java_declarations.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
 
-Code is a list of symbolic JVM instructions (`vinsn`: opcodes with their operands, labels as ints, members by
+Code is a list of symbolic JVM instructions (`java_instruction`: opcodes with their operands, labels as ints, members by
 name and descriptor, function symbols by name), replayed into a jvm_asm.atz method builder when the application
 assembles its classes (`host_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
-stores its result into a fresh local, so the operand stack is empty between statements and control flow never
-crosses a non-empty stack; a `vval` names a value's type and where it is (`vsrc`: a local, a constant, a static
-field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK
-static method: a `MethodHandle` constant when loaded). A function compiles in a `vmod`, a builder of its own
-(locals, labels, the landings' locals and classes, the units and dependency cells it uses); a compiled function is
-a `vunit` whose spec is a method (`fn`), a declared type's class a `vunit` whose spec is a class (`cls`); every
-unit carries the builder's items as its needs (`vneeds`, gathered transitively when the application assembles) and
-the location its assembly errors are reported at."""
+stores its result into a fresh local, so the operand stack is empty between statements and control flow never crosses a
+non-empty stack; a `java_value` names a value's type and where it is (`java_operand`: a local, a constant, a static
+field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK static
+method: a `MethodHandle` constant when loaded). A function compiles in a `java_module`, a builder of its own (locals,
+labels, the landings' locals and classes, the units and dependency cells it uses); a compiled function is a `java_unit`
+whose spec is a method (`function`), a declared type's class a `java_unit` whose spec is a class (`class`); every unit
+carries the builder's items as its needs (`java_needs`, gathered transitively when the application assembles) and the
+location its assembly errors are reported at."""
 
 from .. import target_builder
 from ..source_builder import entry
@@ -412,7 +412,7 @@ def exception_classes(builder, xx_, throws_option):
 
 
 def java_method_record(builder, name, descriptor, flags, instructions, throws=None):
-    """A `vmethod` value (in a body)."""
+    """A `java_method` value (in a body)."""
     return builder.module_builder.as_(
         builder.record(
             entry("name", name),
@@ -426,7 +426,7 @@ def java_method_record(builder, name, descriptor, flags, instructions, throws=No
 
 
 def java_class_record(builder, name, super_name, interfaces, flags, fields, methods, permitted=None):
-    """A `vclass` value (in a body)."""
+    """A `java_class` value (in a body)."""
     return builder.module_builder.as_(
         builder.record(
             entry("name", name),
@@ -509,7 +509,7 @@ def records(builder, library, shorthands, statements):
     library.implement(statements, "unit_spec_class", entry("class", library.record_type("java_class")))
     library.record(statements, "unit_spec_function")
     library.implement(statements, "unit_spec_function", entry("method", library.record_type("java_method")))
-    # a jar dependency: the `vt_jar` object (java_jar.py) as an `eval.value` (the object type is defined after
+    # a jar dependency: the `type_jar` object (java_jar.py) as an `eval.value` (the object type is defined after
     # the records)
     library.record(statements, "unit_spec_jar")
     library.implement(statements, "unit_spec_jar", entry("jar", builder.module_builder.eval_value()))
@@ -538,7 +538,8 @@ def records(builder, library, shorthands, statements):
 
 
 def objects(builder, library, shorthands, statements):
-    """`vcode`, `vval`, `vbinding`, `vcell`, `vdepuse`, `vunit`, `vneeds`, `vmod`, `vtarget`, the type objects."""
+    """`java_code`, `java_value`, `java_binding`, `java_dependency_cell`, `java_dependency_use`, `java_unit`,
+    `java_needs`, `java_module`, `java_target`, the type objects."""
     target_builder.define_interface(
         builder,
         statements,
@@ -719,7 +720,7 @@ def objects(builder, library, shorthands, statements):
         entry("is_field", shorthands.bool),
         entry("is_interface", shorthands.bool),
     )
-    # a unit: its symbol (a class name, or a function's symbol), its spec, what it needs (a `vneeds`, as an
+    # a unit: its symbol (a class name, or a function's symbol), its spec, what it needs (a `java_needs`, as an
     # `eval.value`) and where its assembly errors are reported
     target_builder.define_record(
         builder,
@@ -1545,7 +1546,8 @@ def host_functions(builder, library, shorthands, statements):
             ),
         ),
     )
-    # the load/store/return opcodes of a type, by its sort (read off the type's `vtype_m` in the caller's context)
+    # the load/store/return opcodes of a type, by its sort (read off the type's `aspect_java_type` in the caller's
+    # context)
     for name, table in [
         ("host_load_opcode", LOAD_OPCODES),
         ("host_store_opcode", STORE_OPCODES),
@@ -1864,7 +1866,7 @@ def host_functions(builder, library, shorthands, statements):
 
 
 def _pool_bound(builder, library, shorthands, statements):
-    """`host_pool_bound(vmethod)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
+    """`host_pool_bound(java_method)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
     instruction naming a member, class, string, function or handle, 2 per long or double constant, 1 per int constant
     outside the `sipush` range, 2 for the method's name and descriptor."""
     pool_kinds = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
@@ -1995,7 +1997,7 @@ def _class_bytes(builder, library, shorthands, statements):
         )
 
     def const_of(constant):
-        """The asm constant of the `vconst` `c`."""
+        """The asm constant of the `java_pool_constant` `c`."""
         constant_case = builder.use("__constant_case")
         return shorthands.match(
             constant,
@@ -2371,7 +2373,7 @@ def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names
 
 
 def constructor_descriptor(builder, descriptors):
-    """`(descs...)V`."""
+    """`(descriptors...)V`."""
     return builder.module_builder.labeled(
         "__constructor_descriptor",
         builder.sequence(
@@ -2398,7 +2400,7 @@ def constructor_descriptor(builder, descriptors):
 
 
 def pool_constant(shorthands, tag, **fields):
-    """A `vconst` value (in a body): a pool constant of an `indy` site."""
+    """A `java_pool_constant` value (in a body): a pool constant of an `indy` site."""
     return shorthands.L.union_value(
         "java_pool_constant",
         tag,
@@ -2421,9 +2423,10 @@ def is_throwable(builder, xx_, type_):
 
 
 def unit_of(builder, shorthands, symbol, kind, specification, needs, loc_):
-    """A `vunit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a `vclass`
-    value for the kind `cls`, a `vmethod` value (the function's static method) for the kind `fn`, a `vt_jar` object as
-    an `eval.value` for the kind `jar`; `needs` its vneeds, its assembly errors reported at `loc_`."""
+    """A `java_unit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a
+    `java_class` value for the kind `class`, a `java_method` value (the function's static method) for the kind
+    `function`, a `type_jar` object as an `eval.value` for the kind `jar`; `needs` its java_needs, its assembly errors
+    reported at `loc_`."""
     field = {"class": "class", "function": "method", "jar": "jar"}[kind]
     return construct(
         builder,
@@ -2516,7 +2519,7 @@ def empty_needs(builder):
 
 
 def needs_of(builder, uses):
-    """A `vneeds` with no units and the dependency uses `uses` (an implementation class: its methods)."""
+    """A `java_needs` with no units and the dependency uses `uses` (an implementation class: its methods)."""
     return construct(
         builder,
         "java_needs",
@@ -2528,11 +2531,11 @@ def needs_of(builder, uses):
 
 
 def _needs_gather(builder, library, shorthands, statements):
-    """`gather{seen, ns, units}` on `vneeds`: these needs and, transitively, every needs reachable through the units'
-    needs and the used cells' units, once each (`seen` by id); the units met in `units`, each once (by symbol): the
-    builder's own function units, the type classes it uses (with their needs: an implementation's methods), and the
-    units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors of
-    a body that failed to compile (kept on its cell)."""
+    """`gather{seen, ns, units}` on `java_needs`: these needs and, transitively, every needs reachable through the
+    units' needs and the used cells' units, once each (`seen` by id); the units met in `units`, each once (by symbol):
+    the builder's own function units, the type classes it uses (with their needs: an implementation's methods), and the
+    units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors of a
+    body that failed to compile (kept on its cell)."""
 
     def push_errors(errors):
         return builder.foreach(errors, "__error", builder.push(builder.use("__gather_errors"), builder.use("__error")))

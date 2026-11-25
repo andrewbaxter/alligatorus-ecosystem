@@ -1,27 +1,27 @@
 """Jar dependencies of the java target: `java.jar{bytes}` (a host function over the bytes of a jar, called inside a
 lowered block so its result is a constant: an `eval.value` lifts as itself) yields the jar as a constant of its own type
-(`vt_jar` is an object that is its own type, `self_type`, answering `field` and `bind` at compile time).
+(`type_jar` is an object that is its own type, `self_type`, answering `field` and `bind` at compile time).
 `deps."pkg/Cls"` (a string key: the JVM internal name) finds `pkg/Cls.class` in the archive, decodes it
-(jvm_classfile.atz over zip_read.atz) and yields the class view, a constant of its own type `vt_jcls` whose fields are
-`type` (the host type: a `host_class`, or a `host_interface` when the class file is an interface), `new` (`vt_jnew`: the
-constructor of a descriptor key, `deps."pkg/Cls".new."(I)V"`, a `host_new`) and `static` (`vt_jstatic`: a static method
-or field by its key, `static_fn`/`static_iface_fn`/`static_field`). A missing class entry, a key that is not a string
-and a member the class has not are captured errors naming what was asked. Members are the public ones only (protected,
-private, package-private, synthetic and bridge members and `<clinit>` are skipped: the target cannot extend a host
-class, so application code could never legally reach a protected member); the instance methods and fields of the type
-merge those its superclasses and interfaces within the jar declare (`sub.baseMethod()` resolves as in Java, invoked
-through the type's own class), the static members are the class's own: a static method of an interface is a `vstatic`
-with `is_iface` set (its `invokestatic` holds an `InterfaceMethodref`), a static field of an interface a plain
-`getstatic`. Every member is keyed by its qualified key: a method by name + descriptor (`add(I)I`), a field by
-`name:desc` (`count:I`), and by its plain name too when it is the only member of that name in its set (methods and
-fields together; statics apart; a plain lookup of an overloaded name is a captured error naming the qualified keys).
-Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays, classes of the jar
-decoded recursively, any other class a member-less host class memoized per jar; generics erased); a method's
+(jvm_classfile.atz over zip_read.atz) and yields the class view, a constant of its own type `type_jar_class` whose
+fields are `type` (the host type: a `host_class`, or a `host_interface` when the class file is an interface), `new`
+(`type_jar_constructors`: the constructor of a descriptor key, `deps."pkg/Cls".new."(I)V"`, a `host_new`) and `static`
+(`type_jar_statics`: a static method or field by its key, `static_fn`/`static_iface_fn`/`static_field`). A missing class
+entry, a key that is not a string and a member the class has not are captured errors naming what was asked. Members are
+the public ones only (protected, private, package-private, synthetic and bridge members and `<clinit>` are skipped: the
+target cannot extend a host class, so application code could never legally reach a protected member); the instance
+methods and fields of the type merge those its superclasses and interfaces within the jar declare (`sub.baseMethod()`
+resolves as in Java, invoked through the type's own class), the static members are the class's own: a static method of
+an interface is a `java_static` with `is_interface` set (its `invokestatic` holds an `InterfaceMethodref`), a static
+field of an interface a plain `getstatic`. Every member is keyed by its qualified key: a method by name + descriptor
+(`add(I)I`), a field by `name:desc` (`count:I`), and by its plain name too when it is the only member of that name in
+its set (methods and fields together; statics apart; a plain lookup of an overloaded name is a captured error naming the
+qualified keys). Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays, classes
+of the jar decoded recursively, any other class a member-less host class memoized per jar; generics erased); a method's
 `Exceptions` attribute makes its type `fn_throws` (one exception: that type; several: `java/lang/Throwable`). Supers and
 interfaces named in a class resolve through the jar when present, feeding the application's class hierarchy for frame
 joins.
 
-The jar is one unit (`vunitspec` `jar`): every type decoded from it carries the unit, recorded by the uses of its
+The jar is one unit (`java_unit_spec` `jar`): every type decoded from it carries the unit, recorded by the uses of its
 members, constructors, `is`/`cast` and statics, so `app` ships the jar's entries only when something reached it
 (`fat_jar_stmts`: the entries verbatim, directories, the manifest and signature files left out, a duplicate path a
 compile error).
@@ -32,8 +32,8 @@ compile error).
 `open` (the handle's bytes go to `java.jar`); neither resolves anything: the transitive closure and the hashes are
 produced outside (a lockfile of coordinates).
 
-Limits: members inherited from classes outside the jar (the JDK) are not reachable through the jar's type (`cast` to
-a hand-declared host type for those); protected members return when the target can extend host classes; a jar's
+Limits: members inherited from classes outside the jar (the JDK) are not reachable through the jar's type (`cast` to a
+hand-declared host type for those); protected members return when the target can extend host classes; a jar's
 `java/lang/Object` and other foreign names are distinct types from a hand-declared `host_class` of the same name."""
 
 from .. import target_builder
@@ -110,7 +110,8 @@ MAVEN_REPOSITORY = "https://repo1.maven.org/maven2/"
 
 
 def static_member_type(builder):
-    """A static member: `is_field` for a static field (a method otherwise), `is_iface` for a method of an interface."""
+    """A static member: `is_field` for a static field (a method otherwise), `is_interface` for a method of an
+    interface."""
     return builder.record(
         entry("key", builder.module_builder.types_constkey()),
         entry("name", string_type(builder)),
@@ -144,9 +145,10 @@ def jar_record_type(builder):
 
 
 def jar_objects(builder, statements, shorthands):
-    """The jar object type and the types of its class views (`vt_jcls{jar, name}`, `vt_jnew{jar, name}`,
-    `vt_jstatic{jar, name}`), their identity markers (`vjar_m{id}`, `vjview_m{jar_id, name}`) and the binding of
-    their constants (`vjbinding{value}`), declared ahead of the bodies that refer to them (`jar_views`)."""
+    """The jar object type and the types of its class views (`type_jar_class{jar, name}`, `type_jar_constructors{jar,
+    name}`, `type_jar_statics{jar, name}`), their identity markers (`aspect_jar{id}`, `aspect_jar_view{jar_id, name}`)
+    and the binding of their constants (`java_jar_binding{value}`), declared ahead of the bodies that refer to them
+    (`jar_views`)."""
     define_interface(builder, statements, "aspect_jar", ("id", target_builder.unique_type(builder)))
     define_interface(
         builder,
@@ -1382,11 +1384,11 @@ def _key_name(builder, what):
 
 
 def jar_views(builder, statements):
-    """The jar and its class views as the types of constants: `vt_jar`, `vt_jcls`, `vt_jnew` and `vt_jstatic` are
-    their own types (`self_type`), each answering `field` (the lookups: a view's object read back from the constant,
-    its class loaded through the jar, memoized) and `bind` (a `vjbinding`, whose use yields the constant again); two
-    are equal when they are of one kind over the same jar (by id) and class (by name); a value converts to its own
-    type only."""
+    """The jar and its class views as the types of constants: `type_jar`, `type_jar_class`, `type_jar_constructors` and
+    `type_jar_statics` are their own types (`self_type`), each answering `field` (the lookups: a view's object read back
+    from the constant, its class loaded through the jar, memoized) and `bind` (a `java_jar_binding`, whose use yields
+    the constant again); two are equal when they are of one kind over the same jar (by id) and class (by name); a value
+    converts to its own type only."""
 
     def jar_(view):
         return builder.call_method(view, "jar", builder.tuple())
@@ -1756,7 +1758,7 @@ def jar_views(builder, statements):
 
 
 def fat_jar_statements(builder, shorthands, jar_records, entries, application_errors):
-    """Statements of `app` adding the entries of the jars `jrecs` (`jar_rec_t` values) to the application's
+    """Statements of `app` adding the entries of the jars `jar_records` (`jar_rec_t` values) to the application's
     `entries` verbatim (the raw data with its method, CRC and sizes): directories, the manifest and signature files
     are left out; an entry whose path another jar or a class of the application holds is a compile error (gathered
     in `apc`) at the jar's location, as is a jar whose entry cannot be read."""

@@ -148,8 +148,9 @@ TYPE_EXPORTS = [(d, obj) for obj, d, *_ in NUMERIC] + [
 
 
 def _canonical(builder, keyed, label):
-    """Statements binding `keys` (canonical order) and `elems` over the host map `keyed` (constkey -> type), `descs`,
-    the elements' descriptors, `names`, the keys' field names, and `ctor`, the canonical constructor's descriptor."""
+    """Statements binding `keys` (canonical order) and `elements` over the host map `keyed` (constkey -> type),
+    `descriptors`, the elements' descriptors, `names`, the keys' field names, and `constructor_descriptor`, the
+    canonical constructor's descriptor."""
     return [
         builder.let("__keys", builder.list_new(builder.module_builder.types_constkey())),
         builder.foreach(

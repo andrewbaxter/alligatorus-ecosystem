@@ -238,9 +238,9 @@ def function_dependency_type(builder, statements, shorthands):
 
 
 def static_type(builder, statements, shorthands):
-    """`vstatic{owner, name, ty, is_field, is_iface}`: a JDK static method (its type `ty` a fn type) or static field (a
-    place of type `ty`), standing in for `ty`; `is_iface`: the method is declared on an interface (its `invokestatic`
-    and method handle refer to it through an `InterfaceMethodref`)."""
+    """`java_static{owner, name, ty, is_field, is_interface}`: a JDK static method (its type `ty` a fn type) or static
+    field (a place of type `ty`), standing in for `ty`; `is_interface`: the method is declared on an interface (its
+    `invokestatic` and method handle refer to it through an `InterfaceMethodref`)."""
     fields = [
         ("owner", string_type(builder)),
         ("name", string_type(builder)),
@@ -358,9 +358,9 @@ def static_type(builder, statements, shorthands):
 
 
 def record_type(builder, statements, shorthands):
-    """`vt_rec{id, sym, named, impl, keys, elems, names, super_name, ctor, unit}`: a record class (an exception class
-    when `super_name` is `java/lang/Exception`); a record with exactly its keys converts to it field by field (a new
-    object through the canonical constructor), `r.k` reads the named field (a place), `==`/`!=` are `equals`."""
+    """`type_record{id, sym, named, impl, keys, elements, names, super_name, ctor, unit}`: a record class (an exception
+    class when `super_name` is `java/lang/Exception`); a record with exactly its keys converts to it field by field (a
+    new object through the canonical constructor), `r.k` reads the named field (a place), `==`/`!=` are `equals`."""
     keys = inner_field(builder, "keys")
     elements = inner_field(builder, "elements")
     names = inner_field(builder, "names")
@@ -792,7 +792,7 @@ def push_bool_negation(builder, shorthands, out):
 
 def record_unit(builder, shorthands, symbol, super_name, names, elements, descriptors):
     """The class unit of a record `sym` extending `super_name`: a public field per member (`names`, the descriptors
-    `descs`), the canonical constructor `<init>(descs)V`, and `equals`/`hashCode`/`toString` bootstrapped by
+    `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString` bootstrapped by
     `java/lang/runtime/ObjectMethods` over the fields' getter handles."""
     self_descriptor = builder.concatenate(builder.string("L"), symbol, builder.string(";"))
     bootstrap_method = pool_constant(
@@ -959,9 +959,10 @@ def is_unit(builder, type_):
 
 
 def tagged_type(builder, statements, shorthands):
-    """`vt_tagged{id, sym, named, impl, variants, unit, vunits}`: a tagged union: an abstract class whose permitted
-    subclasses are one final class per variant holding the payload in `value`; made by its variant constructors,
-    converting only from itself; `match` tests with `instanceof` and extracts with `checkcast; getfield value`."""
+    """`type_tagged{id, sym, named, impl, variants, unit, java_units}`: a tagged union: an abstract class whose
+    permitted subclasses are one final class per variant holding the payload in `value`; made by its variant
+    constructors, converting only from itself; `match` tests with `instanceof` and extracts with `checkcast; getfield
+    value`."""
     variants = inner_field(builder, "variants")
     _java_type(
         builder,
@@ -1327,7 +1328,7 @@ def variant_units(builder, shorthands, symbol, keys, elements):
 
 
 def variant_type(builder, statements, shorthands):
-    """`vt_variant{ty, key, index, payload}`: the constructor of a variant: a new object of the variant's class over
+    """`type_variant{ty, key, index, payload}`: the constructor of a variant: a new object of the variant's class over
     the converted argument (none for a `unit` payload)."""
     marker = "aspect_variant"
     empty_callable(
@@ -1453,8 +1454,8 @@ def _member_in(builder, members, key):
 
 
 def declared_object_type(builder, statements, shorthands):
-    """`vt_obj{id, name, host, itf, methods, fields, unit}`: a declared interface (`object{name}`, its unit built by
-    `members`), a JDK class (`host_class{name}`) or a JDK interface (`host_interface{name}`); `o.m` yields the bound
+    """`type_object{id, name, host, itf, methods, fields, unit}`: a declared interface (`object{name}`, its unit built
+    by `members`), a JDK class (`host_class{name}`) or a JDK interface (`host_interface{name}`); `o.m` yields the bound
     method, `o.f` a declared instance field (a place); an implementation converts to it."""
     methods = inner_field(builder, "methods")
     fields = inner_field(builder, "fields")
@@ -1742,7 +1743,7 @@ def _method_call(
 
 
 def method_type(builder, statements, shorthands):
-    """`vt_method{owner, name, sig, itf, unit, recv}`: a method bound to its receiver."""
+    """`type_method{owner, name, sig, itf, unit, recv}`: a method bound to its receiver."""
     target_builder.method_type(
         builder,
         statements,
@@ -1778,7 +1779,8 @@ def method_type(builder, statements, shorthands):
 
 
 def method_reference_type(builder, statements, shorthands):
-    """`vt_mref{object, name, sig}`: `S.m((x, a, ...))` is `x.m(a, ...)`: the receiver converts to the object type."""
+    """`type_method_reference{object, name, sig}`: `S.m((x, a, ...))` is `x.m(a, ...)`: the receiver converts to the
+    object type."""
     marker = "aspect_method_reference"
     self_type(
         builder,
@@ -1852,7 +1854,8 @@ def method_reference_type(builder, statements, shorthands):
 
 
 def implementation_type(builder, statements, shorthands):
-    """`vt_impl{id, sym, name, object, inner, methods, unit}`: an implementation class; converts to its interface."""
+    """`type_implementation{id, sym, name, object, inner, methods, unit}`: an implementation class; converts to its
+    interface."""
     _java_type(
         builder,
         statements,
@@ -1920,7 +1923,8 @@ def implementation_type(builder, statements, shorthands):
 
 
 def implementation_new_type(builder, statements, shorthands):
-    """`vt_inew{ty}`: the constructor of the implementation `ty`: a new object with the inner value in its field."""
+    """`type_implementation_new{ty}`: the constructor of the implementation `ty`: a new object with the inner value in
+    its field."""
     implementation = inner_field(builder, "ty")
     empty_callable(
         builder,
@@ -2134,8 +2138,8 @@ def exception_transfer(builder, shorthands, out, next_option, module):
 
 
 def host_new_type(builder, statements, shorthands):
-    """`vt_hnew{cls, params}`: a JDK class's constructor: the arguments converted to `params`, then `new; dup; loads;
-    invokespecial <init>`, the object in a fresh local."""
+    """`type_host_new{cls, params}`: a JDK class's constructor: the arguments converted to `params`, then `new; dup;
+    loads; invokespecial <init>`, the object in a fresh local."""
     marker = "aspect_host_new"
     class_name = inner_field(builder, "class")
     self_type(

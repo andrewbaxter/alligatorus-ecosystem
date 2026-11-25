@@ -1,4 +1,4 @@
-"""java.atz, part two: the value types. Every java type answers `vtype_m` (its descriptor, its sort, itself as
+"""java.atz, part two: the value types. Every java type answers `aspect_java_type` (its descriptor, its sort, itself as
 base), `bind` (a value already in a fresh local of its own is the binding; anything else is stored into one),
 `initial_bind` (a parameter's or a catch's slot is a local), `set` (a store into a local, a static or an instance
 field, an array element) and the reference aspect of the value model (primitives and strings sit in their slot;
@@ -211,8 +211,8 @@ def _java_type(
         [
             lambda builder, statements, object_name: _bind_implementation(builder, statements, shorthands, object_name),
             lambda builder, statements, object_name: _set_implementation(builder, statements, shorthands, object_name),
-            # the reference aspect (the value model): a place is a `vval` that can be stored to; a kept reference is
-            # the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
+            # the reference aspect (the value model): a place is a `java_value` that can be stored to; a kept reference
+            # is the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
             lambda builder, statements, object_name: target_builder.reference_impl_kept(
                 builder,
                 statements,
@@ -1081,7 +1081,7 @@ def _is_category(builder, type_, category):
 
 
 def conversion_table(builder, statements):
-    """`vconv_table`: a map of the conversion opcodes by "<from sort>:<to sort>" (-1: none) and of the narrowing
+    """`conversion_table`: a map of the conversion opcodes by "<from sort>:<to sort>" (-1: none) and of the narrowing
     opcodes by "n:<descriptor>" (-1: none)."""
     box = builder.module_builder.types_int_box()
     entries = []
@@ -1540,7 +1540,7 @@ def _short_circuit_implementation(builder, statements, shorthands, operator_name
 
 
 def function_type(builder, statements, shorthands):
-    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`mdesc`: the method
+    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`method_descriptor`: the method
     descriptor). A call of a value whose source is a function symbol is `invokestatic` of its holder's method, of a
     JDK static method `invokestatic` of it, of any other value `MethodHandle.invokeExact`."""
     marker = "aspect_function"
