@@ -1036,7 +1036,7 @@ def type_definitions(builder, statements):
                     builder.let(
                         "pi",
                         builder.module_builder.operator_add(
-                            builder.field(builder.use("ei"), "value"), builder.int_of(offset)
+                            builder.field(builder.use("element_index"), "value"), builder.int_of(offset)
                         ),
                     ),
                     builder.if_only(
@@ -1131,14 +1131,17 @@ def type_definitions(builder, statements):
         address; a frame is never a register value, see the module docstring). Inside a coroutine body the slot's
         address escapes into the call, so the split keeps it in the parent frame."""
         tuple_code = builder.if_else(
-            builder.equal(builder.field(builder.use("ps"), "len"), builder.int_of(2)),
+            builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(2)),
             code_none(builder, loc(builder)),
             code_value_code(builder, argument(builder, "argument")),
         )
         return [
-            builder.let("frame_pointer_type", builder.call_method(builder.use("ps"), "get", builder.int_of(0))),
             builder.let(
-                "fr_t", aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "lptr", "pointee")
+                "frame_pointer_type", builder.call_method(builder.use("parameter_types"), "get", builder.int_of(0))
+            ),
+            builder.let(
+                "fr_t",
+                aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "aspect_pointer", "pointee"),
             ),
             builder.let("slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("fr_t"))),
             builder.let(
@@ -1178,7 +1181,7 @@ def type_definitions(builder, statements):
             builder.let(
                 "ntup",
                 builder.if_else(
-                    builder.equal(builder.field(builder.use("ps"), "len"), builder.int_of(1)),
+                    builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(1)),
                     code_value_of(
                         builder,
                         code_value_code(builder, argument(builder, "argument")),
@@ -1239,13 +1242,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "init"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "init"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "init"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "destroy"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "destroy"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "destroy"),
                 ),
             ),
             and_bool(
@@ -1254,13 +1257,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "resume"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "resume"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "resume"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "result"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "result"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "result"),
                 ),
             ),
         ),
@@ -1350,7 +1353,7 @@ def type_definitions(builder, statements):
             builder,
             xx(builder),
             inner_field(builder, "fn"),
-            aspect_call(builder, xx(builder), other, "lco_new_t_m", "fn"),
+            aspect_call(builder, xx(builder), other, "lco_new_t_interface", "fn"),
         ),
         "binding_empty_value",
         [
@@ -1382,13 +1385,13 @@ def type_definitions(builder, statements):
                 builder,
                 xx(builder),
                 inner_field(builder, "fn"),
-                aspect_call(builder, xx(builder), other, "lbox_t_m", "fn"),
+                aspect_call(builder, xx(builder), other, "lbox_t_interface", "fn"),
             ),
             is_equal(
                 builder,
                 xx(builder),
                 inner_field(builder, "dep"),
-                aspect_call(builder, xx(builder), other, "lbox_t_m", "dep"),
+                aspect_call(builder, xx(builder), other, "lbox_t_interface", "dep"),
             ),
         ),
         "binding_empty_value",
@@ -2899,28 +2902,6 @@ def split_tail(builder, ok_type):
                             builder.option_none(eval_type(builder)),
                         ),
                     ),
-                    entry(
-                        "new",
-                        builder.concatenate(builder.string("@"), builder.use("function_name"), builder.string(".new")),
-                    ),
-                    entry(
-                        "new_type",
-                        function_type(
-                            builder,
-                            builder.use("parameter_types"),
-                            builder.use("frame_type"),
-                            builder.option_none(eval_type(builder)),
-                        ),
-                    ),
-                    entry(
-                        "result_type",
-                        function_type(
-                            builder,
-                            builder.list_new(eval_type(builder), builder.use("frame_pointer_type")),
-                            builder.use("function_result_type"),
-                            builder.option_none(eval_type(builder)),
-                        ),
-                    ),
                     entry("throws", builder.field(builder.use("throws"), "is_some")),
                     entry("returns", builder.not_(builder.use("is_void"))),
                     entry("parameters", builder.use("parameter_types")),
@@ -3089,13 +3070,16 @@ def dependency_definitions(builder, statements):
                     entry(
                         "init",
                         lower_wrapper(
-                            builder, construct(builder, "type_coroutine_in", entry("fn", builder.use("d_init")))
+                            builder,
+                            construct(builder, "type_coroutine_in", entry("fn", builder.use("dependency_init"))),
                         ),
                     ),
                     *[entry(part, builder.use("value_" + part)) for part in DEPENDENCY_PARTS if part != "init"],
                     entry(
                         "new",
-                        lower_wrapper(builder, construct(builder, "lco_new_t", entry("fn", builder.use("d_init")))),
+                        lower_wrapper(
+                            builder, construct(builder, "lco_new_t", entry("fn", builder.use("dependency_init")))
+                        ),
                     ),
                     entry(
                         "await",
@@ -3116,7 +3100,7 @@ def dependency_definitions(builder, statements):
                             construct(
                                 builder,
                                 "type_call",
-                                entry("init", builder.use("d_init")),
+                                entry("init", builder.use("dependency_init")),
                                 entry("resume", builder.use("dependency_resume")),
                                 entry("result", builder.use("dependency_result")),
                                 entry("destroy", builder.use("dependency_destroy")),
