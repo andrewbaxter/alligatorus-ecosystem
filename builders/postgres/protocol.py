@@ -2,7 +2,7 @@
 themodel.atz model, generated for the llvm target (inarybay_llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel_llvm) and the codec (inarybay_llvm) in its body and yields them with the
 types, as constants: `{graph, codec, types, variants, lists}` (`types` the llvm type of each model type by name,
-`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vecinfos `fields`, `error_fields`,
+`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vector informations `fields`, `error_fields`,
 `rows`, `columns` and `oids` of `list(Field)`, `list(ErrorField)`, `list(DataRow)`, `list(Column)` and `list(i32)`:
 what postgres.atz's results and errors hold and what its parameterized queries take).
 
@@ -34,7 +34,7 @@ Frontend bodies:
 - the extended query protocol, with every parameter and every result column in the binary format: Parse (P) is
   `parse` (`Parse{name, query}`, the statement's name and text) then `parse_types` (a scope rooted on a
   `list(i32)`: an i16 count then each parameter's type oid, 0 leaving it to the server); Bind (B) is `bind`
-  (`Bind{portal, statement}`, then the parameter format codes: one code, binary) then `bind_params` (a scope rooted
+  (`Bind{portal, statement}`, then the parameter format codes: one code, binary) then `bind_parameters` (a scope rooted
   on a `list(Column)`: an i16 count then each parameter as a column is, its i32 length (-1 for `null`) then its
   bytes; then the result format codes: one code, binary); `describe` (D): `Describe{kind: u8, name}` (`kind` 'S' a
   statement, 'P' a portal: `DESCRIBE_STATEMENT`, `DESCRIBE_PORTAL`); `execute` (E): `Execute{portal, max_rows:
@@ -88,7 +88,7 @@ DESCRIBE_STATEMENT, DESCRIBE_PORTAL = ord("S"), ord("P")
 FORMATS_BINARY = b"\0\x01\0\x01"
 AUTH_OK, AUTH_CLEARTEXT, AUTH_MD5 = 0, 3, 5
 NULL_COLUMN = -1
-# the vecinfos `setup` yields (`lists`)
+# the vector informations `setup` yields (`lists`)
 LISTS = ["fields", "error_fields", "rows", "columns", "oids"]
 
 
@@ -128,7 +128,7 @@ def _columns(protocol_mirror, scope, identifier):
     count = protocol_mirror.sint(scope, identifier + "_count", 2)
     array, element = scope.serial().dynamic_array(identifier + "_columns")
     protocol_mirror.connect(count, array.len())
-    length = protocol_mirror.sint(element, identifier + "_len", 4)
+    length = protocol_mirror.sint(element, identifier + "_length", 4)
     enumeration = element.serial().enum_(identifier + "_column", "Column")
     protocol_mirror.connect(length, enumeration.tag())
     element.rust_root(enumeration.output())
@@ -146,24 +146,24 @@ def _extended(protocol_mirror):
     head's bytes then the list's."""
     _string_struct_object(protocol_mirror, "parse", "Parse", ["name", "query"])
     scope = protocol_mirror.scope("parse_types", "parse_types")
-    count = protocol_mirror.sint(scope, "pt_count", 2)
-    array, element = scope.serial().dynamic_array("pt_types")
+    count = protocol_mirror.sint(scope, "parse_types_count", 2)
+    array, element = scope.serial().dynamic_array("parse_types_oids")
     protocol_mirror.connect(count, array.len())
-    element.rust_root(protocol_mirror.sint(element, "pt_oid", 4))
+    element.rust_root(protocol_mirror.sint(element, "parse_types_oid", 4))
     scope.rust_root(array.output())
     scope = protocol_mirror.scope("bind", "bind")
     portal = _string(scope, "bind_portal")
     statement = _string(scope, "bind_statement")
     _constant(scope, "bind_formats", FORMATS_BINARY)
-    _struct_object(protocol_mirror, scope, "bind_obj", "Bind", [("portal", portal), ("statement", statement)])
-    scope = protocol_mirror.scope("bind_params", "bind_params")
-    scope.rust_root(_columns(protocol_mirror, scope, "bp"))
-    _constant(scope, "bp_formats", FORMATS_BINARY)
+    _struct_object(protocol_mirror, scope, "bind_object", "Bind", [("portal", portal), ("statement", statement)])
+    scope = protocol_mirror.scope("bind_parameters", "bind_parameters")
+    scope.rust_root(_columns(protocol_mirror, scope, "bind_parameters"))
+    _constant(scope, "bind_parameters_formats", FORMATS_BINARY)
     scope = protocol_mirror.scope("describe", "describe")
     _struct_object(
         protocol_mirror,
         scope,
-        "describe_obj",
+        "describe_object",
         "Describe",
         [("kind", protocol_mirror.uint(scope, "describe_kind", 1)), ("name", _string(scope, "describe_name"))],
     )
@@ -171,7 +171,7 @@ def _extended(protocol_mirror):
     _struct_object(
         protocol_mirror,
         scope,
-        "execute_obj",
+        "execute_object",
         "Execute",
         [
             ("portal", _string(scope, "execute_portal")),
@@ -276,7 +276,7 @@ def schema(protocol_mirror):
     # data row: a counted array of columns
     scope = protocol_mirror.scope("data_row", "data_row")
     _struct_object(
-        protocol_mirror, scope, "data_row_object", "DataRow", [("columns", _columns(protocol_mirror, scope, "dr"))]
+        protocol_mirror, scope, "data_row_object", "DataRow", [("columns", _columns(protocol_mirror, scope, "data_row"))]
     )
     # error and notice fields: coded strings to the end, the last one the code 0
     scope = protocol_mirror.scope("fields", "fields")
