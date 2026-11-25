@@ -52,6 +52,7 @@ from .. import target_mb as tm
 from .. import target_mb
 from ..core import errs, srcmap, values
 from ..target_mb import (
+    opt_types_same,
     bind_value_aspects,
     er_cve_t,
     er_str_t,
@@ -1804,19 +1805,6 @@ def _same_types(e, xs, ys):
     )
 
 
-def _same_opt_type(e, a_, b_):
-    """Whether the optional types `a_` and `b_` are both absent or both the same type."""
-    return e.if_else(
-        e.fld(a_, "is_some"),
-        and_b(
-            e,
-            e.fld(b_, "is_some"),
-            is_equal(e, xx(e), e.fld(a_, "value"), e.fld(b_, "value")),
-        ),
-        e.not_(e.fld(b_, "is_some")),
-    )
-
-
 def _callable_type(e, x, obj, desc, marker, is_new):
     """A js function (`jt_fn{params, ret}`, `ret` possibly `void`) or constructor (`jt_ctor{params, ret}`): a call
     converts each argument to its parameter's type; a constructor's call is `new`."""
@@ -1856,8 +1844,9 @@ def _callable_type(e, x, obj, desc, marker, is_new):
             ),
             e.if_only(
                 e.not_(
-                    _same_opt_type(
+                    opt_types_same(
                         e,
+                        xx(e),
                         in_(e, "throws"),
                         acc(e, xx(e), a(e, "other"), marker, "throws"),
                     )

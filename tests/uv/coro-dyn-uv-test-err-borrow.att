@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/coro-dyn-uv-test-err-borrow.atz",
+  "mode": "build_fail"
+}

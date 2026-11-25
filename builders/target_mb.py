@@ -859,6 +859,15 @@ def is_equal(e, xx_, self_, other):
     return bim(e, e.mb.eval_type(), "is_equal", self_, e.rec(p("xx", xx_), p("other", other)))
 
 
+def opt_types_same(e, xx_, a_, b_):
+    """Whether the type options `a_` and `b_` are both none or both the same type."""
+    return e.if_else(
+        e.fld(a_, "is_some"),
+        and_b(e, e.fld(b_, "is_some"), is_equal(e, xx_, e.fld(a_, "value"), e.fld(b_, "value"))),
+        e.not_(e.fld(b_, "is_some")),
+    )
+
+
 def type_aspect(e, xx_, self_, key):
     return bim(e, e.mb.eval_type(), "aspect", self_, e.rec(p("xx", xx_), p("key", key)))
 
@@ -1190,7 +1199,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                                                 label + ": the keys of " + shown + " must be strings",
                                             )
                                         ),
-                                        (wrapper_data(e, e.v(bind + "_x")) if vspec == "wrapper" else e.v(bind + "_x")),
+                                        bound_value(e, vspec, e.v(bind + "_x")),
                                     ),
                                 ),
                             ),
@@ -1406,14 +1415,26 @@ def const_result(e, *fields):
     return e.ret(ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(rec(fields))))))
 
 
+def bound_walk(e, spec, wrapper, other, field, at):
+    """`wrapper(at)` for a wrapper spec, `other(spec, at)` for another one but a record, whose fields are walked
+    with `field(name, at)` as their `at`, into a record (`bound_type`, `bound_value`)."""
+    if spec == "wrapper":
+        return wrapper(at)
+    if not isinstance(spec, str) and spec[0] == "rec":
+        return e.rec(*[p(f, bound_walk(e, fspec, wrapper, other, field, field(f, at))) for f, fspec in spec[1]])
+    return other(spec, at)
+
+
+def bound_value(e, spec, value):
+    """The value of `spec_type(spec)` for `value`, a local `const_arg` bound (`bound_type`): a wrapper as its data
+    (`wrapper_data`), a record field by field; every other spec binds its value as that type already."""
+    return bound_walk(e, spec, lambda x: wrapper_data(e, x), lambda _, x: x, lambda f, x: e.fld(x, f), value)
+
+
 def bound_type(e, spec):
     """The host type of the local `const_arg` binds for `spec`: `spec_type`, but a wrapper is bound as the value it
     is (a map of wrappers holds their data, `wrapper_data`)."""
-    if spec == "wrapper":
-        return e.mb.eval_value()
-    if not isinstance(spec, str) and spec[0] == "rec":
-        return e.rec(*[p(f, bound_type(e, fspec)) for f, fspec in spec[1]])
-    return spec_type(e, spec)
+    return bound_walk(e, spec, lambda _: e.mb.eval_value(), lambda s, _: spec_type(e, s), lambda _, x: x, None)
 
 
 def spec_type(e, spec):
@@ -2050,7 +2071,9 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts, exception_type=
     `<obj>_m`, every field exposed): described by `desc` (a host string expression), its own type, equal to another
     object of the interface when `same(other)` holds (`None`: any object of the interface), converting to and from
     nothing, bound by the empty binding `binding`; its call runs the host statements `stmts` (over `function` and
-    `argument`) and throws `exception_type` (an expression over the object's fields; none by default).
+    `argument`) and throws `exception_type` (an expression over the object's fields; none by default). An instance
+    answers its own interface as an aspect, so host code holding one (`same`, a library over a coroutine's checked
+    `init`) reads its fields through `acc(xx, instance, "<obj>_m", field)`.
     """
     iface = obj + "_m"
     def_iface(e, x, iface, *fields)
@@ -2062,7 +2085,7 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts, exception_type=
         x,
         obj,
         desc,
-        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind"), lv(e, iface + "_id")),
         no_cast_from(e),
         cast_from_panic(e),
         no_cast_to(e),

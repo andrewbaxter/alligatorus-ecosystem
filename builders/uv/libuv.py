@@ -6,9 +6,10 @@ as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`u
 (`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`), `addrinfo`
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
 `ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
-run modes, the errors the executor and its users compare against, the `uv_fs_open` flags, the `uv_tcp_bind` flags, the
-signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`: Linux x86_64 glibc),
-which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
+run modes, the pipe flags, the errors the executor and its users compare against, the `uv_fs_open` flags, the
+`uv_tcp_bind` flags, the signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`:
+Linux x86_64 glibc), which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers
+and C callbacks; executor-uv.atz is the typed layer over it.
 """
 
 from collections import namedtuple
@@ -48,6 +49,7 @@ EXTERNS = [
     Extern("uv_ip4_addr", ["pu8", "i32", "p_sockaddr_in"], "i32", False),
     Extern("uv_pipe_init", ["pv", "pv", "i32"], "i32", False),
     Extern("uv_pipe_open", ["pv", "i32"], "i32", False),
+    Extern("uv_pipe_connect2", ["pv", "pv", "pu8", "usize", "u32", "pv"], "i32", False),
     Extern("uv_listen", ["pv", "i32", "pv"], "i32", False),
     Extern("uv_accept", ["pv", "pv"], "i32", False),
     Extern("uv_read_start", ["pv", "pv", "pv"], "i32", False),
@@ -153,6 +155,8 @@ KONSTS = [
     ("af_unspec", 0),
     ("sock_stream", 1),
     ("sockaddr_storage", SOCKADDR_STORAGE),
+    # uv_pipe_flags: a socket path too long for `sockaddr_un` refused (`uv.e_inval`) rather than cut
+    ("pipe_no_truncate", 1),
     # uv_run_mode
     ("run_default", 0),
     ("run_once", 1),

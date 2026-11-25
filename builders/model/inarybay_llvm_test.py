@@ -5,7 +5,7 @@ crate expects to fail failing with a `range` error, the others writing their byt
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
 themodel-llvm)."""
 
-from ..llvm.app import AppTest
+from ..llvm.app import AppTest, bytes_same
 from ..core import values
 from ..eco_mb import p
 from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
@@ -209,11 +209,7 @@ def module(e, part="test"):
 
     def same(var, hex_):
         """Whether the byte vec `var` holds the bytes of `hex_`."""
-        data = bytes.fromhex(hex_)
-        cond = e.eq(e.fld(e.v(var), "len"), e.n(len(data)))
-        for i, b in enumerate(data):
-            cond = e.if_else(cond, e.eq(e.call(e.fld(e.v(var), "at"), e.n(i)), e.n(b)), mb.as_(e.b(False), lo("t_i1")))
-        return cond
+        return bytes_same(e, lo, e.v(var), bytes.fromhex(hex_))
 
     def write(case, v):
         return e.call(ibl("write"), e.tup(lo("c_" + case), e.s(""), v))

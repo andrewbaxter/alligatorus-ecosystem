@@ -37,7 +37,8 @@ def bind_text(e, top):
 def coro(e, k, top, name, params, fn_t, body, spawned=True, local=False):
     """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
     `spawned`, its checked spawn as `<name>_spawn` (`ex.task`, any loop of the group: the parameters must be `send`;
-    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone)."""
+    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone) and its frame pointer
+    type as `<name>_frame_p`."""
     top.append(
         e.let(
             name,
@@ -55,12 +56,15 @@ def coro(e, k, top, name, params, fn_t, body, spawned=True, local=False):
     )
     if spawned:
         top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task_local" if local else "task"), e.v(name))))
+        top.append(e.let(name + "_frame_p", e.call(k.llvm("ptr"), e.fld(e.v(name), "frame_t"))))
 
 
 def spawn(e, k, name, loop, *args):
     """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `ex.loop`, borrowed)
-    with `args`: its frame by value (`new`), moved into a task."""
-    return k.call(name + "_spawn", loop, e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0]))
+    with `args`: its frame made in the caller's function (`new`, a place), its address (`<name>_frame_p`) given to the
+    task, which copies the bytes into its heap block."""
+    frame = e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0])
+    return k.call(name + "_spawn", loop, conv(e, k.lof("llvm", "addr_of"), frame, k.lo(name + "_frame_p")))
 
 
 def main_body(e, k, *stmts):
@@ -99,7 +103,8 @@ class Io:
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
-        `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
+        `event_wait`, `fs_read`, `fs_realpath`, `tcp_connect`, `pipe_connect`; a temporary, or a binding's
+        `.move()`): its i64 result."""
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
@@ -162,6 +167,11 @@ class Io:
         """Connects the fresh TCP `stream` to address `i` of `addrs` (an `ex.addrs`) within `ms` milliseconds: 0,
         `uv.e_timedout` or an error."""
         return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addrs, i, ms))
+
+    def pipe_connect(self, stream, path):
+        """Connects the fresh pipe `stream` to the Unix domain socket file at `path` (a text: a byte vec, borrowed; a
+        NUL byte in it `uv.e_inval`): 0 or an error."""
+        return self.await_pending("pipe_connect", self.ex("pipe_connect", stream, path))
 
     def read(self, stream, buf, at, len_):
         """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at` (both usize): the byte count,

@@ -1,0 +1,6 @@
+{
+  "module": "../../code/uv/coro-dyn-uv-test.atz",
+  "mode": "run",
+  "stdout": "",
+  "timeout": 30000
+}

@@ -3,7 +3,7 @@ and an app checking them. The library (no module of its own) yields `count` (0 +
 each addition), `held` (holding an owned token while it suspends `n` times; the token's drop counts into the
 library's `drops` global) and `thrower` (`llvm.fn_throws`: suspends once, then throws `n` when it is over 2) with the
 token type. The app drives `count` from `main` through `init`/`resume`/`result` over a frame it allocates from the
-dependency's frame type, awaits it from a coroutine of its own (`outer`: a `new` frame by value, awaited in place
+dependency's frame type, awaits it from a coroutine of its own (`outer`: a `new` frame in a binding, awaited in place
 through `llvm.addr_of`, twice), destroys `held` mid-way (the token drops once; a finished frame resumes true at
 once), catches `thrower`'s exception out of `resume`, and calls `resume` through a function pointer (`fn_to_ptr` of
 the dependency, as an executor stores it), and drives a coroutine of its own whose record parameter's fields are
@@ -197,7 +197,7 @@ def _app(e):
             e.seq(
                 e.let("cf", e.call(lof("count", "new"), n)),
                 e.let("a", e.call(lof("count", "await"), addr("cf"))),
-                e.mb.set(e.v("cf"), e.call(lof("count", "new"), e.mb.operator_add(n, e.n(1)))),
+                e.call(lof("count", "init"), e.tup(addr("cf"), e.mb.operator_add(n, e.n(1)))),
                 e.let("b", e.call(lof("count", "await"), addr("cf"))),
                 e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
             ),

@@ -2,8 +2,9 @@
 themodel.atz model, generated for the llvm target (inarybay-llvm.atz): the constant function `setup(())` builds the
 model, the schema, the graph (themodel-llvm) and the codec (inarybay-llvm) in its body and yields them with the
 types, as constants: `{graph, codec, types, variants, lists}` (`types` the llvm type of each model type by name,
-`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vecinfos `fields`, `error_fields` and
-`rows` of `list(Field)`, `list(ErrorField)` and `list(DataRow)`: what postgres.atz's results and errors hold).
+`variants` each union's variant handles as `<Union>_<variant>`, `lists` the vecinfos `fields`, `error_fields`,
+`rows`, `columns` and `oids` of `list(Field)`, `list(ErrorField)`, `list(DataRow)`, `list(Column)` and `list(i32)`:
+what postgres.atz's results and errors hold and what its parameterized queries take).
 
 Every message but the startup is a type byte and a big endian i32 length counting itself and the body; the schema
 has one top-level scope per message *body* (its prefix the message's name), so a client frames: it reads the five
@@ -29,8 +30,18 @@ Frontend bodies:
 - `startup_len` (the startup message's prefix: no type byte): `StartupLen{len}`; `startup`: `Startup{user,
   database}`: the protocol version 196608 (3.0), `user`, `database` and `client_encoding` `UTF8` as parameter pairs,
   then the terminating NUL;
-- `password` (p): `Password{password}`; `query` (Q): `Query{query}`.
-Messages without a body (Terminate 'X', EmptyQueryResponse 'I', ...) have no scope: a header alone.
+- `password` (p): `Password{password}`; `query` (Q): `Query{query}`;
+- the extended query protocol, with every parameter and every result column in the binary format: Parse (P) is
+  `parse` (`Parse{name, query}`, the statement's name and text) then `parse_types` (a scope rooted on a
+  `list(i32)`: an i16 count then each parameter's type oid, 0 leaving it to the server); Bind (B) is `bind`
+  (`Bind{portal, statement}`, then the parameter format codes: one code, binary) then `bind_params` (a scope rooted
+  on a `list(Column)`: an i16 count then each parameter as a column is, its i32 length (-1 for `null`) then its
+  bytes; then the result format codes: one code, binary); `describe` (D): `Describe{kind: u8, name}` (`kind` 'S' a
+  statement, 'P' a portal: `DESCRIBE_STATEMENT`, `DESCRIBE_PORTAL`); `execute` (E): `Execute{portal, max_rows:
+  i32}` (0: no limit). The list scopes are separate so that a list is written from the caller's own (a writer lends
+  its root): a Parse or Bind body is its head's bytes followed by its list's.
+Messages without a body (Terminate 'X', Sync 'S', EmptyQueryResponse 'I', ParseComplete '1', BindComplete '2', NoData
+'n') have no scope: a header alone.
 Every scope reads and writes (a test writes backend messages).
 """
 
@@ -57,10 +68,28 @@ BACKEND = {
     "error_response": ord("E"),
     "notice_response": ord("N"),
     "empty_query_response": ord("I"),
+    "parse_complete": ord("1"),
+    "bind_complete": ord("2"),
+    "no_data": ord("n"),
 }
-FRONTEND = {"password": ord("p"), "query": ord("Q"), "terminate": ord("X")}
+FRONTEND = {
+    "password": ord("p"),
+    "query": ord("Q"),
+    "terminate": ord("X"),
+    "parse": ord("P"),
+    "bind": ord("B"),
+    "describe": ord("D"),
+    "execute": ord("E"),
+    "sync": ord("S"),
+}
+# Describe's kinds: a prepared statement or a portal
+DESCRIBE_STATEMENT, DESCRIBE_PORTAL = ord("S"), ord("P")
+# a format code list of one code applying to every value: binary (1)
+FORMATS_BINARY = b"\0\x01\0\x01"
 AUTH_OK, AUTH_CLEARTEXT, AUTH_MD5 = 0, 3, 5
 NULL_COLUMN = -1
+# the vecinfos `setup` yields (`lists`)
+LISTS = ["fields", "error_fields", "rows", "columns", "oids"]
 
 
 def _string(scope, id_):
@@ -86,6 +115,60 @@ def _string_struct(m, name, type_name, fields):
     """A body of NUL-terminated strings only."""
     s = m.scope(name, name)
     _struct(m, s, name + "_obj", type_name, [(f, _string(s, f"{name}_{f}")) for f in fields])
+
+
+def _columns(m, scope, id_):
+    """An i16 count, then that many `Column`s, each its i32 length (-1: null) then its bytes: the array's output."""
+    count = m.sint(scope, id_ + "_count", 2)
+    arr, el = scope.serial().dynamic_array(id_ + "_columns")
+    m.connect(count, arr.len())
+    ln = m.sint(el, id_ + "_len", 4)
+    en = el.serial().enum_(id_ + "_column", "Column")
+    m.connect(ln, en.tag())
+    el.rust_root(en.output())
+    en.variant_unit("null", NULL_COLUMN)
+    val, val_tag = en.default(id_ + "_value", "value")
+    b = val.serial().dynamic_bytes(id_ + "_bytes")
+    m.connect(val_tag.output(), b.len())
+    val.rust_root(b.output())
+    return arr.output()
+
+
+def _extended(m):
+    """The extended query protocol's frontend bodies. Parse and Bind are each two scopes, a head and a list the scope
+    is rooted on, so that the list is written straight from the caller's (a writer lends its root): a body is the
+    head's bytes then the list's."""
+    _string_struct(m, "parse", "Parse", ["name", "query"])
+    s = m.scope("parse_types", "parse_types")
+    count = m.sint(s, "pt_count", 2)
+    arr, el = s.serial().dynamic_array("pt_types")
+    m.connect(count, arr.len())
+    el.rust_root(m.sint(el, "pt_oid", 4))
+    s.rust_root(arr.output())
+    s = m.scope("bind", "bind")
+    portal = _string(s, "bind_portal")
+    statement = _string(s, "bind_statement")
+    _const(s, "bind_formats", FORMATS_BINARY)
+    _struct(m, s, "bind_obj", "Bind", [("portal", portal), ("statement", statement)])
+    s = m.scope("bind_params", "bind_params")
+    s.rust_root(_columns(m, s, "bp"))
+    _const(s, "bp_formats", FORMATS_BINARY)
+    s = m.scope("describe", "describe")
+    _struct(
+        m,
+        s,
+        "describe_obj",
+        "Describe",
+        [("kind", m.uint(s, "describe_kind", 1)), ("name", _string(s, "describe_name"))],
+    )
+    s = m.scope("execute", "execute")
+    _struct(
+        m,
+        s,
+        "execute_obj",
+        "Execute",
+        [("portal", _string(s, "execute_portal")), ("max_rows", m.sint(s, "execute_max_rows", 4))],
+    )
 
 
 def schema(m):
@@ -155,21 +238,9 @@ def schema(m):
         ],
     )
     _struct(m, s, "rd_obj", "RowDescription", [("fields", arr.output())])
-    # data row: a counted array of columns, each its length (-1: null) then its bytes
+    # data row: a counted array of columns
     s = m.scope("data_row", "data_row")
-    count = m.sint(s, "dr_count", 2)
-    arr, el = s.serial().dynamic_array("dr_columns")
-    m.connect(count, arr.len())
-    ln = m.sint(el, "dr_len", 4)
-    en = el.serial().enum_("dr_column", "Column")
-    m.connect(ln, en.tag())
-    el.rust_root(en.output())
-    en.variant_unit("null", NULL_COLUMN)
-    val, val_tag = en.default("dr_value", "value")
-    b = val.serial().dynamic_bytes("dr_bytes")
-    m.connect(val_tag.output(), b.len())
-    val.rust_root(b.output())
-    _struct(m, s, "dr_obj", "DataRow", [("columns", arr.output())])
+    _struct(m, s, "dr_obj", "DataRow", [("columns", _columns(m, s, "dr"))])
     # error and notice fields: coded strings to the end, the last one the code 0
     s = m.scope("fields", "fields")
     arr, el = s.serial().remaining_array("ef_fields")
@@ -181,6 +252,7 @@ def schema(m):
     fv, ftag = en.default("ef_value", "field")
     _struct(m, fv, "ef_value_obj", "ErrorFieldValue", [("code", ftag.output()), ("value", _string(fv, "ef_text"))])
     _struct(m, s, "ef_obj", "ErrorResponse", [("fields", arr.output())])
+    _extended(m)
 
 
 def mirror(e):
@@ -206,9 +278,15 @@ def module(e):
     def host(lib, name, *fields):
         return unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(lib), name)), e.rec(*xl, *fields)))
 
-    def list_ref(type_name):
+    def list_ref(elem):
         tm = e.v("tm")
-        return e.call(e.fld(tm, "ref", "list"), e.call(e.fld(tm, "ref", "named"), m.h(type_name)))
+        return e.call(e.fld(tm, "ref", "list"), elem)
+
+    def named(type_name):
+        return e.call(e.fld(e.v("tm"), "ref", "named"), m.h(type_name))
+
+    def list_of(name, elem):
+        return e.let(name + "_list", host("tml", "list_of", p("graph", e.v("g_pg")), p("ref", list_ref(elem))))
 
     blk = [
         e.let("tm", e.lower(e.v("tm"))),
@@ -216,16 +294,18 @@ def module(e):
         *stmts,
         e.let("g_pg", host("tml", "build_h", p("model", e.v("pg_m")))),
         e.let("c_pg", host("ibl", "build_h", p("schema", e.v("pg_s")), p("graph", e.v("g_pg")))),
-        e.let("fields_list", e.call_m(e.v("g_pg"), "list", list_ref("Field"))),
-        e.let("error_fields_list", e.call_m(e.v("g_pg"), "list", list_ref("ErrorField"))),
-        e.let("rows_list", host("tml", "list_of", p("graph", e.v("g_pg")), p("ref", list_ref("DataRow")))),
+        e.let("fields_list", e.call_m(e.v("g_pg"), "list", list_ref(named("Field")))),
+        e.let("error_fields_list", e.call_m(e.v("g_pg"), "list", list_ref(named("ErrorField")))),
+        e.let("columns_list", e.call_m(e.v("g_pg"), "list", list_ref(named("Column")))),
+        list_of("rows", named("DataRow")),
+        list_of("oids", m.ref(("int", True, 32))),
     ]
     exports = [
         p("graph", e.v("g_pg")),
         p("codec", e.v("c_pg")),
         p(
             "lists",
-            e.rec(*[p(n, e.v(n + "_list")) for n in ["fields", "error_fields", "rows"]]),
+            e.rec(*[p(n, e.v(n + "_list")) for n in LISTS]),
         ),
         p(
             "types",

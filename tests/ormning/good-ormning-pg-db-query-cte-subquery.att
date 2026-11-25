@@ -1,0 +1,12 @@
+{
+  "module": "../../code/ormning/good-ormning-pg-db-query-cte-subquery.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "../postgres/postgres-test.sh",
+    "good-ormning-pg-db-query-cte-subquery"
+  ]
+}
