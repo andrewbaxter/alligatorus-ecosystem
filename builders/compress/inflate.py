@@ -10,7 +10,7 @@ length and its complement disagree), `code_counts` (more literal/length or dista
 `code_lengths` (a repeat code with nothing to repeat or running past the last code, or no end-of-block code),
 `oversubscribed` and `incomplete` (a code set that is not a prefix code; a single code of length one is accepted
 as incomplete, as zlib does), `bad_code` (bits matching no code, or a length or distance symbol the format does
-not define) and `distance {distance, available}` (a copy from before the start of the output). `error.text(err)`
+not define) and `distance {distance, available}` (a copy from before the start of the output). `error.text(error)`
 describes one for people, `error.kind_name(kind)` names its kind.
 
 The decoder is zlib's puff: canonical Huffman tables as a count per code length and the symbols in code order,
@@ -94,12 +94,12 @@ def _records(builder, library, top):
         top,
         {kind: [(name, library.int_type()) for name in fields] for kind, fields in ERROR_KINDS.items()},
     )
-    # a canonical Huffman code: `count[len]` codes of each length (index 0: symbols with no code), `symbol` the coded
+    # a canonical Huffman code: `count[length]` codes of each length (index 0: symbols with no code), `symbol` the coded
     # symbols in code order, `left` the unused codes (0: complete)
-    library.record(top, "huff")
+    library.record(top, "huffman")
     library.implement(
         top,
-        "huff",
+        "huffman",
         entry("count", library.list_type(library.int_type())),
         entry("symbol", library.list_type(library.int_type())),
         entry("left", library.int_type()),
@@ -108,12 +108,14 @@ def _records(builder, library, top):
 
 def _tables(builder, library, top):
     def integers(name, values):
-        top.append(builder.let(name, builder.list_new(library.int_type(), *[builder.int_of(v) for v in values])))
+        top.append(
+            builder.let(name, builder.list_new(library.int_type(), *[builder.int_of(value) for value in values]))
+        )
 
-    integers("lens", LENGTH_BASES)
-    integers("lext", LENGTH_EXTRA_BITS)
-    integers("dists", DISTANCE_BASES)
-    integers("dext", DISTANCE_EXTRA_BITS)
+    integers("length_bases", LENGTH_BASES)
+    integers("length_extra_bits", LENGTH_EXTRA_BITS)
+    integers("distance_bases", DISTANCE_BASES)
+    integers("distance_extra_bits", DISTANCE_EXTRA_BITS)
     integers("order", ORDER)
     integers("fixed_lengths", FIXED_LENGTHS)
 
@@ -126,21 +128,21 @@ def _state(builder, library, top):
     inner = lambda *fields: builder.field(builder.use("inner"), *fields)  # noqa: E731
     input_, position, bit_buffer, bit_count, out = (
         inner("input"),
-        inner("pos"),
-        inner("bitbuf"),
-        inner("bitcnt"),
+        inner("position"),
+        inner("bit_buffer"),
+        inner("bit_count"),
         inner("out"),
     )
     fail = lambda kind, **fields: errors.throw(builder, library, kind, position, **fields)  # noqa: E731
-    top.append(builder.let("state", builder.define_object(builder.use("d"), QUALIFIER + ".state")))
+    top.append(builder.let("state", builder.define_object(builder.use("definer"), QUALIFIER + ".state")))
     top.append(
         builder.object_implementation(
             builder.use("state"),
             builder.record(
                 entry("input", library.ubytes_type()),
-                entry("pos", library.int_type()),
-                entry("bitbuf", library.int_type()),
-                entry("bitcnt", library.int_type()),
+                entry("position", library.int_type()),
+                entry("bit_buffer", library.int_type()),
+                entry("bit_count", library.int_type()),
                 entry("out", library.ubytes_type()),
             ),
         )
@@ -149,7 +151,7 @@ def _state(builder, library, top):
     def method(name, argument_type, result_type, body_expression, throws):
         result_option = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
         exception_option = (
-            builder.module_builder.option_some_type(library.record_type("err"))
+            builder.module_builder.option_some_type(library.record_type("error"))
             if throws
             else builder.module_builder.option_none_type()
         )
@@ -181,7 +183,7 @@ def _state(builder, library, top):
             module_builder.set(count, module_builder.operator_add(count, integer(8))),
         )
 
-    # bits(n): the next n bits (n at most 16; 0 gives 0), least significant first as deflate packs them
+    # bits(count): the next `count` bits (at most 16; 0 gives 0), least significant first as deflate packs them
     method(
         "bits",
         library.int_type(),
@@ -191,7 +193,7 @@ def _state(builder, library, top):
                 "__fill", module_builder.operator_lt(bit_count, builder.use("arg")), load(bit_buffer, bit_count)
             ),
             builder.let(
-                "__v",
+                "__value",
                 module_builder.operator_and(
                     bit_buffer,
                     module_builder.operator_sub(
@@ -201,27 +203,27 @@ def _state(builder, library, top):
             ),
             module_builder.set(bit_buffer, module_builder.operator_ushr(bit_buffer, builder.use("arg"))),
             module_builder.set(bit_count, module_builder.operator_sub(bit_count, builder.use("arg"))),
-            builder.return_(builder.use("__v")),
+            builder.return_(builder.use("__value")),
         ),
         True,
     )
-    # decode(huff): the next symbol: codes are read a bit at a time, most significant bit first, against the count
+    # decode(huffman): the next symbol: codes are read a bit at a time, most significant bit first, against the count
     # of codes of each length (puff's decode); bits matching no code of any length is a bad code
     huffman = builder.use("arg")
     method(
         "decode",
-        library.record_type("huff"),
+        library.record_type("huffman"),
         library.int_type(),
         body(
             builder,
-            builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("huff"))),
+            builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("huffman"))),
             builder.let("__code", integer(0)),
             builder.let("__first", integer(0)),
             builder.let("__index", integer(0)),
-            builder.let("__len", integer(1)),
+            builder.let("__length", integer(1)),
             library.while_(
-                "__lens",
-                module_builder.operator_le(builder.use("__len"), integer(MAXIMUM_BITS)),
+                "__code_lengths",
+                module_builder.operator_le(builder.use("__length"), integer(MAXIMUM_BITS)),
                 builder.if_only(builder.equal(bit_count, integer(0)), load(bit_buffer, bit_count)),
                 module_builder.set(
                     builder.use("__code"),
@@ -231,7 +233,7 @@ def _state(builder, library, top):
                 ),
                 module_builder.set(bit_buffer, module_builder.operator_ushr(bit_buffer, integer(1))),
                 module_builder.set(bit_count, module_builder.operator_sub(bit_count, integer(1))),
-                builder.let("__count", library.get(builder.field(huffman, "count"), builder.use("__len"))),
+                builder.let("__count", library.get(builder.field(huffman, "count"), builder.use("__length"))),
                 builder.if_only(
                     module_builder.operator_lt(
                         module_builder.operator_sub(builder.use("__code"), builder.use("__count")),
@@ -260,7 +262,7 @@ def _state(builder, library, top):
                 module_builder.set(
                     builder.use("__code"), module_builder.operator_shl(builder.use("__code"), integer(1))
                 ),
-                builder.increment(builder.use("__len")),
+                builder.increment(builder.use("__length")),
             ),
             fail("bad_code"),
         ),
@@ -286,15 +288,17 @@ def _state(builder, library, top):
                 fail("truncated"),
             ),
             builder.let(
-                "__len", module_builder.operator_or(byte_at(0), module_builder.operator_shl(byte_at(1), integer(8)))
+                "__length", module_builder.operator_or(byte_at(0), module_builder.operator_shl(byte_at(1), integer(8)))
             ),
             builder.let(
-                "__nlen", module_builder.operator_or(byte_at(2), module_builder.operator_shl(byte_at(3), integer(8)))
+                "__length_complement",
+                module_builder.operator_or(byte_at(2), module_builder.operator_shl(byte_at(3), integer(8))),
             ),
             builder.if_only(
                 builder.not_(
                     builder.equal(
-                        module_builder.operator_xor(builder.use("__len"), builder.use("__nlen")), integer(0xFFFF)
+                        module_builder.operator_xor(builder.use("__length"), builder.use("__length_complement")),
+                        integer(0xFFFF),
                     )
                 ),
                 fail("stored_length"),
@@ -302,17 +306,17 @@ def _state(builder, library, top):
             module_builder.set(position, module_builder.operator_add(position, integer(4))),
             builder.if_only(
                 module_builder.operator_gt(
-                    module_builder.operator_add(position, builder.use("__len")), library.length(input_)
+                    module_builder.operator_add(position, builder.use("__length")), library.length(input_)
                 ),
                 fail("truncated"),
             ),
             library.for_range(
                 "__copy",
                 "__i",
-                builder.use("__len"),
+                builder.use("__length"),
                 builder.push(out, library.get(input_, module_builder.operator_add(position, builder.use("__i")))),
             ),
-            module_builder.set(position, module_builder.operator_add(position, builder.use("__len"))),
+            module_builder.set(position, module_builder.operator_add(position, builder.use("__length"))),
         ),
         True,
     )
@@ -346,13 +350,13 @@ def _state(builder, library, top):
         ),
         True,
     )
-    # err(kind): the error `kind` at the current offset (for the block decoders, which are functions)
+    # error(kind): the error `kind` at the current offset (for the block decoders, which are functions)
     method(
-        "err",
+        "error",
         library.union_type("error_kind"),
-        library.record_type("err"),
+        library.record_type("error"),
         builder.sequence(
-            builder.return_(library.make("err", entry("kind", builder.use("arg")), entry("offset", position)))
+            builder.return_(library.make("error", entry("kind", builder.use("arg")), entry("offset", position)))
         ),
         False,
     )
@@ -365,23 +369,23 @@ def _functions(builder, library, top):
     int_type = library.int_type()
     int_list_type = library.list_type(int_type)
     state_type = builder.field(builder.use("state"), "type")
-    error_type = library.record_type("err")
+    error_type = library.record_type("error")
     table = lambda name, i: library.get(builder.lower(builder.use(name)), i)  # noqa: E731
 
     def fail(state, kind, **fields):
-        """Throws the error `kind` at the state `st`'s offset."""
+        """Throws the error `kind` at the state `state`'s offset."""
         return builder.module_builder.throw_(
-            builder.call_method(state, "err", errors.kind(builder, library, kind, **fields))
+            builder.call_method(state, "error", errors.kind(builder, library, kind, **fields))
         )
 
     def zeros(name, count):
         """Statements (spliced: a binding is local to its sequence) binding `name` to a list of `n` zeros."""
         return [
             builder.let(name, library.new_list(int_type)),
-            library.for_range("__z" + name, "__i", count, builder.push(builder.use(name), integer(0))),
+            library.for_range("__zeros" + name, "__i", count, builder.push(builder.use(name), integer(0))),
         ]
 
-    payload = builder.use("__k")
+    payload = builder.use("__payload")
     texts = {
         "truncated": [builder.string("the input ends inside a block")],
         "block_type": [builder.string("a block has the reserved type 3")],
@@ -403,8 +407,8 @@ def _functions(builder, library, top):
     }
     assert set(texts) == set(ERROR_KINDS)
     errors.functions(builder, library, top, texts)
-    # construct((st, lengths, start, n)): the canonical Huffman code of the `n` code lengths at `start` in `lengths`
-    # (puff's construct): over-subscribed lengths are an error; `left` tells the caller whether it is complete
+    # construct((state, lengths, start, count)): the canonical Huffman code of the `count` code lengths at `start` in
+    # `lengths` (puff's construct): over-subscribed lengths are an error; `left` tells the caller whether it is complete
     argument_element = library.argument_element
 
     def length_at(i):
@@ -414,19 +418,21 @@ def _functions(builder, library, top):
         top,
         "construct",
         builder.tuple(state_type, int_list_type, int_type, int_type),
-        library.record_type("huff"),
+        library.record_type("huffman"),
         body(
             builder,
             *zeros("__count", integer(MAXIMUM_BITS + 1)),
             library.for_range(
-                "__cnt",
-                "__s",
+                "__count_lengths",
+                "__current_symbol",
                 argument_element(3),
-                builder.let("__l", length_at(builder.use("__s"))),
+                builder.let("__code_length", length_at(builder.use("__current_symbol"))),
                 library.set_at(
                     builder.use("__count"),
-                    builder.use("__l"),
-                    module_builder.operator_add(library.get(builder.use("__count"), builder.use("__l")), integer(1)),
+                    builder.use("__code_length"),
+                    module_builder.operator_add(
+                        library.get(builder.use("__count"), builder.use("__code_length")), integer(1)
+                    ),
                 ),
             ),
             builder.let("__symbol", library.new_list(int_type)),
@@ -435,7 +441,7 @@ def _functions(builder, library, top):
                 return_method(
                     builder,
                     library.make(
-                        "huff",
+                        "huffman",
                         entry("count", builder.use("__count")),
                         entry("symbol", builder.use("__symbol")),
                         entry("left", integer(0)),
@@ -443,57 +449,57 @@ def _functions(builder, library, top):
                 ),
             ),
             builder.let("__left", integer(1)),
-            builder.let("__len", integer(1)),
+            builder.let("__length", integer(1)),
             library.while_(
-                "__sub",
-                module_builder.operator_le(builder.use("__len"), integer(MAXIMUM_BITS)),
+                "__subscription",
+                module_builder.operator_le(builder.use("__length"), integer(MAXIMUM_BITS)),
                 module_builder.set(
                     builder.use("__left"),
                     module_builder.operator_sub(
                         module_builder.operator_shl(builder.use("__left"), integer(1)),
-                        library.get(builder.use("__count"), builder.use("__len")),
+                        library.get(builder.use("__count"), builder.use("__length")),
                     ),
                 ),
                 builder.if_only(
                     module_builder.operator_lt(builder.use("__left"), integer(0)),
                     fail(argument_element(0), "oversubscribed"),
                 ),
-                builder.increment(builder.use("__len")),
+                builder.increment(builder.use("__length")),
             ),
-            *zeros("__offs", integer(MAXIMUM_BITS + 1)),
+            *zeros("__offsets", integer(MAXIMUM_BITS + 1)),
             library.for_range(
-                "__off",
+                "__offset_sums",
                 "__i",
                 integer(MAXIMUM_BITS - 1),
-                builder.let("__l", module_builder.operator_add(builder.use("__i"), integer(1))),
+                builder.let("__code_length", module_builder.operator_add(builder.use("__i"), integer(1))),
                 library.set_at(
-                    builder.use("__offs"),
-                    module_builder.operator_add(builder.use("__l"), integer(1)),
+                    builder.use("__offsets"),
+                    module_builder.operator_add(builder.use("__code_length"), integer(1)),
                     module_builder.operator_add(
-                        library.get(builder.use("__offs"), builder.use("__l")),
-                        library.get(builder.use("__count"), builder.use("__l")),
+                        library.get(builder.use("__offsets"), builder.use("__code_length")),
+                        library.get(builder.use("__count"), builder.use("__code_length")),
                     ),
                 ),
             ),
             library.for_range("__fill", "__i", argument_element(3), builder.push(builder.use("__symbol"), integer(0))),
             library.for_range(
                 "__place",
-                "__s",
+                "__current_symbol",
                 argument_element(3),
-                builder.let("__l", length_at(builder.use("__s"))),
+                builder.let("__code_length", length_at(builder.use("__current_symbol"))),
                 builder.if_only(
-                    builder.not_(builder.equal(builder.use("__l"), integer(0))),
+                    builder.not_(builder.equal(builder.use("__code_length"), integer(0))),
                     builder.sequence(
                         library.set_at(
                             builder.use("__symbol"),
-                            library.get(builder.use("__offs"), builder.use("__l")),
-                            builder.use("__s"),
+                            library.get(builder.use("__offsets"), builder.use("__code_length")),
+                            builder.use("__current_symbol"),
                         ),
                         library.set_at(
-                            builder.use("__offs"),
-                            builder.use("__l"),
+                            builder.use("__offsets"),
+                            builder.use("__code_length"),
                             module_builder.operator_add(
-                                library.get(builder.use("__offs"), builder.use("__l")), integer(1)
+                                library.get(builder.use("__offsets"), builder.use("__code_length")), integer(1)
                             ),
                         ),
                     ),
@@ -502,7 +508,7 @@ def _functions(builder, library, top):
             return_method(
                 builder,
                 library.make(
-                    "huff",
+                    "huffman",
                     entry("count", builder.use("__count")),
                     entry("symbol", builder.use("__symbol")),
                     entry("left", builder.use("__left")),
@@ -511,51 +517,58 @@ def _functions(builder, library, top):
         ),
         error_type,
     )
-    # codes((st, lencode, distcode)): the compressed data of a block up to its end-of-block code
+    # codes((state, literal_length_code, distance_code)): the compressed data of a block up to its end-of-block code
     state = argument_element(0)
     bits = lambda count: builder.call_method(state, "bits", count)  # noqa: E731
     library.define_function(
         top,
         "codes",
-        builder.tuple(state_type, library.record_type("huff"), library.record_type("huff")),
+        builder.tuple(state_type, library.record_type("huffman"), library.record_type("huffman")),
         None,
         builder.sequence(
             builder.let("__done", library.false()),
             library.while_(
                 "__block",
                 builder.not_(builder.use("__done")),
-                builder.let("__sym", builder.call_method(state, "decode", argument_element(1))),
+                builder.let("__symbol_read", builder.call_method(state, "decode", argument_element(1))),
                 builder.if_else(
-                    module_builder.operator_lt(builder.use("__sym"), integer(256)),
-                    builder.call_method(state, "put", builder.use("__sym")),
+                    module_builder.operator_lt(builder.use("__symbol_read"), integer(256)),
+                    builder.call_method(state, "put", builder.use("__symbol_read")),
                     builder.if_else(
-                        builder.equal(builder.use("__sym"), integer(256)),
+                        builder.equal(builder.use("__symbol_read"), integer(256)),
                         module_builder.set(builder.use("__done"), library.true()),
                         builder.sequence(
-                            builder.let("__ls", module_builder.operator_sub(builder.use("__sym"), integer(257))),
+                            builder.let(
+                                "__length_symbol",
+                                module_builder.operator_sub(builder.use("__symbol_read"), integer(257)),
+                            ),
                             builder.if_only(
-                                module_builder.operator_ge(builder.use("__ls"), integer(len(LENGTH_BASES))),
+                                module_builder.operator_ge(builder.use("__length_symbol"), integer(len(LENGTH_BASES))),
                                 fail(state, "bad_code"),
                             ),
                             builder.let(
-                                "__len",
+                                "__length",
                                 module_builder.operator_add(
-                                    table("lens", builder.use("__ls")), bits(table("lext", builder.use("__ls")))
+                                    table("length_bases", builder.use("__length_symbol")),
+                                    bits(table("length_extra_bits", builder.use("__length_symbol"))),
                                 ),
                             ),
-                            builder.let("__ds", builder.call_method(state, "decode", argument_element(2))),
+                            builder.let("__distance_symbol", builder.call_method(state, "decode", argument_element(2))),
                             builder.if_only(
-                                module_builder.operator_ge(builder.use("__ds"), integer(MAXIMUM_DISTANCE_CODES)),
+                                module_builder.operator_ge(
+                                    builder.use("__distance_symbol"), integer(MAXIMUM_DISTANCE_CODES)
+                                ),
                                 fail(state, "bad_code"),
                             ),
                             builder.let(
-                                "__dist",
+                                "__distance",
                                 module_builder.operator_add(
-                                    table("dists", builder.use("__ds")), bits(table("dext", builder.use("__ds")))
+                                    table("distance_bases", builder.use("__distance_symbol")),
+                                    bits(table("distance_extra_bits", builder.use("__distance_symbol"))),
                                 ),
                             ),
                             builder.call_method(
-                                state, "copy", builder.tuple(builder.use("__len"), builder.use("__dist"))
+                                state, "copy", builder.tuple(builder.use("__length"), builder.use("__distance"))
                             ),
                         ),
                     ),
@@ -564,7 +577,7 @@ def _functions(builder, library, top):
         ),
         error_type,
     )
-    # fixed(st): a block of the fixed Huffman code (complete codes: construct cannot fail on them)
+    # fixed(state): a block of the fixed Huffman code (complete codes: construct cannot fail on them)
     state = builder.use("arg")
     library.define_function(
         top,
@@ -573,7 +586,7 @@ def _functions(builder, library, top):
         None,
         builder.sequence(
             builder.let(
-                "__lencode",
+                "__literal_length_code",
                 library.call(
                     "construct",
                     state,
@@ -583,7 +596,7 @@ def _functions(builder, library, top):
                 ),
             ),
             builder.let(
-                "__distcode",
+                "__distance_code",
                 library.call(
                     "construct",
                     state,
@@ -592,17 +605,17 @@ def _functions(builder, library, top):
                     integer(MAXIMUM_DISTANCE_CODES),
                 ),
             ),
-            library.call("codes", state, builder.use("__lencode"), builder.use("__distcode")),
+            library.call("codes", state, builder.use("__literal_length_code"), builder.use("__distance_code")),
         ),
         error_type,
     )
-    # dynamic(st): a block of its own codes: the counts, the code length code (which must be complete), the
+    # dynamic(state): a block of its own codes: the counts, the code length code (which must be complete), the
     # literal/length and distance code lengths through it (16: repeat the last length 3 to 6 times, 17: 3 to 10
     # zeros, 18: 11 to 138 zeros), then the two codes, each complete or a single code of length one
     bits = lambda count: builder.call_method(state, "bits", count)  # noqa: E731
     bits_constant = lambda count: bits(integer(count))  # noqa: E731
     lengths = builder.use("__lengths")
-    total = module_builder.operator_add(builder.use("__nlen"), builder.use("__ndist"))
+    total = module_builder.operator_add(builder.use("__literal_length_count"), builder.use("__distance_count"))
 
     def incomplete(code, count):
         counts = module_builder.operator_add(
@@ -616,17 +629,17 @@ def _functions(builder, library, top):
     def repeat(label, symbol, length):
         """`symbol` code lengths of `length` appended at `__index`, which must stay within the counts."""
         return builder.sequence(
-            builder.let("__rep", symbol),
+            builder.let("__repeat", symbol),
             builder.if_only(
                 module_builder.operator_gt(
-                    module_builder.operator_add(builder.use("__index"), builder.use("__rep")), total
+                    module_builder.operator_add(builder.use("__index"), builder.use("__repeat")), total
                 ),
                 fail(state, "code_lengths"),
             ),
             library.for_range(
                 label,
                 "__i",
-                builder.use("__rep"),
+                builder.use("__repeat"),
                 library.set_at(lengths, builder.use("__index"), length),
                 builder.increment(builder.use("__index")),
             ),
@@ -638,28 +651,33 @@ def _functions(builder, library, top):
         state_type,
         None,
         builder.sequence(
-            builder.let("__nlen", module_builder.operator_add(bits_constant(5), integer(257))),
-            builder.let("__ndist", module_builder.operator_add(bits_constant(5), integer(1))),
-            builder.let("__ncode", module_builder.operator_add(bits_constant(4), integer(4))),
+            builder.let("__literal_length_count", module_builder.operator_add(bits_constant(5), integer(257))),
+            builder.let("__distance_count", module_builder.operator_add(bits_constant(5), integer(1))),
+            builder.let("__code_length_count", module_builder.operator_add(bits_constant(4), integer(4))),
             builder.if_only(
                 library.or_(
-                    module_builder.operator_gt(builder.use("__nlen"), integer(MAXIMUM_LITERAL_LENGTH_CODES)),
-                    module_builder.operator_gt(builder.use("__ndist"), integer(MAXIMUM_DISTANCE_CODES)),
+                    module_builder.operator_gt(
+                        builder.use("__literal_length_count"), integer(MAXIMUM_LITERAL_LENGTH_CODES)
+                    ),
+                    module_builder.operator_gt(builder.use("__distance_count"), integer(MAXIMUM_DISTANCE_CODES)),
                 ),
                 fail(state, "code_counts"),
             ),
-            *zeros("__clens", integer(len(ORDER))),
+            *zeros("__code_length_lengths", integer(len(ORDER))),
             library.for_range(
-                "__cl",
+                "__code_length_read",
                 "__i",
-                builder.use("__ncode"),
-                library.set_at(builder.use("__clens"), table("order", builder.use("__i")), bits_constant(3)),
+                builder.use("__code_length_count"),
+                library.set_at(
+                    builder.use("__code_length_lengths"), table("order", builder.use("__i")), bits_constant(3)
+                ),
             ),
             builder.let(
-                "__clcode", library.call("construct", state, builder.use("__clens"), integer(0), integer(len(ORDER)))
+                "__code_length_code",
+                library.call("construct", state, builder.use("__code_length_lengths"), integer(0), integer(len(ORDER))),
             ),
             builder.if_only(
-                module_builder.operator_gt(builder.field(builder.use("__clcode"), "left"), integer(0)),
+                module_builder.operator_gt(builder.field(builder.use("__code_length_code"), "left"), integer(0)),
                 fail(state, "incomplete"),
             ),
             *zeros("__lengths", total),
@@ -667,15 +685,15 @@ def _functions(builder, library, top):
             library.while_(
                 "__read",
                 module_builder.operator_lt(builder.use("__index"), total),
-                builder.let("__sym", builder.call_method(state, "decode", builder.use("__clcode"))),
+                builder.let("__symbol_read", builder.call_method(state, "decode", builder.use("__code_length_code"))),
                 builder.if_else(
-                    module_builder.operator_lt(builder.use("__sym"), integer(16)),
+                    module_builder.operator_lt(builder.use("__symbol_read"), integer(16)),
                     builder.sequence(
-                        library.set_at(lengths, builder.use("__index"), builder.use("__sym")),
+                        library.set_at(lengths, builder.use("__index"), builder.use("__symbol_read")),
                         builder.increment(builder.use("__index")),
                     ),
                     builder.if_else(
-                        builder.equal(builder.use("__sym"), integer(16)),
+                        builder.equal(builder.use("__symbol_read"), integer(16)),
                         builder.sequence(
                             builder.if_only(
                                 builder.equal(builder.use("__index"), integer(0)), fail(state, "code_lengths")
@@ -691,7 +709,7 @@ def _functions(builder, library, top):
                             ),
                         ),
                         builder.if_else(
-                            builder.equal(builder.use("__sym"), integer(17)),
+                            builder.equal(builder.use("__symbol_read"), integer(17)),
                             repeat("__run17", module_builder.operator_add(integer(3), bits_constant(3)), integer(0)),
                             repeat("__run18", module_builder.operator_add(integer(11), bits_constant(7)), integer(0)),
                         ),
@@ -699,13 +717,24 @@ def _functions(builder, library, top):
                 ),
             ),
             builder.if_only(builder.equal(library.get(lengths, integer(256)), integer(0)), fail(state, "code_lengths")),
-            builder.let("__lencode", library.call("construct", state, lengths, integer(0), builder.use("__nlen"))),
-            builder.if_only(incomplete(builder.use("__lencode"), builder.use("__nlen")), fail(state, "incomplete")),
             builder.let(
-                "__distcode", library.call("construct", state, lengths, builder.use("__nlen"), builder.use("__ndist"))
+                "__literal_length_code",
+                library.call("construct", state, lengths, integer(0), builder.use("__literal_length_count")),
             ),
-            builder.if_only(incomplete(builder.use("__distcode"), builder.use("__ndist")), fail(state, "incomplete")),
-            library.call("codes", state, builder.use("__lencode"), builder.use("__distcode")),
+            builder.if_only(
+                incomplete(builder.use("__literal_length_code"), builder.use("__literal_length_count")),
+                fail(state, "incomplete"),
+            ),
+            builder.let(
+                "__distance_code",
+                library.call(
+                    "construct", state, lengths, builder.use("__literal_length_count"), builder.use("__distance_count")
+                ),
+            ),
+            builder.if_only(
+                incomplete(builder.use("__distance_code"), builder.use("__distance_count")), fail(state, "incomplete")
+            ),
+            library.call("codes", state, builder.use("__literal_length_code"), builder.use("__distance_code")),
         ),
         error_type,
     )
@@ -717,14 +746,14 @@ def _functions(builder, library, top):
         library.ubytes_type(),
         builder.sequence(
             builder.let(
-                "__st",
+                "__state",
                 builder.call(
                     builder.lower(builder.field(builder.use("state"), "new")),
                     builder.record(
                         entry("input", builder.use("arg")),
-                        entry("pos", integer(0)),
-                        entry("bitbuf", integer(0)),
-                        entry("bitcnt", integer(0)),
+                        entry("position", integer(0)),
+                        entry("bit_buffer", integer(0)),
+                        entry("bit_count", integer(0)),
                         entry("out", library.new_list(library.ubyte_type())),
                     ),
                 ),
@@ -735,31 +764,31 @@ def _functions(builder, library, top):
                 builder.not_(builder.use("__last")),
                 module_builder.set(
                     builder.use("__last"),
-                    builder.equal(builder.call_method(builder.use("__st"), "bits", integer(1)), integer(1)),
+                    builder.equal(builder.call_method(builder.use("__state"), "bits", integer(1)), integer(1)),
                 ),
-                builder.let("__type", builder.call_method(builder.use("__st"), "bits", integer(2))),
+                builder.let("__type", builder.call_method(builder.use("__state"), "bits", integer(2))),
                 builder.if_else(
                     builder.equal(builder.use("__type"), integer(0)),
-                    builder.call_method_no_argument(builder.use("__st"), "stored"),
+                    builder.call_method_no_argument(builder.use("__state"), "stored"),
                     builder.if_else(
                         builder.equal(builder.use("__type"), integer(1)),
-                        library.call("fixed", builder.use("__st")),
+                        library.call("fixed", builder.use("__state")),
                         builder.if_else(
                             builder.equal(builder.use("__type"), integer(2)),
-                            library.call("dynamic", builder.use("__st")),
-                            fail(builder.use("__st"), "block_type"),
+                            library.call("dynamic", builder.use("__state")),
+                            fail(builder.use("__state"), "block_type"),
                         ),
                     ),
                 ),
             ),
-            builder.return_(builder.call_method_no_argument(builder.use("__st"), "output")),
+            builder.return_(builder.call_method_no_argument(builder.use("__state"), "output")),
         ),
         error_type,
     )
 
 
 def module(builder):
-    top = [builder.let("d", builder.define()), builder.option_type_let()]
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
     library = Library(builder, QUALIFIER, "inflate")
     _records(builder, library, top)
     _tables(builder, library, top)
@@ -767,7 +796,7 @@ def module(builder):
     for name in FUNCTIONS:
         library.declare(top, name)
     _functions(builder, library, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

@@ -6,7 +6,7 @@ from ..target_builder import push
 
 class Bits:
     """A deflate bit stream written by hand: `put` packs a value least significant bit first (header fields and
-    extra bits), `huff` a Huffman code most significant bit first, as RFC 1951 lays them out."""
+    extra bits), `huffman` a Huffman code most significant bit first, as RFC 1951 lays them out."""
 
     def __init__(self):
         self.bits = []
@@ -33,48 +33,48 @@ def hex_bytes(builder, data):
     ubyte = builder.module_builder.builtin("types", "ubyte")
     int_type = builder.module_builder.types_int()
     return builder.module_builder.labeled(
-        "__hd",
+        "__hex_digits",
         builder.sequence(
             builder.let("__out", builder.list_new(ubyte)),
-            builder.let("__hi", builder.int_of(-1)),
+            builder.let("__high", builder.int_of(-1)),
             builder.foreach(
                 builder.call(
                     builder.eval_builtin("bytes_to_list"),
                     builder.call(builder.module_builder.eval_str_utf8(), builder.string(data.hex())),
                 ),
-                "__c",
+                "__character",
                 builder.sequence(
-                    builder.let("__n", builder.call_method(builder.use("__c"), "wrap", int_type)),
+                    builder.let("__code", builder.call_method(builder.use("__character"), "wrap", int_type)),
                     builder.let(
-                        "__d",
+                        "__digit",
                         builder.if_else(
-                            builder.module_builder.operator_ge(builder.use("__n"), builder.int_of(97)),
-                            builder.module_builder.operator_sub(builder.use("__n"), builder.int_of(87)),
-                            builder.module_builder.operator_sub(builder.use("__n"), builder.int_of(48)),
+                            builder.module_builder.operator_ge(builder.use("__code"), builder.int_of(97)),
+                            builder.module_builder.operator_sub(builder.use("__code"), builder.int_of(87)),
+                            builder.module_builder.operator_sub(builder.use("__code"), builder.int_of(48)),
                         ),
                     ),
                     builder.if_else(
-                        builder.module_builder.operator_lt(builder.use("__hi"), builder.int_of(0)),
-                        builder.module_builder.set(builder.use("__hi"), builder.use("__d")),
+                        builder.module_builder.operator_lt(builder.use("__high"), builder.int_of(0)),
+                        builder.module_builder.set(builder.use("__high"), builder.use("__digit")),
                         builder.sequence(
                             push(
                                 builder,
                                 builder.use("__out"),
                                 builder.call_method(
                                     builder.module_builder.operator_add(
-                                        builder.module_builder.operator_mul(builder.use("__hi"), builder.int_of(16)),
-                                        builder.use("__d"),
+                                        builder.module_builder.operator_mul(builder.use("__high"), builder.int_of(16)),
+                                        builder.use("__digit"),
                                     ),
                                     "wrap",
                                     ubyte,
                                 ),
                             ),
-                            builder.module_builder.set(builder.use("__hi"), builder.int_of(-1)),
+                            builder.module_builder.set(builder.use("__high"), builder.int_of(-1)),
                         ),
                     ),
                 ),
             ),
-            builder.module_builder.return_to("__hd", builder.use("__out")),
+            builder.module_builder.return_to("__hex_digits", builder.use("__out")),
         ),
     )
 
@@ -83,33 +83,35 @@ def same_bytes(builder, left, right):
     """Whether the `list(ubyte)` values `a` and `b` hold the same bytes, as the text `same` or `differs`."""
     boolean_type = builder.module_builder.types_bool()
     return builder.module_builder.labeled(
-        "__sb",
+        "__same_bytes",
         builder.sequence(
-            builder.let("__a", left),
-            builder.let("__b", right),
-            builder.let("__ok", builder.module_builder.as_(builder.boolean(True), boolean_type)),
+            builder.let("__left", left),
+            builder.let("__right", right),
+            builder.let("__same", builder.module_builder.as_(builder.boolean(True), boolean_type)),
             builder.if_else(
                 builder.not_(
-                    builder.equal(builder.field(builder.use("__a"), "len"), builder.field(builder.use("__b"), "len"))
+                    builder.equal(
+                        builder.field(builder.use("__left"), "len"), builder.field(builder.use("__right"), "len")
+                    )
                 ),
                 builder.module_builder.set(
-                    builder.use("__ok"), builder.module_builder.as_(builder.boolean(False), boolean_type)
+                    builder.use("__same"), builder.module_builder.as_(builder.boolean(False), boolean_type)
                 ),
                 builder.sequence(
                     builder.let("__i", builder.int_of(0)),
                     builder.foreach(
-                        builder.use("__a"),
-                        "__x",
+                        builder.use("__left"),
+                        "__byte",
                         builder.sequence(
                             builder.if_only(
                                 builder.not_(
                                     builder.equal(
-                                        builder.use("__x"),
-                                        builder.call_method(builder.use("__b"), "get", builder.use("__i")),
+                                        builder.use("__byte"),
+                                        builder.call_method(builder.use("__right"), "get", builder.use("__i")),
                                     )
                                 ),
                                 builder.module_builder.set(
-                                    builder.use("__ok"),
+                                    builder.use("__same"),
                                     builder.module_builder.as_(builder.boolean(False), boolean_type),
                                 ),
                             ),
@@ -119,9 +121,9 @@ def same_bytes(builder, left, right):
                 ),
             ),
             builder.module_builder.return_to(
-                "__sb",
+                "__same_bytes",
                 builder.if_else(
-                    builder.use("__ok"), builder.string_constant("same"), builder.string_constant("differs")
+                    builder.use("__same"), builder.string_constant("same"), builder.string_constant("differs")
                 ),
             ),
         ),

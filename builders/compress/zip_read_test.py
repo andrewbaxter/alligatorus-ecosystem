@@ -1,10 +1,11 @@
-"""zip_read_test.atz: zip_read.atz over two archives embedded by the builder: the jar tests/compress/zip_read_fixture.jar
-(`javac` + `jar`: a deflated class, manifest and resource, stored directory entries, data descriptor flags) and a zip
-Python's zipfile writes as the module is built (an archive comment the end record scan passes over, a stored and a
-deflated entry). Every entry is listed in directory order with its method and sizes, its stored data and its decoded
-data compared with what Python reads from the same archive; then the jar damaged in each way the reader refuses
-(a CRC, method, flag, size or local offset patched in the directory, a local signature or the deflated data
-overwritten, ZIP64 and multi-disk markers, a truncated end, a repeated and a non-UTF-8 name), each failing with the
+"""zip_read_test.atz: zip_read.atz over two archives embedded by the builder: the jar
+tests/compress/zip_read_fixture.jar (`javac` + `jar`: a deflated class, manifest and resource, stored directory entries,
+data descriptor flags) and a zip Python's zipfile writes as the module is built (an archive comment the end record scan
+passes over, a stored and a deflated entry). Every entry is listed in directory order with its method and sizes, its
+stored data and its decoded data compared with what Python reads from the same archive; then the jar damaged in each way
+the reader refuses (a CRC, method, flag, size or local offset patched in the directory, a local signature or the
+deflated data overwritten, ZIP64 and multi-disk markers, a truncated end, a repeated and a non-UTF-8 name), each failing
+with the
 kind of error the test expects, matched structurally. tests/compress/zip_read_test.att compares the log."""
 
 import io
@@ -99,12 +100,12 @@ def damaged():
 
 
 def module(builder):
-    zip_reader = lambda *fields: builder.field(builder.use("zr"), *fields)  # noqa: E731
+    zip_reader = lambda *fields: builder.field(builder.use("zip_reader"), *fields)  # noqa: E731
     checks = []
     for name, data in archives():
         statements = [
-            builder.let("__z", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__z"))),
+            builder.let("__archive", hex_bytes(builder, data)),
+            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__archive"))),
             builder.let("__names", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 builder.use("__entries"),
@@ -131,7 +132,7 @@ def module(builder):
                         same_bytes(
                             builder,
                             builder.call(
-                                zip_reader("entry_raw"), builder.tuple(builder.use("__z"), builder.use("__entry"))
+                                zip_reader("entry_raw"), builder.tuple(builder.use("__archive"), builder.use("__entry"))
                             ),
                             hex_bytes(builder, raw),
                         ),
@@ -139,7 +140,8 @@ def module(builder):
                         same_bytes(
                             builder,
                             builder.call(
-                                zip_reader("entry_bytes"), builder.tuple(builder.use("__z"), builder.use("__entry"))
+                                zip_reader("entry_bytes"),
+                                builder.tuple(builder.use("__archive"), builder.use("__entry")),
                             ),
                             hex_bytes(builder, decoded),
                         ),
@@ -149,8 +151,8 @@ def module(builder):
         checks.append(builder.sequence(*statements))
     for name, data, entry, kind in damaged():
         read = [
-            builder.let("__z", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__z"))),
+            builder.let("__archive", hex_bytes(builder, data)),
+            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__archive"))),
         ]
         if entry is None:
             read.append(log(builder, builder.string(name + ": read")))
@@ -161,7 +163,7 @@ def module(builder):
                     builder.call(
                         zip_reader("entry_bytes"),
                         builder.tuple(
-                            builder.use("__z"),
+                            builder.use("__archive"),
                             builder.call_method(builder.use("__entries"), "get", builder.string(entry)),
                         ),
                     ),
@@ -179,14 +181,14 @@ def module(builder):
             builder.module_builder.try_catch_finally(
                 builder.sequence(*read),
                 (
-                    "__err",
+                    "__error",
                     zip_reader("error", "type"),
                     log(
                         builder,
                         builder.string(name + ": "),
                         builder.match_of(
                             builder.field(builder.use("__error"), "kind"),
-                            "__k",
+                            "__payload",
                             builder.string_constant("fails with another kind"),
                             (kind, builder.string_constant("fails as expected")),
                         ),
@@ -197,11 +199,11 @@ def module(builder):
         )
     # a well-formed archive's failure leaves the block, which panics with its text
     body = [
-        builder.let("zr", builder.import_local("zr", zip_read.FILE)),
+        builder.let("zip_reader", builder.import_local("zip_reader", zip_read.FILE)),
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (
-                "__err",
+                "__error",
                 zip_reader("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
@@ -213,4 +215,4 @@ def module(builder):
         ),
         builder.return_(builder.int_of(0)),
     ]
-    return [builder.let("k", builder.lower(builder.sequence(*body)))]
+    return [builder.let("constant", builder.lower(builder.sequence(*body)))]

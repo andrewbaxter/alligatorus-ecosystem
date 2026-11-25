@@ -137,8 +137,9 @@ class Mirror:
         self.enums = []
         self.statements = []
         self.scopes = []
-        # the schema the nodes are made in: `<name>_s`, or `<name>_<suffix>_s` during a suffixed build of `run_multi`
-        self.schema_binding = f"{name}_s"
+        # the schema the nodes are made in: `<name>_schema`, or `<name>_<suffix>_schema` during a suffixed build of
+        # `run_multi`
+        self.schema_binding = f"{name}_schema"
 
     # --- bindings ---
 
@@ -358,15 +359,15 @@ class Mirror:
         return integer_node.output()
 
     def uint(self, scope, id_, byte_count):
-        """An unsigned int of the next `nbytes` bytes (the range node `<id_>_bytes`): its output port."""
+        """An unsigned int of the next `byte_count` bytes (the range node `<id_>_bytes`): its output port."""
         return self._integer_port(scope, id_, byte_count, False)
 
     def sint(self, scope, id_, byte_count):
-        """A signed int of the next `nbytes` bytes: its output port."""
+        """A signed int of the next `byte_count` bytes: its output port."""
         return self._integer_port(scope, id_, byte_count, True)
 
     def int_fields(self, scope, object_node, specs, prefix):
-        """Int fields of `obj` read in order: (name, bytes) unsigned or (name, bytes, True) signed; node ids are
+        """Int fields of `object_node` read in order: (name, bytes) unsigned or (name, bytes, True) signed; node ids are
         `<prefix>_<name>` (unique among the scopes sharing values: an enum's variants)."""
         for spec in specs:
             name, byte_count = spec[0], spec[1]
@@ -1170,18 +1171,18 @@ def root_type(mirror, prefix=""):
 
 
 def run_parts(mirror, build):
-    """`m.run(build)` split: yields (the schema's binding and the model's statements, the schema's statements), so a
-    caller may place statements needing the model's graph (target functions over its types) between them."""
+    """`mirror.run(build)` split: yields (the schema's binding and the model's statements, the schema's statements), so
+    a caller may place statements needing the model's graph (target functions over its types) between them."""
     head, schemas = run_multi(mirror, [(None, build)])
     return head, schemas[None]
 
 
 def run_multi(mirror, builds):
     """`builds`: (suffix, build) pairs, schemas sharing one model (a value one schema's custom node reads with
-    another schema's generated functions must be of the one model). Every build runs once to infer the types, the
-    model is emitted once (with the schema `<name>_s`, the one a build with the suffix None fills), then each build's
-    statements are emitted, a suffixed build's with its own schema bound as `<name>_<suffix>_s`. Yields (the
-    schema `<name>_s` and the model's statements, {suffix: the schema's statements}); `root_type` sees every build's
+    another schema's generated functions must be of the one model). Every build runs once to infer the types, the model
+    is emitted once (with the schema `<name>_schema`, the one a build with the suffix None fills), then each build's
+    statements are emitted, a suffixed build's with its own schema bound as `<name>_<suffix>_schema`. Yields (the schema
+    `<name>_schema` and the model's statements, {suffix: the schema's statements}); `root_type` sees every build's
     scopes."""
     records, unions = {}, {}
     for _, build in builds:
@@ -1200,10 +1201,10 @@ def run_multi(mirror, builds):
     for suffix, build in builds:
         mirror.reset(True)
         if suffix is not None:
-            mirror.schema_binding = f"{mirror.name}_{suffix}_s"
+            mirror.schema_binding = f"{mirror.name}_{suffix}_schema"
             mirror._bind_schema()
         build(mirror)
-        mirror.schema_binding = f"{mirror.name}_s"
+        mirror.schema_binding = f"{mirror.name}_schema"
         out[suffix] = mirror.statements
         scopes += mirror.scopes
     mirror.scopes = scopes

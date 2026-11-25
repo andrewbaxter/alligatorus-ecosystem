@@ -178,7 +178,7 @@ class NodeFunctions(LlvmFunctions):
         )
 
     def any_of(self, byte, characters):
-        """Whether the byte `x` is one of `cs`."""
+        """Whether the byte `byte` is one of `characters`."""
         return eq_any(self.builder, byte, [self.u8(character) for character in characters], self.or_)
 
     def is_blank(self, byte):

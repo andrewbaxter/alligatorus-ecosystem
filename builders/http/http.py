@@ -265,7 +265,7 @@ def lib_body(builder, instrumented):
     """The statements of `library`'s body and the names of the record it yields; `instrumented`, the parsing cost
     counted (`STATS`) and yielded (`connection_stats`)."""
     kit = Kit(builder, 1)
-    io = tasks.Io(builder, kit)
+    io = tasks.Io(builder, kit, loop="loop")
     use = builder.use
     let = builder.let
     library_statements = [let(name, builder.lower(use(name))) for name in IMPORTS]
@@ -323,8 +323,16 @@ def lib_body(builder, instrumented):
         for part in ["type", "ref", "mut", "new"]:
             library_statements.append(let(f"{name}_{part}", builder.call_method_no_argument(use(name + "_info"), part)))
         library_statements.append(let(name, use(name + "_type")))
-    for name in ["stream", "stream_ref", "buffer", "buffer_mut", "addrs", "addrs_ref", "loop_ref"]:
-        library_statements.append(let(name, builder.field(use("executor"), name)))
+    for name, export in [
+        ("stream", "stream"),
+        ("stream_ref", "stream_ref"),
+        ("buffer_type", "buffer"),
+        ("buffer_mut", "buffer_mut"),
+        ("addresses_type", "addresses"),
+        ("addresses_ref", "addresses_ref"),
+        ("loop_ref", "loop_ref"),
+    ]:
+        library_statements.append(let(name, builder.field(use("executor"), export)))
     for name, text in TEXTS:
         kit.text(library_statements, name, text)
     # the enumerations: `<name>_t` the type, `<name>_<variant>` each constant's constructor
@@ -591,7 +599,7 @@ def lib_body(builder, instrumented):
         return kit.subtract(state_field("end"), state_field("start"))
 
     def remaining(loop=None):
-        """What is left until the deadline `deadline` (an absolute executor time, `ex.now`'s u64 milliseconds: the
+        """What is left until the deadline `deadline` (an absolute executor time, `executor.now`'s u64 milliseconds: the
         connection's stream's loop's, or the loop handle `loop` where there is no connection yet): 0 past it, so a
         wait given it times out at once."""
         now = io.executor_call("stream_now", stream()) if loop is None else io.executor_call("now", use(loop))
@@ -2067,7 +2075,7 @@ def lib_body(builder, instrumented):
     )
     coroutine(
         "connect",
-        ["l", "host", "port", "capacity", "deadline"],
+        ["loop", "host", "port", "capacity", "deadline"],
         ["loop_ref", "bytes_ref", "type_u16", "type_usize", "type_u64"],
         "connection",
         # a buffer of no bytes could hold no head: refused before any resolving
@@ -2075,7 +2083,7 @@ def lib_body(builder, instrumented):
         let(
             "address_list",
             builder.match_of(
-                io.resolve(use("host"), use("port"), remaining("l")),
+                io.resolve(use("host"), use("port"), remaining("loop")),
                 "resolved",
                 None,
                 entry("addresses", builder.call(builder.field(use("resolved"), "move"), builder.tuple())),
@@ -2087,8 +2095,8 @@ def lib_body(builder, instrumented):
         loop_index(
             "addresses",
             use("count"),
-            let("tcp_stream", io.executor_call("tcp_new", use("l"))),
-            let("status", io.tcp_connect(use("tcp_stream"), use("address_list"), use("i"), remaining("l"))),
+            let("tcp_stream", io.executor_call("tcp_new", use("loop"))),
+            let("status", io.tcp_connect(use("tcp_stream"), use("address_list"), use("i"), remaining("loop"))),
             kit.if_(
                 kit.equal(use("status"), builder.number(0)),
                 kit.return_(

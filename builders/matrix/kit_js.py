@@ -1,12 +1,12 @@
 """The matrix kit of the js target (kit_objects.py's program): a case's checks run in the main script, an app `at
 run` runs with node, and a failed check exits with its index (1-based, in the order roots.py stages them) through
 `process.exit`; passing every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned
-type. The case's functions are function dependencies (`func_declare`, then `func_impl`), so their bodies can call
-each other and themselves. A struct is a `js.record` (a record literal converts to it), declared first and given its
-fields by `js.record_impl` (so an option of it, or a struct holding that option, can name it before), a union a
-`js.tagged` with a `js.variant` constructor per variant, an option the `js.tagged` of `some` and `none`, an
-interface a `js.object` with methods (its op value a `js.method_ref` per method), an implementation a `js.impl` (its
-op value the `js.impl_new` constructor)."""
+type. The case's functions are function dependencies (`function_declare`, then `function_implementation`), so their
+bodies can call each other and themselves. A struct is a `js.record` (a record literal converts to it), declared
+first and given its fields by `js.record_implementation` (so an option of it, or a struct holding that option, can
+name it before), a union a `js.tagged` with a `js.variant` constructor per variant, an option the `js.tagged` of
+`some` and `none`, an interface a `js.object` with methods (its value a `js.method_reference` per method), an
+implementation a `js.implementation` (its value the `js.implementation_new` constructor)."""
 
 from . import kit_objects
 
@@ -26,18 +26,21 @@ def _function_type(builder, parameters, return_type):
 
 
 def _finish(builder, statements):
-    from .. import target_builder  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+    from .. import (
+        target_builder,
+    )  # the registry imports the kits: target_builder (through source_builder) imports the registry
 
     return [
         target_builder.module_must(
-            builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
+            builder,
+            builder.call_method(builder.use("target_module"), "run", builder.stage(builder.sequence(*statements))),
         ),
         builder.let(
             "out",
             target_builder.module_must(
                 builder,
                 builder.call_method(
-                    builder.use("js_module"),
+                    builder.use("target_module"),
                     "render",
                     builder.record(builder.entry("frames", builder.string("frames.json"))),
                 ),
@@ -72,13 +75,13 @@ SPEC = kit_objects.Spec(
                 builder,
                 "global_function",
                 name=builder.string("process.exit"),
-                ty=_function_type(builder, [_js(builder, "number")], _js(builder, "void")),
+                type=_function_type(builder, [_js(builder, "number")], _js(builder, "void")),
             ),
         )
     ],
     struct_declare=lambda builder, key: _call(builder, "record_declare", name=builder.string(key)),
     struct_implementation=lambda builder, key, fields: [
-        _call(builder, "record_implementation", rec=builder.use("declaration_type_" + key), fields=fields)
+        _call(builder, "record_implementation", record=builder.use("declaration_type_" + key), fields=fields)
     ],
     # a js.tagged union, a variant without a payload taking `undefined` (so its constructor takes `()`)
     union=lambda builder, key, variants: [
@@ -90,7 +93,7 @@ SPEC = kit_objects.Spec(
     variant=lambda builder, key, name: _call(
         builder,
         "variant",
-        ty=builder.use("declaration_type_" + key),
+        type=builder.use("declaration_type_" + key),
         key=kit_objects.keys.key_expression(builder, name),
     ),
     # a js.object with the methods (of no arguments)
@@ -129,14 +132,14 @@ SPEC = kit_objects.Spec(
         )
     ],
     implementation_new=lambda builder, key: _call(
-        builder, "implementation_new", ty=builder.use("declaration_type_" + key)
+        builder, "implementation_new", type=builder.use("declaration_type_" + key)
     ),
     function_declare=lambda builder, key, names, function_type: _call(
         builder,
         "function_declare",
         name=builder.string(key),
         parameters=builder.tuple(*[builder.string(name) for name in names]),
-        ty=function_type,
+        type=function_type,
     ),
     function_implementation=lambda builder, dependency, body: _call(
         builder, "function_implementation", dep=dependency, body=body

@@ -190,24 +190,27 @@ def module(builder, mode=APP, instrumented=False):
     top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
     top.append(builder.let("type_span", builder.field(builder.use("executor"), "span")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
-    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
-    top.append(builder.let("serve_function_type", kit.function_type(["t_loop", "connection", "type_u64"], "type_void")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(
+        builder.let("serve_function_type", kit.function_type(["type_loop", "connection", "type_u64"], "type_void"))
+    )
     top.append(
         builder.let(
-            "acceptor_function_type", kit.function_type(["t_loop", "type_stream", "type_i32", "type_u64"], "type_void")
+            "acceptor_function_type",
+            kit.function_type(["type_loop", "type_stream", "type_i32", "type_u64"], "type_void"),
         )
     )
     top.append(
         builder.let(
             "client_function_type",
-            kit.function_type(["t_loop", "type_i32", "type_u64", "type_u64", "type_u64"], "type_void"),
+            kit.function_type(["type_loop", "type_i32", "type_u64", "type_u64", "type_u64"], "type_void"),
         )
     )
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
     top.append(builder.let("event_type", builder.field(builder.use("executor"), "event")))
     top.append(
         builder.let(
-            "sink_signal_function_type", kit.function_type(["t_loop", "event_type", "type_pointer_u8"], "type_void")
+            "sink_signal_function_type", kit.function_type(["type_loop", "event_type", "type_pointer_u8"], "type_void")
         )
     )
     for name, text in TEXTS:
@@ -218,7 +221,7 @@ def module(builder, mode=APP, instrumented=False):
 
     use = builder.use
     let = builder.let
-    io = tasks.Io(builder, kit)
+    io = tasks.Io(builder, kit, loop="loop")
     http_glue = tasks.Http(builder, kit, io)
     http_glue.texts(top, REASONS)
     http_glue.dependencies(top)
@@ -247,7 +250,7 @@ def module(builder, mode=APP, instrumented=False):
     response = http_glue.response
 
     def now():
-        return io.executor_call("now", use("l"))
+        return io.executor_call("now", use("loop"))
 
     def fails():
         return kit.at(kit.global_pointer("fails"))
@@ -521,7 +524,7 @@ def module(builder, mode=APP, instrumented=False):
         ),
     )
     tasks.coroutine(
-        builder, kit, top, "serve", ["l", "connection", "timeout"], "serve_function_type", serve, local=True
+        builder, kit, top, "serve", ["loop", "connection", "timeout"], "serve_function_type", serve, local=True
     )
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
@@ -532,11 +535,11 @@ def module(builder, mode=APP, instrumented=False):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.executor_call("tcp_new", use("l"))),
+            let("tcp_stream", io.executor_call("tcp_new", use("loop"))),
             let("status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("status"), builder.number(0)),
-                io.await_operation(io.executor_call("sleep", use("l"), u64(100))),
+                io.await_operation(io.executor_call("sleep", use("loop"), u64(100))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -545,8 +548,8 @@ def module(builder, mode=APP, instrumented=False):
                     builder,
                     kit,
                     "serve",
-                    use("l"),
-                    io.executor_call("loop_clone", use("l")),
+                    use("loop"),
+                    io.executor_call("loop_clone", use("loop")),
                     library_call(
                         "connection_new",
                         builder.call(builder.field(use("tcp_stream"), "move"), builder.tuple()),
@@ -564,7 +567,7 @@ def module(builder, mode=APP, instrumented=False):
         kit,
         top,
         "acceptor",
-        ["l", "listener", "port", "timeout"],
+        ["loop", "listener", "port", "timeout"],
         "acceptor_function_type",
         acceptor,
         local=True,
@@ -657,9 +660,10 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     def connected(host):
-        """A new connection to the peer at `b_<host>`."""
+        """A new connection to the peer at `bytes_<host>`."""
         return let(
-            "remote", awaited("connect", use("l"), text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline"))
+            "remote",
+            awaited("connect", use("loop"), text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline")),
         )
 
     def kind_of():
@@ -683,7 +687,7 @@ def module(builder, mode=APP, instrumented=False):
     client_checks = [
         let(
             "remote",
-            awaited("connect", use("l"), text_bytes("localhost"), port16("port"), usize(CAPACITY), use("deadline")),
+            awaited("connect", use("loop"), text_bytes("localhost"), port16("port"), usize(CAPACITY), use("deadline")),
         ),
         # GET /hello
         exchange(
@@ -925,8 +929,8 @@ def module(builder, mode=APP, instrumented=False):
             builder,
             kit,
             "sink_signal",
-            use("l"),
-            io.executor_call("loop_clone", use("l")),
+            use("loop"),
+            io.executor_call("loop_clone", use("loop")),
             io.executor_call("event_clone", use("sink_event")),
             use("sink_buffer_pointer"),
         ),
@@ -941,7 +945,9 @@ def module(builder, mode=APP, instrumented=False):
             41,
             let(
                 "remote",
-                awaited("connect", use("l"), text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("deadline")),
+                awaited(
+                    "connect", use("loop"), text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("deadline")
+                ),
             ),
         ),
         # a name that never resolves (RFC 6761 `.invalid`)
@@ -951,7 +957,7 @@ def module(builder, mode=APP, instrumented=False):
             let(
                 "remote",
                 awaited(
-                    "connect", use("l"), text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("deadline")
+                    "connect", use("loop"), text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("deadline")
                 ),
             ),
         ),
@@ -965,7 +971,7 @@ def module(builder, mode=APP, instrumented=False):
                 let(
                     "remote",
                     awaited(
-                        "connect", use("l"), use("host_with_nul"), port16("port"), usize(CAPACITY), use("deadline")
+                        "connect", use("loop"), use("host_with_nul"), port16("port"), usize(CAPACITY), use("deadline")
                     ),
                 ),
             ),
@@ -974,12 +980,16 @@ def module(builder, mode=APP, instrumented=False):
         expect_error(
             "invalid",
             52,
-            let("__connection_zero", library_call("connection_new", io.executor_call("tcp_new", use("l")), usize(0))),
+            let(
+                "__connection_zero", library_call("connection_new", io.executor_call("tcp_new", use("loop")), usize(0))
+            ),
         ),
         builder.sequence(
             let(
                 "remote",
-                awaited("connect", use("l"), text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline")),
+                awaited(
+                    "connect", use("loop"), text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline")
+                ),
             ),
             # a header value holding CRLF is never written
             expect_error(
@@ -1073,7 +1083,7 @@ def module(builder, mode=APP, instrumented=False):
         kit,
         top,
         "sink_signal",
-        ["l", "event", "sink_buffer_pointer"],
+        ["loop", "event", "sink_buffer_pointer"],
         "sink_signal_function_type",
         sink_signal,
         local=True,
@@ -1102,20 +1112,22 @@ def module(builder, mode=APP, instrumented=False):
         kit,
         top,
         "client",
-        ["l", "port", "peer", "dead", "timeout"],
+        ["loop", "port", "peer", "dead", "timeout"],
         "client_function_type",
         client,
         local=True,
     )
 
     stopper = builder.sequence(
-        io.await_operation(io.executor_call("signal", use("l"), use("signal_number"))),
-        io.executor_call("stop", use("l")),
+        io.await_operation(io.executor_call("signal", use("loop"), use("signal_number"))),
+        io.executor_call("stop", use("loop")),
     )
-    tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
+    tasks.coroutine(
+        builder, kit, top, "stopper", ["loop", "signal_number"], "stopper_function_type", stopper, local=True
+    )
 
-    def first_loop():
-        return io.executor_call("loop_clone", use("l0"))
+    def first_loop_clone():
+        return io.executor_call("loop_clone", use("first_loop"))
 
     body = tasks.main_body(
         builder,
@@ -1125,9 +1137,9 @@ def module(builder, mode=APP, instrumented=False):
         *http_glue.environment_u64("peer", 0, 0, PORT_MAX, "string_peer_bad"),
         *http_glue.environment_u64("dead", 0, 0, PORT_MAX, "string_dead_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("g", io.executor_call("group", i32(1))),
-        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
-        let("listener", io.executor_call("tcp_new", use("l0"))),
+        let("group", io.executor_call("group", i32(1))),
+        let("first_loop", io.executor_call("loop_at", use("group"), i32(0))),
+        let("listener", io.executor_call("tcp_new", use("first_loop"))),
         let("loopback", text("string_loopback")),
         let(
             "listen_status",
@@ -1149,8 +1161,8 @@ def module(builder, mode=APP, instrumented=False):
             builder,
             kit,
             "acceptor",
-            use("l0"),
-            first_loop(),
+            use("first_loop"),
+            first_loop_clone(),
             builder.call(builder.field(use("listener"), "move"), builder.tuple()),
             use("bound"),
             use("timeout"),
@@ -1163,8 +1175,8 @@ def module(builder, mode=APP, instrumented=False):
                     builder,
                     kit,
                     "client",
-                    use("l0"),
-                    first_loop(),
+                    use("first_loop"),
+                    first_loop_clone(),
                     use("bound"),
                     use("peer"),
                     use("dead"),
@@ -1172,9 +1184,9 @@ def module(builder, mode=APP, instrumented=False):
                 )
             ]
         ),
-        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop(), kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop(), kit.lower_field("uv", "sig_int")),
-        builder.module_builder.return_to("main", io.executor_call("run", use("g"))),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_int")),
+        builder.module_builder.return_to("main", io.executor_call("run", use("group"))),
     )
     top.append(platform_let(builder))
     top.append(

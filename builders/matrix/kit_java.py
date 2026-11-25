@@ -1,10 +1,11 @@
 """The matrix kit of the java target (kit_objects.py's program): a case's checks run in the application's `main`; a
 failed check exits with its index through `System.exit`; passing every check exits 0. The int category is `byte`,
 `short`, `int`, `long` (the JVM has no unsigned types), the floats `float` and `double`. A struct is a
-`java.record_declare` given its fields by `java.record_impl`, a union a `java.tagged_declare` given its variants by
-`java.tagged_impl` (a variant without a payload takes `unit`), with a `java.variant` constructor per variant, an
-option the tagged union of `some` and `none`, an interface a `java.object` with `members` (its op value a
-`java.method_ref` per method), an implementation a `java.impl` (its op value the `java.impl_new` constructor);
+`java.record_declare` given its fields by `java.record_implementation`, a union a `java.tagged_declare` given its
+variants by `java.tagged_impl` (a variant without a payload takes `unit`), with a `java.variant` constructor per
+variant, an option the tagged union of `some` and `none`, an interface a `java.object` with `members` (its value a
+`java.method_reference` per method), an implementation a `java.impl` (its value the `java.implementation_new`
+constructor);
 the case's functions are function dependencies (`func_declare`, then `func_impl`)."""
 
 from . import kit_objects
@@ -27,14 +28,17 @@ def _function_type(builder, parameters, return_type):
 def _finish(builder, statements):
     from .. import (
         target_builder as target_builder,
-    )  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+    )  # the registry imports the kits: target_builder (through source_builder) imports the registry
 
     return [
         target_builder.module_must(
-            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*statements)))
+            builder,
+            builder.call_method(builder.use("target_module"), "run", builder.stage(builder.sequence(*statements))),
         ),
         builder.return_(
-            target_builder.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))
+            target_builder.module_must(
+                builder, builder.call_method(builder.use("target_module"), "app", builder.tuple())
+            )
         ),
     ]
 
@@ -58,41 +62,44 @@ SPEC = kit_objects.Spec(
     ],
     struct_declare=lambda builder, key: _call(builder, "record_declare", name=builder.string(key)),
     struct_implementation=lambda builder, key, fields: [
-        _call(builder, "record_implementation", rec=builder.use("decl_t_" + key), fields=fields)
+        _call(builder, "record_implementation", rec=builder.use("declaration_type_" + key), fields=fields)
     ],
     union=lambda builder, key, variants: [
-        builder.let("decl_t_" + key, _call(builder, "tagged_declare", name=builder.string(key))),
+        builder.let("declaration_type_" + key, _call(builder, "tagged_declare", name=builder.string(key))),
         _call(
             builder,
             "tagged_impl",
-            ty=builder.use("decl_t_" + key),
+            ty=builder.use("declaration_type_" + key),
             variants=kit_objects.keys.record_of(builder, variants),
         ),
     ],
     variant=lambda builder, key, name: _call(
-        builder, "variant", ty=builder.use("decl_t_" + key), key=kit_objects.keys.key_expression(builder, name)
+        builder,
+        "variant",
+        ty=builder.use("declaration_type_" + key),
+        key=kit_objects.keys.key_expression(builder, name),
     ),
     interface=lambda builder, key, methods: [
-        builder.let("decl_t_" + key, _call(builder, "object", name=builder.string(key))),
+        builder.let("declaration_type_" + key, _call(builder, "object", name=builder.string(key))),
         _call(
             builder,
             "members",
-            object=builder.use("decl_t_" + key),
+            object=builder.use("declaration_type_" + key),
             methods=builder.record(*[builder.entry(name, type_) for name, type_ in methods]),
             fields=builder.record(),
         ),
     ],
     method_reference=lambda builder, key, name: _call(
-        builder, "method_reference", object=builder.use("decl_t_" + key), name=builder.string(name)
+        builder, "method_reference", object=builder.use("declaration_type_" + key), name=builder.string(name)
     ),
     implementation=lambda builder, key, interface_key, inner, implementations: [
         builder.let(
-            "decl_t_" + key,
+            "declaration_type_" + key,
             _call(
                 builder,
                 "impl",
                 name=builder.string(key),
-                object=builder.use("decl_t_" + interface_key),
+                object=builder.use("declaration_type_" + interface_key),
                 inner=inner,
                 methods=builder.record(
                     *[
@@ -106,7 +113,9 @@ SPEC = kit_objects.Spec(
             ),
         )
     ],
-    implementation_new=lambda builder, key: _call(builder, "implementation_new", ty=builder.use("decl_t_" + key)),
+    implementation_new=lambda builder, key: _call(
+        builder, "implementation_new", ty=builder.use("declaration_type_" + key)
+    ),
     function_declare=lambda builder, key, names, function_type: _call(
         builder,
         "func_declare",

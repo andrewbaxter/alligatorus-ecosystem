@@ -97,7 +97,7 @@ def malformed():
 
 
 def module(builder):
-    inflate_field = lambda *fields: builder.field(builder.use("inf"), *fields)  # noqa: E731
+    inflate_field = lambda *fields: builder.field(builder.use("inflate_module"), *fields)  # noqa: E731
     checks = []
     for name, stream, expected in vectors():
         checks.append(
@@ -127,14 +127,14 @@ def module(builder):
                     ),
                 ),
                 (
-                    "__err",
+                    "__error",
                     inflate_field("error", "type"),
                     log(
                         builder,
                         builder.string(name + ": "),
                         builder.match_of(
                             builder.field(builder.use("__error"), "kind"),
-                            "__k",
+                            "__payload",
                             builder.string_constant("fails with another kind"),
                             (kind, builder.string_constant("fails as expected")),
                         ),
@@ -145,12 +145,12 @@ def module(builder):
         )
     # a well-formed stream's failure leaves the block, which panics with its text
     body = [
-        builder.let("inf", builder.import_local("inf", inflate.FILE)),
+        builder.let("inflate_module", builder.import_local("inflate_module", inflate.FILE)),
         builder.let("crc", builder.import_local("crc", crc32.FILE)),
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (
-                "__err",
+                "__error",
                 inflate_field("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
@@ -163,4 +163,4 @@ def module(builder):
         ),
         builder.return_(builder.int_of(0)),
     ]
-    return [builder.let("k", builder.lower(builder.sequence(*body)))]
+    return [builder.let("constant", builder.lower(builder.sequence(*body)))]

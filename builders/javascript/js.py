@@ -427,7 +427,8 @@ def _value_type(builder, xx_, type_):
 
 
 def _arm_statements(builder, code_value_variable, fail):
-    """Appends an arm's statements to `bo`, assigning its value (if any) to the result variable (`tm.arm_stmts`)."""
+    """Appends an arm's statements to `arm_out`, assigning its value (if any) to the result variable
+    (`target_builder.arm_stmts`)."""
     return target_builder.arm_stmts(
         builder,
         code_value_variable,
@@ -482,14 +483,13 @@ def _push_indented(builder, instructions, indentation, extra_indentation):
 
 
 def _arms_layout(builder, *preceding, cast_conditions):
-    """A structured `if`/`match` over `arms` (a list of `{condition, body}`) and `els` (the optional else body), after
-    the statements `preceding` (which also append to `out`, e.g. a match's base code); `cast_conditions`: whether each
-    condition is converted to `bool` here (a match's tests) or arrived as one (an if's, by the `condition` hook):
-    each later condition nests in the previous `else` (its statements run only there); a valued result is a
-    variable assigned in
-    every arm, typed by the first valued arm (`tm.arms_first_valued`; the compiler converted every arm to the landing's
-    join). Every condition and every arm runs before any failure leaves: their errors leave together (an arm whose
-    first value fails types no result, so a later arm is the first valued one)."""
+    """A structured `if`/`match` over `arms` (a list of `{condition, body}`) and `else_arm` (the optional else body),
+    after the statements `preceding` (which also append to `out`, e.g. a match's base code); `cast_conditions`: whether
+    each condition is converted to `bool` here (a match's tests) or arrived as one (an if's, by the `condition` hook):
+    each later condition nests in the previous `else` (its statements run only there); a valued result is a variable
+    assigned in every arm, typed by the first valued arm (`target_builder.arms_first_valued`; the compiler converted
+    every arm to the landing's join). Every condition and every arm runs before any failure leaves: their errors leave
+    together (an arm whose first value fails types no result, so a later arm is the first valued one)."""
     return body(
         builder,
         builder.let("module", _current_module(builder)),
@@ -1104,16 +1104,16 @@ def _short_circuit_implementation(builder, out, operator_name, test):
     )
 
 
-# The js types whose values sit in their slot (a variable, a field, an element) by value: a reference to such a place
-# is the value itself, so a mutable reference to it cannot be kept (`tm.reference_impl_kept`). Every other js type's
-# values are object references (an array, an object, a method, a union or tagged value): a reference to the place is
-# the object. `any` may hold a primitive, so it is a slot type.
+# The js types whose values sit in their slot (a variable, a field, an element) by value: a reference to such a place is
+# the value itself, so a mutable reference to it cannot be kept (`target_builder.reference_impl_kept`). Every other js
+# type's values are object references (an array, an object, a method, a union or tagged value): a reference to the place
+# is the object. `any` may hold a primitive, so it is a slot type.
 _SLOT_TYPES = frozenset(["type_number", "type_bigint", "type_bool", "type_string", "type_any"])
 
 
 def _set_implementation(builder, out, object_name):
-    """Assignment to an `object_name` place (a variable, field or element): `target = value;`, the value converted to the
-    place's type."""
+    """Assignment to an `object_name` place (a variable, field or element): `target = value;`, the value converted to
+    the place's type."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -1213,7 +1213,8 @@ def _js_type(
     exporter=None,
     cast_to=None,
 ):
-    """A js value type (`tm.value_type`): `jtype_m` is its runtime tag; its storage class is `_SLOT_TYPES`."""
+    """A js value type (`target_builder.target_value_type`): `aspect_js_type` is its dynamic tag; its storage class is
+    `_SLOT_TYPES`."""
     target_builder.target_value_type(
         builder,
         out,
@@ -1233,9 +1234,9 @@ def _js_type(
         [
             _bind_implementation,
             _set_implementation,
-            # the reference aspect (js's value model): argument place is argument `jval` that can be assigned to;
-            # argument kept reference is the same expression no longer marked argument place; argument mutable reference
-            # to argument `_SLOT_TYPES` place cannot be kept
+            # the reference aspect (js's value model): a place is a `js_value` that can be assigned to; a kept
+            # reference is the same expression no longer marked a place; a mutable reference to a `_SLOT_TYPES`
+            # place cannot be kept
             lambda builder, out, object_name: target_builder.reference_impl_kept(
                 builder,
                 out,
@@ -1257,7 +1258,8 @@ def _js_type(
 
 
 def _stand_in_dispatch(builder, own_marker, held):
-    """The aspects of a type standing in for the type `held` (a global): `tm.stand_in_dispatch` over JT_IDENT."""
+    """The aspects of a type standing in for the type `held` (a global): `target_builder.stand_in_dispatch` over
+    TYPE_IDENTITY_MARKERS."""
     return target_builder.stand_in_dispatch(builder, own_marker, held, TYPE_IDENTITY_MARKERS)
 
 
@@ -2280,7 +2282,8 @@ def _same_types(builder, left_types, right_types):
 
 
 def _callable_type(builder, out, object_name, description, marker, is_new):
-    """A js function (`jt_fn{params, ret}`, `ret` possibly `void`) or constructor (`jt_ctor{params, ret}`): a call
+    """A js function (`function{parameters, return_type}`, `return_type` possibly `void`) or constructor
+    (`constructor{parameters, return_type}`): a call
     converts each argument to its parameter's type; a constructor's call is `new`."""
     _js_type(
         builder,
@@ -2456,9 +2459,9 @@ def _function_dependency_fields(builder):
 
 
 def _function_dependency_type(builder, out):
-    """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`function_declare{name, parameters, type}`, given its
-    body once by `function_implementation{dep, body}`, compiled then into its cell's unit): `tm.fdep_type`, the value
-    its symbol.
+    """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`function_declare{name,
+    parameters, type}`, given its body once by `function_implementation{dep, body}`, compiled then into its cell's
+    unit): `target_builder.fdep_type`, the value its symbol.
     """
     target_builder.fdep_type(
         builder,
@@ -5722,7 +5725,7 @@ def _union_type(builder, out):
 
 
 def _match_hook(builder):
-    """`match`: the base's code once, then `_arms_layout` over the cases' tags (`tm.match_arms`)."""
+    """`match`: the base's code once, then `_arms_layout` over the cases' tags (`target_builder.match_arms`)."""
     return target_builder.match_arms(builder, _arms_layout, "js")
 
 
@@ -6130,10 +6133,9 @@ def _try_hook(builder):
 
 
 def _raise_types(builder, out):
-    """`throw` and `panic` (`tm.raise_types`): `throw(v)` raises `v`, converted to the enclosing function's
-    exception type, along the core's exception destination; `panic(message)` throws argument `Panic$` error that no
-    catch
-    takes."""
+    """`throw` and `panic` (`target_builder.raise_types`): `throw(value)` raises `value`, converted to the enclosing
+    function's exception type, along the core's exception destination; `panic(message)` throws a `Panic$` error that no
+    catch takes."""
     exception_type = builder.field(xx(builder), "current_exception_type")
     throw_call = body(
         builder,
@@ -6143,7 +6145,7 @@ def _raise_types(builder, out):
             builder,
             code_value_type(builder),
             (
-                "v",
+                "thrown",
                 target_builder.as_eresult(
                     builder,
                     builder.module_builder.labeled(
@@ -6174,7 +6176,7 @@ def _raise_types(builder, out):
                 ),
             ),
             (
-                "dest",
+                "destination",
                 builder.call(
                     builder.eval_builtin("exc_dest"),
                     builder.record(builder.entry("xx", xx(builder)), builder.entry("loc", loc(builder))),
@@ -6182,12 +6184,12 @@ def _raise_types(builder, out):
             ),
         ),
         builder.let("out", _instructions_new(builder)),
-        _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
+        _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("thrown"))),
         _exception_transfer(
             builder,
             builder.use("out"),
-            builder.use("dest"),
-            _js_value_expr(builder, builder.use("v")),
+            builder.use("destination"),
+            _js_value_expr(builder, builder.use("thrown")),
             _current_module(builder),
         ),
         builder.return_(
@@ -6202,15 +6204,15 @@ def _raise_types(builder, out):
     )
     panic_call = body(
         builder,
-        builder.let("v", _convert_to(builder, _string_type(builder), argument(builder, "argument"))),
+        builder.let("message", _convert_to(builder, _string_type(builder), argument(builder, "argument"))),
         builder.let("out", _instructions_new(builder)),
-        _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
+        _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("message"))),
         push(
             builder,
             builder.use("out"),
             _instruction(
                 builder,
-                _concatenate(builder, "throw new Panic$(", _js_value_expr(builder, builder.use("v")), ");"),
+                _concatenate(builder, "throw new Panic$(", _js_value_expr(builder, builder.use("message")), ");"),
                 loc(builder),
             ),
         ),
@@ -7977,8 +7979,8 @@ def module(builder):
     define_interface(builder, type_stage, "js_label_interface")
     define_interface(builder, type_stage, "js_module_interface")
     define_interface(builder, type_stage, "aspect_binding")
-    define_interface(builder, type_stage, "aspect_throw")
-    define_interface(builder, type_stage, "aspect_panic")
+    define_interface(builder, type_stage, "js_throw_interface")
+    define_interface(builder, type_stage, "js_panic_interface")
     define_object(
         builder,
         type_stage,
@@ -8162,7 +8164,7 @@ def module(builder):
     )
     type_stage.append(
         builder.let("target_obj_t", object_type(builder, "js_target"))
-    )  # the target's type, named for target_mb's shared helpers
+    )  # the target's type, named for target_builder's shared helpers
     define_object(
         builder,
         type_stage,
