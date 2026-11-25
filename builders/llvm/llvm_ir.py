@@ -8188,18 +8188,6 @@ def module(builder):
             builder.entry("to", eval_type(builder)),
         ),
     )
-    _define_instruction_variant(
-        builder,
-        inner_statements,
-        "load",
-        builder.record(builder.entry("result", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
-    )
-    _define_instruction_variant(
-        builder,
-        inner_statements,
-        "store",
-        builder.record(builder.entry("value", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
-    )
     # The atomic forms (`atomic_fn`): an ordering is one of `ATOMIC_ORDERINGS` (checked where the callable is
     # called), `align` the operand type's byte size (an atomic access names its alignment).
     _define_instruction_variant(
