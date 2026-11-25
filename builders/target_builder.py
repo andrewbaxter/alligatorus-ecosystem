@@ -9521,7 +9521,7 @@ def arm_stmts(builder, code_value_name, fail, is_target, value_ty_of, store):
                             builder,
                             xx(builder),
                             loc(builder),
-                            builder.field(builder.use("st"), "type", "value"),
+                            builder.field(builder.use("arms_state"), "type", "value"),
                             builder.use(code_value_name),
                         ),
                         fail,
@@ -9535,11 +9535,11 @@ def arm_stmts(builder, code_value_name, fail, is_target, value_ty_of, store):
             and_bool(
                 builder, builder.not_(valued), builder.not_(code_value_ended(builder, builder.use(code_value_name)))
             ),
-            builder.module_builder.set(builder.field(builder.use("st"), "no_value"), bool_true(builder)),
+            builder.module_builder.set(builder.field(builder.use("arms_state"), "no_value"), bool_true(builder)),
         ),
         builder.if_only(
             builder.not_(code_value_ended(builder, builder.use(code_value_name))),
-            builder.module_builder.set(builder.field(builder.use("st"), "ended"), bool_false(builder)),
+            builder.module_builder.set(builder.field(builder.use("arms_state"), "ended"), bool_false(builder)),
         ),
     )
 
