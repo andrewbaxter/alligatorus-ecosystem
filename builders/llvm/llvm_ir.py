@@ -17442,7 +17442,7 @@ def module(builder):
         body(
             builder,
             builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), argument(builder, "init"), "lco_in_t_m")),
+                builder.not_(has_aspect(builder, xx(builder), argument(builder, "init"), "type_coroutine_in_interface")),
                 builder.return_(builder.option_none(eval_type(builder))),
             ),
             builder.return_(
@@ -17452,7 +17452,7 @@ def module(builder):
                         builder,
                         "lbox_t",
                         builder.entry(
-                            "fn", aspect_call(builder, xx(builder), argument(builder, "init"), "lco_in_t_m", "fn")
+                            "fn", aspect_call(builder, xx(builder), argument(builder, "init"), "type_coroutine_in_interface", "fn")
                         ),
                         builder.entry("dep", argument(builder, "dep")),
                     ),
