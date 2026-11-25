@@ -43,7 +43,7 @@ def class_bytes(builder, run, name):
         "class_bytes",
         builder.sequence(
             builder.let(
-                "__f",
+                "__file",
                 builder.call_method(
                     builder.call_method_no_argument(run, "dir"), "open", builder.string(name + ".class")
                 ),
@@ -55,11 +55,11 @@ def class_bytes(builder, run, name):
                     builder.call(
                         builder.eval_builtin("bytes_to_list"),
                         builder.call_method(
-                            builder.use("__f"),
+                            builder.use("__file"),
                             "read",
                             builder.record(
                                 entry("offset", builder.int_of(0)),
-                                entry("len", builder.field(builder.use("__f"), "len")),
+                                entry("len", builder.field(builder.use("__file"), "len")),
                             ),
                         ),
                     ),

@@ -16,19 +16,19 @@ that two object types joining at a control-flow merge get their nearest common s
 A method builder `m` (an abstract or native method gets no Code attribute and must have no instructions):
 - `m.label(())` -> a label (an int); `m.mark(label)` places it at the current position; `m.line(n)` records the
   source line of what follows; `m.throws(name)` adds an Exceptions entry;
-- `m.op(opcode)`: an instruction without operands (`ops.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
+- `m.op(opcode)`: an instruction without operands (`opcodes.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
   `iload`..`astore` (the `wide` form when the index needs it); `m.iinc((index, delta))`; `m.push_int(n)`:
   the shortest of `iconst_*`, `bipush`, `sipush`, `ldc`; `m.push_long(n)`, `m.push_float(bits)`,
   `m.push_double(bits)`, `m.push_string(s)`, `m.push_class(name)` (`ldc`/`ldc_w`/`ldc2_w` of a pool constant);
-  `m.ldc(const)` for any `const` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
-  `c_class(name)`, `c_mtype(desc)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`; kind 9 implies
-  `itf`);
-- `m.field((opcode, owner, name, desc))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
-  `m.invoke((opcode, owner, name, desc, itf))`: `invokevirtual`, `invokespecial`, `invokestatic`,
-  `invokeinterface` (`itf`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
+  `m.ldc(constant)` for any `constant` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
+  `c_class(name)`, `c_method_type(descriptor)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`;
+  kind 9 implies `itf`);
+- `m.field((opcode, owner, name, descriptor))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
+  `m.invoke((opcode, owner, name, descriptor, interface))`: `invokevirtual`, `invokespecial`, `invokestatic`,
+  `invokeinterface` (`interface`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
   args})`: `invokedynamic` with a bootstrap method handle (`c_handle`) and its arguments (`const`s);
   `m.type_op((opcode, name))`: `new`, `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)`
-  (`array_types.<name>`); `m.multianewarray((desc, dims))`;
+  (`array_types.<name>`); `m.multianewarray((descriptor, dimensions))`;
 - `m.jump((opcode, label))`: `goto`, `ifeq`.. `ifnonnull`; `m.tableswitch({default, low, high, targets})`;
   `m.lookupswitch({default, matches, targets})` (matches strictly increasing); `m.try_catch({start, end, handler,
   catch})` (labels, `start` before `end`; `catch` an option of a class name: none catches everything).
@@ -48,7 +48,7 @@ or a `line` after the last instruction, an empty handler range, code no path rea
 or native method, a method without instructions, `jsr`/`ret`, a class version below 50.
 
 A record is copied when passed to a function here, so the mutable state of a frame (its stack's height and depth),
-the stats and the pool's next slot live in lists."""
+the statistics and the pool's next slot live in lists."""
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
@@ -60,40 +60,40 @@ from .asm_tables import OP, int_switch
 FILE = "jvm_asm.atz"
 QUALIFIER = "jvm_asm"
 
-VERIFICATION_TYPE_UNITS = ["top", "int", "float", "long", "double", "null", "uninit_this"]
+VERIFICATION_TYPE_UNITS = ["top", "int", "float", "long", "double", "null", "uninitialized_this"]
 INSTRUCTION_KINDS = {
-    "op": [("opcode", "int")],
+    "no_operand": [("opcode", "int")],
     "local": [("opcode", "int"), ("index", "int")],
     "iinc": [("index", "int"), ("delta", "int")],
     "push": [("opcode", "int"), ("value", "int")],
-    "ldc": [("index", "int"), ("ldc2", "bool"), ("ty", "vt")],
-    "field": [("opcode", "int"), ("index", "int"), ("desc", "str")],
+    "ldc": [("index", "int"), ("two_slots", "bool"), ("type", "verification_type")],
+    "field": [("opcode", "int"), ("index", "int"), ("descriptor", "str")],
     "invoke": [
         ("opcode", "int"),
         ("index", "int"),
         ("owner", "str"),
         ("name", "str"),
-        ("desc", "str"),
-        ("itf", "bool"),
+        ("descriptor", "str"),
+        ("interface", "bool"),
     ],
-    "type_op": [("opcode", "int"), ("index", "int"), ("name", "str")],
-    "indy": [("index", "int"), ("desc", "str")],
+    "type_operation": [("opcode", "int"), ("index", "int"), ("name", "str")],
+    "invoke_dynamic": [("index", "int"), ("descriptor", "str")],
     "newarray": [("atype", "int")],
-    "multi": [("index", "int"), ("name", "str"), ("dims", "int")],
+    "multianewarray": [("index", "int"), ("name", "str"), ("dimensions", "int")],
     "jump": [("opcode", "int"), ("target", "int")],
-    "tswitch": [("default", "int"), ("low", "int"), ("high", "int"), ("targets", "ints")],
-    "lswitch": [("default", "int"), ("matches", "ints"), ("targets", "ints")],
+    "tableswitch": [("default", "int"), ("low", "int"), ("high", "int"), ("targets", "int_list")],
+    "lookupswitch": [("default", "int"), ("matches", "int_list"), ("targets", "int_list")],
     "mark": [("label", "int")],
     "line": [("line", "int")],
 }
 CONSTANT_KINDS = {
-    "int": [("v", "int")],
-    "long": [("v", "long")],
+    "int": [("value", "int")],
+    "long": [("value", "long")],
     "float": [("bits", "uint")],
     "double": [("bits", "ulong")],
-    "string": [("v", "str")],
+    "string": [("value", "str")],
     "class": [("name", "str")],
-    "mtype": [("desc", "str")],
+    "method_type": [("descriptor", "str")],
     "handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
 }
 OBJECT = "java/lang/Object"
@@ -112,54 +112,54 @@ U16_MAX = 65535
 POOL_SLOTS_MAX = 65534
 
 POOL_FUNCTIONS = [
-    "p_intern",
-    "p_utf8",
-    "p_class",
-    "p_string",
-    "p_method_type",
-    "p_int",
-    "p_long",
-    "p_float",
-    "p_double",
-    "p_nat",
-    "p_field_ref",
-    "p_method_reference",
-    "p_handle",
-    "p_indy",
-    "p_const",
+    "pool_intern",
+    "pool_utf8",
+    "pool_class",
+    "pool_string",
+    "pool_method_type",
+    "pool_int",
+    "pool_long",
+    "pool_float",
+    "pool_double",
+    "pool_name_and_type",
+    "pool_field_reference",
+    "pool_method_reference",
+    "pool_handle",
+    "pool_invoke_dynamic",
+    "pool_constant",
 ]
 FUNCTIONS = [
     *POOL_FUNCTIONS,
     "put_u1",
     "put_u2",
     "put_u4",
-    "sub_bytes",
-    "desc_type",
+    "byte_slice",
+    "descriptor_type",
     "field_type",
-    "method_sig",
-    "array_elem",
-    "class_desc",
-    "arg_slots",
-    "vt_width",
-    "vt_same",
+    "method_signature",
+    "array_element",
+    "class_descriptor",
+    "argument_slots",
+    "verification_type_width",
+    "verification_type_same",
     "join_names",
-    "vt_merge",
+    "verification_type_merge",
     "frame_copy",
     "frame_merge",
-    "st_pop",
-    "st_push",
+    "stack_pop",
+    "stack_push",
     "set_local",
     "get_local",
-    "pop_args",
-    "push_ret",
-    "init_object",
+    "pop_arguments",
+    "push_return",
+    "initialize_object",
     "effect",
-    "insn_size",
+    "instruction_size",
     "layout",
     "check_labels",
     "emit",
     "analyze",
-    "vtype_of",
+    "verification_type_of",
     "frames_of",
     "class_new",
     "c_int",
@@ -168,7 +168,7 @@ FUNCTIONS = [
     "c_double",
     "c_string",
     "c_class",
-    "c_mtype",
+    "c_method_type",
     "c_handle",
 ]
 
@@ -200,9 +200,9 @@ class A:
 
     def ty(self, name):
         """A field type by its short name (signatures, module level)."""
-        if name == "vt":
-            return self.L.union_type("vt")
-        if name == "ints":
+        if name == "verification_type":
+            return self.L.union_type("verification_type")
+        if name == "int_list":
             return self.int_list
         return {
             "int": self.int,
@@ -240,23 +240,30 @@ class A:
         """A verification type value."""
         library = self.L
         if tag in VERIFICATION_TYPE_UNITS:
-            return library.union_value("vt", tag, library.make("vt_unit"))
+            return library.union_value("verification_type", tag, library.make("verification_type_unit"))
         return library.union_value(
-            "vt", tag, library.make("vt_" + tag, *[entry(key, value) for key, value in fields.items()])
+            "verification_type",
+            tag,
+            library.make("verification_type_" + tag, *[entry(key, value) for key, value in fields.items()]),
         )
 
     def instruction(self, kind, **fields):
         """An assembler instruction value."""
         library = self.L
         return library.union_value(
-            "ainsn", kind, library.make("ai_" + kind, *[entry(key, value) for key, value in fields.items()])
+            "instruction",
+            kind,
+            library.make("instruction_" + kind, *[entry(key, value) for key, value in fields.items()]),
         )
 
     def is_variant(self, value, union, tag):
         """Whether the union value `value` is the variant `tag`."""
         builder, library = self.builder, self.L
         return builder.module_builder.match_of(
-            value, builder.string("__it" + _unique_suffix()), [(builder.string(tag), library.true())], library.false()
+            value,
+            builder.string("__variant_" + _unique_suffix()),
+            [(builder.string(tag), library.true())],
+            library.false(),
         )
 
     def match(self, value, key, arms, fallback):
@@ -317,25 +324,25 @@ class A:
         return self.builder.field(self.builder.use("inner"), *path)
 
     def statistic_max(self, statistics, index, value):
-        """`stats[index] = max(stats[index], v)` (stats: [max_stack, max_locals])."""
+        """`statistics[index] = max(statistics[index], value)` (statistics: [max_stack, max_locals])."""
         return self.builder.if_only(
             self.gt(value, self.get(statistics, self.n(index))), self.set_at(statistics, self.n(index), value)
         )
 
     def height(self, frame):
-        return self.get(self.builder.field(frame, "hd"), self.n(0))
+        return self.get(self.builder.field(frame, "height_depth"), self.n(0))
 
     def depth(self, frame):
-        return self.get(self.builder.field(frame, "hd"), self.n(1))
+        return self.get(self.builder.field(frame, "height_depth"), self.n(1))
 
     def set_height(self, frame, value):
-        return self.set_at(self.builder.field(frame, "hd"), self.n(0), value)
+        return self.set_at(self.builder.field(frame, "height_depth"), self.n(0), value)
 
     def set_depth(self, frame, value):
-        return self.set_at(self.builder.field(frame, "hd"), self.n(1), value)
+        return self.set_at(self.builder.field(frame, "height_depth"), self.n(1), value)
 
     def padding(self, position):
-        """The padding to a 4-byte boundary at `pos`."""
+        """The padding to a 4-byte boundary at `position`."""
         return self.remainder(self.sub(self.n(4), self.remainder(position, self.n(4))), self.n(4))
 
 
@@ -343,44 +350,55 @@ class A:
 
 
 def records(builder, library, shorthands, top):
-    library.record(top, "vt_unit")
-    library.implement(top, "vt_unit")
-    library.record(top, "vt_uninit")
-    library.implement(top, "vt_uninit", entry("offset", shorthands.int), entry("name", shorthands.str))
-    library.record(top, "vt_object")
-    library.implement(top, "vt_object", entry("name", shorthands.str))
-    library.union(top, "vt")
+    library.record(top, "verification_type_unit")
+    library.implement(top, "verification_type_unit")
+    library.record(top, "verification_type_uninitialized")
+    library.implement(
+        top, "verification_type_uninitialized", entry("offset", shorthands.int), entry("name", shorthands.str)
+    )
+    library.record(top, "verification_type_object")
+    library.implement(top, "verification_type_object", entry("name", shorthands.str))
+    library.union(top, "verification_type")
     for tag in VERIFICATION_TYPE_UNITS:
-        library.variant(top, "vt", tag, "vt_unit")
-    library.variant(top, "vt", "uninit", "vt_uninit")
-    library.variant(top, "vt", "object", "vt_object")
+        library.variant(top, "verification_type", tag, "verification_type_unit")
+    library.variant(top, "verification_type", "uninitialized", "verification_type_uninitialized")
+    library.variant(top, "verification_type", "object", "verification_type_object")
     for kind, fields in INSTRUCTION_KINDS.items():
-        library.record(top, "ai_" + kind)
-        library.implement(top, "ai_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields])
-    library.union(top, "ainsn")
+        library.record(top, "instruction_" + kind)
+        library.implement(
+            top, "instruction_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+        )
+    library.union(top, "instruction")
     for kind in INSTRUCTION_KINDS:
-        library.variant(top, "ainsn", kind, "ai_" + kind)
+        library.variant(top, "instruction", kind, "instruction_" + kind)
     for kind, fields in CONSTANT_KINDS.items():
-        library.record(top, "c_" + kind)
-        library.implement(top, "c_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields])
-    library.union(top, "const")
+        library.record(top, "constant_" + kind)
+        library.implement(
+            top, "constant_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+        )
+    library.union(top, "constant")
     for kind in CONSTANT_KINDS:
-        library.variant(top, "const", kind, "c_" + kind)
-    verification_type_list = builder.list_type(library.union_type("vt"))
+        library.variant(top, "constant", kind, "constant_" + kind)
+    verification_type_list = builder.list_type(library.union_type("verification_type"))
     library.record(top, "frame")
     library.implement(
         top,
         "frame",
         entry("locals", verification_type_list),
         entry("stack", verification_type_list),
-        entry("hd", shorthands.int_list),
+        entry("height_depth", shorthands.int_list),
     )
-    library.record(top, "sig")
+    library.record(top, "signature")
     library.implement(
-        top, "sig", entry("args", verification_type_list), entry("ret", library.option_type(library.union_type("vt")))
+        top,
+        "signature",
+        entry("arguments", verification_type_list),
+        entry("return_type", library.option_type(library.union_type("verification_type"))),
     )
     library.record(top, "parsed")
-    library.implement(top, "parsed", entry("t", library.union_type("vt")), entry("next", shorthands.int))
+    library.implement(
+        top, "parsed", entry("type", library.union_type("verification_type")), entry("next", shorthands.int)
+    )
     library.record(top, "handler")
     library.implement(
         top,
@@ -390,12 +408,18 @@ def records(builder, library, shorthands, top):
         entry("handler", shorthands.int),
         entry("catch", library.option_type(shorthands.str)),
     )
-    library.record(top, "fdef")
+    library.record(top, "field_definition")
     library.implement(
-        top, "fdef", entry("name", shorthands.str), entry("desc", shorthands.str), entry("flags", shorthands.int)
+        top,
+        "field_definition",
+        entry("name", shorthands.str),
+        entry("descriptor", shorthands.str),
+        entry("flags", shorthands.int),
     )
-    library.record(top, "bsm_entry")
-    library.implement(top, "bsm_entry", entry("handle", shorthands.int), entry("args", shorthands.int_list))
+    library.record(top, "bootstrap_method_entry")
+    library.implement(
+        top, "bootstrap_method_entry", entry("handle", shorthands.int), entry("arguments", shorthands.int_list)
+    )
     library.record(top, "error")
     library.implement(top, "error", entry("message", shorthands.str))
     library.record(top, "layout")
@@ -403,8 +427,8 @@ def records(builder, library, shorthands, top):
         top,
         "layout",
         entry("offsets", shorthands.int_list),
-        entry("label_pos", shorthands.int_list),
-        entry("label_index", shorthands.int_list),
+        entry("label_positions", shorthands.int_list),
+        entry("label_indexes", shorthands.int_list),
         entry("wide", builder.list_type(shorthands.bool)),
         entry("size", shorthands.int_list),
     )
@@ -413,21 +437,21 @@ def records(builder, library, shorthands, top):
         top,
         "flow",
         entry("frames", builder.list_type(library.record_type("frame"))),
-        entry("has", builder.list_type(shorthands.bool)),
+        entry("has_frame", builder.list_type(shorthands.bool)),
         entry("targets", builder.list_type(shorthands.bool)),
     )
-    library.record(top, "pstate")
+    library.record(top, "pool_state")
     library.implement(
         top,
-        "pstate",
-        entry("entries", builder.list_type(builder.field(builder.use("class_file"), "types", "CpEntry"))),
+        "pool_state",
+        entry("entries", builder.list_type(builder.field(builder.use("class_file"), "types", "ConstantPoolEntry"))),
         entry("keys", builder.map_type(shorthands.str, shorthands.int_box)),
         entry("slots", shorthands.int_list),
     )
-    library.record(top, "class_args")
+    library.record(top, "class_arguments")
     library.implement(
         top,
-        "class_args",
+        "class_arguments",
         entry("name", shorthands.str),
         entry("super_name", shorthands.str),
         entry("interfaces", builder.list_type(shorthands.str)),
@@ -435,9 +459,13 @@ def records(builder, library, shorthands, top):
         entry("major", shorthands.int),
         entry("supers", builder.map_type(shorthands.str, shorthands.str)),
     )
-    library.record(top, "member_args")
+    library.record(top, "member_arguments")
     library.implement(
-        top, "member_args", entry("name", shorthands.str), entry("desc", shorthands.str), entry("flags", shorthands.int)
+        top,
+        "member_arguments",
+        entry("name", shorthands.str),
+        entry("desc", shorthands.str),
+        entry("flags", shorthands.int),
     )
     library.record(top, "indy_args")
     library.implement(
@@ -445,22 +473,22 @@ def records(builder, library, shorthands, top):
         "indy_args",
         entry("name", shorthands.str),
         entry("desc", shorthands.str),
-        entry("handle", library.union_type("const")),
-        entry("args", builder.list_type(library.union_type("const"))),
+        entry("handle", library.union_type("constant")),
+        entry("args", builder.list_type(library.union_type("constant"))),
     )
-    library.record(top, "tswitch_args")
+    library.record(top, "tableswitch_arguments")
     library.implement(
         top,
-        "tswitch_args",
+        "tableswitch_arguments",
         entry("default", shorthands.int),
         entry("low", shorthands.int),
         entry("high", shorthands.int),
         entry("targets", shorthands.int_list),
     )
-    library.record(top, "lswitch_args")
+    library.record(top, "lookupswitch_arguments")
     library.implement(
         top,
-        "lswitch_args",
+        "lookupswitch_arguments",
         entry("default", shorthands.int),
         entry("matches", shorthands.int_list),
         entry("targets", shorthands.int_list),
@@ -475,55 +503,57 @@ def records(builder, library, shorthands, top):
         entry("desc", shorthands.str),
         entry("itf", shorthands.bool),
     )
-    library.record(top, "analyze_args")
+    library.record(top, "analyze_arguments")
     library.implement(
         top,
-        "analyze_args",
-        entry("insns", builder.list_type(library.union_type("ainsn"))),
-        entry("lay", library.record_type("layout")),
+        "analyze_arguments",
+        entry("instructions", builder.list_type(library.union_type("instruction"))),
+        entry("layout", library.record_type("layout")),
         entry("handlers", builder.list_type(library.record_type("handler"))),
-        entry("desc", shorthands.str),
+        entry("descriptor", shorthands.str),
         entry("is_static", shorthands.bool),
-        entry("is_init", shorthands.bool),
-        entry("cls_name", shorthands.str),
-        entry("stats", shorthands.int_list),
+        entry("is_constructor", shorthands.bool),
+        entry("class_name", shorthands.str),
+        entry("statistics", shorthands.int_list),
         entry("supers", builder.map_type(shorthands.str, shorthands.str)),
-        entry("sigs", builder.map_type(shorthands.str, library.record_type("sig"))),
+        entry("signatures", builder.map_type(shorthands.str, library.record_type("signature"))),
     )
-    library.record(top, "effect_args")
+    library.record(top, "effect_arguments")
     library.implement(
         top,
-        "effect_args",
-        entry("f", library.record_type("frame")),
-        entry("insn", library.union_type("ainsn")),
+        "effect_arguments",
+        entry("frame", library.record_type("frame")),
+        entry("instruction", library.union_type("instruction")),
         entry("offset", shorthands.int),
-        entry("cls_name", shorthands.str),
-        entry("stats", shorthands.int_list),
-        entry("sigs", builder.map_type(shorthands.str, library.record_type("sig"))),
+        entry("class_name", shorthands.str),
+        entry("statistics", shorthands.int_list),
+        entry("signatures", builder.map_type(shorthands.str, library.record_type("signature"))),
     )
-    library.record(top, "check_args")
+    library.record(top, "check_arguments")
     library.implement(
         top,
-        "check_args",
-        entry("insns", builder.list_type(library.union_type("ainsn"))),
-        entry("lay", library.record_type("layout")),
+        "check_arguments",
+        entry("instructions", builder.list_type(library.union_type("instruction"))),
+        entry("layout", library.record_type("layout")),
         entry("handlers", builder.list_type(library.record_type("handler"))),
-        entry("nlabels", shorthands.int),
+        entry("label_count", shorthands.int),
     )
 
 
-# --- the constant pool: functions over `pstate` ---
+# --- the constant pool: functions over `pool_state` ---
 
 
 def pool_functions(builder, library, shorthands, top):
-    """`pstate {entries, keys, slots: [next]}` interns constant pool entries by a canonical key; a `Long` or `Double`
-    takes two slots. `p_<kind>((st, ...))` -> the entry's index."""
-    pool_state_type = library.record_type("pstate")
+    """`pool_state {entries, keys, slots: [next]}` interns constant pool entries by a canonical key; a `Long` or
+    `Double` takes two slots. `pool_<kind>((state, ...))` -> the entry's index."""
+    pool_state_type = library.record_type("pool_state")
     pool_state = shorthands.argument_element(0)
     library.define_function(
         top,
-        "p_intern",
-        builder.tuple(pool_state_type, shorthands.str, shorthands.class_file_signature_type("CpEntry"), shorthands.int),
+        "pool_intern",
+        builder.tuple(
+            pool_state_type, shorthands.str, shorthands.class_file_signature_type("ConstantPoolEntry"), shorthands.int
+        ),
         shorthands.int,
         body(
             builder,
@@ -557,14 +587,14 @@ def pool_functions(builder, library, shorthands, top):
     )
 
     def intern(key, pool_entry, width):
-        return library.call("p_intern", pool_state, key, pool_entry, shorthands.n(width))
+        return library.call("pool_intern", pool_state, key, pool_entry, shorthands.n(width))
 
     def call(name, *arguments):
         return library.call(name, pool_state, *arguments)
 
     library.define_function(
         top,
-        "p_utf8",
+        "pool_utf8",
         builder.tuple(pool_state_type, shorthands.str),
         shorthands.int,
         builder.sequence(
@@ -572,7 +602,7 @@ def pool_functions(builder, library, shorthands, top):
                 intern(
                     builder.concatenate(builder.string("U:"), shorthands.argument_element(1)),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "Utf8",
                         builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1)),
                     ),
@@ -582,9 +612,9 @@ def pool_functions(builder, library, shorthands, top):
         ),
     )
     for name, tag, prefix in [
-        ("p_class", "Class", "C:"),
-        ("p_string", "String", "S:"),
-        ("p_method_type", "MethodType", "T:"),
+        ("pool_class", "Class", "C:"),
+        ("pool_string", "String", "S:"),
+        ("pool_method_type", "MethodType", "T:"),
     ]:
         library.define_function(
             top,
@@ -596,7 +626,9 @@ def pool_functions(builder, library, shorthands, top):
                     intern(
                         builder.concatenate(builder.string(prefix), shorthands.argument_element(1)),
                         shorthands.construct(
-                            "CpEntry", tag, shorthands.ushort_of(call("p_utf8", shorthands.argument_element(1)))
+                            "ConstantPoolEntry",
+                            tag,
+                            shorthands.ushort_of(call("pool_utf8", shorthands.argument_element(1))),
                         ),
                         1,
                     )
@@ -604,10 +636,10 @@ def pool_functions(builder, library, shorthands, top):
             ),
         )
     for name, tag, prefix, value_type, width in [
-        ("p_int", "Integer", "I:", shorthands.int, 1),
-        ("p_long", "Long", "J:", shorthands.long, 2),
-        ("p_float", "Float", "F:", shorthands.ui, 1),
-        ("p_double", "Double", "D:", shorthands.ul, 2),
+        ("pool_int", "Integer", "I:", shorthands.int, 1),
+        ("pool_long", "Long", "J:", shorthands.long, 2),
+        ("pool_float", "Float", "F:", shorthands.ui, 1),
+        ("pool_double", "Double", "D:", shorthands.ul, 2),
     ]:
         library.define_function(
             top,
@@ -618,7 +650,7 @@ def pool_functions(builder, library, shorthands, top):
                 builder.return_(
                     intern(
                         builder.concatenate(builder.string(prefix), builder.to_string(shorthands.argument_element(1))),
-                        shorthands.construct("CpEntry", tag, shorthands.argument_element(1)),
+                        shorthands.construct("ConstantPoolEntry", tag, shorthands.argument_element(1)),
                         width,
                     )
                 )
@@ -626,7 +658,7 @@ def pool_functions(builder, library, shorthands, top):
         )
     library.define_function(
         top,
-        "p_nat",
+        "pool_name_and_type",
         builder.tuple(pool_state_type, shorthands.str, shorthands.str),
         shorthands.int,
         builder.sequence(
@@ -639,16 +671,17 @@ def pool_functions(builder, library, shorthands, top):
                         shorthands.argument_element(2),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "NameAndType",
                         builder.module_builder.as_(
                             builder.record(
                                 entry(
-                                    "name_index", shorthands.ushort_of(call("p_utf8", shorthands.argument_element(1)))
+                                    "name_index",
+                                    shorthands.ushort_of(call("pool_utf8", shorthands.argument_element(1))),
                                 ),
                                 entry(
                                     "descriptor_index",
-                                    shorthands.ushort_of(call("p_utf8", shorthands.argument_element(2))),
+                                    shorthands.ushort_of(call("pool_utf8", shorthands.argument_element(2))),
                                 ),
                             ),
                             shorthands.class_file_type("NameAndType"),
@@ -662,25 +695,25 @@ def pool_functions(builder, library, shorthands, top):
 
     def member_reference(tag):
         return shorthands.construct(
-            "CpEntry",
+            "ConstantPoolEntry",
             tag,
             builder.module_builder.as_(
                 builder.record(
-                    entry("class_index", shorthands.ushort_of(call("p_class", shorthands.argument_element(1)))),
+                    entry("class_index", shorthands.ushort_of(call("pool_class", shorthands.argument_element(1)))),
                     entry(
                         "name_and_type_index",
                         shorthands.ushort_of(
-                            call("p_nat", shorthands.argument_element(2), shorthands.argument_element(3))
+                            call("pool_name_and_type", shorthands.argument_element(2), shorthands.argument_element(3))
                         ),
                     ),
                 ),
-                shorthands.class_file_type("MemberRef"),
+                shorthands.class_file_type("MemberReference"),
             ),
         )
 
     library.define_function(
         top,
-        "p_field_ref",
+        "pool_field_reference",
         builder.tuple(pool_state_type, shorthands.str, shorthands.str, shorthands.str),
         shorthands.int,
         builder.sequence(
@@ -702,7 +735,7 @@ def pool_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "p_method_reference",
+        "pool_method_reference",
         builder.tuple(pool_state_type, shorthands.str, shorthands.str, shorthands.str, shorthands.bool),
         shorthands.int,
         builder.sequence(
@@ -743,12 +776,12 @@ def pool_functions(builder, library, shorthands, top):
 
     library.define_function(
         top,
-        "p_handle",
+        "pool_handle",
         builder.tuple(pool_state_type, library.record_type("handle_args")),
         shorthands.int,
         builder.sequence(
             builder.let(
-                "__itf",
+                "__interface",
                 builder.if_else(
                     builder.equal(handle_field("kind"), shorthands.n(asm_tables.HANDLE_KINDS["invoke_interface"])),
                     library.true(),
@@ -767,11 +800,11 @@ def pool_functions(builder, library, shorthands, top):
                         builder.string(":"),
                         handle_field("desc"),
                         builder.if_else(
-                            builder.use("__itf"), builder.string_constant(":i"), builder.string_constant("")
+                            builder.use("__interface"), builder.string_constant(":i"), builder.string_constant("")
                         ),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "MethodHandle",
                         builder.module_builder.as_(
                             builder.record(
@@ -782,17 +815,17 @@ def pool_functions(builder, library, shorthands, top):
                                         builder.if_else(
                                             shorthands.le(handle_field("kind"), shorthands.n(4)),
                                             call(
-                                                "p_field_ref",
+                                                "pool_field_reference",
                                                 handle_field("owner"),
                                                 handle_field("name"),
                                                 handle_field("desc"),
                                             ),
                                             call(
-                                                "p_method_reference",
+                                                "pool_method_reference",
                                                 handle_field("owner"),
                                                 handle_field("name"),
                                                 handle_field("desc"),
-                                                builder.use("__itf"),
+                                                builder.use("__interface"),
                                             ),
                                         )
                                     ),
@@ -808,7 +841,7 @@ def pool_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "p_indy",
+        "pool_invoke_dynamic",
         builder.tuple(pool_state_type, shorthands.int, shorthands.str, shorthands.str),
         shorthands.int,
         builder.sequence(
@@ -823,7 +856,7 @@ def pool_functions(builder, library, shorthands, top):
                         shorthands.argument_element(3),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "InvokeDynamic",
                         builder.module_builder.as_(
                             builder.record(
@@ -833,11 +866,15 @@ def pool_functions(builder, library, shorthands, top):
                                 entry(
                                     "name_and_type_index",
                                     shorthands.ushort_of(
-                                        call("p_nat", shorthands.argument_element(2), shorthands.argument_element(3))
+                                        call(
+                                            "pool_name_and_type",
+                                            shorthands.argument_element(2),
+                                            shorthands.argument_element(3),
+                                        )
                                     ),
                                 ),
                             ),
-                            shorthands.class_file_type("DynamicRef"),
+                            shorthands.class_file_type("DynamicReference"),
                         ),
                     ),
                     1,
@@ -847,30 +884,30 @@ def pool_functions(builder, library, shorthands, top):
     )
 
     def constant_field(field):
-        return builder.field(builder.use("__c"), field)
+        return builder.field(builder.use("__constant"), field)
 
     library.define_function(
         top,
-        "p_const",
-        builder.tuple(pool_state_type, library.union_type("const")),
+        "pool_constant",
+        builder.tuple(pool_state_type, library.union_type("constant")),
         shorthands.int,
         builder.sequence(
             builder.return_(
                 shorthands.match(
                     shorthands.argument_element(1),
-                    "__c",
+                    "__constant",
                     [
-                        ("int", call("p_int", constant_field("v"))),
-                        ("long", call("p_long", constant_field("v"))),
-                        ("float", call("p_float", constant_field("bits"))),
-                        ("double", call("p_double", constant_field("bits"))),
-                        ("string", call("p_string", constant_field("v"))),
-                        ("class", call("p_class", constant_field("name"))),
-                        ("mtype", call("p_method_type", constant_field("desc"))),
+                        ("int", call("pool_int", constant_field("value"))),
+                        ("long", call("pool_long", constant_field("value"))),
+                        ("float", call("pool_float", constant_field("bits"))),
+                        ("double", call("pool_double", constant_field("bits"))),
+                        ("string", call("pool_string", constant_field("value"))),
+                        ("class", call("pool_class", constant_field("name"))),
+                        ("method_type", call("pool_method_type", constant_field("descriptor"))),
                         (
                             "handle",
                             call(
-                                "p_handle",
+                                "pool_handle",
                                 library.make(
                                     "handle_args",
                                     entry("kind", constant_field("kind")),
@@ -892,8 +929,8 @@ def pool_functions(builder, library, shorthands, top):
 def pool_new(builder, library, shorthands):
     """A new pool (slot 1 is the first entry), in a body."""
     return library.make(
-        "pstate",
-        entry("entries", builder.list_new(shorthands.class_file_type("CpEntry"))),
+        "pool_state",
+        entry("entries", builder.list_new(shorthands.class_file_type("ConstantPoolEntry"))),
         entry("keys", builder.map_new(shorthands.str, shorthands.int_box)),
         entry("slots", builder.list_new(shorthands.int, shorthands.n(1))),
     )
@@ -903,7 +940,7 @@ def pool_new(builder, library, shorthands):
 
 
 def helper_functions(builder, library, shorthands, top):
-    verification_type_type = library.union_type("vt")
+    verification_type_type = library.union_type("verification_type")
 
     def byte_of(value):
         return shorthands.ubyte_of(shorthands.bitwise_and(value, shorthands.n(0xFF)))
@@ -947,19 +984,21 @@ def helper_functions(builder, library, shorthands, top):
     # bytes [i, j) of a byte list
     library.define_function(
         top,
-        "sub_bytes",
+        "byte_slice",
         builder.tuple(shorthands.bytes, shorthands.int, shorthands.int),
         shorthands.bytes,
         builder.sequence(
-            builder.let("__out", builder.list_new(shorthands.ub)),
-            builder.let("__k", shorthands.argument_element(1)),
+            builder.let("__output", builder.list_new(shorthands.ub)),
+            builder.let("__index", shorthands.argument_element(1)),
             library.while_(
-                "__sb",
-                shorthands.lt(builder.use("__k"), shorthands.argument_element(2)),
-                builder.push(builder.use("__out"), shorthands.get(shorthands.argument_element(0), builder.use("__k"))),
-                builder.increment(builder.use("__k")),
+                "__copy_loop",
+                shorthands.lt(builder.use("__index"), shorthands.argument_element(2)),
+                builder.push(
+                    builder.use("__output"), shorthands.get(shorthands.argument_element(0), builder.use("__index"))
+                ),
+                builder.increment(builder.use("__index")),
             ),
-            builder.return_(builder.use("__out")),
+            builder.return_(builder.use("__output")),
         ),
     )
 
@@ -967,58 +1006,59 @@ def helper_functions(builder, library, shorthands, top):
         return builder.call_method(shorthands.get(bytes_, index), "wrap", shorthands.int)
 
     def semicolon(bytes_, start):
-        """The index of the `;` at or after `i`."""
+        """The index of the `;` at or after `start`."""
         suffix = _unique_suffix()
         return library.block(
-            "__sc" + suffix,
-            builder.let("__j" + suffix, start),
+            "__semicolon_block_" + suffix,
+            builder.let("__position_" + suffix, start),
             library.while_(
-                "__scl" + suffix,
-                builder.not_(builder.equal(byte_at(bytes_, builder.use("__j" + suffix)), shorthands.n(59))),
-                builder.increment(builder.use("__j" + suffix)),
+                "__semicolon_loop_" + suffix,
+                builder.not_(builder.equal(byte_at(bytes_, builder.use("__position_" + suffix)), shorthands.n(59))),
+                builder.increment(builder.use("__position_" + suffix)),
             ),
-            builder.use("__j" + suffix),
+            builder.use("__position_" + suffix),
         )
 
     def parsed(type_, next_index):
-        return library.make("parsed", entry("t", type_), entry("next", next_index))
+        return library.make("parsed", entry("type", type_), entry("next", next_index))
 
     def name_of(bytes_, start, end):
-        return builder.call(shorthands.class_file("mutf8_decode"), library.call("sub_bytes", bytes_, start, end))
+        return builder.call(shorthands.class_file("mutf8_decode"), library.call("byte_slice", bytes_, start, end))
 
-    # one field type of a descriptor's bytes at `i`: its verification type and the index after it
+    # one field type of a descriptor's bytes at an index: its verification type and the index after it
     library.define_function(
         top,
-        "desc_type",
+        "descriptor_type",
         builder.tuple(shorthands.bytes, shorthands.int),
         library.record_type("parsed"),
         body(
             builder,
-            builder.let("__b", shorthands.argument_element(0)),
-            builder.let("__i", shorthands.argument_element(1)),
-            builder.let("__c", byte_at(builder.use("__b"), builder.use("__i"))),
-            builder.let("__one", shorthands.add(builder.use("__i"), shorthands.n(1))),
+            builder.let("__bytes", shorthands.argument_element(0)),
+            builder.let("__start", shorthands.argument_element(1)),
+            builder.let("__character", byte_at(builder.use("__bytes"), builder.use("__start"))),
+            builder.let("__next", shorthands.add(builder.use("__start"), shorthands.n(1))),
             builder.if_only(
-                builder.equal(builder.use("__c"), shorthands.n(74)),
-                return_method(builder, parsed(shorthands.verification_type("long"), builder.use("__one"))),
+                builder.equal(builder.use("__character"), shorthands.n(74)),
+                return_method(builder, parsed(shorthands.verification_type("long"), builder.use("__next"))),
             ),
             builder.if_only(
-                builder.equal(builder.use("__c"), shorthands.n(68)),
-                return_method(builder, parsed(shorthands.verification_type("double"), builder.use("__one"))),
+                builder.equal(builder.use("__character"), shorthands.n(68)),
+                return_method(builder, parsed(shorthands.verification_type("double"), builder.use("__next"))),
             ),
             builder.if_only(
-                builder.equal(builder.use("__c"), shorthands.n(70)),
-                return_method(builder, parsed(shorthands.verification_type("float"), builder.use("__one"))),
+                builder.equal(builder.use("__character"), shorthands.n(70)),
+                return_method(builder, parsed(shorthands.verification_type("float"), builder.use("__next"))),
             ),
             builder.if_only(
-                builder.equal(builder.use("__c"), shorthands.n(76)),
+                builder.equal(builder.use("__character"), shorthands.n(76)),
                 builder.sequence(
-                    builder.let("__end", semicolon(builder.use("__b"), builder.use("__one"))),
+                    builder.let("__end", semicolon(builder.use("__bytes"), builder.use("__next"))),
                     return_method(
                         builder,
                         parsed(
                             shorthands.verification_type(
-                                "object", name=name_of(builder.use("__b"), builder.use("__one"), builder.use("__end"))
+                                "object",
+                                name=name_of(builder.use("__bytes"), builder.use("__next"), builder.use("__end")),
                             ),
                             shorthands.add(builder.use("__end"), shorthands.n(1)),
                         ),
@@ -1026,28 +1066,31 @@ def helper_functions(builder, library, shorthands, top):
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.use("__c"), shorthands.n(91)),
+                builder.equal(builder.use("__character"), shorthands.n(91)),
                 builder.sequence(
                     # an array: its whole descriptor is the type's name
-                    builder.let("__j", builder.use("__i")),
+                    builder.let("__position", builder.use("__start")),
                     library.while_(
-                        "__dims",
-                        builder.equal(byte_at(builder.use("__b"), builder.use("__j")), shorthands.n(91)),
-                        builder.increment(builder.use("__j")),
+                        "__dimension_loop",
+                        builder.equal(byte_at(builder.use("__bytes"), builder.use("__position")), shorthands.n(91)),
+                        builder.increment(builder.use("__position")),
                     ),
                     builder.let(
                         "__end",
                         builder.if_else(
-                            builder.equal(byte_at(builder.use("__b"), builder.use("__j")), shorthands.n(76)),
-                            shorthands.add(semicolon(builder.use("__b"), builder.use("__j")), shorthands.n(1)),
-                            shorthands.add(builder.use("__j"), shorthands.n(1)),
+                            builder.equal(byte_at(builder.use("__bytes"), builder.use("__position")), shorthands.n(76)),
+                            shorthands.add(
+                                semicolon(builder.use("__bytes"), builder.use("__position")), shorthands.n(1)
+                            ),
+                            shorthands.add(builder.use("__position"), shorthands.n(1)),
                         ),
                     ),
                     return_method(
                         builder,
                         parsed(
                             shorthands.verification_type(
-                                "object", name=name_of(builder.use("__b"), builder.use("__i"), builder.use("__end"))
+                                "object",
+                                name=name_of(builder.use("__bytes"), builder.use("__start"), builder.use("__end")),
                             ),
                             builder.use("__end"),
                         ),
@@ -1055,7 +1098,7 @@ def helper_functions(builder, library, shorthands, top):
                 ),
             ),
             # B C I S Z
-            return_method(builder, parsed(shorthands.verification_type("int"), builder.use("__one"))),
+            return_method(builder, parsed(shorthands.verification_type("int"), builder.use("__next"))),
         ),
     )
     library.define_function(
@@ -1067,22 +1110,22 @@ def helper_functions(builder, library, shorthands, top):
             builder.return_(
                 builder.field(
                     library.call(
-                        "desc_type",
+                        "descriptor_type",
                         builder.call(shorthands.class_file("mutf8_encode"), builder.use("arg")),
                         shorthands.n(0),
                     ),
-                    "t",
+                    "type",
                 )
             )
         ),
     )
-    # a method descriptor's signature, parsed once per descriptor (`sigs` the cache shared by a class's methods)
-    signatures_type = builder.map_type(shorthands.str, library.record_type("sig"))
+    # a method descriptor's signature, parsed once per descriptor (`signatures` the cache shared by a class's methods)
+    signatures_type = builder.map_type(shorthands.str, library.record_type("signature"))
     library.define_function(
         top,
-        "method_sig",
+        "method_signature",
         builder.tuple(signatures_type, shorthands.str),
-        library.record_type("sig"),
+        library.record_type("signature"),
         body(
             builder,
             builder.if_only(
@@ -1091,26 +1134,32 @@ def helper_functions(builder, library, shorthands, top):
                     builder, builder.call_method(shorthands.argument_element(0), "get", shorthands.argument_element(1))
                 ),
             ),
-            builder.let("__b", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1))),
-            builder.let("__args", builder.list_new(builder.lower(verification_type_type))),
-            builder.let("__i", shorthands.n(1)),
+            builder.let("__bytes", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1))),
+            builder.let("__arguments", builder.list_new(builder.lower(verification_type_type))),
+            builder.let("__position", shorthands.n(1)),
             library.while_(
-                "__ms",
-                builder.not_(builder.equal(byte_at(builder.use("__b"), builder.use("__i")), shorthands.n(41))),
-                builder.let("__p", library.call("desc_type", builder.use("__b"), builder.use("__i"))),
-                builder.push(builder.use("__args"), builder.field(builder.use("__p"), "t")),
-                shorthands.set(builder.use("__i"), builder.field(builder.use("__p"), "next")),
+                "__parameter_loop",
+                builder.not_(
+                    builder.equal(byte_at(builder.use("__bytes"), builder.use("__position")), shorthands.n(41))
+                ),
+                builder.let(
+                    "__parsed", library.call("descriptor_type", builder.use("__bytes"), builder.use("__position"))
+                ),
+                builder.push(builder.use("__arguments"), builder.field(builder.use("__parsed"), "type")),
+                shorthands.set(builder.use("__position"), builder.field(builder.use("__parsed"), "next")),
             ),
             builder.let(
-                "__sig",
+                "__signature",
                 library.make(
-                    "sig",
-                    entry("args", builder.use("__args")),
+                    "signature",
+                    entry("arguments", builder.use("__arguments")),
                     entry(
-                        "ret",
+                        "return_type",
                         builder.if_else(
                             builder.equal(
-                                byte_at(builder.use("__b"), shorthands.add(builder.use("__i"), shorthands.n(1))),
+                                byte_at(
+                                    builder.use("__bytes"), shorthands.add(builder.use("__position"), shorthands.n(1))
+                                ),
                                 shorthands.n(86),
                             ),
                             library.none(builder.lower(verification_type_type)),
@@ -1118,11 +1167,11 @@ def helper_functions(builder, library, shorthands, top):
                                 builder.lower(verification_type_type),
                                 builder.field(
                                     library.call(
-                                        "desc_type",
-                                        builder.use("__b"),
-                                        shorthands.add(builder.use("__i"), shorthands.n(1)),
+                                        "descriptor_type",
+                                        builder.use("__bytes"),
+                                        shorthands.add(builder.use("__position"), shorthands.n(1)),
                                     ),
-                                    "t",
+                                    "type",
                                 ),
                             ),
                         ),
@@ -1132,45 +1181,49 @@ def helper_functions(builder, library, shorthands, top):
             builder.call_method(
                 shorthands.argument_element(0),
                 "put",
-                builder.tuple(shorthands.argument_element(1), builder.use("__sig")),
+                builder.tuple(shorthands.argument_element(1), builder.use("__signature")),
             ),
-            return_method(builder, builder.use("__sig")),
+            return_method(builder, builder.use("__signature")),
         ),
     )
     # the element type of an array type (a null array yields null)
     library.define_function(
         top,
-        "array_elem",
+        "array_element",
         verification_type_type,
         verification_type_type,
         builder.sequence(
             builder.return_(
                 shorthands.match(
                     builder.use("arg"),
-                    "__ae",
+                    "__object",
                     [
                         ("null", shorthands.verification_type("null")),
                         (
                             "object",
                             library.block(
-                                "__aeb",
+                                "__element_block",
                                 builder.let(
-                                    "__b",
+                                    "__bytes",
                                     builder.call(
                                         shorthands.class_file("mutf8_encode"),
-                                        builder.field(builder.use("__ae"), "name"),
+                                        builder.field(builder.use("__object"), "name"),
                                     ),
                                 ),
                                 builder.if_only(
                                     builder.not_(
-                                        builder.equal(byte_at(builder.use("__b"), shorthands.n(0)), shorthands.n(91))
+                                        builder.equal(
+                                            byte_at(builder.use("__bytes"), shorthands.n(0)), shorthands.n(91)
+                                        )
                                     ),
                                     library.panic(
                                         builder.string("an array element is loaded from "),
-                                        builder.field(builder.use("__ae"), "name"),
+                                        builder.field(builder.use("__object"), "name"),
                                     ),
                                 ),
-                                builder.field(library.call("desc_type", builder.use("__b"), shorthands.n(1)), "t"),
+                                builder.field(
+                                    library.call("descriptor_type", builder.use("__bytes"), shorthands.n(1)), "type"
+                                ),
                             ),
                         ),
                     ],
@@ -1182,7 +1235,7 @@ def helper_functions(builder, library, shorthands, top):
     # the descriptor of a class name (an array name is its own descriptor)
     library.define_function(
         top,
-        "class_desc",
+        "class_descriptor",
         shorthands.str,
         shorthands.str,
         builder.sequence(
@@ -1202,61 +1255,67 @@ def helper_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "vt_width",
+        "verification_type_width",
         verification_type_type,
         shorthands.int,
         builder.sequence(
             builder.return_(
                 shorthands.match(
-                    builder.use("arg"), "__w", [("long", shorthands.n(2)), ("double", shorthands.n(2))], shorthands.n(1)
+                    builder.use("arg"),
+                    "__payload",
+                    [("long", shorthands.n(2)), ("double", shorthands.n(2))],
+                    shorthands.n(1),
                 )
             )
         ),
     )
     library.define_function(
         top,
-        "arg_slots",
-        library.record_type("sig"),
+        "argument_slots",
+        library.record_type("signature"),
         shorthands.int,
         builder.sequence(
-            builder.let("__n", shorthands.n(0)),
+            builder.let("__slots", shorthands.n(0)),
             builder.foreach(
-                shorthands.argument("args"),
-                "__t",
+                shorthands.argument("arguments"),
+                "__type",
                 shorthands.set(
-                    builder.use("__n"), shorthands.add(builder.use("__n"), library.call("vt_width", builder.use("__t")))
+                    builder.use("__slots"),
+                    shorthands.add(
+                        builder.use("__slots"), library.call("verification_type_width", builder.use("__type"))
+                    ),
                 ),
             ),
-            builder.return_(builder.use("__n")),
+            builder.return_(builder.use("__slots")),
         ),
     )
     # equality of verification types
     library.define_function(
         top,
-        "vt_same",
+        "verification_type_same",
         builder.tuple(verification_type_type, verification_type_type),
         shorthands.bool,
         builder.sequence(
             builder.return_(
                 shorthands.match(
                     shorthands.argument_element(0),
-                    "__x",
+                    "__first",
                     [
-                        (tag, shorthands.is_variant(shorthands.argument_element(1), "vt", tag))
+                        (tag, shorthands.is_variant(shorthands.argument_element(1), "verification_type", tag))
                         for tag in VERIFICATION_TYPE_UNITS
                     ]
                     + [
                         (
-                            "uninit",
+                            "uninitialized",
                             shorthands.match(
                                 shorthands.argument_element(1),
-                                "__y",
+                                "__second",
                                 [
                                     (
-                                        "uninit",
+                                        "uninitialized",
                                         builder.equal(
-                                            builder.field(builder.use("__x"), "offset"),
-                                            builder.field(builder.use("__y"), "offset"),
+                                            builder.field(builder.use("__first"), "offset"),
+                                            builder.field(builder.use("__second"), "offset"),
                                         ),
                                     )
                                 ],
@@ -1267,13 +1326,13 @@ def helper_functions(builder, library, shorthands, top):
                             "object",
                             shorthands.match(
                                 shorthands.argument_element(1),
-                                "__y",
+                                "__second",
                                 [
                                     (
                                         "object",
                                         builder.equal(
-                                            builder.field(builder.use("__x"), "name"),
-                                            builder.field(builder.use("__y"), "name"),
+                                            builder.field(builder.use("__first"), "name"),
+                                            builder.field(builder.use("__second"), "name"),
                                         ),
                                     )
                                 ],
@@ -1299,7 +1358,7 @@ def helper_functions(builder, library, shorthands, top):
     def element_name(bytes_, key):
         """The element of the array type `bytes_` as a class name: none for a primitive element."""
         return shorthands.match(
-            builder.field(library.call("desc_type", bytes_, shorthands.n(1)), "t"),
+            builder.field(library.call("descriptor_type", bytes_, shorthands.n(1)), "type"),
             key,
             [("object", library.some(shorthands.str, builder.field(builder.use(key), "name")))],
             library.none(shorthands.str),
@@ -1317,24 +1376,36 @@ def helper_functions(builder, library, shorthands, top):
                 builder.equal(shorthands.argument_element(0), shorthands.argument_element(1)),
                 return_method(builder, shorthands.argument_element(0)),
             ),
-            builder.let("__bx", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(0))),
-            builder.let("__by", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1))),
-            builder.let("__ax", builder.equal(byte_at(builder.use("__bx"), shorthands.n(0)), shorthands.n(91))),
-            builder.let("__ay", builder.equal(byte_at(builder.use("__by"), shorthands.n(0)), shorthands.n(91))),
+            builder.let(
+                "__first_bytes", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(0))
+            ),
+            builder.let(
+                "__second_bytes", builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1))
+            ),
+            builder.let(
+                "__first_is_array",
+                builder.equal(byte_at(builder.use("__first_bytes"), shorthands.n(0)), shorthands.n(91)),
+            ),
+            builder.let(
+                "__second_is_array",
+                builder.equal(byte_at(builder.use("__second_bytes"), shorthands.n(0)), shorthands.n(91)),
+            ),
             builder.if_only(
-                builder.if_else(builder.use("__ax"), builder.use("__ay"), library.false()),
+                builder.if_else(builder.use("__first_is_array"), builder.use("__second_is_array"), library.false()),
                 builder.sequence(
-                    builder.let("__ex", element_name(builder.use("__bx"), "__enx")),
-                    builder.let("__ey", element_name(builder.use("__by"), "__eny")),
+                    builder.let("__first_element", element_name(builder.use("__first_bytes"), "__first_element_type")),
+                    builder.let(
+                        "__second_element", element_name(builder.use("__second_bytes"), "__second_element_type")
+                    ),
                     builder.match_of(
-                        builder.use("__ex"),
-                        "__nx",
+                        builder.use("__first_element"),
+                        "__first_element_name",
                         None,
                         entry(
                             "some",
                             builder.match_of(
-                                builder.use("__ey"),
-                                "__ny",
+                                builder.use("__second_element"),
+                                "__second_element_name",
                                 None,
                                 entry(
                                     "some",
@@ -1343,11 +1414,11 @@ def helper_functions(builder, library, shorthands, top):
                                         builder.concatenate(
                                             builder.string("["),
                                             library.call(
-                                                "class_desc",
+                                                "class_descriptor",
                                                 library.call(
                                                     "join_names",
-                                                    builder.use("__nx"),
-                                                    builder.use("__ny"),
+                                                    builder.use("__first_element_name"),
+                                                    builder.use("__second_element_name"),
                                                     shorthands.argument_element(2),
                                                 ),
                                             ),
@@ -1362,31 +1433,31 @@ def helper_functions(builder, library, shorthands, top):
                 ),
             ),
             builder.if_only(
-                builder.if_else(builder.use("__ax"), library.true(), builder.use("__ay")),
+                builder.if_else(builder.use("__first_is_array"), library.true(), builder.use("__second_is_array")),
                 return_method(builder, builder.string_constant(OBJECT)),
             ),
-            # the chain of x up to java/lang/Object, then the first of y's chain in it
+            # the chain of the first name up to java/lang/Object, then the first of the second name's chain in it
             builder.let("__chain", builder.list_new(shorthands.str, shorthands.argument_element(0))),
-            builder.let("__c", shorthands.argument_element(0)),
+            builder.let("__ancestor", shorthands.argument_element(0)),
             library.while_(
-                "__jc",
-                builder.not_(builder.equal(builder.use("__c"), builder.string_constant(OBJECT))),
-                shorthands.set(builder.use("__c"), super_of(builder.use("__c"))),
-                builder.push(builder.use("__chain"), builder.use("__c")),
+                "__chain_loop",
+                builder.not_(builder.equal(builder.use("__ancestor"), builder.string_constant(OBJECT))),
+                shorthands.set(builder.use("__ancestor"), super_of(builder.use("__ancestor"))),
+                builder.push(builder.use("__chain"), builder.use("__ancestor")),
             ),
-            builder.let("__d", shorthands.argument_element(1)),
+            builder.let("__candidate", shorthands.argument_element(1)),
             library.while_(
-                "__jd",
+                "__candidate_loop",
                 library.true(),
                 builder.foreach(
                     builder.use("__chain"),
-                    "__cn",
+                    "__chain_name",
                     builder.if_only(
-                        builder.equal(builder.use("__cn"), builder.use("__d")),
-                        return_method(builder, builder.use("__d")),
+                        builder.equal(builder.use("__chain_name"), builder.use("__candidate")),
+                        return_method(builder, builder.use("__candidate")),
                     ),
                 ),
-                shorthands.set(builder.use("__d"), super_of(builder.use("__d"))),
+                shorthands.set(builder.use("__candidate"), super_of(builder.use("__candidate"))),
             ),
             return_method(builder, builder.string_constant(OBJECT)),
         ),
@@ -1394,26 +1465,26 @@ def helper_functions(builder, library, shorthands, top):
     # the join of two verification types
     library.define_function(
         top,
-        "vt_merge",
+        "verification_type_merge",
         builder.tuple(verification_type_type, verification_type_type, supers_type),
         verification_type_type,
         body(
             builder,
             builder.if_only(
-                library.call("vt_same", shorthands.argument_element(0), shorthands.argument_element(1)),
+                library.call("verification_type_same", shorthands.argument_element(0), shorthands.argument_element(1)),
                 return_method(builder, shorthands.argument_element(0)),
             ),
             return_method(
                 builder,
                 shorthands.match(
                     shorthands.argument_element(0),
-                    "__x",
+                    "__first",
                     [
                         (
                             "object",
                             shorthands.match(
                                 shorthands.argument_element(1),
-                                "__y",
+                                "__second",
                                 [
                                     (
                                         "object",
@@ -1421,8 +1492,8 @@ def helper_functions(builder, library, shorthands, top):
                                             "object",
                                             name=library.call(
                                                 "join_names",
-                                                builder.field(builder.use("__x"), "name"),
-                                                builder.field(builder.use("__y"), "name"),
+                                                builder.field(builder.use("__first"), "name"),
+                                                builder.field(builder.use("__second"), "name"),
                                                 shorthands.argument_element(2),
                                             ),
                                         ),
@@ -1436,7 +1507,7 @@ def helper_functions(builder, library, shorthands, top):
                             "null",
                             shorthands.match(
                                 shorthands.argument_element(1),
-                                "__y",
+                                "__second",
                                 [("object", shorthands.argument_element(1))],
                                 shorthands.verification_type("top"),
                             ),
@@ -1454,22 +1525,26 @@ def helper_functions(builder, library, shorthands, top):
         frame_type,
         frame_type,
         builder.sequence(
-            builder.let("__l", builder.list_new(builder.lower(verification_type_type))),
-            builder.foreach(shorthands.argument("locals"), "__t", builder.push(builder.use("__l"), builder.use("__t"))),
-            builder.let("__s", builder.list_new(builder.lower(verification_type_type))),
+            builder.let("__locals", builder.list_new(builder.lower(verification_type_type))),
+            builder.foreach(
+                shorthands.argument("locals"), "__type", builder.push(builder.use("__locals"), builder.use("__type"))
+            ),
+            builder.let("__stack", builder.list_new(builder.lower(verification_type_type))),
             library.for_range(
-                "__fc",
-                "__k",
+                "__stack_loop",
+                "__index",
                 shorthands.height(builder.use("arg")),
-                builder.push(builder.use("__s"), shorthands.get(shorthands.argument("stack"), builder.use("__k"))),
+                builder.push(
+                    builder.use("__stack"), shorthands.get(shorthands.argument("stack"), builder.use("__index"))
+                ),
             ),
             builder.return_(
                 library.make(
                     "frame",
-                    entry("locals", builder.use("__l")),
-                    entry("stack", builder.use("__s")),
+                    entry("locals", builder.use("__locals")),
+                    entry("stack", builder.use("__stack")),
                     entry(
-                        "hd",
+                        "height_depth",
                         builder.list_new(
                             shorthands.int, shorthands.height(builder.use("arg")), shorthands.depth(builder.use("arg"))
                         ),
@@ -1478,30 +1553,30 @@ def helper_functions(builder, library, shorthands, top):
             ),
         ),
     )
-    # merges `src` into `dst` (both frames); whether `dst` changed
+    # merges `source` into `destination` (both frames); whether `destination` changed
     library.define_function(
         top,
         "frame_merge",
         builder.tuple(frame_type, frame_type, supers_type),
         shorthands.bool,
         builder.sequence(
-            builder.let("__dst", shorthands.argument_element(0)),
-            builder.let("__src", shorthands.argument_element(1)),
+            builder.let("__destination", shorthands.argument_element(0)),
+            builder.let("__source", shorthands.argument_element(1)),
             builder.let("__changed", builder.list_new(shorthands.int, shorthands.n(0))),
-            builder.let("__dl", builder.field(builder.use("__dst"), "locals")),
-            builder.let("__sl", builder.field(builder.use("__src"), "locals")),
+            builder.let("__destination_locals", builder.field(builder.use("__destination"), "locals")),
+            builder.let("__source_locals", builder.field(builder.use("__source"), "locals")),
             library.for_range(
-                "__fm",
-                "__k",
-                shorthands.length(builder.use("__dl")),
+                "__locals_loop",
+                "__index",
+                shorthands.length(builder.use("__destination_locals")),
                 builder.let(
-                    "__m",
+                    "__merged",
                     builder.if_else(
-                        shorthands.lt(builder.use("__k"), shorthands.length(builder.use("__sl"))),
+                        shorthands.lt(builder.use("__index"), shorthands.length(builder.use("__source_locals"))),
                         library.call(
-                            "vt_merge",
-                            shorthands.get(builder.use("__dl"), builder.use("__k")),
-                            shorthands.get(builder.use("__sl"), builder.use("__k")),
+                            "verification_type_merge",
+                            shorthands.get(builder.use("__destination_locals"), builder.use("__index")),
+                            shorthands.get(builder.use("__source_locals"), builder.use("__index")),
                             shorthands.argument_element(2),
                         ),
                         shorthands.verification_type("top"),
@@ -1510,45 +1585,55 @@ def helper_functions(builder, library, shorthands, top):
                 builder.if_only(
                     builder.not_(
                         library.call(
-                            "vt_same", builder.use("__m"), shorthands.get(builder.use("__dl"), builder.use("__k"))
+                            "verification_type_same",
+                            builder.use("__merged"),
+                            shorthands.get(builder.use("__destination_locals"), builder.use("__index")),
                         )
                     ),
                     builder.sequence(
-                        shorthands.set_at(builder.use("__dl"), builder.use("__k"), builder.use("__m")),
+                        shorthands.set_at(
+                            builder.use("__destination_locals"), builder.use("__index"), builder.use("__merged")
+                        ),
                         shorthands.set_at(builder.use("__changed"), shorthands.n(0), shorthands.n(1)),
                     ),
                 ),
             ),
             builder.if_only(
                 builder.not_(
-                    builder.equal(shorthands.height(builder.use("__dst")), shorthands.height(builder.use("__src")))
+                    builder.equal(
+                        shorthands.height(builder.use("__destination")), shorthands.height(builder.use("__source"))
+                    )
                 ),
                 library.panic(builder.string("stack heights differ where paths join")),
             ),
             library.for_range(
-                "__fs",
-                "__k",
-                shorthands.height(builder.use("__dst")),
+                "__stack_loop",
+                "__index",
+                shorthands.height(builder.use("__destination")),
                 builder.let(
-                    "__m",
+                    "__merged",
                     library.call(
-                        "vt_merge",
-                        shorthands.get(builder.field(builder.use("__dst"), "stack"), builder.use("__k")),
-                        shorthands.get(builder.field(builder.use("__src"), "stack"), builder.use("__k")),
+                        "verification_type_merge",
+                        shorthands.get(builder.field(builder.use("__destination"), "stack"), builder.use("__index")),
+                        shorthands.get(builder.field(builder.use("__source"), "stack"), builder.use("__index")),
                         shorthands.argument_element(2),
                     ),
                 ),
                 builder.if_only(
                     builder.not_(
                         library.call(
-                            "vt_same",
-                            builder.use("__m"),
-                            shorthands.get(builder.field(builder.use("__dst"), "stack"), builder.use("__k")),
+                            "verification_type_same",
+                            builder.use("__merged"),
+                            shorthands.get(
+                                builder.field(builder.use("__destination"), "stack"), builder.use("__index")
+                            ),
                         )
                     ),
                     builder.sequence(
                         shorthands.set_at(
-                            builder.field(builder.use("__dst"), "stack"), builder.use("__k"), builder.use("__m")
+                            builder.field(builder.use("__destination"), "stack"),
+                            builder.use("__index"),
+                            builder.use("__merged"),
                         ),
                         shorthands.set_at(builder.use("__changed"), shorthands.n(0), shorthands.n(1)),
                     ),
@@ -1559,62 +1644,73 @@ def helper_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "st_pop",
+        "stack_pop",
         frame_type,
         verification_type_type,
         builder.sequence(
-            builder.let("__f", builder.use("arg")),
+            builder.let("__frame", builder.use("arg")),
             builder.if_only(
-                builder.equal(shorthands.height(builder.use("__f")), shorthands.n(0)),
+                builder.equal(shorthands.height(builder.use("__frame")), shorthands.n(0)),
                 library.panic(builder.string("the operand stack is empty")),
             ),
             shorthands.set_height(
-                builder.use("__f"), shorthands.sub(shorthands.height(builder.use("__f")), shorthands.n(1))
+                builder.use("__frame"), shorthands.sub(shorthands.height(builder.use("__frame")), shorthands.n(1))
             ),
             builder.let(
-                "__v", shorthands.get(builder.field(builder.use("__f"), "stack"), shorthands.height(builder.use("__f")))
+                "__value",
+                shorthands.get(
+                    builder.field(builder.use("__frame"), "stack"), shorthands.height(builder.use("__frame"))
+                ),
             ),
             shorthands.set_depth(
-                builder.use("__f"),
-                shorthands.sub(shorthands.depth(builder.use("__f")), library.call("vt_width", builder.use("__v"))),
+                builder.use("__frame"),
+                shorthands.sub(
+                    shorthands.depth(builder.use("__frame")),
+                    library.call("verification_type_width", builder.use("__value")),
+                ),
             ),
-            builder.return_(builder.use("__v")),
+            builder.return_(builder.use("__value")),
         ),
     )
     library.define_function(
         top,
-        "st_push",
+        "stack_push",
         builder.tuple(frame_type, verification_type_type, shorthands.int_list),
         None,
         builder.sequence(
-            builder.let("__f", shorthands.argument_element(0)),
+            builder.let("__frame", shorthands.argument_element(0)),
             builder.if_else(
                 shorthands.lt(
-                    shorthands.height(builder.use("__f")), shorthands.length(builder.field(builder.use("__f"), "stack"))
+                    shorthands.height(builder.use("__frame")),
+                    shorthands.length(builder.field(builder.use("__frame"), "stack")),
                 ),
                 shorthands.set_at(
-                    builder.field(builder.use("__f"), "stack"),
-                    shorthands.height(builder.use("__f")),
+                    builder.field(builder.use("__frame"), "stack"),
+                    shorthands.height(builder.use("__frame")),
                     shorthands.argument_element(1),
                 ),
-                builder.push(builder.field(builder.use("__f"), "stack"), shorthands.argument_element(1)),
+                builder.push(builder.field(builder.use("__frame"), "stack"), shorthands.argument_element(1)),
             ),
             shorthands.set_height(
-                builder.use("__f"), shorthands.add(shorthands.height(builder.use("__f")), shorthands.n(1))
+                builder.use("__frame"), shorthands.add(shorthands.height(builder.use("__frame")), shorthands.n(1))
             ),
             shorthands.set_depth(
-                builder.use("__f"),
+                builder.use("__frame"),
                 shorthands.add(
-                    shorthands.depth(builder.use("__f")), library.call("vt_width", shorthands.argument_element(1))
+                    shorthands.depth(builder.use("__frame")),
+                    library.call("verification_type_width", shorthands.argument_element(1)),
                 ),
             ),
-            shorthands.statistic_max(shorthands.argument_element(2), 0, shorthands.depth(builder.use("__f"))),
+            shorthands.statistic_max(shorthands.argument_element(2), 0, shorthands.depth(builder.use("__frame"))),
         ),
     )
 
     def is_wide(value):
         return shorthands.match(
-            value, "__iw" + _unique_suffix(), [("long", library.true()), ("double", library.true())], library.false()
+            value,
+            "__wide_payload_" + _unique_suffix(),
+            [("long", library.true()), ("double", library.true())],
+            library.false(),
         )
 
     library.define_function(
@@ -1623,74 +1719,79 @@ def helper_functions(builder, library, shorthands, top):
         builder.tuple(frame_type, shorthands.int, verification_type_type, shorthands.int_list),
         None,
         builder.sequence(
-            builder.let("__l", builder.field(shorthands.argument_element(0), "locals")),
-            builder.let("__i", shorthands.argument_element(1)),
-            builder.let("__v", shorthands.argument_element(2)),
+            builder.let("__locals", builder.field(shorthands.argument_element(0), "locals")),
+            builder.let("__index", shorthands.argument_element(1)),
+            builder.let("__value", shorthands.argument_element(2)),
             builder.let(
-                "__need",
+                "__needed",
                 builder.if_else(
-                    is_wide(builder.use("__v")),
-                    shorthands.add(builder.use("__i"), shorthands.n(2)),
-                    shorthands.add(builder.use("__i"), shorthands.n(1)),
+                    is_wide(builder.use("__value")),
+                    shorthands.add(builder.use("__index"), shorthands.n(2)),
+                    shorthands.add(builder.use("__index"), shorthands.n(1)),
                 ),
             ),
             library.while_(
-                "__sl",
-                shorthands.lt(shorthands.length(builder.use("__l")), builder.use("__need")),
-                builder.push(builder.use("__l"), shorthands.verification_type("top")),
+                "__grow_loop",
+                shorthands.lt(shorthands.length(builder.use("__locals")), builder.use("__needed")),
+                builder.push(builder.use("__locals"), shorthands.verification_type("top")),
             ),
             # a wide value's second slot is the `top` after it: overwriting either slot of a wide value loses the
             # value, and a wide value written over a wide value's first slot loses that one's second slot too
             builder.if_only(
                 builder.if_else(
-                    shorthands.gt(builder.use("__i"), shorthands.n(0)),
-                    is_wide(shorthands.get(builder.use("__l"), shorthands.sub(builder.use("__i"), shorthands.n(1)))),
+                    shorthands.gt(builder.use("__index"), shorthands.n(0)),
+                    is_wide(
+                        shorthands.get(builder.use("__locals"), shorthands.sub(builder.use("__index"), shorthands.n(1)))
+                    ),
                     library.false(),
                 ),
                 shorthands.set_at(
-                    builder.use("__l"),
-                    shorthands.sub(builder.use("__i"), shorthands.n(1)),
+                    builder.use("__locals"),
+                    shorthands.sub(builder.use("__index"), shorthands.n(1)),
                     shorthands.verification_type("top"),
                 ),
             ),
             builder.if_only(
-                is_wide(shorthands.get(builder.use("__l"), builder.use("__i"))),
+                is_wide(shorthands.get(builder.use("__locals"), builder.use("__index"))),
                 shorthands.set_at(
-                    builder.use("__l"),
-                    shorthands.add(builder.use("__i"), shorthands.n(1)),
+                    builder.use("__locals"),
+                    shorthands.add(builder.use("__index"), shorthands.n(1)),
                     shorthands.verification_type("top"),
                 ),
             ),
             builder.if_only(
                 builder.if_else(
-                    is_wide(builder.use("__v")),
+                    is_wide(builder.use("__value")),
                     builder.if_else(
                         shorthands.lt(
-                            shorthands.add(builder.use("__i"), shorthands.n(2)), shorthands.length(builder.use("__l"))
+                            shorthands.add(builder.use("__index"), shorthands.n(2)),
+                            shorthands.length(builder.use("__locals")),
                         ),
                         is_wide(
-                            shorthands.get(builder.use("__l"), shorthands.add(builder.use("__i"), shorthands.n(1)))
+                            shorthands.get(
+                                builder.use("__locals"), shorthands.add(builder.use("__index"), shorthands.n(1))
+                            )
                         ),
                         library.false(),
                     ),
                     library.false(),
                 ),
                 shorthands.set_at(
-                    builder.use("__l"),
-                    shorthands.add(builder.use("__i"), shorthands.n(2)),
+                    builder.use("__locals"),
+                    shorthands.add(builder.use("__index"), shorthands.n(2)),
                     shorthands.verification_type("top"),
                 ),
             ),
-            shorthands.set_at(builder.use("__l"), builder.use("__i"), builder.use("__v")),
+            shorthands.set_at(builder.use("__locals"), builder.use("__index"), builder.use("__value")),
             builder.if_only(
-                is_wide(builder.use("__v")),
+                is_wide(builder.use("__value")),
                 shorthands.set_at(
-                    builder.use("__l"),
-                    shorthands.add(builder.use("__i"), shorthands.n(1)),
+                    builder.use("__locals"),
+                    shorthands.add(builder.use("__index"), shorthands.n(1)),
                     shorthands.verification_type("top"),
                 ),
             ),
-            shorthands.statistic_max(shorthands.argument_element(3), 1, shorthands.length(builder.use("__l"))),
+            shorthands.statistic_max(shorthands.argument_element(3), 1, shorthands.length(builder.use("__locals"))),
         ),
     )
     library.define_function(
@@ -1717,28 +1818,31 @@ def helper_functions(builder, library, shorthands, top):
     )
     library.define_function(
         top,
-        "pop_args",
-        builder.tuple(frame_type, library.record_type("sig")),
+        "pop_arguments",
+        builder.tuple(frame_type, library.record_type("signature")),
         None,
         builder.foreach(
-            builder.field(shorthands.argument_element(1), "args"),
-            "__t",
-            builder.sequence(builder.let("__x", library.call("st_pop", shorthands.argument_element(0)))),
+            builder.field(shorthands.argument_element(1), "arguments"),
+            "__argument",
+            builder.sequence(builder.let("__popped", library.call("stack_pop", shorthands.argument_element(0)))),
         ),
     )
     library.define_function(
         top,
-        "push_ret",
-        builder.tuple(frame_type, library.record_type("sig"), shorthands.int_list),
+        "push_return",
+        builder.tuple(frame_type, library.record_type("signature"), shorthands.int_list),
         None,
         builder.match_of(
-            builder.field(shorthands.argument_element(1), "ret"),
-            "__r",
+            builder.field(shorthands.argument_element(1), "return_type"),
+            "__return_type",
             None,
             entry(
                 "some",
                 library.call(
-                    "st_push", shorthands.argument_element(0), builder.use("__r"), shorthands.argument_element(2)
+                    "stack_push",
+                    shorthands.argument_element(0),
+                    builder.use("__return_type"),
+                    shorthands.argument_element(2),
                 ),
             ),
             entry("none", builder.sequence()),
@@ -1747,38 +1851,42 @@ def helper_functions(builder, library, shorthands, top):
     # every occurrence of the type `from` becomes `to` (an object initialized)
     library.define_function(
         top,
-        "init_object",
+        "initialize_object",
         builder.tuple(frame_type, verification_type_type, verification_type_type),
         None,
         builder.sequence(
-            builder.let("__f", shorthands.argument_element(0)),
+            builder.let("__frame", shorthands.argument_element(0)),
             library.for_range(
-                "__il",
-                "__k",
-                shorthands.length(builder.field(builder.use("__f"), "locals")),
+                "__locals_loop",
+                "__index",
+                shorthands.length(builder.field(builder.use("__frame"), "locals")),
                 builder.if_only(
                     library.call(
-                        "vt_same",
-                        shorthands.get(builder.field(builder.use("__f"), "locals"), builder.use("__k")),
+                        "verification_type_same",
+                        shorthands.get(builder.field(builder.use("__frame"), "locals"), builder.use("__index")),
                         shorthands.argument_element(1),
                     ),
                     shorthands.set_at(
-                        builder.field(builder.use("__f"), "locals"), builder.use("__k"), shorthands.argument_element(2)
+                        builder.field(builder.use("__frame"), "locals"),
+                        builder.use("__index"),
+                        shorthands.argument_element(2),
                     ),
                 ),
             ),
             library.for_range(
-                "__is",
-                "__k",
-                shorthands.height(builder.use("__f")),
+                "__stack_loop",
+                "__index",
+                shorthands.height(builder.use("__frame")),
                 builder.if_only(
                     library.call(
-                        "vt_same",
-                        shorthands.get(builder.field(builder.use("__f"), "stack"), builder.use("__k")),
+                        "verification_type_same",
+                        shorthands.get(builder.field(builder.use("__frame"), "stack"), builder.use("__index")),
                         shorthands.argument_element(1),
                     ),
                     shorthands.set_at(
-                        builder.field(builder.use("__f"), "stack"), builder.use("__k"), shorthands.argument_element(2)
+                        builder.field(builder.use("__frame"), "stack"),
+                        builder.use("__index"),
+                        shorthands.argument_element(2),
                     ),
                 ),
             ),
@@ -1790,17 +1898,17 @@ def helper_functions(builder, library, shorthands, top):
 
 
 def effect_function(builder, library, shorthands, top):
-    frame = builder.use("__f")
-    statistics = shorthands.argument("stats")
+    frame = builder.use("__frame")
+    statistics = shorthands.argument("statistics")
 
     def pop():
-        return library.call("st_pop", frame)
+        return library.call("stack_pop", frame)
 
     def push(value):
-        return library.call("st_push", frame, value, statistics)
+        return library.call("stack_push", frame, value, statistics)
 
     def drop():
-        return builder.let("__d" + _unique_suffix(), pop())
+        return builder.let("__dropped_" + _unique_suffix(), pop())
 
     def pops(count):
         return builder.sequence(*[drop() for _ in range(count)])
@@ -1809,66 +1917,70 @@ def effect_function(builder, library, shorthands, top):
         """The dup forms over operand categories (a wide type is category 2)."""
 
         def value_use(number):
-            return builder.use("__v" + str(number))
+            return builder.use("__value_" + str(number))
 
         def is_category_2(number):
-            return builder.equal(library.call("vt_width", value_use(number)), shorthands.n(2))
+            return builder.equal(library.call("verification_type_width", value_use(number)), shorthands.n(2))
 
         def pushes(*numbers):
             return builder.sequence(*[push(value_use(number)) for number in numbers])
 
         if name == "dup":
-            return builder.sequence(builder.let("__v1", pop()), pushes(1, 1))
+            return builder.sequence(builder.let("__value_1", pop()), pushes(1, 1))
         if name == "dup_x1":
-            return builder.sequence(builder.let("__v1", pop()), builder.let("__v2", pop()), pushes(1, 2, 1))
+            return builder.sequence(builder.let("__value_1", pop()), builder.let("__value_2", pop()), pushes(1, 2, 1))
         if name == "dup_x2":
             return builder.sequence(
-                builder.let("__v1", pop()),
-                builder.let("__v2", pop()),
+                builder.let("__value_1", pop()),
+                builder.let("__value_2", pop()),
                 builder.if_else(
-                    is_category_2(2), pushes(1, 2, 1), builder.sequence(builder.let("__v3", pop()), pushes(1, 3, 2, 1))
+                    is_category_2(2),
+                    pushes(1, 2, 1),
+                    builder.sequence(builder.let("__value_3", pop()), pushes(1, 3, 2, 1)),
                 ),
             )
         if name == "dup2":
             return builder.sequence(
-                builder.let("__v1", pop()),
+                builder.let("__value_1", pop()),
                 builder.if_else(
-                    is_category_2(1), pushes(1, 1), builder.sequence(builder.let("__v2", pop()), pushes(2, 1, 2, 1))
+                    is_category_2(1),
+                    pushes(1, 1),
+                    builder.sequence(builder.let("__value_2", pop()), pushes(2, 1, 2, 1)),
                 ),
             )
         if name == "dup2_x1":
             return builder.sequence(
-                builder.let("__v1", pop()),
-                builder.let("__v2", pop()),
+                builder.let("__value_1", pop()),
+                builder.let("__value_2", pop()),
                 builder.if_else(
                     is_category_2(1),
                     pushes(1, 2, 1),
-                    builder.sequence(builder.let("__v3", pop()), pushes(2, 1, 3, 2, 1)),
+                    builder.sequence(builder.let("__value_3", pop()), pushes(2, 1, 3, 2, 1)),
                 ),
             )
         if name == "dup2_x2":
             return builder.sequence(
-                builder.let("__v1", pop()),
-                builder.let("__v2", pop()),
+                builder.let("__value_1", pop()),
+                builder.let("__value_2", pop()),
                 builder.if_else(
                     is_category_2(1),
                     builder.if_else(
                         is_category_2(2),
                         pushes(1, 2, 1),
-                        builder.sequence(builder.let("__v3", pop()), pushes(1, 3, 2, 1)),
+                        builder.sequence(builder.let("__value_3", pop()), pushes(1, 3, 2, 1)),
                     ),
                     builder.sequence(
-                        builder.let("__v3", pop()),
+                        builder.let("__value_3", pop()),
                         builder.if_else(
                             is_category_2(3),
                             pushes(2, 1, 3, 2, 1),
-                            builder.sequence(builder.let("__v4", pop()), pushes(2, 1, 4, 3, 2, 1)),
+                            builder.sequence(builder.let("__value_4", pop()), pushes(2, 1, 4, 3, 2, 1)),
                         ),
                     ),
                 ),
             )
         if name == "swap":
-            return builder.sequence(builder.let("__v1", pop()), builder.let("__v2", pop()), pushes(1, 2))
+            return builder.sequence(builder.let("__value_1", pop()), builder.let("__value_2", pop()), pushes(1, 2))
         raise AssertionError(name)
 
     def no_operand(effect):
@@ -1886,7 +1998,7 @@ def effect_function(builder, library, shorthands, top):
         if kind == "aload":
             if effect[1] is None:
                 return builder.sequence(
-                    drop(), builder.let("__array", pop()), push(library.call("array_elem", builder.use("__array")))
+                    drop(), builder.let("__array", pop()), push(library.call("array_element", builder.use("__array")))
                 )
             return builder.sequence(pops(2), push(shorthands.verification_type(effect[1])))
         if kind == "astore":
@@ -1901,9 +2013,9 @@ def effect_function(builder, library, shorthands, top):
             if effect[1] == 1:
                 return pops(1)
             return builder.sequence(
-                builder.let("__p1", pop()),
+                builder.let("__popped", pop()),
                 builder.if_only(
-                    builder.equal(library.call("vt_width", builder.use("__p1")), shorthands.n(1)),
+                    builder.equal(library.call("verification_type_width", builder.use("__popped")), shorthands.n(1)),
                     builder.sequence(drop()),
                 ),
             )
@@ -1920,7 +2032,7 @@ def effect_function(builder, library, shorthands, top):
     opcode_cases = {opcode: no_operand(effect) for opcode, effect in asm_tables.no_operand_effects().items()}
 
     def payload_field(*path):
-        return builder.field(builder.use("__x"), *path)
+        return builder.field(builder.use("__payload"), *path)
 
     local_cases = {
         OP["iload"]: push(shorthands.verification_type("int")),
@@ -1932,21 +2044,25 @@ def effect_function(builder, library, shorthands, top):
     for name in ["istore", "lstore", "fstore", "dstore", "astore"]:
         local_cases[OP[name]] = library.call("set_local", frame, payload_field("index"), pop(), statistics)
     field_cases = {
-        OP["getstatic"]: push(library.call("field_type", payload_field("desc"))),
+        OP["getstatic"]: push(library.call("field_type", payload_field("descriptor"))),
         OP["putstatic"]: pops(1),
-        OP["getfield"]: builder.sequence(pops(1), push(library.call("field_type", payload_field("desc")))),
+        OP["getfield"]: builder.sequence(pops(1), push(library.call("field_type", payload_field("descriptor")))),
         OP["putfield"]: pops(2),
     }
     type_cases = {
         OP["new"]: push(
-            shorthands.verification_type("uninit", offset=shorthands.argument("offset"), name=payload_field("name"))
+            shorthands.verification_type(
+                "uninitialized", offset=shorthands.argument("offset"), name=payload_field("name")
+            )
         ),
         OP["anewarray"]: builder.sequence(
             pops(1),
             push(
                 shorthands.verification_type(
                     "object",
-                    name=builder.concatenate(builder.string("["), library.call("class_desc", payload_field("name"))),
+                    name=builder.concatenate(
+                        builder.string("["), library.call("class_descriptor", payload_field("name"))
+                    ),
                 )
             ),
         ),
@@ -1977,38 +2093,41 @@ def effect_function(builder, library, shorthands, top):
 
     def switch(cases, what):
         return builder.sequence(
-            builder.let("__o", payload_field("opcode")),
-            int_switch(builder, builder.use("__o"), cases, library.panic(builder.string(what))),
+            builder.let("__opcode", payload_field("opcode")),
+            int_switch(builder, builder.use("__opcode"), cases, library.panic(builder.string(what))),
         )
 
     library.define_function(
         top,
         "effect",
-        library.record_type("effect_args"),
+        library.record_type("effect_arguments"),
         None,
         builder.sequence(
-            builder.let("__f", shorthands.argument("f")),
+            builder.let("__frame", shorthands.argument("frame")),
             shorthands.match(
-                shorthands.argument("insn"),
-                "__x",
+                shorthands.argument("instruction"),
+                "__payload",
                 [
-                    ("op", switch(opcode_cases, "not a no-operand opcode")),
+                    ("no_operand", switch(opcode_cases, "not a no-operand opcode")),
                     ("local", switch(local_cases, "ret is not supported")),
                     ("iinc", builder.sequence()),
                     ("push", push(shorthands.verification_type("int"))),
-                    ("ldc", push(payload_field("ty"))),
+                    ("ldc", push(payload_field("type"))),
                     ("field", switch(field_cases, "not a field opcode")),
                     (
                         "invoke",
                         builder.sequence(
                             builder.let(
-                                "__sig", library.call("method_sig", shorthands.argument("sigs"), payload_field("desc"))
+                                "__signature",
+                                library.call(
+                                    "method_signature", shorthands.argument("signatures"), payload_field("descriptor")
+                                ),
                             ),
-                            library.call("pop_args", frame, builder.use("__sig")),
+                            library.call("pop_arguments", frame, builder.use("__signature")),
                             builder.if_only(
                                 builder.not_(builder.equal(payload_field("opcode"), shorthands.n(OP["invokestatic"]))),
                                 builder.sequence(
-                                    builder.let("__recv", pop()),
+                                    builder.let("__receiver", pop()),
                                     builder.if_only(
                                         builder.if_else(
                                             builder.equal(payload_field("opcode"), shorthands.n(OP["invokespecial"])),
@@ -2016,23 +2135,24 @@ def effect_function(builder, library, shorthands, top):
                                             library.false(),
                                         ),
                                         library.call(
-                                            "init_object",
+                                            "initialize_object",
                                             frame,
-                                            builder.use("__recv"),
+                                            builder.use("__receiver"),
                                             shorthands.match(
-                                                builder.use("__recv"),
-                                                "__u",
+                                                builder.use("__receiver"),
+                                                "__uninitialized",
                                                 [
                                                     (
-                                                        "uninit_this",
+                                                        "uninitialized_this",
                                                         shorthands.verification_type(
-                                                            "object", name=shorthands.argument("cls_name")
+                                                            "object", name=shorthands.argument("class_name")
                                                         ),
                                                     ),
                                                     (
-                                                        "uninit",
+                                                        "uninitialized",
                                                         shorthands.verification_type(
-                                                            "object", name=builder.field(builder.use("__u"), "name")
+                                                            "object",
+                                                            name=builder.field(builder.use("__uninitialized"), "name"),
                                                         ),
                                                     ),
                                                 ],
@@ -2044,43 +2164,46 @@ def effect_function(builder, library, shorthands, top):
                                     ),
                                 ),
                             ),
-                            library.call("push_ret", frame, builder.use("__sig"), statistics),
+                            library.call("push_return", frame, builder.use("__signature"), statistics),
                         ),
                     ),
-                    ("type_op", switch(type_cases, "not a type opcode")),
+                    ("type_operation", switch(type_cases, "not a type opcode")),
                     (
-                        "indy",
+                        "invoke_dynamic",
                         builder.sequence(
                             builder.let(
-                                "__sig", library.call("method_sig", shorthands.argument("sigs"), payload_field("desc"))
+                                "__signature",
+                                library.call(
+                                    "method_signature", shorthands.argument("signatures"), payload_field("descriptor")
+                                ),
                             ),
-                            library.call("pop_args", frame, builder.use("__sig")),
-                            library.call("push_ret", frame, builder.use("__sig"), statistics),
+                            library.call("pop_arguments", frame, builder.use("__signature")),
+                            library.call("push_return", frame, builder.use("__signature"), statistics),
                         ),
                     ),
                     (
                         "newarray",
                         builder.sequence(
                             pops(1),
-                            builder.let("__o", payload_field("atype")),
+                            builder.let("__opcode", payload_field("atype")),
                             int_switch(
                                 builder,
-                                builder.use("__o"),
+                                builder.use("__opcode"),
                                 newarray_cases,
                                 library.panic(builder.string("not an array type code")),
                             ),
                         ),
                     ),
                     (
-                        "multi",
+                        "multianewarray",
                         builder.sequence(
-                            library.for_range("__md", "__k", payload_field("dims"), drop()),
+                            library.for_range("__dimension_loop", "__index", payload_field("dimensions"), drop()),
                             push(shorthands.verification_type("object", name=payload_field("name"))),
                         ),
                     ),
                     ("jump", switch(jump_pops, "not a jump opcode")),
-                    ("tswitch", pops(1)),
-                    ("lswitch", pops(1)),
+                    ("tableswitch", pops(1)),
+                    ("lookupswitch", pops(1)),
                     ("mark", builder.sequence()),
                     ("line", builder.sequence()),
                 ],
@@ -2095,7 +2218,7 @@ def effect_function(builder, library, shorthands, top):
 
 def layout_functions(builder, library, shorthands, top):
     def payload_field(*path):
-        return builder.field(builder.use("__x"), *path)
+        return builder.field(builder.use("__payload"), *path)
 
     def fits_byte(value):
         return builder.if_else(
@@ -2111,16 +2234,16 @@ def layout_functions(builder, library, shorthands, top):
 
     library.define_function(
         top,
-        "insn_size",
-        builder.tuple(library.union_type("ainsn"), shorthands.int, shorthands.bool),
+        "instruction_size",
+        builder.tuple(library.union_type("instruction"), shorthands.int, shorthands.bool),
         shorthands.int,
         builder.sequence(
             builder.return_(
                 shorthands.match(
                     shorthands.argument_element(0),
-                    "__x",
+                    "__payload",
                     [
-                        ("op", shorthands.n(1)),
+                        ("no_operand", shorthands.n(1)),
                         (
                             "local",
                             builder.if_else(
@@ -2141,7 +2264,7 @@ def layout_functions(builder, library, shorthands, top):
                         (
                             "ldc",
                             builder.if_else(
-                                payload_field("ldc2"),
+                                payload_field("two_slots"),
                                 shorthands.n(3),
                                 builder.if_else(
                                     shorthands.gt(payload_field("index"), shorthands.n(255)),
@@ -2159,10 +2282,10 @@ def layout_functions(builder, library, shorthands, top):
                                 shorthands.n(3),
                             ),
                         ),
-                        ("type_op", shorthands.n(3)),
-                        ("indy", shorthands.n(5)),
+                        ("type_operation", shorthands.n(3)),
+                        ("invoke_dynamic", shorthands.n(5)),
                         ("newarray", shorthands.n(2)),
-                        ("multi", shorthands.n(4)),
+                        ("multianewarray", shorthands.n(4)),
                         (
                             "jump",
                             builder.if_else(
@@ -2176,7 +2299,7 @@ def layout_functions(builder, library, shorthands, top):
                             ),
                         ),
                         (
-                            "tswitch",
+                            "tableswitch",
                             shorthands.add(
                                 shorthands.add(
                                     shorthands.n(13),
@@ -2186,7 +2309,7 @@ def layout_functions(builder, library, shorthands, top):
                             ),
                         ),
                         (
-                            "lswitch",
+                            "lookupswitch",
                             shorthands.add(
                                 shorthands.add(
                                     shorthands.n(9),
@@ -2203,66 +2326,70 @@ def layout_functions(builder, library, shorthands, top):
             )
         ),
     )
-    layout = builder.use("__lay")
+    layout = builder.use("__layout")
     library.define_function(
         top,
         "layout",
-        builder.tuple(builder.list_type(library.union_type("ainsn")), shorthands.int),
+        builder.tuple(builder.list_type(library.union_type("instruction")), shorthands.int),
         library.record_type("layout"),
         builder.sequence(
-            builder.let("__insns", shorthands.argument_element(0)),
-            builder.let("__n", shorthands.length(builder.use("__insns"))),
+            builder.let("__instructions", shorthands.argument_element(0)),
+            builder.let("__count", shorthands.length(builder.use("__instructions"))),
             builder.let(
-                "__lay",
+                "__layout",
                 library.make(
                     "layout",
                     entry("offsets", builder.list_new(shorthands.int)),
-                    entry("label_pos", builder.list_new(shorthands.int)),
-                    entry("label_index", builder.list_new(shorthands.int)),
+                    entry("label_positions", builder.list_new(shorthands.int)),
+                    entry("label_indexes", builder.list_new(shorthands.int)),
                     entry("wide", builder.list_new(shorthands.bool)),
                     entry("size", builder.list_new(shorthands.int, shorthands.n(0))),
                 ),
             ),
             library.for_range(
-                "__li",
-                "__k",
-                builder.use("__n"),
+                "__offsets_loop",
+                "__index",
+                builder.use("__count"),
                 builder.push(builder.field(layout, "offsets"), shorthands.n(0)),
                 builder.push(builder.field(layout, "wide"), library.false()),
             ),
             library.for_range(
-                "__ll",
-                "__k",
+                "__labels_loop",
+                "__index",
                 shorthands.argument_element(1),
-                builder.push(builder.field(layout, "label_pos"), shorthands.n(-1)),
-                builder.push(builder.field(layout, "label_index"), shorthands.n(-1)),
+                builder.push(builder.field(layout, "label_positions"), shorthands.n(-1)),
+                builder.push(builder.field(layout, "label_indexes"), shorthands.n(-1)),
             ),
             builder.let("__again", builder.list_new(shorthands.int, shorthands.n(1))),
             library.while_(
-                "__lw",
+                "__widen_loop",
                 builder.equal(shorthands.get(builder.use("__again"), shorthands.n(0)), shorthands.n(1)),
                 shorthands.set_at(builder.use("__again"), shorthands.n(0), shorthands.n(0)),
                 builder.let("__position", shorthands.n(0)),
                 library.for_range(
-                    "__lp",
-                    "__k",
-                    builder.use("__n"),
-                    builder.let("__insn", shorthands.get(builder.use("__insns"), builder.use("__k"))),
-                    shorthands.set_at(builder.field(layout, "offsets"), builder.use("__k"), builder.use("__position")),
+                    "__position_loop",
+                    "__index",
+                    builder.use("__count"),
+                    builder.let("__instruction", shorthands.get(builder.use("__instructions"), builder.use("__index"))),
+                    shorthands.set_at(
+                        builder.field(layout, "offsets"), builder.use("__index"), builder.use("__position")
+                    ),
                     shorthands.match(
-                        builder.use("__insn"),
-                        "__x",
+                        builder.use("__instruction"),
+                        "__payload",
                         [
                             (
                                 "mark",
                                 builder.sequence(
                                     shorthands.set_at(
-                                        builder.field(layout, "label_pos"),
+                                        builder.field(layout, "label_positions"),
                                         payload_field("label"),
                                         builder.use("__position"),
                                     ),
                                     shorthands.set_at(
-                                        builder.field(layout, "label_index"), payload_field("label"), builder.use("__k")
+                                        builder.field(layout, "label_indexes"),
+                                        payload_field("label"),
+                                        builder.use("__index"),
                                     ),
                                 ),
                             )
@@ -2274,35 +2401,37 @@ def layout_functions(builder, library, shorthands, top):
                         shorthands.add(
                             builder.use("__position"),
                             library.call(
-                                "insn_size",
-                                builder.use("__insn"),
+                                "instruction_size",
+                                builder.use("__instruction"),
                                 builder.use("__position"),
-                                shorthands.get(builder.field(layout, "wide"), builder.use("__k")),
+                                shorthands.get(builder.field(layout, "wide"), builder.use("__index")),
                             ),
                         ),
                     ),
                 ),
                 shorthands.set_at(builder.field(layout, "size"), shorthands.n(0), builder.use("__position")),
                 library.for_range(
-                    "__lj",
-                    "__k",
-                    builder.use("__n"),
+                    "__jump_loop",
+                    "__index",
+                    builder.use("__count"),
                     shorthands.match(
-                        shorthands.get(builder.use("__insns"), builder.use("__k")),
-                        "__x",
+                        shorthands.get(builder.use("__instructions"), builder.use("__index")),
+                        "__payload",
                         [
                             (
                                 "jump",
                                 builder.if_only(
-                                    builder.not_(shorthands.get(builder.field(layout, "wide"), builder.use("__k"))),
+                                    builder.not_(shorthands.get(builder.field(layout, "wide"), builder.use("__index"))),
                                     builder.sequence(
                                         builder.let(
                                             "__delta",
                                             shorthands.sub(
                                                 shorthands.get(
-                                                    builder.field(layout, "label_pos"), payload_field("target")
+                                                    builder.field(layout, "label_positions"), payload_field("target")
                                                 ),
-                                                shorthands.get(builder.field(layout, "offsets"), builder.use("__k")),
+                                                shorthands.get(
+                                                    builder.field(layout, "offsets"), builder.use("__index")
+                                                ),
                                             ),
                                         ),
                                         builder.if_only(
@@ -2313,7 +2442,9 @@ def layout_functions(builder, library, shorthands, top):
                                             ),
                                             builder.sequence(
                                                 shorthands.set_at(
-                                                    builder.field(layout, "wide"), builder.use("__k"), library.true()
+                                                    builder.field(layout, "wide"),
+                                                    builder.use("__index"),
+                                                    library.true(),
                                                 ),
                                                 shorthands.set_at(
                                                     builder.use("__again"), shorthands.n(0), shorthands.n(1)
@@ -2333,9 +2464,9 @@ def layout_functions(builder, library, shorthands, top):
     )
 
     def marked(label, usage):
-        """Panics when `label` (an expression) has no mark (`use`: how it is used)."""
+        """Panics when `label` (an expression) has no mark (`usage`: how it is used)."""
         return builder.if_only(
-            shorthands.lt(shorthands.get(builder.field(layout, "label_index"), label), shorthands.n(0)),
+            shorthands.lt(shorthands.get(builder.field(layout, "label_indexes"), label), shorthands.n(0)),
             library.panic(
                 builder.string("label "),
                 builder.to_string(label),
@@ -2350,23 +2481,26 @@ def layout_functions(builder, library, shorthands, top):
     library.define_function(
         top,
         "check_labels",
-        library.record_type("check_args"),
+        library.record_type("check_arguments"),
         None,
         builder.sequence(
-            builder.let("__lay", shorthands.argument("lay")),
+            builder.let("__layout", shorthands.argument("layout")),
             builder.let("__size", shorthands.get(builder.field(layout, "size"), shorthands.n(0))),
             builder.let("__seen", builder.list_new(shorthands.bool)),
             library.for_range(
-                "__cs", "__k", shorthands.argument("nlabels"), builder.push(builder.use("__seen"), library.false())
+                "__seen_loop",
+                "__index",
+                shorthands.argument("label_count"),
+                builder.push(builder.use("__seen"), library.false()),
             ),
-            builder.let("__k", shorthands.n(0)),
+            builder.let("__index", shorthands.n(0)),
             builder.foreach(
-                shorthands.argument("insns"),
-                "__insn",
+                shorthands.argument("instructions"),
+                "__instruction",
                 builder.sequence(
                     shorthands.match(
-                        builder.use("__insn"),
-                        "__x",
+                        builder.use("__instruction"),
+                        "__payload",
                         [
                             (
                                 "mark",
@@ -2382,7 +2516,7 @@ def layout_functions(builder, library, shorthands, top):
                                     shorthands.set_at(builder.use("__seen"), payload_field("label"), library.true()),
                                     builder.if_only(
                                         builder.equal(
-                                            shorthands.get(builder.field(layout, "offsets"), builder.use("__k")),
+                                            shorthands.get(builder.field(layout, "offsets"), builder.use("__index")),
                                             builder.use("__size"),
                                         ),
                                         library.panic(
@@ -2397,7 +2531,7 @@ def layout_functions(builder, library, shorthands, top):
                                 "line",
                                 builder.if_only(
                                     builder.equal(
-                                        shorthands.get(builder.field(layout, "offsets"), builder.use("__k")),
+                                        shorthands.get(builder.field(layout, "offsets"), builder.use("__index")),
                                         builder.use("__size"),
                                     ),
                                     library.panic(
@@ -2409,50 +2543,55 @@ def layout_functions(builder, library, shorthands, top):
                             ),
                             ("jump", marked(payload_field("target"), "jumped to")),
                             (
-                                "tswitch",
+                                "tableswitch",
                                 builder.sequence(
                                     marked(payload_field("default"), "switched to"),
                                     builder.foreach(
-                                        payload_field("targets"), "__t", marked(builder.use("__t"), "switched to")
+                                        payload_field("targets"),
+                                        "__target",
+                                        marked(builder.use("__target"), "switched to"),
                                     ),
                                 ),
                             ),
                             (
-                                "lswitch",
+                                "lookupswitch",
                                 builder.sequence(
                                     marked(payload_field("default"), "switched to"),
                                     builder.foreach(
-                                        payload_field("targets"), "__t", marked(builder.use("__t"), "switched to")
+                                        payload_field("targets"),
+                                        "__target",
+                                        marked(builder.use("__target"), "switched to"),
                                     ),
                                 ),
                             ),
                         ],
                         builder.sequence(),
                     ),
-                    builder.increment(builder.use("__k")),
+                    builder.increment(builder.use("__index")),
                 ),
             ),
             builder.foreach(
                 shorthands.argument("handlers"),
-                "__h",
+                "__handler",
                 builder.sequence(
-                    marked(builder.field(builder.use("__h"), "start"), "a handler start"),
-                    marked(builder.field(builder.use("__h"), "end"), "a handler end"),
-                    marked(builder.field(builder.use("__h"), "handler"), "a handler"),
+                    marked(builder.field(builder.use("__handler"), "start"), "a handler start"),
+                    marked(builder.field(builder.use("__handler"), "end"), "a handler end"),
+                    marked(builder.field(builder.use("__handler"), "handler"), "a handler"),
                     builder.if_only(
                         shorthands.greater_equal(
                             shorthands.get(
-                                builder.field(layout, "label_pos"), builder.field(builder.use("__h"), "start")
+                                builder.field(layout, "label_positions"),
+                                builder.field(builder.use("__handler"), "start"),
                             ),
                             shorthands.get(
-                                builder.field(layout, "label_pos"), builder.field(builder.use("__h"), "end")
+                                builder.field(layout, "label_positions"), builder.field(builder.use("__handler"), "end")
                             ),
                         ),
                         library.panic(
                             builder.string("the handler range from label "),
-                            builder.to_string(builder.field(builder.use("__h"), "start")),
+                            builder.to_string(builder.field(builder.use("__handler"), "start")),
                             builder.string(" to label "),
-                            builder.to_string(builder.field(builder.use("__h"), "end")),
+                            builder.to_string(builder.field(builder.use("__handler"), "end")),
                             builder.string(" is empty"),
                         ),
                     ),
@@ -2460,7 +2599,7 @@ def layout_functions(builder, library, shorthands, top):
             ),
         ),
     )
-    out = builder.use("__out")
+    out = builder.use("__output")
 
     def u1(value):
         return library.call("put_u1", out, value)
@@ -2472,12 +2611,12 @@ def layout_functions(builder, library, shorthands, top):
         return library.call("put_u4", out, value)
 
     def label_position(label):
-        return shorthands.get(builder.field(layout, "label_pos"), label)
+        return shorthands.get(builder.field(layout, "label_positions"), label)
 
-    offset = builder.use("__off")
+    offset = builder.use("__offset")
     inverse = int_switch(
         builder,
-        builder.use("__o"),
+        builder.use("__opcode"),
         {key: shorthands.n(value) for key, value in asm_tables.INVERSE.items()},
         library.panic(builder.string("a jump with no inverse")),
     )
@@ -2485,25 +2624,25 @@ def layout_functions(builder, library, shorthands, top):
         top,
         "emit",
         builder.tuple(
-            builder.list_type(library.union_type("ainsn")),
+            builder.list_type(library.union_type("instruction")),
             library.record_type("layout"),
-            builder.map_type(shorthands.str, library.record_type("sig")),
+            builder.map_type(shorthands.str, library.record_type("signature")),
         ),
         shorthands.bytes,
         builder.sequence(
-            builder.let("__out", builder.list_new(shorthands.ub)),
-            builder.let("__lay", shorthands.argument_element(1)),
-            builder.let("__k", shorthands.n(0)),
+            builder.let("__output", builder.list_new(shorthands.ub)),
+            builder.let("__layout", shorthands.argument_element(1)),
+            builder.let("__index", shorthands.n(0)),
             builder.foreach(
                 shorthands.argument_element(0),
-                "__insn",
+                "__instruction",
                 builder.sequence(
-                    builder.let("__off", shorthands.get(builder.field(layout, "offsets"), builder.use("__k"))),
+                    builder.let("__offset", shorthands.get(builder.field(layout, "offsets"), builder.use("__index"))),
                     shorthands.match(
-                        builder.use("__insn"),
-                        "__x",
+                        builder.use("__instruction"),
+                        "__payload",
                         [
-                            ("op", u1(payload_field("opcode"))),
+                            ("no_operand", u1(payload_field("opcode"))),
                             (
                                 "local",
                                 builder.if_else(
@@ -2547,7 +2686,7 @@ def layout_functions(builder, library, shorthands, top):
                             (
                                 "ldc",
                                 builder.if_else(
-                                    payload_field("ldc2"),
+                                    payload_field("two_slots"),
                                     builder.sequence(u1(shorthands.n(OP["ldc2_w"])), u2(payload_field("index"))),
                                     builder.if_else(
                                         shorthands.gt(payload_field("index"), shorthands.n(255)),
@@ -2568,11 +2707,11 @@ def layout_functions(builder, library, shorthands, top):
                                             u1(
                                                 shorthands.add(
                                                     library.call(
-                                                        "arg_slots",
+                                                        "argument_slots",
                                                         library.call(
-                                                            "method_sig",
+                                                            "method_signature",
                                                             shorthands.argument_element(2),
-                                                            payload_field("desc"),
+                                                            payload_field("descriptor"),
                                                         ),
                                                     ),
                                                     shorthands.n(1),
@@ -2583,9 +2722,12 @@ def layout_functions(builder, library, shorthands, top):
                                     ),
                                 ),
                             ),
-                            ("type_op", builder.sequence(u1(payload_field("opcode")), u2(payload_field("index")))),
                             (
-                                "indy",
+                                "type_operation",
+                                builder.sequence(u1(payload_field("opcode")), u2(payload_field("index"))),
+                            ),
+                            (
+                                "invoke_dynamic",
                                 builder.sequence(
                                     u1(shorthands.n(OP["invokedynamic"])),
                                     u2(payload_field("index")),
@@ -2597,11 +2739,11 @@ def layout_functions(builder, library, shorthands, top):
                                 builder.sequence(u1(shorthands.n(OP["newarray"])), u1(payload_field("atype"))),
                             ),
                             (
-                                "multi",
+                                "multianewarray",
                                 builder.sequence(
                                     u1(shorthands.n(OP["multianewarray"])),
                                     u2(payload_field("index")),
-                                    u1(payload_field("dims")),
+                                    u1(payload_field("dimensions")),
                                 ),
                             ),
                             (
@@ -2609,7 +2751,7 @@ def layout_functions(builder, library, shorthands, top):
                                 builder.sequence(
                                     builder.let("__target", label_position(payload_field("target"))),
                                     builder.if_else(
-                                        shorthands.get(builder.field(layout, "wide"), builder.use("__k")),
+                                        shorthands.get(builder.field(layout, "wide"), builder.use("__index")),
                                         builder.if_else(
                                             builder.equal(payload_field("opcode"), shorthands.n(OP["goto"])),
                                             builder.sequence(
@@ -2618,7 +2760,7 @@ def layout_functions(builder, library, shorthands, top):
                                             ),
                                             builder.sequence(
                                                 # the inverted condition skips the wide goto
-                                                builder.let("__o", payload_field("opcode")),
+                                                builder.let("__opcode", payload_field("opcode")),
                                                 u1(inverse),
                                                 u2(shorthands.n(8)),
                                                 u1(shorthands.n(OP["goto_w"])),
@@ -2637,12 +2779,12 @@ def layout_functions(builder, library, shorthands, top):
                                 ),
                             ),
                             (
-                                "tswitch",
+                                "tableswitch",
                                 builder.sequence(
                                     u1(shorthands.n(OP["tableswitch"])),
                                     library.for_range(
                                         "__tableswitch_padding",
-                                        "__z",
+                                        "__padding_index",
                                         shorthands.padding(shorthands.add(offset, shorthands.n(1))),
                                         u1(shorthands.n(0)),
                                     ),
@@ -2651,18 +2793,18 @@ def layout_functions(builder, library, shorthands, top):
                                     u4(payload_field("high")),
                                     builder.foreach(
                                         payload_field("targets"),
-                                        "__t",
-                                        u4(shorthands.sub(label_position(builder.use("__t")), offset)),
+                                        "__label",
+                                        u4(shorthands.sub(label_position(builder.use("__label")), offset)),
                                     ),
                                 ),
                             ),
                             (
-                                "lswitch",
+                                "lookupswitch",
                                 builder.sequence(
                                     u1(shorthands.n(OP["lookupswitch"])),
                                     library.for_range(
                                         "__lookupswitch_padding",
-                                        "__z",
+                                        "__padding_index",
                                         shorthands.padding(shorthands.add(offset, shorthands.n(1))),
                                         u1(shorthands.n(0)),
                                     ),
@@ -2671,10 +2813,10 @@ def layout_functions(builder, library, shorthands, top):
                                     builder.let("__j", shorthands.n(0)),
                                     builder.foreach(
                                         payload_field("targets"),
-                                        "__t",
+                                        "__label",
                                         builder.sequence(
                                             u4(shorthands.get(payload_field("matches"), builder.use("__j"))),
-                                            u4(shorthands.sub(label_position(builder.use("__t")), offset)),
+                                            u4(shorthands.sub(label_position(builder.use("__label")), offset)),
                                             builder.increment(builder.use("__j")),
                                         ),
                                     ),
@@ -2685,55 +2827,56 @@ def layout_functions(builder, library, shorthands, top):
                         ],
                         None,
                     ),
-                    builder.increment(builder.use("__k")),
+                    builder.increment(builder.use("__index")),
                 ),
             ),
-            builder.return_(builder.use("__out")),
+            builder.return_(builder.use("__output")),
         ),
     )
 
 
 def analyze_function(builder, library, shorthands, top):
-    verification_type_type = library.union_type("vt")
+    verification_type_type = library.union_type("verification_type")
     frame_type = library.record_type("frame")
     flow = builder.use("__flow")
-    layout = shorthands.argument("lay")
+    layout = shorthands.argument("layout")
 
     def payload_field(*path):
-        return builder.field(builder.use("__x"), *path)
+        return builder.field(builder.use("__payload"), *path)
 
     def label_index(label):
-        return shorthands.get(builder.field(layout, "label_index"), label)
+        return shorthands.get(builder.field(layout, "label_indexes"), label)
 
     def enqueue(index):
-        """Appends `s` to the worklist (`__pending` holds `__pn[0]` entries)."""
+        """Appends `index` to the worklist (`__pending` holds `__pending_count[0]` entries)."""
         return builder.sequence(
             builder.if_else(
                 shorthands.lt(
-                    shorthands.get(builder.use("__pn"), shorthands.n(0)), shorthands.length(builder.use("__pending"))
+                    shorthands.get(builder.use("__pending_count"), shorthands.n(0)),
+                    shorthands.length(builder.use("__pending")),
                 ),
                 shorthands.set_at(
-                    builder.use("__pending"), shorthands.get(builder.use("__pn"), shorthands.n(0)), index
+                    builder.use("__pending"), shorthands.get(builder.use("__pending_count"), shorthands.n(0)), index
                 ),
                 builder.push(builder.use("__pending"), index),
             ),
             shorthands.set_at(
-                builder.use("__pn"),
+                builder.use("__pending_count"),
                 shorthands.n(0),
-                shorthands.add(shorthands.get(builder.use("__pn"), shorthands.n(0)), shorthands.n(1)),
+                shorthands.add(shorthands.get(builder.use("__pending_count"), shorthands.n(0)), shorthands.n(1)),
             ),
         )
 
     def merge_into(index, frame):
-        """The frame `f` flows into instruction `s`."""
+        """The frame `frame` flows into instruction `index`."""
         suffix = _unique_suffix()
-        index_use = builder.use("__s" + suffix)
+        index_use = builder.use("__successor_" + suffix)
         return builder.sequence(
-            builder.let("__s" + suffix, index),
+            builder.let("__successor_" + suffix, index),
             builder.if_only(
-                shorthands.lt(index_use, builder.use("__n")),
+                shorthands.lt(index_use, builder.use("__count")),
                 builder.if_else(
-                    shorthands.get(builder.field(flow, "has"), index_use),
+                    shorthands.get(builder.field(flow, "has_frame"), index_use),
                     builder.if_only(
                         library.call(
                             "frame_merge",
@@ -2745,7 +2888,7 @@ def analyze_function(builder, library, shorthands, top):
                     ),
                     builder.sequence(
                         shorthands.set_at(builder.field(flow, "frames"), index_use, library.call("frame_copy", frame)),
-                        shorthands.set_at(builder.field(flow, "has"), index_use, library.true()),
+                        shorthands.set_at(builder.field(flow, "has_frame"), index_use, library.true()),
                         enqueue(index_use),
                     ),
                 ),
@@ -2760,17 +2903,17 @@ def analyze_function(builder, library, shorthands, top):
     library.define_function(
         top,
         "analyze",
-        library.record_type("analyze_args"),
+        library.record_type("analyze_arguments"),
         library.record_type("flow"),
         builder.sequence(
-            builder.let("__insns", shorthands.argument("insns")),
-            builder.let("__n", shorthands.length(builder.use("__insns"))),
+            builder.let("__instructions", shorthands.argument("instructions")),
+            builder.let("__count", shorthands.length(builder.use("__instructions"))),
             builder.let(
                 "__flow",
                 library.make(
                     "flow",
                     entry("frames", builder.list_new(builder.lower(frame_type))),
-                    entry("has", builder.list_new(shorthands.bool)),
+                    entry("has_frame", builder.list_new(shorthands.bool)),
                     entry("targets", builder.list_new(shorthands.bool)),
                 ),
             ),
@@ -2780,26 +2923,26 @@ def analyze_function(builder, library, shorthands, top):
                     "frame",
                     entry("locals", builder.list_new(builder.lower(verification_type_type))),
                     entry("stack", builder.list_new(builder.lower(verification_type_type))),
-                    entry("hd", builder.list_new(shorthands.int, shorthands.n(0), shorthands.n(0))),
+                    entry("height_depth", builder.list_new(shorthands.int, shorthands.n(0), shorthands.n(0))),
                 ),
             ),
             library.for_range(
-                "__ai",
-                "__k",
-                builder.use("__n"),
+                "__frames_loop",
+                "__index",
+                builder.use("__count"),
                 builder.push(builder.field(flow, "frames"), builder.use("__empty")),
-                builder.push(builder.field(flow, "has"), library.false()),
+                builder.push(builder.field(flow, "has_frame"), library.false()),
                 builder.push(builder.field(flow, "targets"), library.false()),
             ),
             # the branch targets and handler starts; a widened conditional jump skips its goto_w, so the instruction
             # after it is a target too
             library.for_range(
-                "__at",
-                "__k",
-                builder.use("__n"),
+                "__targets_loop",
+                "__index",
+                builder.use("__count"),
                 shorthands.match(
-                    shorthands.get(builder.use("__insns"), builder.use("__k")),
-                    "__x",
+                    shorthands.get(builder.use("__instructions"), builder.use("__index")),
+                    "__payload",
                     [
                         (
                             "jump",
@@ -2807,30 +2950,34 @@ def analyze_function(builder, library, shorthands, top):
                                 mark_targets(payload_field("target")),
                                 builder.if_only(
                                     builder.if_else(
-                                        shorthands.get(builder.field(layout, "wide"), builder.use("__k")),
+                                        shorthands.get(builder.field(layout, "wide"), builder.use("__index")),
                                         builder.not_(builder.equal(payload_field("opcode"), shorthands.n(OP["goto"]))),
                                         library.false(),
                                     ),
                                     shorthands.set_at(
                                         builder.field(flow, "targets"),
-                                        shorthands.add(builder.use("__k"), shorthands.n(1)),
+                                        shorthands.add(builder.use("__index"), shorthands.n(1)),
                                         library.true(),
                                     ),
                                 ),
                             ),
                         ),
                         (
-                            "tswitch",
+                            "tableswitch",
                             builder.sequence(
                                 mark_targets(payload_field("default")),
-                                builder.foreach(payload_field("targets"), "__t", mark_targets(builder.use("__t"))),
+                                builder.foreach(
+                                    payload_field("targets"), "__label", mark_targets(builder.use("__label"))
+                                ),
                             ),
                         ),
                         (
-                            "lswitch",
+                            "lookupswitch",
                             builder.sequence(
                                 mark_targets(payload_field("default")),
-                                builder.foreach(payload_field("targets"), "__t", mark_targets(builder.use("__t"))),
+                                builder.foreach(
+                                    payload_field("targets"), "__label", mark_targets(builder.use("__label"))
+                                ),
                             ),
                         ),
                     ],
@@ -2838,126 +2985,145 @@ def analyze_function(builder, library, shorthands, top):
                 ),
             ),
             builder.foreach(
-                shorthands.argument("handlers"), "__h", mark_targets(builder.field(builder.use("__h"), "handler"))
+                shorthands.argument("handlers"),
+                "__handler",
+                mark_targets(builder.field(builder.use("__handler"), "handler")),
             ),
             # the entry frame
-            builder.let("__sig", library.call("method_sig", shorthands.argument("sigs"), shorthands.argument("desc"))),
-            builder.let("__init", library.call("frame_copy", builder.use("__empty"))),
+            builder.let(
+                "__signature",
+                library.call("method_signature", shorthands.argument("signatures"), shorthands.argument("descriptor")),
+            ),
+            builder.let("__entry_frame", library.call("frame_copy", builder.use("__empty"))),
             builder.if_only(
                 builder.not_(shorthands.argument("is_static")),
                 library.call(
                     "set_local",
-                    builder.use("__init"),
+                    builder.use("__entry_frame"),
                     shorthands.n(0),
                     builder.if_else(
-                        shorthands.argument("is_init"),
-                        shorthands.verification_type("uninit_this"),
-                        shorthands.verification_type("object", name=shorthands.argument("cls_name")),
+                        shorthands.argument("is_constructor"),
+                        shorthands.verification_type("uninitialized_this"),
+                        shorthands.verification_type("object", name=shorthands.argument("class_name")),
                     ),
-                    shorthands.argument("stats"),
+                    shorthands.argument("statistics"),
                 ),
             ),
             builder.foreach(
-                builder.field(builder.use("__sig"), "args"),
-                "__t",
+                builder.field(builder.use("__signature"), "arguments"),
+                "__type",
                 library.call(
                     "set_local",
-                    builder.use("__init"),
-                    shorthands.length(builder.field(builder.use("__init"), "locals")),
-                    builder.use("__t"),
-                    shorthands.argument("stats"),
+                    builder.use("__entry_frame"),
+                    shorthands.length(builder.field(builder.use("__entry_frame"), "locals")),
+                    builder.use("__type"),
+                    shorthands.argument("statistics"),
                 ),
             ),
             shorthands.statistic_max(
-                shorthands.argument("stats"), 1, shorthands.length(builder.field(builder.use("__init"), "locals"))
+                shorthands.argument("statistics"),
+                1,
+                shorthands.length(builder.field(builder.use("__entry_frame"), "locals")),
             ),
             builder.let("__pending", builder.list_new(shorthands.int)),
-            builder.let("__pn", builder.list_new(shorthands.int, shorthands.n(0))),
+            builder.let("__pending_count", builder.list_new(shorthands.int, shorthands.n(0))),
             builder.if_only(
-                shorthands.gt(builder.use("__n"), shorthands.n(0)), merge_into(shorthands.n(0), builder.use("__init"))
+                shorthands.gt(builder.use("__count"), shorthands.n(0)),
+                merge_into(shorthands.n(0), builder.use("__entry_frame")),
             ),
             library.while_(
-                "__wl",
-                shorthands.gt(shorthands.get(builder.use("__pn"), shorthands.n(0)), shorthands.n(0)),
+                "__worklist_loop",
+                shorthands.gt(shorthands.get(builder.use("__pending_count"), shorthands.n(0)), shorthands.n(0)),
                 shorthands.set_at(
-                    builder.use("__pn"),
+                    builder.use("__pending_count"),
                     shorthands.n(0),
-                    shorthands.sub(shorthands.get(builder.use("__pn"), shorthands.n(0)), shorthands.n(1)),
+                    shorthands.sub(shorthands.get(builder.use("__pending_count"), shorthands.n(0)), shorthands.n(1)),
                 ),
                 builder.let(
-                    "__i",
-                    shorthands.get(builder.use("__pending"), shorthands.get(builder.use("__pn"), shorthands.n(0))),
+                    "__current",
+                    shorthands.get(
+                        builder.use("__pending"), shorthands.get(builder.use("__pending_count"), shorthands.n(0))
+                    ),
                 ),
                 builder.let(
-                    "__f", library.call("frame_copy", shorthands.get(builder.field(flow, "frames"), builder.use("__i")))
+                    "__frame",
+                    library.call("frame_copy", shorthands.get(builder.field(flow, "frames"), builder.use("__current"))),
                 ),
-                builder.let("__insn", shorthands.get(builder.use("__insns"), builder.use("__i"))),
+                builder.let("__instruction", shorthands.get(builder.use("__instructions"), builder.use("__current"))),
                 # handlers covering this instruction see its locals with the exception on the stack
                 builder.foreach(
                     shorthands.argument("handlers"),
-                    "__h",
+                    "__handler",
                     builder.if_only(
                         builder.if_else(
                             shorthands.greater_equal(
-                                builder.use("__i"), label_index(builder.field(builder.use("__h"), "start"))
+                                builder.use("__current"), label_index(builder.field(builder.use("__handler"), "start"))
                             ),
-                            shorthands.lt(builder.use("__i"), label_index(builder.field(builder.use("__h"), "end"))),
+                            shorthands.lt(
+                                builder.use("__current"), label_index(builder.field(builder.use("__handler"), "end"))
+                            ),
                             library.false(),
                         ),
                         builder.sequence(
-                            builder.let("__hf", library.call("frame_copy", builder.use("__f"))),
-                            shorthands.set_height(builder.use("__hf"), shorthands.n(0)),
-                            shorthands.set_depth(builder.use("__hf"), shorthands.n(0)),
+                            builder.let("__handler_frame", library.call("frame_copy", builder.use("__frame"))),
+                            shorthands.set_height(builder.use("__handler_frame"), shorthands.n(0)),
+                            shorthands.set_depth(builder.use("__handler_frame"), shorthands.n(0)),
                             library.call(
-                                "st_push",
-                                builder.use("__hf"),
+                                "stack_push",
+                                builder.use("__handler_frame"),
                                 shorthands.verification_type(
                                     "object",
                                     name=builder.match_of(
-                                        builder.field(builder.use("__h"), "catch"),
-                                        "__c",
+                                        builder.field(builder.use("__handler"), "catch"),
+                                        "__catch_name",
                                         None,
-                                        entry("some", builder.use("__c")),
+                                        entry("some", builder.use("__catch_name")),
                                         entry("none", builder.string_constant(THROWABLE)),
                                     ),
                                 ),
-                                shorthands.argument("stats"),
+                                shorthands.argument("statistics"),
                             ),
-                            merge_into(label_index(builder.field(builder.use("__h"), "handler")), builder.use("__hf")),
+                            merge_into(
+                                label_index(builder.field(builder.use("__handler"), "handler")),
+                                builder.use("__handler_frame"),
+                            ),
                         ),
                     ),
                 ),
                 library.call(
                     "effect",
                     library.make(
-                        "effect_args",
-                        entry("f", builder.use("__f")),
-                        entry("insn", builder.use("__insn")),
-                        entry("offset", shorthands.get(builder.field(layout, "offsets"), builder.use("__i"))),
-                        entry("cls_name", shorthands.argument("cls_name")),
-                        entry("stats", shorthands.argument("stats")),
-                        entry("sigs", shorthands.argument("sigs")),
+                        "effect_arguments",
+                        entry("frame", builder.use("__frame")),
+                        entry("instruction", builder.use("__instruction")),
+                        entry("offset", shorthands.get(builder.field(layout, "offsets"), builder.use("__current"))),
+                        entry("class_name", shorthands.argument("class_name")),
+                        entry("statistics", shorthands.argument("statistics")),
+                        entry("signatures", shorthands.argument("signatures")),
                     ),
                 ),
                 # successors
                 shorthands.match(
-                    builder.use("__insn"),
-                    "__x",
+                    builder.use("__instruction"),
+                    "__payload",
                     [
                         (
-                            "op",
+                            "no_operand",
                             builder.sequence(
-                                builder.let("__o", payload_field("opcode")),
+                                builder.let("__opcode", payload_field("opcode")),
                                 builder.if_only(
                                     builder.not_(
                                         int_switch(
                                             builder,
-                                            builder.use("__o"),
+                                            builder.use("__opcode"),
                                             {opcode: library.true() for opcode in asm_tables.TERMINAL},
                                             library.false(),
                                         )
                                     ),
-                                    merge_into(shorthands.add(builder.use("__i"), shorthands.n(1)), builder.use("__f")),
+                                    merge_into(
+                                        shorthands.add(builder.use("__current"), shorthands.n(1)),
+                                        builder.use("__frame"),
+                                    ),
                                 ),
                             ),
                         ),
@@ -2966,35 +3132,38 @@ def analyze_function(builder, library, shorthands, top):
                             builder.sequence(
                                 builder.if_only(
                                     builder.not_(builder.equal(payload_field("opcode"), shorthands.n(OP["goto"]))),
-                                    merge_into(shorthands.add(builder.use("__i"), shorthands.n(1)), builder.use("__f")),
+                                    merge_into(
+                                        shorthands.add(builder.use("__current"), shorthands.n(1)),
+                                        builder.use("__frame"),
+                                    ),
                                 ),
-                                merge_into(label_index(payload_field("target")), builder.use("__f")),
+                                merge_into(label_index(payload_field("target")), builder.use("__frame")),
                             ),
                         ),
                         (
-                            "tswitch",
+                            "tableswitch",
                             builder.sequence(
-                                merge_into(label_index(payload_field("default")), builder.use("__f")),
+                                merge_into(label_index(payload_field("default")), builder.use("__frame")),
                                 builder.foreach(
                                     payload_field("targets"),
-                                    "__t",
-                                    merge_into(label_index(builder.use("__t")), builder.use("__f")),
+                                    "__label",
+                                    merge_into(label_index(builder.use("__label")), builder.use("__frame")),
                                 ),
                             ),
                         ),
                         (
-                            "lswitch",
+                            "lookupswitch",
                             builder.sequence(
-                                merge_into(label_index(payload_field("default")), builder.use("__f")),
+                                merge_into(label_index(payload_field("default")), builder.use("__frame")),
                                 builder.foreach(
                                     payload_field("targets"),
-                                    "__t",
-                                    merge_into(label_index(builder.use("__t")), builder.use("__f")),
+                                    "__label",
+                                    merge_into(label_index(builder.use("__label")), builder.use("__frame")),
                                 ),
                             ),
                         ),
                     ],
-                    merge_into(shorthands.add(builder.use("__i"), shorthands.n(1)), builder.use("__f")),
+                    merge_into(shorthands.add(builder.use("__current"), shorthands.n(1)), builder.use("__frame")),
                 ),
             ),
             builder.return_(flow),
@@ -3003,14 +3172,14 @@ def analyze_function(builder, library, shorthands, top):
     # a frame's verification types for the class file
     library.define_function(
         top,
-        "vtype_of",
-        builder.tuple(verification_type_type, library.record_type("pstate")),
+        "verification_type_of",
+        builder.tuple(verification_type_type, library.record_type("pool_state")),
         shorthands.class_file_signature_type("VerificationType"),
         builder.sequence(
             builder.return_(
                 shorthands.match(
                     shorthands.argument_element(0),
-                    "__v",
+                    "__payload",
                     [
                         ("top", shorthands.construct("VerificationType", "Top", builder.tuple())),
                         ("int", shorthands.construct("VerificationType", "Integer", builder.tuple())),
@@ -3018,13 +3187,16 @@ def analyze_function(builder, library, shorthands, top):
                         ("long", shorthands.construct("VerificationType", "Long", builder.tuple())),
                         ("double", shorthands.construct("VerificationType", "Double", builder.tuple())),
                         ("null", shorthands.construct("VerificationType", "Null", builder.tuple())),
-                        ("uninit_this", shorthands.construct("VerificationType", "UninitializedThis", builder.tuple())),
                         (
-                            "uninit",
+                            "uninitialized_this",
+                            shorthands.construct("VerificationType", "UninitializedThis", builder.tuple()),
+                        ),
+                        (
+                            "uninitialized",
                             shorthands.construct(
                                 "VerificationType",
                                 "Uninitialized",
-                                shorthands.ushort_of(builder.field(builder.use("__v"), "offset")),
+                                shorthands.ushort_of(builder.field(builder.use("__payload"), "offset")),
                             ),
                         ),
                         (
@@ -3034,9 +3206,9 @@ def analyze_function(builder, library, shorthands, top):
                                 "Object",
                                 shorthands.ushort_of(
                                     library.call(
-                                        "p_class",
+                                        "pool_class",
                                         shorthands.argument_element(1),
-                                        builder.field(builder.use("__v"), "name"),
+                                        builder.field(builder.use("__payload"), "name"),
                                     )
                                 ),
                             ),
@@ -3048,25 +3220,25 @@ def analyze_function(builder, library, shorthands, top):
         ),
     )
     # the StackMapTable frames: a full frame at every target, from the first real instruction at its offset
-    frames_layout = builder.use("__lay")
+    frames_layout = builder.use("__layout")
     library.define_function(
         top,
         "frames_of",
         builder.tuple(
             library.record_type("flow"),
             library.record_type("layout"),
-            builder.list_type(library.union_type("ainsn")),
-            library.record_type("pstate"),
+            builder.list_type(library.union_type("instruction")),
+            library.record_type("pool_state"),
         ),
         builder.list_type(shorthands.class_file_signature_type("Frame")),
         builder.sequence(
             builder.let("__flow", shorthands.argument_element(0)),
-            builder.let("__lay", shorthands.argument_element(1)),
-            builder.let("__out", builder.list_new(shorthands.class_file_type("Frame"))),
-            builder.let("__prev", shorthands.n(-1)),
+            builder.let("__layout", shorthands.argument_element(1)),
+            builder.let("__frames", builder.list_new(shorthands.class_file_type("Frame"))),
+            builder.let("__previous_offset", shorthands.n(-1)),
             builder.let("__pending", library.false()),
             library.for_range(
-                "__fr",
+                "__frames_loop",
                 "__i",
                 shorthands.length(builder.field(flow, "frames")),
                 builder.if_only(
@@ -3076,63 +3248,74 @@ def analyze_function(builder, library, shorthands, top):
                 builder.if_only(
                     shorthands.match(
                         shorthands.get(shorthands.argument_element(2), builder.use("__i")),
-                        "__x",
+                        "__payload",
                         [("mark", library.false()), ("line", library.false())],
                         library.true(),
                     ),
                     builder.sequence(
                         builder.let(
-                            "__off", shorthands.get(builder.field(frames_layout, "offsets"), builder.use("__i"))
+                            "__offset", shorthands.get(builder.field(frames_layout, "offsets"), builder.use("__i"))
                         ),
                         builder.if_only(
-                            builder.not_(shorthands.get(builder.field(flow, "has"), builder.use("__i"))),
+                            builder.not_(shorthands.get(builder.field(flow, "has_frame"), builder.use("__i"))),
                             library.panic(
-                                builder.string("unreachable code at offset "), builder.to_string(builder.use("__off"))
+                                builder.string("unreachable code at offset "),
+                                builder.to_string(builder.use("__offset")),
                             ),
                         ),
                         builder.if_only(
                             builder.use("__pending"),
                             builder.sequence(
                                 shorthands.set(builder.use("__pending"), library.false()),
-                                builder.let("__f", shorthands.get(builder.field(flow, "frames"), builder.use("__i"))),
+                                builder.let(
+                                    "__frame", shorthands.get(builder.field(flow, "frames"), builder.use("__i"))
+                                ),
                                 builder.let(
                                     "__locals", builder.list_new(shorthands.class_file_type("VerificationType"))
                                 ),
                                 # locals up to the last one that is not top; a wide local's second slot is implied
                                 builder.let("__last", shorthands.n(-1)),
                                 library.for_range(
-                                    "__fl",
-                                    "__k",
-                                    shorthands.length(builder.field(builder.use("__f"), "locals")),
+                                    "__last_loop",
+                                    "__index",
+                                    shorthands.length(builder.field(builder.use("__frame"), "locals")),
                                     builder.if_only(
                                         builder.not_(
                                             shorthands.is_variant(
                                                 shorthands.get(
-                                                    builder.field(builder.use("__f"), "locals"), builder.use("__k")
+                                                    builder.field(builder.use("__frame"), "locals"),
+                                                    builder.use("__index"),
                                                 ),
-                                                "vt",
+                                                "verification_type",
                                                 "top",
                                             )
                                         ),
-                                        shorthands.set(builder.use("__last"), builder.use("__k")),
+                                        shorthands.set(builder.use("__last"), builder.use("__index")),
                                     ),
                                 ),
-                                builder.let("__k", shorthands.n(0)),
+                                builder.let("__index", shorthands.n(0)),
                                 library.while_(
-                                    "__fl2",
-                                    shorthands.le(builder.use("__k"), builder.use("__last")),
+                                    "__locals_loop",
+                                    shorthands.le(builder.use("__index"), builder.use("__last")),
                                     builder.let(
-                                        "__t",
-                                        shorthands.get(builder.field(builder.use("__f"), "locals"), builder.use("__k")),
+                                        "__type",
+                                        shorthands.get(
+                                            builder.field(builder.use("__frame"), "locals"), builder.use("__index")
+                                        ),
                                     ),
                                     builder.push(
                                         builder.use("__locals"),
-                                        library.call("vtype_of", builder.use("__t"), shorthands.argument_element(3)),
+                                        library.call(
+                                            "verification_type_of",
+                                            builder.use("__type"),
+                                            shorthands.argument_element(3),
+                                        ),
                                     ),
                                     shorthands.set(
-                                        builder.use("__k"),
+                                        builder.use("__index"),
                                         shorthands.add(
-                                            builder.use("__k"), library.call("vt_width", builder.use("__t"))
+                                            builder.use("__index"),
+                                            library.call("verification_type_width", builder.use("__type")),
                                         ),
                                     ),
                                 ),
@@ -3140,22 +3323,22 @@ def analyze_function(builder, library, shorthands, top):
                                     "__stack", builder.list_new(shorthands.class_file_type("VerificationType"))
                                 ),
                                 library.for_range(
-                                    "__fs",
-                                    "__k",
-                                    shorthands.height(builder.use("__f")),
+                                    "__stack_loop",
+                                    "__index",
+                                    shorthands.height(builder.use("__frame")),
                                     builder.push(
                                         builder.use("__stack"),
                                         library.call(
-                                            "vtype_of",
+                                            "verification_type_of",
                                             shorthands.get(
-                                                builder.field(builder.use("__f"), "stack"), builder.use("__k")
+                                                builder.field(builder.use("__frame"), "stack"), builder.use("__index")
                                             ),
                                             shorthands.argument_element(3),
                                         ),
                                     ),
                                 ),
                                 builder.push(
-                                    builder.use("__out"),
+                                    builder.use("__frames"),
                                     shorthands.construct(
                                         "Frame",
                                         "full_frame",
@@ -3165,11 +3348,14 @@ def analyze_function(builder, library, shorthands, top):
                                                     "offset_delta",
                                                     shorthands.ushort_of(
                                                         builder.if_else(
-                                                            shorthands.lt(builder.use("__prev"), shorthands.n(0)),
-                                                            builder.use("__off"),
+                                                            shorthands.lt(
+                                                                builder.use("__previous_offset"), shorthands.n(0)
+                                                            ),
+                                                            builder.use("__offset"),
                                                             shorthands.sub(
                                                                 shorthands.sub(
-                                                                    builder.use("__off"), builder.use("__prev")
+                                                                    builder.use("__offset"),
+                                                                    builder.use("__previous_offset"),
                                                                 ),
                                                                 shorthands.n(1),
                                                             ),
@@ -3183,13 +3369,13 @@ def analyze_function(builder, library, shorthands, top):
                                         ),
                                     ),
                                 ),
-                                shorthands.set(builder.use("__prev"), builder.use("__off")),
+                                shorthands.set(builder.use("__previous_offset"), builder.use("__offset")),
                             ),
                         ),
                     ),
                 ),
             ),
-            builder.return_(builder.use("__out")),
+            builder.return_(builder.use("__frames")),
         ),
     )
 
@@ -3215,7 +3401,7 @@ def _attribute(builder, library, shorthands, name, body_value):
             builder.tuple(builder.field(builder.use("__pool"), "entries"), union),
         ),
         (
-            "__ae",
+            "__error",
             shorthands.class_file("error_type"),
             builder.module_builder.throw_(
                 library.make(
@@ -3226,7 +3412,7 @@ def _attribute(builder, library, shorthands, name, body_value):
                             builder.string("attribute " + name + ": "),
                             builder.call(
                                 builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "text")),
-                                builder.use("__ae"),
+                                builder.use("__error"),
                             ),
                         ),
                     ),
@@ -3238,24 +3424,24 @@ def _attribute(builder, library, shorthands, name, body_value):
 
 
 def method_object(builder, library, shorthands, top):
-    signatures_type = builder.map_type(shorthands.str, library.record_type("sig"))
+    signatures_type = builder.map_type(shorthands.str, library.record_type("signature"))
     inner_type = builder.record(
         entry("name", shorthands.str),
-        entry("desc", shorthands.str),
+        entry("descriptor", shorthands.str),
         entry("flags", shorthands.int),
-        entry("insns", builder.list_type(library.union_type("ainsn"))),
-        entry("nlabels", shorthands.int_list),
+        entry("instructions", builder.list_type(library.union_type("instruction"))),
+        entry("label_count", shorthands.int_list),
         entry("handlers", builder.list_type(library.record_type("handler"))),
         entry("throws", builder.list_type(shorthands.str)),
-        entry("pool", library.record_type("pstate")),
-        entry("cls_name", shorthands.str),
+        entry("pool", library.record_type("pool_state")),
+        entry("class_name", shorthands.str),
         entry("supers", builder.map_type(shorthands.str, shorthands.str)),
-        entry("sigs", signatures_type),
-        entry("bsms", builder.list_type(library.record_type("bsm_entry"))),
-        entry("bsm_keys", builder.map_type(shorthands.str, shorthands.int_box)),
+        entry("signatures", signatures_type),
+        entry("bootstrap_methods", builder.list_type(library.record_type("bootstrap_method_entry"))),
+        entry("bootstrap_method_keys", builder.map_type(shorthands.str, shorthands.int_box)),
     )
-    top.append(builder.let("ob_method", builder.define_object(builder.use("definer"), QUALIFIER + ".method")))
-    top.append(builder.object_implementation(builder.use("ob_method"), inner_type))
+    top.append(builder.let("method_object", builder.define_object(builder.use("definer"), QUALIFIER + ".method")))
+    top.append(builder.object_implementation(builder.use("method_object"), inner_type))
 
     def method(name, argument_type, return_type, body_, exception=None):
         return_option = builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
@@ -3266,15 +3452,15 @@ def method_object(builder, library, shorthands, top):
         )
         top.append(
             builder.method_implementation(
-                builder.use("ob_method"), name, argument_type, return_option, exception_type, builder.stage(body_)
+                builder.use("method_object"), name, argument_type, return_option, exception_type, builder.stage(body_)
             )
         )
 
     def emit(kind, **fields):
-        return builder.push(shorthands.inner("insns"), shorthands.instruction(kind, **fields))
+        return builder.push(shorthands.inner("instructions"), shorthands.instruction(kind, **fields))
 
     def pool(name, *arguments):
-        return library.call("p_" + name, shorthands.inner("pool"), *arguments)
+        return library.call("pool_" + name, shorthands.inner("pool"), *arguments)
 
     def family(opcode, names, what):
         """Panics unless `opcode` is one of the mnemonics `names` (`what`: the call)."""
@@ -3290,17 +3476,19 @@ def method_object(builder, library, shorthands, top):
         builder.tuple(),
         shorthands.int,
         builder.sequence(
-            builder.let("__l", shorthands.get(shorthands.inner("nlabels"), shorthands.n(0))),
+            builder.let("__label", shorthands.get(shorthands.inner("label_count"), shorthands.n(0))),
             shorthands.set_at(
-                shorthands.inner("nlabels"), shorthands.n(0), shorthands.add(builder.use("__l"), shorthands.n(1))
+                shorthands.inner("label_count"),
+                shorthands.n(0),
+                shorthands.add(builder.use("__label"), shorthands.n(1)),
             ),
-            builder.return_(builder.use("__l")),
+            builder.return_(builder.use("__label")),
         ),
     )
     method("mark", shorthands.int, None, emit("mark", label=shorthands.argument()))
     method("line", shorthands.int, None, emit("line", line=shorthands.argument()))
     method("throws", shorthands.str, None, builder.push(shorthands.inner("throws"), shorthands.argument()))
-    method("op", shorthands.int, None, emit("op", opcode=shorthands.argument()))
+    method("op", shorthands.int, None, emit("no_operand", opcode=shorthands.argument()))
     method(
         "local",
         builder.tuple(shorthands.int, shorthands.int),
@@ -3338,7 +3526,7 @@ def method_object(builder, library, shorthands, top):
         None,
         builder.if_else(
             between(shorthands.argument(), -1, 5),
-            emit("op", opcode=shorthands.add(shorthands.argument(), shorthands.n(3))),
+            emit("no_operand", opcode=shorthands.add(shorthands.argument(), shorthands.n(3))),
             builder.if_else(
                 between(shorthands.argument(), -128, 127),
                 emit("push", opcode=shorthands.n(OP["bipush"]), value=shorthands.argument()),
@@ -3348,8 +3536,8 @@ def method_object(builder, library, shorthands, top):
                     emit(
                         "ldc",
                         index=pool("int", shorthands.argument()),
-                        ldc2=library.false(),
-                        ty=shorthands.verification_type("int"),
+                        two_slots=library.false(),
+                        type=shorthands.verification_type("int"),
                     ),
                 ),
             ),
@@ -3362,8 +3550,8 @@ def method_object(builder, library, shorthands, top):
         emit(
             "ldc",
             index=pool("long", shorthands.argument()),
-            ldc2=library.true(),
-            ty=shorthands.verification_type("long"),
+            two_slots=library.true(),
+            type=shorthands.verification_type("long"),
         ),
     )
     method(
@@ -3373,8 +3561,8 @@ def method_object(builder, library, shorthands, top):
         emit(
             "ldc",
             index=pool("float", shorthands.argument()),
-            ldc2=library.false(),
-            ty=shorthands.verification_type("float"),
+            two_slots=library.false(),
+            type=shorthands.verification_type("float"),
         ),
     )
     method(
@@ -3384,8 +3572,8 @@ def method_object(builder, library, shorthands, top):
         emit(
             "ldc",
             index=pool("double", shorthands.argument()),
-            ldc2=library.true(),
-            ty=shorthands.verification_type("double"),
+            two_slots=library.true(),
+            type=shorthands.verification_type("double"),
         ),
     )
     method(
@@ -3395,8 +3583,8 @@ def method_object(builder, library, shorthands, top):
         emit(
             "ldc",
             index=pool("string", shorthands.argument()),
-            ldc2=library.false(),
-            ty=shorthands.verification_type("object", name=builder.string("java/lang/String")),
+            two_slots=library.false(),
+            type=shorthands.verification_type("object", name=builder.string("java/lang/String")),
         ),
     )
     method(
@@ -3406,23 +3594,26 @@ def method_object(builder, library, shorthands, top):
         emit(
             "ldc",
             index=pool("class", shorthands.argument()),
-            ldc2=library.false(),
-            ty=shorthands.verification_type("object", name=builder.string("java/lang/Class")),
+            two_slots=library.false(),
+            type=shorthands.verification_type("object", name=builder.string("java/lang/Class")),
         ),
     )
     method(
         "ldc",
-        library.union_type("const"),
+        library.union_type("constant"),
         None,
         emit(
             "ldc",
-            index=pool("const", shorthands.argument()),
-            ldc2=shorthands.match(
-                shorthands.argument(), "__c", [("long", library.true()), ("double", library.true())], library.false()
-            ),
-            ty=shorthands.match(
+            index=pool("constant", shorthands.argument()),
+            two_slots=shorthands.match(
                 shorthands.argument(),
-                "__c",
+                "__constant",
+                [("long", library.true()), ("double", library.true())],
+                library.false(),
+            ),
+            type=shorthands.match(
+                shorthands.argument(),
+                "__constant",
                 [
                     ("int", shorthands.verification_type("int")),
                     ("long", shorthands.verification_type("long")),
@@ -3431,7 +3622,7 @@ def method_object(builder, library, shorthands, top):
                     ("string", shorthands.verification_type("object", name=builder.string("java/lang/String"))),
                     ("class", shorthands.verification_type("object", name=builder.string("java/lang/Class"))),
                     (
-                        "mtype",
+                        "method_type",
                         shorthands.verification_type("object", name=builder.string("java/lang/invoke/MethodType")),
                     ),
                     (
@@ -3455,12 +3646,12 @@ def method_object(builder, library, shorthands, top):
                 "field",
                 opcode=shorthands.argument_element(0),
                 index=pool(
-                    "field_ref",
+                    "field_reference",
                     shorthands.argument_element(1),
                     shorthands.argument_element(2),
                     shorthands.argument_element(3),
                 ),
-                desc=shorthands.argument_element(3),
+                descriptor=shorthands.argument_element(3),
             ),
         ),
     )
@@ -3475,7 +3666,7 @@ def method_object(builder, library, shorthands, top):
                 "an invoke opcode",
             ),
             builder.let(
-                "__itf",
+                "__interface",
                 builder.if_else(
                     builder.equal(shorthands.argument_element(0), shorthands.n(OP["invokeinterface"])),
                     library.true(),
@@ -3490,12 +3681,12 @@ def method_object(builder, library, shorthands, top):
                     shorthands.argument_element(1),
                     shorthands.argument_element(2),
                     shorthands.argument_element(3),
-                    builder.use("__itf"),
+                    builder.use("__interface"),
                 ),
                 owner=shorthands.argument_element(1),
                 name=shorthands.argument_element(2),
-                desc=shorthands.argument_element(3),
-                itf=builder.use("__itf"),
+                descriptor=shorthands.argument_element(3),
+                interface=builder.use("__interface"),
             ),
         ),
     )
@@ -3505,41 +3696,46 @@ def method_object(builder, library, shorthands, top):
         None,
         builder.sequence(
             builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("indy_args"))),
-            builder.let("__h", pool("const", shorthands.argument("handle"))),
-            builder.let("__args", builder.list_new(shorthands.int)),
-            builder.let("__key", builder.concatenate(builder.string("B:"), builder.to_string(builder.use("__h")))),
+            builder.let("__handle", pool("constant", shorthands.argument("handle"))),
+            builder.let("__arguments", builder.list_new(shorthands.int)),
+            builder.let("__key", builder.concatenate(builder.string("B:"), builder.to_string(builder.use("__handle")))),
             builder.foreach(
                 shorthands.argument("args"),
-                "__c",
+                "__constant",
                 builder.sequence(
-                    builder.let("__ci", pool("const", builder.use("__c"))),
-                    builder.push(builder.use("__args"), builder.use("__ci")),
+                    builder.let("__constant_index", pool("constant", builder.use("__constant"))),
+                    builder.push(builder.use("__arguments"), builder.use("__constant_index")),
                     shorthands.set(
                         builder.use("__key"),
                         builder.concatenate(
-                            builder.use("__key"), builder.string(","), builder.to_string(builder.use("__ci"))
+                            builder.use("__key"),
+                            builder.string(","),
+                            builder.to_string(builder.use("__constant_index")),
                         ),
                     ),
                 ),
             ),
             builder.let(
-                "__bsm",
+                "__bootstrap_method",
                 builder.if_else(
-                    builder.call_method(shorthands.inner("bsm_keys"), "has", builder.use("__key")),
+                    builder.call_method(shorthands.inner("bootstrap_method_keys"), "has", builder.use("__key")),
                     builder.module_builder.as_(
-                        builder.call_method(shorthands.inner("bsm_keys"), "get", builder.use("__key")), shorthands.int
+                        builder.call_method(shorthands.inner("bootstrap_method_keys"), "get", builder.use("__key")),
+                        shorthands.int,
                     ),
                     library.block(
-                        "__nb",
-                        builder.let("__index", shorthands.length(shorthands.inner("bsms"))),
+                        "__new_bootstrap_method",
+                        builder.let("__index", shorthands.length(shorthands.inner("bootstrap_methods"))),
                         builder.push(
-                            shorthands.inner("bsms"),
+                            shorthands.inner("bootstrap_methods"),
                             library.make(
-                                "bsm_entry", entry("handle", builder.use("__h")), entry("args", builder.use("__args"))
+                                "bootstrap_method_entry",
+                                entry("handle", builder.use("__handle")),
+                                entry("arguments", builder.use("__arguments")),
                             ),
                         ),
                         builder.call_method(
-                            shorthands.inner("bsm_keys"),
+                            shorthands.inner("bootstrap_method_keys"),
                             "put",
                             builder.tuple(
                                 builder.use("__key"),
@@ -3551,9 +3747,14 @@ def method_object(builder, library, shorthands, top):
                 ),
             ),
             emit(
-                "indy",
-                index=pool("indy", builder.use("__bsm"), shorthands.argument("name"), shorthands.argument("desc")),
-                desc=shorthands.argument("desc"),
+                "invoke_dynamic",
+                index=pool(
+                    "invoke_dynamic",
+                    builder.use("__bootstrap_method"),
+                    shorthands.argument("name"),
+                    shorthands.argument("desc"),
+                ),
+                descriptor=shorthands.argument("desc"),
             ),
         ),
     )
@@ -3564,7 +3765,7 @@ def method_object(builder, library, shorthands, top):
         builder.sequence(
             family(shorthands.argument_element(0), ["new", "anewarray", "checkcast", "instanceof"], "a type opcode"),
             emit(
-                "type_op",
+                "type_operation",
                 opcode=shorthands.argument_element(0),
                 index=pool("class", shorthands.argument_element(1)),
                 name=shorthands.argument_element(1),
@@ -3590,10 +3791,10 @@ def method_object(builder, library, shorthands, top):
                 ),
             ),
             emit(
-                "multi",
+                "multianewarray",
                 index=pool("class", shorthands.argument_element(0)),
                 name=shorthands.argument_element(0),
-                dims=shorthands.argument_element(1),
+                dimensions=shorthands.argument_element(1),
             ),
         ),
     )
@@ -3616,11 +3817,11 @@ def method_object(builder, library, shorthands, top):
     )
     method(
         "tableswitch",
-        library.record_type("tswitch_args"),
+        library.record_type("tableswitch_arguments"),
         None,
         builder.sequence(
             builder.let(
-                "arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("tswitch_args"))
+                "arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("tableswitch_arguments"))
             ),
             builder.if_only(
                 builder.not_(
@@ -3634,7 +3835,7 @@ def method_object(builder, library, shorthands, top):
                 library.panic(builder.string("tableswitch: the targets must be one per value from low to high")),
             ),
             emit(
-                "tswitch",
+                "tableswitch",
                 default=shorthands.argument("default"),
                 low=shorthands.argument("low"),
                 high=shorthands.argument("high"),
@@ -3644,11 +3845,12 @@ def method_object(builder, library, shorthands, top):
     )
     method(
         "lookupswitch",
-        library.record_type("lswitch_args"),
+        library.record_type("lookupswitch_arguments"),
         None,
         builder.sequence(
             builder.let(
-                "arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("lswitch_args"))
+                "arg",
+                builder.module_builder.as_(builder.use("arg"), library.body_record_type("lookupswitch_arguments")),
             ),
             builder.if_only(
                 builder.not_(
@@ -3660,21 +3862,21 @@ def method_object(builder, library, shorthands, top):
                 library.panic(builder.string("lookupswitch: one target per match")),
             ),
             library.for_range(
-                "__lm",
-                "__k",
+                "__matches_loop",
+                "__index",
                 shorthands.sub(shorthands.length(shorthands.argument("matches")), shorthands.n(1)),
                 builder.if_only(
                     shorthands.greater_equal(
-                        shorthands.get(shorthands.argument("matches"), builder.use("__k")),
+                        shorthands.get(shorthands.argument("matches"), builder.use("__index")),
                         shorthands.get(
-                            shorthands.argument("matches"), shorthands.add(builder.use("__k"), shorthands.n(1))
+                            shorthands.argument("matches"), shorthands.add(builder.use("__index"), shorthands.n(1))
                         ),
                     ),
                     library.panic(builder.string("lookupswitch: the matches must be strictly increasing")),
                 ),
             ),
             emit(
-                "lswitch",
+                "lookupswitch",
                 default=shorthands.argument("default"),
                 matches=shorthands.argument("matches"),
                 targets=shorthands.argument("targets"),
@@ -3690,7 +3892,7 @@ def method_object(builder, library, shorthands, top):
             builder.push(shorthands.inner("handlers"), builder.use("arg")),
         ),
     )
-    for name, field in [("name", "name"), ("desc", "desc")]:
+    for name, field in [("name", "name"), ("descriptor", "descriptor")]:
         method(name, builder.tuple(), shorthands.str, builder.sequence(builder.return_(shorthands.inner(field))))
     method("flags", builder.tuple(), shorthands.int, builder.sequence(builder.return_(shorthands.inner("flags"))))
     method(
@@ -3700,10 +3902,10 @@ def method_object(builder, library, shorthands, top):
         builder.sequence(builder.return_(shorthands.inner("throws"))),
     )
     method(
-        "insn_count",
+        "instruction_count",
         builder.tuple(),
         shorthands.int,
-        builder.sequence(builder.return_(shorthands.length(shorthands.inner("insns")))),
+        builder.sequence(builder.return_(shorthands.length(shorthands.inner("instructions")))),
     )
 
     def fail(*parts):
@@ -3732,44 +3934,46 @@ def method_object(builder, library, shorthands, top):
         )
 
     def payload_field(*path):
-        return builder.field(builder.use("__x"), *path)
+        return builder.field(builder.use("__payload"), *path)
 
     # the Code attribute body: layout, bytes, frames
-    layout = builder.use("__lay")
+    layout = builder.use("__layout")
     method(
         "code",
         builder.tuple(),
-        shorthands.class_file_signature_type("AttrCode"),
+        shorthands.class_file_signature_type("AttributeCode"),
         builder.sequence(
             builder.let("__pool", shorthands.inner("pool")),
             builder.if_only(
-                builder.equal(shorthands.length(shorthands.inner("insns")), shorthands.n(0)),
+                builder.equal(shorthands.length(shorthands.inner("instructions")), shorthands.n(0)),
                 library.panic(builder.string("a method without instructions")),
             ),
             builder.let(
-                "__lay",
+                "__layout",
                 library.call(
-                    "layout", shorthands.inner("insns"), shorthands.get(shorthands.inner("nlabels"), shorthands.n(0))
+                    "layout",
+                    shorthands.inner("instructions"),
+                    shorthands.get(shorthands.inner("label_count"), shorthands.n(0)),
                 ),
             ),
             library.call(
                 "check_labels",
                 library.make(
-                    "check_args",
-                    entry("insns", shorthands.inner("insns")),
-                    entry("lay", builder.use("__lay")),
+                    "check_arguments",
+                    entry("instructions", shorthands.inner("instructions")),
+                    entry("layout", builder.use("__layout")),
                     entry("handlers", shorthands.inner("handlers")),
-                    entry("nlabels", shorthands.get(shorthands.inner("nlabels"), shorthands.n(0))),
+                    entry("label_count", shorthands.get(shorthands.inner("label_count"), shorthands.n(0))),
                 ),
             ),
             limit(shorthands.get(builder.field(layout, "size"), shorthands.n(0)), "the code length"),
             limit(shorthands.length(shorthands.inner("handlers")), "the exception table length"),
             builder.foreach(
-                shorthands.inner("insns"),
-                "__insn",
+                shorthands.inner("instructions"),
+                "__instruction",
                 shorthands.match(
-                    builder.use("__insn"),
-                    "__x",
+                    builder.use("__instruction"),
+                    "__payload",
                     [
                         ("local", limit(payload_field("index"), "local index")),
                         (
@@ -3797,19 +4001,21 @@ def method_object(builder, library, shorthands, top):
             ),
             builder.let(
                 "__code",
-                library.call("emit", shorthands.inner("insns"), builder.use("__lay"), shorthands.inner("sigs")),
+                library.call(
+                    "emit", shorthands.inner("instructions"), builder.use("__layout"), shorthands.inner("signatures")
+                ),
             ),
-            builder.let("__stats", builder.list_new(shorthands.int, shorthands.n(0), shorthands.n(0))),
+            builder.let("__statistics", builder.list_new(shorthands.int, shorthands.n(0), shorthands.n(0))),
             builder.let(
                 "__flow",
                 library.call(
                     "analyze",
                     library.make(
-                        "analyze_args",
-                        entry("insns", shorthands.inner("insns")),
-                        entry("lay", builder.use("__lay")),
+                        "analyze_arguments",
+                        entry("instructions", shorthands.inner("instructions")),
+                        entry("layout", builder.use("__layout")),
                         entry("handlers", shorthands.inner("handlers")),
-                        entry("desc", shorthands.inner("desc")),
+                        entry("descriptor", shorthands.inner("descriptor")),
                         entry(
                             "is_static",
                             builder.equal(
@@ -3819,31 +4025,31 @@ def method_object(builder, library, shorthands, top):
                                 shorthands.n(8),
                             ),
                         ),
-                        entry("is_init", builder.equal(shorthands.inner("name"), builder.string("<init>"))),
-                        entry("cls_name", shorthands.inner("cls_name")),
-                        entry("stats", builder.use("__stats")),
+                        entry("is_constructor", builder.equal(shorthands.inner("name"), builder.string("<init>"))),
+                        entry("class_name", shorthands.inner("class_name")),
+                        entry("statistics", builder.use("__statistics")),
                         entry("supers", shorthands.inner("supers")),
-                        entry("sigs", shorthands.inner("sigs")),
+                        entry("signatures", shorthands.inner("signatures")),
                     ),
                 ),
             ),
-            limit(shorthands.get(builder.use("__stats"), shorthands.n(0)), "max_stack"),
-            limit(shorthands.get(builder.use("__stats"), shorthands.n(1)), "max_locals"),
+            limit(shorthands.get(builder.use("__statistics"), shorthands.n(0)), "max_stack"),
+            limit(shorthands.get(builder.use("__statistics"), shorthands.n(1)), "max_locals"),
             builder.let(
                 "__frames",
                 library.call(
                     "frames_of",
                     builder.use("__flow"),
-                    builder.use("__lay"),
-                    shorthands.inner("insns"),
+                    builder.use("__layout"),
+                    shorthands.inner("instructions"),
                     builder.use("__pool"),
                 ),
             ),
-            builder.let("__attrs", builder.list_new(shorthands.class_file_type("Attribute"))),
+            builder.let("__attributes", builder.list_new(shorthands.class_file_type("Attribute"))),
             builder.if_only(
                 shorthands.gt(shorthands.length(builder.use("__frames")), shorthands.n(0)),
                 builder.push(
-                    builder.use("__attrs"),
+                    builder.use("__attributes"),
                     _attribute(
                         builder,
                         library,
@@ -3857,14 +4063,14 @@ def method_object(builder, library, shorthands, top):
                 ),
             ),
             builder.let("__lines", builder.list_new(shorthands.class_file_type("LineNumber"))),
-            builder.let("__k", shorthands.n(0)),
+            builder.let("__index", shorthands.n(0)),
             builder.foreach(
-                shorthands.inner("insns"),
-                "__insn",
+                shorthands.inner("instructions"),
+                "__instruction",
                 builder.sequence(
                     shorthands.match(
-                        builder.use("__insn"),
-                        "__x",
+                        builder.use("__instruction"),
+                        "__payload",
                         [
                             (
                                 "line",
@@ -3875,12 +4081,14 @@ def method_object(builder, library, shorthands, top):
                                             entry(
                                                 "start_pc",
                                                 shorthands.ushort_of(
-                                                    shorthands.get(builder.field(layout, "offsets"), builder.use("__k"))
+                                                    shorthands.get(
+                                                        builder.field(layout, "offsets"), builder.use("__index")
+                                                    )
                                                 ),
                                             ),
                                             entry(
                                                 "line_number",
-                                                shorthands.ushort_of(builder.field(builder.use("__x"), "line")),
+                                                shorthands.ushort_of(builder.field(builder.use("__payload"), "line")),
                                             ),
                                         ),
                                         shorthands.class_file_type("LineNumber"),
@@ -3890,14 +4098,14 @@ def method_object(builder, library, shorthands, top):
                         ],
                         builder.sequence(),
                     ),
-                    builder.increment(builder.use("__k")),
+                    builder.increment(builder.use("__index")),
                 ),
             ),
             limit(shorthands.length(builder.use("__lines")), "the line number table length"),
             builder.if_only(
                 shorthands.gt(shorthands.length(builder.use("__lines")), shorthands.n(0)),
                 builder.push(
-                    builder.use("__attrs"),
+                    builder.use("__attributes"),
                     _attribute(
                         builder,
                         library,
@@ -3913,7 +4121,7 @@ def method_object(builder, library, shorthands, top):
             builder.let("__handlers", builder.list_new(shorthands.class_file_type("ExceptionEntry"))),
             builder.foreach(
                 shorthands.inner("handlers"),
-                "__h",
+                "__handler",
                 builder.push(
                     builder.use("__handlers"),
                     builder.module_builder.as_(
@@ -3922,7 +4130,8 @@ def method_object(builder, library, shorthands, top):
                                 "start_pc",
                                 shorthands.ushort_of(
                                     shorthands.get(
-                                        builder.field(layout, "label_pos"), builder.field(builder.use("__h"), "start")
+                                        builder.field(layout, "label_positions"),
+                                        builder.field(builder.use("__handler"), "start"),
                                     )
                                 ),
                             ),
@@ -3930,7 +4139,8 @@ def method_object(builder, library, shorthands, top):
                                 "end_pc",
                                 shorthands.ushort_of(
                                     shorthands.get(
-                                        builder.field(layout, "label_pos"), builder.field(builder.use("__h"), "end")
+                                        builder.field(layout, "label_positions"),
+                                        builder.field(builder.use("__handler"), "end"),
                                     )
                                 ),
                             ),
@@ -3938,7 +4148,8 @@ def method_object(builder, library, shorthands, top):
                                 "handler_pc",
                                 shorthands.ushort_of(
                                     shorthands.get(
-                                        builder.field(layout, "label_pos"), builder.field(builder.use("__h"), "handler")
+                                        builder.field(layout, "label_positions"),
+                                        builder.field(builder.use("__handler"), "handler"),
                                     )
                                 ),
                             ),
@@ -3946,10 +4157,10 @@ def method_object(builder, library, shorthands, top):
                                 "catch_type",
                                 shorthands.ushort_of(
                                     builder.match_of(
-                                        builder.field(builder.use("__h"), "catch"),
-                                        "__c",
+                                        builder.field(builder.use("__handler"), "catch"),
+                                        "__catch_name",
                                         None,
-                                        entry("some", pool("class", builder.use("__c"))),
+                                        entry("some", pool("class", builder.use("__catch_name"))),
                                         entry("none", shorthands.n(0)),
                                     )
                                 ),
@@ -3963,16 +4174,18 @@ def method_object(builder, library, shorthands, top):
                 builder.module_builder.as_(
                     builder.record(
                         entry(
-                            "max_stack", shorthands.ushort_of(shorthands.get(builder.use("__stats"), shorthands.n(0)))
+                            "max_stack",
+                            shorthands.ushort_of(shorthands.get(builder.use("__statistics"), shorthands.n(0))),
                         ),
                         entry(
-                            "max_locals", shorthands.ushort_of(shorthands.get(builder.use("__stats"), shorthands.n(1)))
+                            "max_locals",
+                            shorthands.ushort_of(shorthands.get(builder.use("__statistics"), shorthands.n(1))),
                         ),
                         entry("code", builder.use("__code")),
                         entry("exception_table", builder.use("__handlers")),
-                        entry("attributes", builder.use("__attrs")),
+                        entry("attributes", builder.use("__attributes")),
                     ),
-                    shorthands.class_file_type("AttrCode"),
+                    shorthands.class_file_type("AttributeCode"),
                 )
             ),
         ),
@@ -3981,8 +4194,8 @@ def method_object(builder, library, shorthands, top):
 
 
 def class_object(builder, library, shorthands, top):
-    method_type = builder.field(builder.use("ob_method"), "type")
-    signatures_type = builder.map_type(shorthands.str, library.record_type("sig"))
+    method_type = builder.field(builder.use("method_object"), "type")
+    signatures_type = builder.map_type(shorthands.str, library.record_type("signature"))
     inner_type = builder.record(
         entry("name", shorthands.str),
         entry("super_name", shorthands.str),
@@ -3990,17 +4203,17 @@ def class_object(builder, library, shorthands, top):
         entry("flags", shorthands.int),
         entry("major", shorthands.int),
         entry("supers", builder.map_type(shorthands.str, shorthands.str)),
-        entry("sigs", signatures_type),
-        entry("pool", library.record_type("pstate")),
-        entry("fields", builder.list_type(library.record_type("fdef"))),
+        entry("signatures", signatures_type),
+        entry("pool", library.record_type("pool_state")),
+        entry("fields", builder.list_type(library.record_type("field_definition"))),
         entry("methods", builder.list_type(method_type)),
-        entry("bsms", builder.list_type(library.record_type("bsm_entry"))),
-        entry("bsm_keys", builder.map_type(shorthands.str, shorthands.int_box)),
+        entry("bootstrap_methods", builder.list_type(library.record_type("bootstrap_method_entry"))),
+        entry("bootstrap_method_keys", builder.map_type(shorthands.str, shorthands.int_box)),
         entry("source", builder.list_type(shorthands.str)),
         entry("permitted", builder.list_type(shorthands.str)),
     )
-    top.append(builder.let("ob_cls", builder.define_object(builder.use("definer"), QUALIFIER + ".class")))
-    top.append(builder.object_implementation(builder.use("ob_cls"), inner_type))
+    top.append(builder.let("class_object", builder.define_object(builder.use("definer"), QUALIFIER + ".class")))
+    top.append(builder.object_implementation(builder.use("class_object"), inner_type))
 
     def method(name, argument_type, return_type, body_, exception=None):
         return_option = builder.option_type_some(return_type) if return_type is not None else builder.option_type_none()
@@ -4011,22 +4224,24 @@ def class_object(builder, library, shorthands, top):
         )
         top.append(
             builder.method_implementation(
-                builder.use("ob_cls"), name, argument_type, return_option, exception_type, builder.stage(body_)
+                builder.use("class_object"), name, argument_type, return_option, exception_type, builder.stage(body_)
             )
         )
 
     method(
         "field",
-        library.record_type("member_args"),
+        library.record_type("member_arguments"),
         None,
         builder.sequence(
-            builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("member_args"))),
+            builder.let(
+                "arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("member_arguments"))
+            ),
             builder.push(
                 shorthands.inner("fields"),
                 library.make(
-                    "fdef",
+                    "field_definition",
                     entry("name", shorthands.argument("name")),
-                    entry("desc", shorthands.argument("desc")),
+                    entry("descriptor", shorthands.argument("desc")),
                     entry("flags", shorthands.argument("flags")),
                 ),
             ),
@@ -4034,33 +4249,35 @@ def class_object(builder, library, shorthands, top):
     )
     method(
         "method",
-        library.record_type("member_args"),
+        library.record_type("member_arguments"),
         method_type,
         builder.sequence(
-            builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("member_args"))),
             builder.let(
-                "__m",
+                "arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("member_arguments"))
+            ),
+            builder.let(
+                "__method",
                 builder.call(
-                    builder.lower(builder.field(builder.use("ob_method"), "new")),
+                    builder.lower(builder.field(builder.use("method_object"), "new")),
                     builder.record(
                         entry("name", shorthands.argument("name")),
-                        entry("desc", shorthands.argument("desc")),
+                        entry("descriptor", shorthands.argument("desc")),
                         entry("flags", shorthands.argument("flags")),
-                        entry("insns", builder.list_new(builder.lower(library.union_type("ainsn")))),
-                        entry("nlabels", builder.list_new(shorthands.int, shorthands.n(0))),
+                        entry("instructions", builder.list_new(builder.lower(library.union_type("instruction")))),
+                        entry("label_count", builder.list_new(shorthands.int, shorthands.n(0))),
                         entry("handlers", builder.list_new(library.body_record_type("handler"))),
                         entry("throws", builder.list_new(shorthands.str)),
                         entry("pool", shorthands.inner("pool")),
-                        entry("cls_name", shorthands.inner("name")),
+                        entry("class_name", shorthands.inner("name")),
                         entry("supers", shorthands.inner("supers")),
-                        entry("sigs", shorthands.inner("sigs")),
-                        entry("bsms", shorthands.inner("bsms")),
-                        entry("bsm_keys", shorthands.inner("bsm_keys")),
+                        entry("signatures", shorthands.inner("signatures")),
+                        entry("bootstrap_methods", shorthands.inner("bootstrap_methods")),
+                        entry("bootstrap_method_keys", shorthands.inner("bootstrap_method_keys")),
                     ),
                 ),
             ),
-            builder.push(shorthands.inner("methods"), builder.use("__m")),
-            builder.return_(builder.use("__m")),
+            builder.push(shorthands.inner("methods"), builder.use("__method")),
+            builder.return_(builder.use("__method")),
         ),
     )
     # the source file name: a list of at most one (the inner record's fields are set as places)
@@ -4081,7 +4298,7 @@ def class_object(builder, library, shorthands, top):
     )
 
     def pool(name, *arguments):
-        return library.call("p_" + name, builder.use("__pool"), *arguments)
+        return library.call("pool_" + name, builder.use("__pool"), *arguments)
 
     def member(name, descriptor, flags, attributes):
         return builder.module_builder.as_(
@@ -4125,8 +4342,8 @@ def class_object(builder, library, shorthands, top):
             builder.let(label, builder.list_new(shorthands.ushort)),
             builder.foreach(
                 names,
-                "__nm",
-                builder.push(builder.use(label), shorthands.ushort_of(pool("class", builder.use("__nm")))),
+                "__name",
+                builder.push(builder.use(label), shorthands.ushort_of(pool("class", builder.use("__name")))),
             ),
         ]
 
@@ -4137,7 +4354,7 @@ def class_object(builder, library, shorthands, top):
         builder.sequence(
             builder.let("__pool", shorthands.inner("pool")),
             *[
-                builder.let("__an" + str(index), pool("utf8", builder.string(name)))
+                builder.let("__attribute_name_" + str(index), pool("utf8", builder.string(name)))
                 for index, name in enumerate(ATTRIBUTE_NAMES)
             ],
             limit(shorthands.length(shorthands.inner("methods")), "the method count"),
@@ -4146,23 +4363,32 @@ def class_object(builder, library, shorthands, top):
             builder.let("__methods", builder.list_new(shorthands.class_file_type("Member"))),
             builder.foreach(
                 shorthands.inner("methods"),
-                "__m",
+                "__method",
                 builder.sequence(
-                    builder.let("__attrs", builder.list_new(shorthands.class_file_type("Attribute"))),
-                    builder.let("__mflags", builder.call_method(builder.use("__m"), "flags", builder.tuple())),
-                    builder.let("__mname", builder.call_method(builder.use("__m"), "name", builder.tuple())),
-                    builder.let("__mdesc", builder.call_method(builder.use("__m"), "desc", builder.tuple())),
+                    builder.let("__attributes", builder.list_new(shorthands.class_file_type("Attribute"))),
                     builder.let(
-                        "__pslots",
+                        "__method_flags", builder.call_method(builder.use("__method"), "flags", builder.tuple())
+                    ),
+                    builder.let("__method_name", builder.call_method(builder.use("__method"), "name", builder.tuple())),
+                    builder.let(
+                        "__method_descriptor",
+                        builder.call_method(builder.use("__method"), "descriptor", builder.tuple()),
+                    ),
+                    builder.let(
+                        "__parameter_slots",
                         shorthands.add(
                             library.call(
-                                "arg_slots",
-                                library.call("method_sig", shorthands.inner("sigs"), builder.use("__mdesc")),
+                                "argument_slots",
+                                library.call(
+                                    "method_signature",
+                                    shorthands.inner("signatures"),
+                                    builder.use("__method_descriptor"),
+                                ),
                             ),
                             builder.if_else(
                                 builder.equal(
                                     shorthands.bitwise_and(
-                                        builder.use("__mflags"), shorthands.n(asm_tables.ACCESS["static"])
+                                        builder.use("__method_flags"), shorthands.n(asm_tables.ACCESS["static"])
                                     ),
                                     shorthands.n(0),
                                 ),
@@ -4172,12 +4398,12 @@ def class_object(builder, library, shorthands, top):
                         ),
                     ),
                     builder.if_only(
-                        shorthands.gt(builder.use("__pslots"), shorthands.n(255)),
+                        shorthands.gt(builder.use("__parameter_slots"), shorthands.n(255)),
                         fail(
                             builder.string("method "),
-                            builder.use("__mname"),
+                            builder.use("__method_name"),
                             builder.string(" takes "),
-                            builder.to_string(builder.use("__pslots")),
+                            builder.to_string(builder.use("__parameter_slots")),
                             builder.string(" parameter slots, more than 255"),
                         ),
                     ),
@@ -4185,43 +4411,48 @@ def class_object(builder, library, shorthands, top):
                     builder.if_else(
                         builder.equal(
                             shorthands.bitwise_and(
-                                builder.use("__mflags"),
+                                builder.use("__method_flags"),
                                 shorthands.n(asm_tables.ACCESS["abstract"] | asm_tables.ACCESS["native"]),
                             ),
                             shorthands.n(0),
                         ),
                         builder.sequence(
-                            builder.let("__code", builder.call_method(builder.use("__m"), "code", builder.tuple())),
+                            builder.let(
+                                "__code", builder.call_method(builder.use("__method"), "code", builder.tuple())
+                            ),
                             builder.push(
-                                builder.use("__attrs"),
+                                builder.use("__attributes"),
                                 _attribute(builder, library, shorthands, "Code", builder.use("__code")),
                             ),
                         ),
                         builder.if_only(
                             shorthands.gt(
-                                builder.call_method(builder.use("__m"), "insn_count", builder.tuple()), shorthands.n(0)
+                                builder.call_method(builder.use("__method"), "instruction_count", builder.tuple()),
+                                shorthands.n(0),
                             ),
                             library.panic(
                                 builder.string("the abstract or native method "),
-                                builder.use("__mname"),
+                                builder.use("__method_name"),
                                 builder.string(" has instructions"),
                             ),
                         ),
                     ),
-                    builder.let("__throws", builder.call_method(builder.use("__m"), "throws_list", builder.tuple())),
+                    builder.let(
+                        "__throws", builder.call_method(builder.use("__method"), "throws_list", builder.tuple())
+                    ),
                     builder.if_only(
                         shorthands.gt(shorthands.length(builder.use("__throws")), shorthands.n(0)),
                         builder.sequence(
-                            *class_index_list("__tl", builder.use("__throws")),
+                            *class_index_list("__exception_indexes", builder.use("__throws")),
                             builder.push(
-                                builder.use("__attrs"),
+                                builder.use("__attributes"),
                                 _attribute(
                                     builder,
                                     library,
                                     shorthands,
                                     "Exceptions",
                                     builder.module_builder.as_(
-                                        builder.record(entry("exceptions", builder.use("__tl"))),
+                                        builder.record(entry("exceptions", builder.use("__exception_indexes"))),
                                         shorthands.class_file_type("Exceptions"),
                                     ),
                                 ),
@@ -4231,10 +4462,10 @@ def class_object(builder, library, shorthands, top):
                     builder.push(
                         builder.use("__methods"),
                         member(
-                            builder.use("__mname"),
-                            builder.use("__mdesc"),
-                            builder.use("__mflags"),
-                            builder.use("__attrs"),
+                            builder.use("__method_name"),
+                            builder.use("__method_descriptor"),
+                            builder.use("__method_flags"),
+                            builder.use("__attributes"),
                         ),
                     ),
                 ),
@@ -4242,41 +4473,46 @@ def class_object(builder, library, shorthands, top):
             builder.let("__fields", builder.list_new(shorthands.class_file_type("Member"))),
             builder.foreach(
                 shorthands.inner("fields"),
-                "__fd",
+                "__field",
                 builder.push(
                     builder.use("__fields"),
                     member(
-                        builder.field(builder.use("__fd"), "name"),
-                        builder.field(builder.use("__fd"), "desc"),
-                        builder.field(builder.use("__fd"), "flags"),
+                        builder.field(builder.use("__field"), "name"),
+                        builder.field(builder.use("__field"), "descriptor"),
+                        builder.field(builder.use("__field"), "flags"),
                         builder.list_new(shorthands.class_file_type("Attribute")),
                     ),
                 ),
             ),
-            builder.let("__cattrs", builder.list_new(shorthands.class_file_type("Attribute"))),
+            builder.let("__class_attributes", builder.list_new(shorthands.class_file_type("Attribute"))),
             builder.if_only(
-                shorthands.gt(shorthands.length(shorthands.inner("bsms")), shorthands.n(0)),
+                shorthands.gt(shorthands.length(shorthands.inner("bootstrap_methods")), shorthands.n(0)),
                 builder.sequence(
-                    builder.let("__bl", builder.list_new(shorthands.class_file_type("BootstrapMethod"))),
+                    builder.let("__bootstrap_methods", builder.list_new(shorthands.class_file_type("BootstrapMethod"))),
                     builder.foreach(
-                        shorthands.inner("bsms"),
-                        "__b",
+                        shorthands.inner("bootstrap_methods"),
+                        "__bootstrap_method",
                         builder.sequence(
-                            builder.let("__bargs", builder.list_new(shorthands.ushort)),
+                            builder.let("__bootstrap_arguments", builder.list_new(shorthands.ushort)),
                             builder.foreach(
-                                builder.field(builder.use("__b"), "args"),
-                                "__ba",
-                                builder.push(builder.use("__bargs"), shorthands.ushort_of(builder.use("__ba"))),
+                                builder.field(builder.use("__bootstrap_method"), "arguments"),
+                                "__argument",
+                                builder.push(
+                                    builder.use("__bootstrap_arguments"),
+                                    shorthands.ushort_of(builder.use("__argument")),
+                                ),
                             ),
                             builder.push(
-                                builder.use("__bl"),
+                                builder.use("__bootstrap_methods"),
                                 builder.module_builder.as_(
                                     builder.record(
                                         entry(
                                             "method_reference",
-                                            shorthands.ushort_of(builder.field(builder.use("__b"), "handle")),
+                                            shorthands.ushort_of(
+                                                builder.field(builder.use("__bootstrap_method"), "handle")
+                                            ),
                                         ),
-                                        entry("arguments", builder.use("__bargs")),
+                                        entry("arguments", builder.use("__bootstrap_arguments")),
                                     ),
                                     shorthands.class_file_type("BootstrapMethod"),
                                 ),
@@ -4284,14 +4520,14 @@ def class_object(builder, library, shorthands, top):
                         ),
                     ),
                     builder.push(
-                        builder.use("__cattrs"),
+                        builder.use("__class_attributes"),
                         _attribute(
                             builder,
                             library,
                             shorthands,
                             "BootstrapMethods",
                             builder.module_builder.as_(
-                                builder.record(entry("methods", builder.use("__bl"))),
+                                builder.record(entry("methods", builder.use("__bootstrap_methods"))),
                                 shorthands.class_file_type("BootstrapMethods"),
                             ),
                         ),
@@ -4300,9 +4536,9 @@ def class_object(builder, library, shorthands, top):
             ),
             builder.foreach(
                 shorthands.inner("source"),
-                "__src",
+                "__source",
                 builder.push(
-                    builder.use("__cattrs"),
+                    builder.use("__class_attributes"),
                     _attribute(
                         builder,
                         library,
@@ -4310,7 +4546,7 @@ def class_object(builder, library, shorthands, top):
                         "SourceFile",
                         builder.module_builder.as_(
                             builder.record(
-                                entry("sourcefile_index", shorthands.ushort_of(pool("utf8", builder.use("__src"))))
+                                entry("sourcefile_index", shorthands.ushort_of(pool("utf8", builder.use("__source"))))
                             ),
                             shorthands.class_file_type("SourceFile"),
                         ),
@@ -4320,16 +4556,16 @@ def class_object(builder, library, shorthands, top):
             builder.if_only(
                 shorthands.gt(shorthands.length(shorthands.inner("permitted")), shorthands.n(0)),
                 builder.sequence(
-                    *class_index_list("__pl", shorthands.inner("permitted")),
+                    *class_index_list("__permitted_indexes", shorthands.inner("permitted")),
                     builder.push(
-                        builder.use("__cattrs"),
+                        builder.use("__class_attributes"),
                         _attribute(
                             builder,
                             library,
                             shorthands,
                             "PermittedSubclasses",
                             builder.module_builder.as_(
-                                builder.record(entry("classes", builder.use("__pl"))),
+                                builder.record(entry("classes", builder.use("__permitted_indexes"))),
                                 shorthands.class_file_type("PermittedSubclasses"),
                             ),
                         ),
@@ -4338,7 +4574,7 @@ def class_object(builder, library, shorthands, top):
             ),
             builder.let("__this", pool("class", shorthands.inner("name"))),
             builder.let("__super", pool("class", shorthands.inner("super_name"))),
-            *class_index_list("__ifaces", shorthands.inner("interfaces")),
+            *class_index_list("__interface_indexes", shorthands.inner("interfaces")),
             limit(
                 shorthands.sub(
                     shorthands.get(builder.field(builder.use("__pool"), "slots"), shorthands.n(0)), shorthands.n(1)
@@ -4358,10 +4594,10 @@ def class_object(builder, library, shorthands, top):
                                 entry("access_flags", shorthands.ushort_of(shorthands.inner("flags"))),
                                 entry("this_class", shorthands.ushort_of(builder.use("__this"))),
                                 entry("super_class", shorthands.ushort_of(builder.use("__super"))),
-                                entry("interfaces", builder.use("__ifaces")),
+                                entry("interfaces", builder.use("__interface_indexes")),
                                 entry("fields", builder.use("__fields")),
                                 entry("methods", builder.use("__methods")),
-                                entry("attributes", builder.use("__cattrs")),
+                                entry("attributes", builder.use("__class_attributes")),
                             ),
                             shorthands.class_file_type("ClassFile"),
                         ),
@@ -4390,8 +4626,8 @@ def top_functions(builder, library, shorthands, top):
     library.define_function(
         top,
         "class_new",
-        library.record_type("class_args"),
-        builder.field(builder.use("ob_cls"), "type"),
+        library.record_type("class_arguments"),
+        builder.field(builder.use("class_object"), "type"),
         builder.sequence(
             builder.if_only(
                 shorthands.lt(shorthands.argument("major"), shorthands.n(50)),
@@ -4403,7 +4639,7 @@ def top_functions(builder, library, shorthands, top):
             ),
             builder.return_(
                 builder.call(
-                    builder.lower(builder.field(builder.use("ob_cls"), "new")),
+                    builder.lower(builder.field(builder.use("class_object"), "new")),
                     builder.record(
                         entry("name", shorthands.argument("name")),
                         entry("super_name", shorthands.argument("super_name")),
@@ -4411,14 +4647,17 @@ def top_functions(builder, library, shorthands, top):
                         entry("flags", shorthands.argument("flags")),
                         entry("major", shorthands.argument("major")),
                         entry("supers", shorthands.argument("supers")),
-                        entry("sigs", builder.map_new(shorthands.str, library.body_record_type("sig"))),
+                        entry("signatures", builder.map_new(shorthands.str, library.body_record_type("signature"))),
                         entry("pool", pool_new(builder, library, shorthands)),
-                        entry("fields", builder.list_new(library.body_record_type("fdef"))),
+                        entry("fields", builder.list_new(library.body_record_type("field_definition"))),
                         entry(
-                            "methods", builder.list_new(builder.lower(builder.field(builder.use("ob_method"), "type")))
+                            "methods",
+                            builder.list_new(builder.lower(builder.field(builder.use("method_object"), "type"))),
                         ),
-                        entry("bsms", builder.list_new(library.body_record_type("bsm_entry"))),
-                        entry("bsm_keys", builder.map_new(shorthands.str, shorthands.int_box)),
+                        entry(
+                            "bootstrap_methods", builder.list_new(library.body_record_type("bootstrap_method_entry"))
+                        ),
+                        entry("bootstrap_method_keys", builder.map_new(shorthands.str, shorthands.int_box)),
                         entry("source", builder.list_new(shorthands.str)),
                         entry("permitted", builder.list_new(shorthands.str)),
                     ),
@@ -4432,13 +4671,15 @@ def top_functions(builder, library, shorthands, top):
                 top,
                 "c_handle",
                 library.record_type("handle_args"),
-                library.union_type("const"),
+                library.union_type("constant"),
                 builder.sequence(
                     builder.return_(
                         library.union_value(
-                            "const",
+                            "constant",
                             "handle",
-                            library.make("c_handle", *[entry(name, shorthands.argument(name)) for name, _ in fields]),
+                            library.make(
+                                "constant_handle", *[entry(name, shorthands.argument(name)) for name, _ in fields]
+                            ),
                         )
                     )
                 ),
@@ -4449,10 +4690,12 @@ def top_functions(builder, library, shorthands, top):
             top,
             "c_" + kind,
             shorthands.ty(field_type),
-            library.union_type("const"),
+            library.union_type("constant"),
             builder.sequence(
                 builder.return_(
-                    library.union_value("const", kind, library.make("c_" + kind, entry(field_name, builder.use("arg"))))
+                    library.union_value(
+                        "constant", kind, library.make("constant_" + kind, entry(field_name, builder.use("arg")))
+                    )
                 )
             ),
         )
@@ -4479,13 +4722,13 @@ def module(builder):
     class_object(builder, library, shorthands, top)
     top_functions(builder, library, shorthands, top)
     top.append(builder.finish(builder.use("definer")))
-    constants = ["c_int", "c_long", "c_float", "c_double", "c_string", "c_class", "c_mtype", "c_handle"]
+    constants = ["c_int", "c_long", "c_float", "c_double", "c_string", "c_class", "c_method_type", "c_handle"]
     argument_types = [
-        "class_args",
-        "member_args",
+        "class_arguments",
+        "member_arguments",
         "indy_args",
-        "tswitch_args",
-        "lswitch_args",
+        "tableswitch_arguments",
+        "lookupswitch_arguments",
         "handle_args",
         "handler",
     ]
@@ -4495,7 +4738,8 @@ def module(builder):
                 entry("class_new", builder.use("class_new")),
                 *[entry(name, builder.use(name)) for name in constants],
                 entry(
-                    "ops", builder.record(*[entry(name, builder.int_of(opcode)) for name, opcode, _ in opcodes.OPCODES])
+                    "opcodes",
+                    builder.record(*[entry(name, builder.int_of(opcode)) for name, opcode, _ in opcodes.OPCODES]),
                 ),
                 entry(
                     "access",
@@ -4513,9 +4757,9 @@ def module(builder):
                         *[entry(key, builder.int_of(value)) for key, value in asm_tables.ARRAY_TYPES.items()]
                     ),
                 ),
-                entry("class_type", builder.field(builder.use("ob_cls"), "type")),
-                entry("method_type", builder.field(builder.use("ob_method"), "type")),
-                entry("const_type", library.union_type("const")),
+                entry("class_type", builder.field(builder.use("class_object"), "type")),
+                entry("method_type", builder.field(builder.use("method_object"), "type")),
+                entry("const_type", library.union_type("constant")),
                 entry("error_type", library.record_type("error")),
                 *[entry(name + "_type", library.record_type(name)) for name in argument_types],
             )

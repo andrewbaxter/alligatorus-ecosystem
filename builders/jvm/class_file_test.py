@@ -1,14 +1,14 @@
-"""jvm_classfile_test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
+"""jvm_class_file_test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
 its class files with jvm_classfile.atz, logs what it holds (the pool, each member with its attributes, each method's
 instruction count and frames, decoded attribute by attribute, each re-encoded and compared) and writes it back: the
-bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm_classfile_test.att compares the
+bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm_class_file_test.att compares the
 log (the expected text is JDK 21's javac output, which is what the test environment has)."""
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
 from ..model.inarybay_dynamic_test import hex_, hex_function
 from . import classfile, opcodes
-from .test_util import check, class_bytes, exec_
+from .test_utilities import check, class_bytes, exec_
 
 # Every constant pool kind javac emits for plain code (Long and Double take two slots), both switch forms, a
 # handler, invokedynamic for a lambda and a string concatenation, nested loops, a static field with a ConstantValue
@@ -129,18 +129,18 @@ public class T {
 # the class files read back (javac's names for the nested classes; `T$1` the anonymous Runnable)
 CLASSES = ["T", "T$Point", "T$Shape", "T$1"]
 
-QUAL = "jvm_classfile_test"
+QUALIFIER = "jvm_class_file_test"
 
 
 def module(builder):
-    class_file_field = lambda *fs: builder.field(builder.use("class_file"), *fs)  # noqa: E731
-    inarybay_dynamic_field = lambda *fs: builder.field(builder.use("inarybay_dynamic"), *fs)  # noqa: E731
+    class_file_field = lambda *path: builder.field(builder.use("class_file"), *path)  # noqa: E731
+    inarybay_dynamic_field = lambda *path: builder.field(builder.use("inarybay_dynamic"), *path)  # noqa: E731
 
     def log(*parts):
         return builder.call(builder.module_builder.log(), builder.concatenate(*parts) if len(parts) > 1 else parts[0])
 
     read = lambda prefix, bytes_: builder.call(class_file_field("read_" + prefix), bytes_)  # noqa: E731
-    write = lambda prefix, v: builder.call(class_file_field("write_" + prefix), v)  # noqa: E731
+    write = lambda prefix, value: builder.call(class_file_field("write_" + prefix), value)  # noqa: E731
 
     def utf8(index):
         return builder.call(class_file_field("attr", "utf8_at"), builder.tuple(builder.use("pool"), index))
@@ -156,7 +156,7 @@ def module(builder):
     # caught there and panics with its text
     checks = [
         builder.let(
-            "r",
+            "javac_run",
             exec_(
                 builder,
                 "javac",
@@ -164,7 +164,7 @@ def module(builder):
                 [("T.java", builder.call(builder.module_builder.eval_str_utf8(), builder.string(JAVA)))],
             ),
         ),
-        check(builder, builder.use("r"), "javac"),
+        check(builder, builder.use("javac_run"), "javac"),
     ]
     for name in CLASSES:
         checks.append(builder.sequence(*_class_checks(builder, name, class_file_field, log, read, write, utf8, same)))
@@ -190,49 +190,49 @@ def module(builder):
         )
     )
     body.append(builder.return_(builder.int_of(0)))
-    return [builder.let("k", builder.lower(builder.sequence(*body)))]
+    return [builder.let("checked", builder.lower(builder.sequence(*body)))]
 
 
 def _class_checks(builder, name, class_file_field, log, read, write, utf8, same):
     """The statements reading, logging and writing back the class file `name`."""
     top = [log(builder.string("file " + name + ".class"))]
-    top.append(builder.let("bytes", class_bytes(builder, builder.use("r"), name)))
-    top.append(builder.let("c", read("class", builder.use("bytes"))))
-    top.append(builder.let("pool", builder.field(builder.use("c"), "constant_pool")))
+    top.append(builder.let("bytes", class_bytes(builder, builder.use("javac_run"), name)))
+    top.append(builder.let("parsed_class", read("class", builder.use("bytes"))))
+    top.append(builder.let("pool", builder.field(builder.use("parsed_class"), "constant_pool")))
     top.append(
         log(
             builder.string("version "),
-            builder.to_string(builder.field(builder.use("c"), "major")),
+            builder.to_string(builder.field(builder.use("parsed_class"), "major")),
             builder.string("."),
-            builder.to_string(builder.field(builder.use("c"), "minor")),
+            builder.to_string(builder.field(builder.use("parsed_class"), "minor")),
         )
     )
     top.append(log(builder.string("pool entries "), builder.to_string(builder.field(builder.use("pool"), "len"))))
     top.append(
         log(
             builder.string("class "),
-            utf8(_class_name(builder, builder.use("pool"), builder.field(builder.use("c"), "this_class"))),
+            utf8(_class_name(builder, builder.use("pool"), builder.field(builder.use("parsed_class"), "this_class"))),
         )
     )
     top.append(
         log(
             builder.string("super "),
-            utf8(_class_name(builder, builder.use("pool"), builder.field(builder.use("c"), "super_class"))),
+            utf8(_class_name(builder, builder.use("pool"), builder.field(builder.use("parsed_class"), "super_class"))),
         )
     )
     # the kinds of pool entries, counted
     kinds = [name for name, _ in classfile.CONSTANT_POOL_TAGS]
     for name in kinds:
-        top.append(builder.let("n_" + name, builder.record(entry("v", builder.int_of(0)))))
+        top.append(builder.let("count_" + name, builder.record(entry("value", builder.int_of(0)))))
     top.append(
         builder.foreach(
             builder.use("pool"),
             "entry",
             builder.module_builder.match_of(
                 builder.use("entry"),
-                builder.string("__p"),
+                builder.string("__payload"),
                 [
-                    (builder.string(name), builder.increment(builder.field(builder.use("n_" + name), "v")))
+                    (builder.string(name), builder.increment(builder.field(builder.use("count_" + name), "value")))
                     for name in kinds
                 ],
                 None,
@@ -242,28 +242,35 @@ def _class_checks(builder, name, class_file_field, log, read, write, utf8, same)
     for name in kinds:
         top.append(
             builder.if_only(
-                builder.module_builder.operator_gt(builder.field(builder.use("n_" + name), "v"), builder.int_of(0)),
-                log(builder.string("  " + name + " "), builder.to_string(builder.field(builder.use("n_" + name), "v"))),
+                builder.module_builder.operator_gt(
+                    builder.field(builder.use("count_" + name), "value"), builder.int_of(0)
+                ),
+                log(
+                    builder.string("  " + name + " "),
+                    builder.to_string(builder.field(builder.use("count_" + name), "value")),
+                ),
             )
         )
     for kind in ["fields", "methods"]:
         top.append(log(builder.string(kind)))
         top.append(
             builder.foreach(
-                builder.field(builder.use("c"), kind),
-                "mem",
+                builder.field(builder.use("parsed_class"), kind),
+                "member",
                 builder.sequence(*_member(builder, class_file_field, log, read, write, utf8, same)),
             )
         )
     top.append(log(builder.string("class attributes")))
     top.append(
         builder.foreach(
-            builder.field(builder.use("c"), "attributes"),
-            "attr",
+            builder.field(builder.use("parsed_class"), "attributes"),
+            "attribute",
             _attribute(builder, class_file_field, log, read, write, utf8, same, "  "),
         )
     )
-    top.append(log(builder.string("class bytes "), same(write("class", builder.use("c")), builder.use("bytes"))))
+    top.append(
+        log(builder.string("class bytes "), same(write("class", builder.use("parsed_class")), builder.use("bytes")))
+    )
     return top
 
 
@@ -274,14 +281,14 @@ def _class_name(builder, pool, index):
             builder.field(builder.use("class_file"), "attr", "entry_at"),
             builder.tuple(pool, builder.call_method(index, "wrap", builder.module_builder.types_int())),
         ),
-        builder.string("__c"),
-        [(builder.string("Class"), builder.use("__c"))],
+        builder.string("__name_index"),
+        [(builder.string("Class"), builder.use("__name_index"))],
         builder.module_builder.panic(builder.string("not a Class entry")),
     )
 
 
 def _member(builder, class_file_field, log, read, write, utf8, same):
-    member = builder.use("mem")
+    member = builder.use("member")
     return [
         log(
             builder.string("  "),
@@ -293,62 +300,62 @@ def _member(builder, class_file_field, log, read, write, utf8, same):
         ),
         builder.foreach(
             builder.field(member, "attributes"),
-            "attr",
+            "attribute",
             _attribute(builder, class_file_field, log, read, write, utf8, same, "    "),
         ),
     ]
 
 
 def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, in_code=False):
-    """Logs the attribute `attr` by its decoded body: a Code body with its instructions (re-encoded and compared)
+    """Logs the attribute `attribute` by its decoded body: a Code body with its instructions (re-encoded and compared)
     and its own attributes, a StackMapTable with its frame count, the others with their counts or indexes."""
     body = builder.call(
-        class_file_field("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attr"))
+        class_file_field("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attribute"))
     )
-    key = "__b" + str(len(indent))
-    v = lambda: builder.field(builder.use(key), "v")  # noqa: E731
-    count = lambda field: builder.to_string(builder.field(v(), field, "len"))  # noqa: E731
+    key = "__decoded_" + str(len(indent))
+    body_value = lambda: builder.field(builder.use(key), "v")  # noqa: E731
+    count = lambda field: builder.to_string(builder.field(body_value(), field, "len"))  # noqa: E731
 
     def code():
         return builder.sequence(
             log(
                 builder.string(indent + "Code stack "),
-                builder.to_string(builder.field(v(), "max_stack")),
+                builder.to_string(builder.field(body_value(), "max_stack")),
                 builder.string(" locals "),
-                builder.to_string(builder.field(v(), "max_locals")),
+                builder.to_string(builder.field(body_value(), "max_locals")),
                 builder.string(" bytes "),
                 count("code"),
                 builder.string(" handlers "),
                 count("exception_table"),
             ),
-            builder.let("__insns", read("insns", builder.field(v(), "code"))),
+            builder.let("__instructions", read("instructions", builder.field(body_value(), "code"))),
             builder.let("__names", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
-                builder.use("__insns"),
-                "__in",
+                builder.use("__instructions"),
+                "__instruction",
                 builder.push(
                     builder.use("__names"),
                     builder.module_builder.match_of(
-                        builder.use("__in"),
-                        builder.string("__op"),
+                        builder.use("__instruction"),
+                        builder.string("__operand"),
                         [(builder.string(name), builder.string_constant(name)) for name, _, _ in _TRACED],
                         builder.string_constant("."),
                     ),
                 ),
             ),
             log(
-                builder.string(indent + "  insns "),
-                builder.to_string(builder.field(builder.use("__insns"), "len")),
+                builder.string(indent + "  instructions "),
+                builder.to_string(builder.field(builder.use("__instructions"), "len")),
                 builder.string(": "),
                 builder.join(builder.use("__names"), " "),
             ),
             log(
-                builder.string(indent + "  insns bytes "),
-                same(write("insns", builder.use("__insns")), builder.field(v(), "code")),
+                builder.string(indent + "  instruction bytes "),
+                same(write("instructions", builder.use("__instructions")), builder.field(body_value(), "code")),
             ),
             builder.foreach(
-                builder.field(v(), "attributes"),
-                "attr",
+                builder.field(body_value(), "attributes"),
+                "attribute",
                 _attribute(builder, class_file_field, log, read, write, utf8, same, indent + "  ", True),
             ),
         )
@@ -366,17 +373,18 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
         ),
         (
             builder.string("SourceFile"),
-            log(builder.string(indent + "SourceFile "), utf8(builder.field(v(), "sourcefile_index"))),
+            log(builder.string(indent + "SourceFile "), utf8(builder.field(body_value(), "sourcefile_index"))),
         ),
         (
             builder.string("ConstantValue"),
             log(
-                builder.string(indent + "ConstantValue "), builder.to_string(builder.field(v(), "constantvalue_index"))
+                builder.string(indent + "ConstantValue "),
+                builder.to_string(builder.field(body_value(), "constantvalue_index")),
             ),
         ),
         (
             builder.string("Signature"),
-            log(builder.string(indent + "Signature "), utf8(builder.field(v(), "signature_index"))),
+            log(builder.string(indent + "Signature "), utf8(builder.field(body_value(), "signature_index"))),
         ),
         (builder.string("InnerClasses"), log(builder.string(indent + "InnerClasses "), count("classes"))),
         (builder.string("EnclosingMethod"), log(builder.string(indent + "EnclosingMethod"))),
@@ -399,18 +407,19 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
         builder.let("__body", body),
         builder.module_builder.match_of(builder.use("__body"), builder.string(key), arms, None),
         builder.let(
-            "__back",
+            "__encoded",
             builder.call(
                 class_file_field("attr", "attr_encode"), builder.tuple(builder.use("pool"), builder.use("__body"))
             ),
         ),
         log(
-            builder.string(indent + "  attr bytes "),
+            builder.string(indent + "  attribute bytes "),
             builder.if_else(
                 builder.equal(
-                    builder.field(builder.use("__back"), "name_index"), builder.field(builder.use("attr"), "name_index")
+                    builder.field(builder.use("__encoded"), "name_index"),
+                    builder.field(builder.use("attribute"), "name_index"),
                 ),
-                same(builder.field(builder.use("__back"), "info"), builder.field(builder.use("attr"), "info")),
+                same(builder.field(builder.use("__encoded"), "info"), builder.field(builder.use("attribute"), "info")),
                 builder.string_constant("differs"),
             ),
         ),
@@ -418,4 +427,6 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
 
 
 # the instructions named in the log (the others print as `.`)
-_TRACED = [(name, op, shape) for name, op, shape in opcodes.OPCODES if shape not in (opcodes.NONE, opcodes.U8_LOCAL)]
+_TRACED = [
+    (name, opcode, shape) for name, opcode, shape in opcodes.OPCODES if shape not in (opcodes.NONE, opcodes.U8_LOCAL)
+]
