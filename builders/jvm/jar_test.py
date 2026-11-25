@@ -76,17 +76,19 @@ def module(builder):
     # the jar functions throw the codec's error: caught in the block, which panics with its text
     block = [
         builder.let("jar", builder.import_local("jar", jar.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
         builder.return_(
             builder.module_builder.try_catch_finally(
                 builder.sequence(*body),
                 (
                     "err",
-                    builder.field(builder.use("ibd"), "error", "type"),
+                    builder.field(builder.use("inarybay_dynamic"), "error", "type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("jar error: "),
-                            builder.call(builder.field(builder.use("ibd"), "error", "text"), builder.use("err")),
+                            builder.call(
+                                builder.field(builder.use("inarybay_dynamic"), "error", "text"), builder.use("err")
+                            ),
                         )
                     ),
                 ),

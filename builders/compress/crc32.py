@@ -11,7 +11,7 @@ QUAL = "crc32"
 
 
 def module(builder):
-    top = [builder.let("d", builder.define()), builder.option_type_let()]
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
     L = Library(builder, QUAL, "crc32")
     long_t, int_t = L.long_type(), L.int_type()
     ui = builder.module_builder.builtin("types", "uint")
@@ -79,6 +79,6 @@ def module(builder):
             ),
         ),
     )
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(builder.return_(builder.record(builder.entry("crc32", builder.use("crc32")))))
     return top

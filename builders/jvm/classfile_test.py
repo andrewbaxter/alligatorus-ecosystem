@@ -133,19 +133,25 @@ QUAL = "jvm_classfile_test"
 
 
 def module(builder):
-    cf = lambda *fs: builder.field(builder.use("cf"), *fs)  # noqa: E731
-    ibd = lambda *fs: builder.field(builder.use("ibd"), *fs)  # noqa: E731
-    log = lambda *parts: builder.call(
-        builder.module_builder.log(), builder.concatenate(*parts) if len(parts) > 1 else parts[0]
-    )  # noqa: E731
-    read = lambda prefix, bytes_: builder.call(cf("read_" + prefix), bytes_)  # noqa: E731
-    write = lambda prefix, v: builder.call(cf("write_" + prefix), v)  # noqa: E731
-    utf8 = lambda index: builder.call(cf("attr", "utf8_at"), builder.tuple(builder.use("pool"), index))  # noqa: E731
-    same = lambda a, b: builder.if_else(
-        builder.equal(hex_(builder, a), hex_(builder, b)),
-        builder.string_constant("same"),
-        builder.string_constant("differs"),
-    )  # noqa: E731
+    class_file_field = lambda *fs: builder.field(builder.use("class_file"), *fs)  # noqa: E731
+    inarybay_dynamic_field = lambda *fs: builder.field(builder.use("inarybay_dynamic"), *fs)  # noqa: E731
+
+    def log(*parts):
+        return builder.call(builder.module_builder.log(), builder.concatenate(*parts) if len(parts) > 1 else parts[0])
+
+    read = lambda prefix, bytes_: builder.call(class_file_field("read_" + prefix), bytes_)  # noqa: E731
+    write = lambda prefix, v: builder.call(class_file_field("write_" + prefix), v)  # noqa: E731
+
+    def utf8(index):
+        return builder.call(class_file_field("attr", "utf8_at"), builder.tuple(builder.use("pool"), index))
+
+    def same(left, right):
+        return builder.if_else(
+            builder.equal(hex_(builder, left), hex_(builder, right)),
+            builder.string_constant("same"),
+            builder.string_constant("differs"),
+        )
+
     # the checks run in a lowered block (code run on the dynamic target as the module compiles); a codec error is
     # caught there and panics with its text
     checks = [
@@ -161,21 +167,22 @@ def module(builder):
         check(builder, builder.use("r"), "javac"),
     ]
     for name in CLASSES:
-        checks.append(builder.sequence(*_class_checks(builder, name, cf, log, read, write, utf8, same)))
+        checks.append(builder.sequence(*_class_checks(builder, name, class_file_field, log, read, write, utf8, same)))
     body = [
-        builder.let("cf", builder.import_local("cf", classfile.FILE)),
-        builder.let("ibd", builder.import_local("ibd", inarybay_dynamic.FILE)),
+        builder.let("class_file", builder.import_local("class_file", classfile.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     hex_function(builder, body)
     body.append(
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (
-                "__err",
-                ibd("error", "type"),
+                "__error",
+                inarybay_dynamic_field("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("codec error: "), builder.call(ibd("error", "text"), builder.use("__error"))
+                        builder.string("codec error: "),
+                        builder.call(inarybay_dynamic_field("error", "text"), builder.use("__error")),
                     )
                 ),
             ),
@@ -186,7 +193,7 @@ def module(builder):
     return [builder.let("k", builder.lower(builder.sequence(*body)))]
 
 
-def _class_checks(builder, name, cf, log, read, write, utf8, same):
+def _class_checks(builder, name, class_file_field, log, read, write, utf8, same):
     """The statements reading, logging and writing back the class file `name`."""
     top = [log(builder.string("file " + name + ".class"))]
     top.append(builder.let("bytes", class_bytes(builder, builder.use("r"), name)))
@@ -214,7 +221,7 @@ def _class_checks(builder, name, cf, log, read, write, utf8, same):
         )
     )
     # the kinds of pool entries, counted
-    kinds = [name for name, _ in classfile.CP_TAGS]
+    kinds = [name for name, _ in classfile.CONSTANT_POOL_TAGS]
     for name in kinds:
         top.append(builder.let("n_" + name, builder.record(entry("v", builder.int_of(0)))))
     top.append(
@@ -245,7 +252,7 @@ def _class_checks(builder, name, cf, log, read, write, utf8, same):
             builder.foreach(
                 builder.field(builder.use("c"), kind),
                 "mem",
-                builder.sequence(*_member(builder, cf, log, read, write, utf8, same)),
+                builder.sequence(*_member(builder, class_file_field, log, read, write, utf8, same)),
             )
         )
     top.append(log(builder.string("class attributes")))
@@ -253,7 +260,7 @@ def _class_checks(builder, name, cf, log, read, write, utf8, same):
         builder.foreach(
             builder.field(builder.use("c"), "attributes"),
             "attr",
-            _attr(builder, cf, log, read, write, utf8, same, "  "),
+            _attribute(builder, class_file_field, log, read, write, utf8, same, "  "),
         )
     )
     top.append(log(builder.string("class bytes "), same(write("class", builder.use("c")), builder.use("bytes"))))
@@ -264,7 +271,7 @@ def _class_name(builder, pool, index):
     """The name index of the `Class` entry at `index`."""
     return builder.module_builder.match_of(
         builder.call(
-            builder.field(builder.use("cf"), "attr", "entry_at"),
+            builder.field(builder.use("class_file"), "attr", "entry_at"),
             builder.tuple(pool, builder.call_method(index, "wrap", builder.module_builder.types_int())),
         ),
         builder.string("__c"),
@@ -273,27 +280,31 @@ def _class_name(builder, pool, index):
     )
 
 
-def _member(builder, cf, log, read, write, utf8, same):
-    mem = builder.use("mem")
+def _member(builder, class_file_field, log, read, write, utf8, same):
+    member = builder.use("mem")
     return [
         log(
             builder.string("  "),
-            utf8(builder.field(mem, "name_index")),
+            utf8(builder.field(member, "name_index")),
             builder.string(" "),
-            utf8(builder.field(mem, "descriptor_index")),
+            utf8(builder.field(member, "descriptor_index")),
             builder.string(" flags "),
-            builder.to_string(builder.field(mem, "access_flags")),
+            builder.to_string(builder.field(member, "access_flags")),
         ),
         builder.foreach(
-            builder.field(mem, "attributes"), "attr", _attr(builder, cf, log, read, write, utf8, same, "    ")
+            builder.field(member, "attributes"),
+            "attr",
+            _attribute(builder, class_file_field, log, read, write, utf8, same, "    "),
         ),
     ]
 
 
-def _attr(builder, cf, log, read, write, utf8, same, indent, in_code=False):
+def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, in_code=False):
     """Logs the attribute `attr` by its decoded body: a Code body with its instructions (re-encoded and compared)
     and its own attributes, a StackMapTable with its frame count, the others with their counts or indexes."""
-    body = builder.call(cf("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attr")))
+    body = builder.call(
+        class_file_field("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attr"))
+    )
     key = "__b" + str(len(indent))
     v = lambda: builder.field(builder.use(key), "v")  # noqa: E731
     count = lambda field: builder.to_string(builder.field(v(), field, "len"))  # noqa: E731
@@ -338,7 +349,7 @@ def _attr(builder, cf, log, read, write, utf8, same, indent, in_code=False):
             builder.foreach(
                 builder.field(v(), "attributes"),
                 "attr",
-                _attr(builder, cf, log, read, write, utf8, same, indent + "  ", True),
+                _attribute(builder, class_file_field, log, read, write, utf8, same, indent + "  ", True),
             ),
         )
 
@@ -388,7 +399,10 @@ def _attr(builder, cf, log, read, write, utf8, same, indent, in_code=False):
         builder.let("__body", body),
         builder.module_builder.match_of(builder.use("__body"), builder.string(key), arms, None),
         builder.let(
-            "__back", builder.call(cf("attr", "attr_encode"), builder.tuple(builder.use("pool"), builder.use("__body")))
+            "__back",
+            builder.call(
+                class_file_field("attr", "attr_encode"), builder.tuple(builder.use("pool"), builder.use("__body"))
+            ),
         ),
         log(
             builder.string(indent + "  attr bytes "),
