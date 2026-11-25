@@ -21,8 +21,10 @@ Tasks: `task(co)` checks the coroutine `co` (a `coro_fn` result) can run detache
 value (else a compile error at the coroutine), that every declared parameter type passes values.atz's `detach` walk
 (nothing in the frame refers to a binding of the spawning function: no borrow, no lifetime level, no loan, since the
 task outlives it) and the `send` walk (the frame may run on another loop's thread: no raw pointer, no non-atomic
-shared value, no owned type not declared `send`), and yields its `spawn(ref loop, frame)`: a function taking a frame
-by value (`co.new(args)`, never resumed) and moving it into a heap task of that loop. `task_local(co)` asks `detach`
+shared value, no owned type not declared `send`), and yields its `spawn(ref loop, frame)`: a function taking the
+address of a frame never resumed (`llvm.addr_of` on `co.new(args)`, a `ptr(frame)`) and moving its bytes (`memcpy`)
+into a heap task of that loop (a frame is never a value: coro.py, the optimizer would unpack it leaf by leaf).
+`task_local(co)` asks `detach`
 alone: its spawn takes the calling thread's own loop (another's traps), so the frame may hold that loop's streams and
 events. Each loop resumes its ready tasks in FIFO order, each until it suspends or completes (its frame is then
 freed), and when none is ready runs one libuv loop iteration (`uv_run` once: it blocks for I/O, timers and signals,
@@ -32,7 +34,8 @@ have run) or when every loop has nothing ready, nothing pending in libuv and no 
 there are then destroyed (their frames' drop glue: what they hold is dropped, so streams close and pending operations
 are cancelled), and `run` returns once libuv is done with what they released. `run` may be called again.
 `spawn_join(co)` takes a coroutine returning a value (not throwing; its parameters checked as `task`'s, its result
-type passing `detach` and `send`) and yields `{spawn, channel}`: `spawn(ref loop, frame)` spawns it and yields the
+type passing `detach` and `send`) and yields `{spawn, channel}`: `spawn(ref loop, frame)` (the frame's address, as
+`task`'s) spawns it and yields the
 receiver of a channel of its result type (`channel`, the record `channel(T)` yields for it), which receives the result
 once the task completes, or closes without one when the task is destroyed first.
 `channel(T)` (a constant element type passing `detach` and `send`) yields `{sender, sender_ref, receiver,
@@ -51,7 +54,8 @@ opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EB
 descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: a loop's own would trap the
 group's drop). Mutable plain globals (`llvm.global_def`) are checked by nothing here: they are the unsafe boundary,
 like the sys layer. The executor's own owned values (`stream`, `file`, `op`, the pending values, `event`) are of one
-loop's thread: none is `send`; a `buf` (a byte vec) is, as every container of `send` elements. Every operation names its loop: the resource-free ones take `ref loop` first
+loop's thread: none is `send`; a `buf` (a byte vec) is, as every container of `send` elements. Every operation names its
+loop: the resource-free ones take `ref loop` first
 (`sleep`, `signal`, `signal_watch_new`, `tcp_new`, `pipe_new`, `file_new`, `stdout_write`, `fs_open`, `resolve`,
 `now`; the pending `event_wait` and `fs_realpath` too), the others work on a resource that remembers the loop it was
 made on (a stream's, a file's: `stream_loop(ref stream)` is a handle of it, `stream_now(ref stream)` its time).
@@ -65,7 +69,8 @@ operation's), and libuv's completion frees what was released. `timeout(op, ms)` 
 it the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same operation
 replaces the deadline. Operations that refer to nothing the caller holds are owned `op` values (awaited with
 `op_ready`/`op_take`):
-- `sleep(loop, ms)` (0), `signal(loop, signum)` (the signal, once delivered: one-shot, the default action is back afterwards);
+- `sleep(loop, ms)` (0), `signal(loop, signum)` (the signal, once delivered: one-shot, the default action is back
+afterwards);
 - `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(loop, signum)`, owned: the signal is
   caught while it lives, deliveries nobody waits for are counted);
 - `write(stream, buf, at, len)` (`len` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
@@ -78,7 +83,8 @@ replaces the deadline. Operations that refer to nothing the caller holds are own
   completes a pending write with `uv.e_canceled`; `stdout_write(loop, buf, at, len)` writes to fd 1 (copied; blocking
   writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
   see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
-- `fs_open(loop, path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes; the
+- `fs_open(loop, path, flags, mode)` (`path` a text: a borrowed byte vec, `buf_ref`, as every text an operation takes;
+the
   executor copies it NUL-terminated for libuv, and one holding a NUL byte is refused with `uv.e_inval`; awaited with
   `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `err` the status; a result not
   taken closes with the operation), `fs_fstat(file)` (the size of a
@@ -98,18 +104,24 @@ filled; a pending value converts to no type that does not hold its loans, so it 
 borrows (bind it where it is made): `read(stream, buf, at, len)` (into `buf` from `at`: the byte count, `uv.e_eof` at
 the end),
 `read_within(stream, buf, at, len, ms)` (with a deadline), `accept(listener, client)` (a connection of `listener`
-accepted into the fresh `client`: 0, or the error), `event_wait(loop, event)` (0, once the event is set; `uv.e_busy` while
+accepted into the fresh `client`: 0, or the error), `event_wait(loop, event)` (0, once the event is set; `uv.e_busy`
+while
 another wait on it is pending), `fs_read(file, buf, at, len, offset)` (the bytes read, 0 at the end),
 `fs_realpath(loop, path, buf)` (the canonical form of the text `path` (a NUL byte in it `uv.e_inval`) into `buf`, which
 must hold it with its NUL: its length, or the error),
 `tcp_connect(stream, addrs, i, ms)` (the fresh TCP `stream` connected to address `i` of `addrs`, an index past the
 list being a bug, within `ms` milliseconds: 0 once connected, or the error, `uv.e_connrefused` and `uv.e_timedout`
 among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new(loop)`; the request
-runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).
+runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).,
+`pipe_connect(stream, path)` (the fresh `pipe_new(loop)` stream connected to the Unix domain socket file at the text
+`path` (a NUL byte in it, an empty path or one too long for `sockaddr_un` `uv.e_inval`, never cut): 0 once connected,
+or the error, `uv.e_noent` and `uv.e_connrefused` among them; no deadline (a local connect completes or fails at once);
+a failed connect leaves the handle unusable, and the request runs on when released, as a TCP connect's).
 Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
 an operation-owned buffer and copies into `buf` on completion, so a cancelled one that the thread pool had started
 never writes into released memory. A range `at`/`len` past a buffer's end traps (a bug, not an outcome), as does a
-libuv status the executor cannot report (a handle that fails to initialize) and `run` called from a task or from a thread other than the group's.
+libuv status the executor cannot report (a handle that fails to initialize) and `run` called from a task or from a
+thread other than the group's.
 
 Sizes: every length, offset into a buffer, byte count and index (`at`, `len`, `buf_new`'s length, `addrs_len`,
 `tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64 (libuv's `int64_t`) and
@@ -133,7 +145,7 @@ task; the event goes with its last owner) is an auto-reset flag: `event_set(even
 the loop's time in milliseconds (for deadlines).
 """
 
-from ..llvm.kit import Kit
+from ..llvm.kit import Kit, co_record_t
 from ..eco_mb import p
 from ..core import values
 from ..memory import box, destructor
@@ -236,6 +248,12 @@ PENDING_FNS = [
         lambda k, v: k.lib(
             "core", "ex_op_arm", k.call("ex_connect_start", v("s"), k.call("ex_addr_at", v("a"), v("i"))), v("ms")
         ),
+    ),
+    (
+        "pipe_connect",
+        [("s", "stream"), ("path", "text")],
+        [("s", "s")],
+        lambda k, v: k.call("ex_pipe_connect_start", v("s"), v("path_in")),
     ),
 ]
 
@@ -1734,6 +1752,36 @@ def module(e):
         started(uv("uv_tcp_connect", op(v("o"), "req"), stream(v("s"), "handle"), v("addr"), k.fn_ptr("ex_on_write"))),
         k.ret(v("o")),
     )
+    # A Unix domain socket connect: the path (copied NUL-terminated: a NUL byte inside it is `uv.e_inval`, the
+    # operation completing at once; one too long for `sockaddr_un` libuv's `uv.e_inval`, never cut) is copied by
+    # libuv into the socket address before `uv_pipe_connect2` returns. Like a TCP connect it completes with a status
+    # (`ex_on_write`) and is never cancelled.
+    k.dep(
+        top,
+        "ex_pipe_connect_start",
+        ["s", "path"],
+        ["t_p_stream", "buf_ref"],
+        "t_p_op",
+        let("o", call("ex_op_new", lp(stream(v("s"), "loop")), uv("uv_req_size", kon("req_connect")))),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        let("pz", call("ex_text_z", v("path"))),
+        started(
+            e.if_else(
+                call("ex_text_whole", v("pz")),
+                uv(
+                    "uv_pipe_connect2",
+                    op(v("o"), "req"),
+                    stream(v("s"), "handle"),
+                    _buf_data(k, v("pz")),
+                    k.sub(_buf_n(k, v("pz")), e.n(1)),
+                    k.num(kon("pipe_no_truncate"), "t_u32"),
+                    k.fn_ptr("ex_on_write"),
+                ),
+                k.num(kon("e_inval"), "t_i32"),
+            )
+        ),
+        k.ret(v("o")),
+    )
     # The port of a TCP stream's own address (big endian in the sockaddr, at the same place for IPv4 and IPv6).
     k.dep(
         top,
@@ -1834,22 +1882,9 @@ def module(e):
     # --- task(co), task_local(co): the checked spawn of a coroutine ---
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
-    co_t = e.rec(
-        p("frame_t", e.mb.eval_type()),
-        p("init", e.mb.eval_value()),
-        p("resume", e.mb.eval_value()),
-        p("destroy", e.mb.eval_value()),
-        p("result", e.mb.eval_value()),
-        p("await", e.mb.eval_value()),
-        p("call", e.mb.eval_value()),
-        p("new", e.mb.eval_value()),
-        p("throws", e.mb.types_bool()),
-        p("returns", e.mb.types_bool()),
-        p("params", e.list_type(e.mb.eval_type())),
-        p("ret", e.mb.eval_type()),
-        p("loc", loc_t(e)),
-    )
-    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
+    co_t = co_record_t(e)
+    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one. The
+    # frame's bytes move from the caller's place into the task's block (never a frame value: the module's doc).
     k2 = Kit(e, depth=2)
     fr_ptr_t = k2.host("fr_ptr_t")
 
@@ -1874,7 +1909,7 @@ def module(e):
                     e.call(k2.lof("llvm", "trap"), e.tup()),
                 ),
             ),
-            k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+            k2.lib("c", "memcpy", v("p"), k2.cast_to(v("fr"), k2.lo("t_pv")), k2.sizeof(fr_ptr_t)),
             (
                 k2.lib(
                     "core",
@@ -1922,7 +1957,7 @@ def module(e):
         ]
 
     params = ["lr", "fr"]
-    param_types = [e.lower(e.v("loop_ref")), arg("frame_t")]
+    param_types = [e.lower(e.v("loop_ref")), e.call(lo_llvm("h_ptr"), arg("frame_t"))]
     for name, on in [("task", True), ("task_local", False)]:
         top.append(e.let(name + "_b", e.def_func(e.v("d"), name)))
         top.append(
@@ -2376,7 +2411,7 @@ def module(e):
                 e.call(k2.lof("llvm", "trap"), e.tup()),
             ),
         ),
-        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+        k2.lib("c", "memcpy", v("p"), k2.cast_to(v("fr"), k2.lo("t_pv")), k2.sizeof(fr_ptr_t)),
         k2.lib(
             "core",
             "ex_spawn_at",

@@ -12,6 +12,33 @@ from ..target_mb import conv, lib_func_dep
 from .extern import bind_types, llvm_top
 
 
+def _co_fields(e, fn_t):
+    """The coroutine record's fields, its functions typed `fn_t()` (a fresh type expression each)."""
+    return [
+        p("frame_t", e.mb.eval_type()),
+        *[p(n, fn_t()) for n in ["init", "resume", "destroy", "result", "await", "call", "new"]],
+        p("ty", e.mb.eval_type()),
+        p("throws", e.mb.types_bool()),
+        p("returns", e.mb.types_bool()),
+        p("params", e.list_type(e.mb.eval_type())),
+        p("ret", e.mb.eval_type()),
+        p("loc", tm.loc_t(e)),
+    ]
+
+
+def co_record_t(e):
+    """The host record type of a coroutine (`llvm.coro_fn`/`coro_dep` results, coro.py's `co_result_t` field for
+    field; its functions `eval_value`s): what host functions taking a coroutine declare (executor-uv's `task`,
+    good-ormning-pg-uv's `migration`)."""
+    return e.rec(*_co_fields(e, e.mb.eval_value))
+
+
+def co_record_const_t(e):
+    """The host type of a coroutine record a constant function yielded (lowered into its result: the functions are
+    `types.lower_empty`), as a host function's parameter."""
+    return e.rec(*_co_fields(e, e.mb.types_lower_empty))
+
+
 class Kit:
     """`depth`: how many stages below the module the staged code is (1: a body at module level; 2: a body staged in a
     host function's body, whose own locals are `host(name)`)."""
@@ -444,3 +471,11 @@ def library(e, x, type_exports, exports):
         e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()),
         e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports])),
     ]
+
+
+def eq_any(e, x, consts, or_):
+    """Whether `x` equals one of the expressions `consts` (at least one), the comparisons joined by `or_(a, b)`."""
+    cond = e.eq(x, consts[0])
+    for c in consts[1:]:
+        cond = or_(cond, e.eq(x, c))
+    return cond

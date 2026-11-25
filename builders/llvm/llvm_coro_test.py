@@ -9,13 +9,20 @@ with the body); a coroutine holding an owned value inside a `foreach` body destr
 drops); a throwing coroutine (`llvm.fn_throws`) whose exception leaves through `resume` after its bindings drop,
 caught by `main`, and awaited by another throwing coroutine whose exception the awaiter's `resume` raises in turn;
 a coroutine with an owned parameter destroyed before its first step (the parameter drops once) and run to
-completion; `new` frames moved while unstarted and awaited in place through `llvm.addr_of`; the exit status is the
-number of failed checks.
+completion; `new` frames (places in a binding) awaited in place through `llvm.addr_of` and `init`ed again; the exit
+status is the number of failed checks. The failing variants misuse a frame as a value, which its type refuses (a frame
+is a place, never a register): ERR_REBIND rebinds a frame binding (`let b = a`), ERR_PASS passes one by value to a
+declared function taking the frame type, ERR_TEMP uses a `new` temporary as a value (a part of a tuple literal); each
+must fail to compile.
 """
 
 from .. import target_mb as tm
 from .app import fails_check, frame_dep, func, llvm_setup
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, IR, root_mode_finish
+
+ERR_REBIND = "err_rebind"
+ERR_PASS = "err_pass"
+ERR_TEMP = "err_temp"
 
 
 def module(e, mode=APP):
@@ -282,8 +289,8 @@ def module(e, mode=APP):
         )
     )
     top.append(frame("awaiter"))
-    # inplace(n): count(n) as a frame value (`new`), moved once while unstarted, then awaited where it lives (the
-    # binding: in inplace's own frame, since its address escapes) twice over: count(n) + count(n + 1).
+    # inplace(n): count(n) made in a binding (`new`: a place, never a value), awaited where it lives (in inplace's own
+    # frame, since its address escapes), then `init`ed again there and awaited again: count(n) + count(n + 1).
     top.append(e.let("count_frame_p", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("count"), "frame_t"))))
 
     def addr(name):
@@ -295,10 +302,9 @@ def module(e, mode=APP):
             "n",
             "outer_fn_t",
             e.seq(
-                e.let("unstarted", e.call(lof("count", "new"), n)),
-                e.let("cf", e.v("unstarted")),
+                e.let("cf", e.call(lof("count", "new"), n)),
                 e.let("a", e.call(lof("count", "await"), addr("cf"))),
-                e.mb.set(e.v("cf"), e.call(lof("count", "new"), e.mb.operator_add(n, e.n(1)))),
+                e.call(lof("count", "init"), e.tup(addr("cf"), e.mb.operator_add(n, e.n(1)))),
                 e.let("b", e.call(lof("count", "await"), addr("cf"))),
                 e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
             ),
@@ -491,7 +497,7 @@ def module(e, mode=APP):
         drive("inplace", e.v("ipf"), "ipsteps"),
         check(e.eq(e.v("ipsteps"), e.n(7))),
         check(e.eq(e.call(lof("inplace", "result"), e.v("ipf")), e.n(9))),
-        # A frame value driven from main through its address.
+        # A frame made in a binding of main's, driven through its address.
         e.let("mf", e.call(lof("count", "new"), i32(5))),
         e.let("msteps", i32(0)),
         drive(
@@ -501,6 +507,34 @@ def module(e, mode=APP):
         ),
         check(e.eq(e.v("msteps"), e.n(5))),
     ]
+    if mode == ERR_REBIND:
+        inplace_checks.append(e.let("mf2", e.v("mf")))
+    if mode == ERR_PASS:
+        top.append(
+            e.let(
+                "take_frame_fn_t",
+                e.call(
+                    e.fld(e.v("llvm"), "fn"),
+                    e.rec(e.p("params", e.tup(e.fld(e.v("count"), "frame_t"))), e.p("ret", e.v("t_i32"))),
+                ),
+            )
+        )
+        top.append(
+            e.let(
+                "take_frame",
+                e.call(
+                    e.fld(e.v("llvm"), "func_declare"),
+                    e.rec(
+                        e.p("name", e.s("take_frame")),
+                        e.p("params", e.tup(e.s("fr"))),
+                        e.p("ty", e.v("take_frame_fn_t")),
+                    ),
+                ),
+            )
+        )
+        inplace_checks.append(check(e.eq(e.call(lo("take_frame"), e.v("mf")), e.n(0))))
+    if mode == ERR_TEMP:
+        inplace_checks.append(e.let("mt", e.tup(e.call(lof("count", "new"), i32(1)), i32(2))))
     body = e.seq(
         *base_checks, *loop_checks, *throw_checks, *await_checks, *param_checks, *inplace_checks, e.ret(e.v("fails"))
     )
@@ -518,5 +552,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(IR if mode == IR else APP, e, e.v("platform"), e.v("ll")))
     return top

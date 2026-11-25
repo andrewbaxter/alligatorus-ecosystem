@@ -17,14 +17,17 @@ pointer over a mutex of a record holding a raw pointer (`arc_raw`: the mutex is 
 over a channel sender (`arc_sender`: sendable, not shareable); `spawn_join` over a coroutine that throws
 (`join_throws`), over one returning nothing (`join_void`) and over one returning a record holding a raw pointer
 (`join_raw`: the result crosses to the receiver's thread); `task` handed one of the executor's own owned values, a
-stream (`task_stream`: of one loop's thread, declared `send` by nothing); a mutex guard held across an awaited sleep (`guard`:
+stream (`task_stream`: of one loop's thread, declared `send` by nothing); a mutex guard held across an awaited sleep
+(`guard`:
 refused at the suspension) and one that is a temporary of the suspending statement (`guard_temp`: a locked count
-and an awaited sleep as the arguments of one call); a static of a record holding a raw pointer (`static`: not shareable).
+and an awaited sleep as the arguments of one call); a static of a record holding a raw pointer (`static`: not
+shareable).
 """
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
 from ..root_mode import APP, platform_let, root_mode_finish
+from ..target_mb import conv
 from . import tasks
 
 LOOPS = 4
@@ -142,6 +145,7 @@ def module(e, mode=APP):
     top.append(e.let("sq_spawn", e.fld(e.v("sq"), "spawn")))
     top.append(e.let("sq_ch", e.fld(e.v("sq"), "channel")))
     top.append(e.let("sq_receiver", e.fld(e.v("sq_ch"), "receiver")))
+    top.append(e.let("square_frame_p", e.call(k.llvm("ptr"), e.fld(e.v("square"), "frame_t"))))
     # bumper(l, a, tx): BUMPS times, the shared counter and the static one each locked and raised; then the done signal
     bumper = e.seq(
         let("sh", e.call(k.lof("st", "at"), e.tup())),
@@ -195,7 +199,11 @@ def module(e, mode=APP):
     for i in range(LOOPS):
         l = v("l%d" % i)
         spawns.append(tasks.spawn(e, k, "worker", l, li(i), e.call(k.lof("ch", "sender_of"), v("rx")), i32(i)))
-        spawns.append(let("j%d" % i, k.call("sq_spawn", l, e.call(k.lof("square", "new"), e.tup(li(i), i32(i))))))
+        # (a spawn takes the frame's address: the frame is a place, `tasks.spawn`)
+        square = e.call(k.lof("square", "new"), e.tup(li(i), i32(i)))
+        spawns.append(
+            let("j%d" % i, k.call("sq_spawn", l, conv(e, k.lof("llvm", "addr_of"), square, k.lo("square_frame_p"))))
+        )
         spawns.append(
             tasks.spawn(
                 e,

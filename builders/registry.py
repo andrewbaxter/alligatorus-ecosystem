@@ -34,7 +34,7 @@ from .jiff import table as jiff_table
 from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
 from .model import iby_llvm_cases
-from .ormning import sqlite_db_spec
+from .ormning import pg_db_spec, sqlite_db_spec
 
 # How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
 # app, or log the rendered IR (the `-ir` modules, checked by tests/tools/ir-lines.sh).
@@ -131,6 +131,7 @@ SYS_IMPORTERS = (
     }
     | {
         ("llvm", "scratch"),
+        ("llvm", "coro_dyn"),
         ("llvm", "llvm_coro_test"),
         ("llvm", "llvm_coro_dep_test"),
         ("llvm", "llvm_exc_test"),
@@ -144,6 +145,7 @@ SYS_IMPORTERS = (
         ("uv", "executor_test"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
         ("uv", "executor_cancel_test"),
+        ("uv", "coro_dyn_test"),
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
@@ -161,7 +163,8 @@ SYS_IMPORTERS = (
         # the editor protocol's raw-buffer boundary (editor_mem.py: buffers the ide host fills across calls), declared
         # here as the one place the editors hand raw memory to a host; it imports no sys-only module
         ("editor", "editor_mem"),
-        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's `data_key`
+        # the editor's web hooks copy a host string's bytes into a byte vec's storage (`read_string`) through vec's
+        # `data_key`
         ("editor", "editor_ui"),
     }
 )
@@ -323,6 +326,7 @@ LIBS = {
         ("llvm-arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm-x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
         ("llvm-wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
+        ("coro-dyn-llvm.atz", "coro_dyn", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "libc": [("libc-core.atz", "libc_core", (), (ARCH_X86_64, ARCH_WASM32))],
     "numeric": [
@@ -439,13 +443,21 @@ JIFF_LLVM_TESTS = [
 
 # The modules of each triple, by project: (name, builder module, args), a production app's with `PRODUCTION` fourth.
 LINUX = {
-    "ormning": sqlite_db_spec.registry_entries(),
+    "ormning": [
+        *sqlite_db_spec.registry_entries(),
+        *pg_db_spec.registry_entries(),
+        ("good-ormning-pg-uv.atz", "pg_uv", ()),
+        ("good-ormning-pg-uv-test.atz", "pg_uv_test", ()),
+    ],
     "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "numeric": NUMERIC_TESTS,
     "llvm": [
         *LLVM_TESTS,
         ("struct-decl-err.atz", "struct_decl_test", ("err",)),
         ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
+        ("llvm-coro-test-err-rebind.atz", "llvm_coro_test", ("err_rebind",)),
+        ("llvm-coro-test-err-pass.atz", "llvm_coro_test", ("err_pass",)),
+        ("llvm-coro-test-err-temp.atz", "llvm_coro_test", ("err_temp",)),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
@@ -462,6 +474,8 @@ LINUX = {
         ("postgres-proto.atz", "proto", ()),
         ("postgres.atz", "client", ()),
         ("postgres-test.atz", "client_test", ()),
+        ("postgres-uv.atz", "client_uv", ()),
+        ("postgres-uv-test.atz", "client_uv_test", ()),
     ],
     "http": [
         ("http-proto.atz", "proto", ()),
@@ -502,6 +516,8 @@ LINUX = {
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
+        ("coro-dyn-uv-test.atz", "coro_dyn_test", ()),
+        ("coro-dyn-uv-test-err-borrow.atz", "coro_dyn_test", ("err_borrow",)),
         ("executor-uv-threads-test.atz", "executor_threads_test", ()),
         ("executor-uv-threads-test-err-raw.atz", "executor_threads_test", ("err_raw",)),
         ("executor-uv-threads-test-err-shared.atz", "executor_threads_test", ("err_shared",)),
