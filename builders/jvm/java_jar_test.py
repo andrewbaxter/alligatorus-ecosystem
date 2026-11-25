@@ -19,7 +19,7 @@ fixture imported as two jar values, both reached, so the app has every path twic
 
 import pathlib
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..compress.test_util import hex_bytes
 from ..source_builder import entry
 from . import java
@@ -252,7 +252,13 @@ def module(builder, kind):
             println(builder.call_method(b, "add", i(3))),
         ]
     top.append(
-        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body))))
+        target_builder.module_must(
+            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body)))
+        )
     )
-    top.append(builder.return_(tm.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))))
+    top.append(
+        builder.return_(
+            target_builder.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))
+        )
+    )
     return top

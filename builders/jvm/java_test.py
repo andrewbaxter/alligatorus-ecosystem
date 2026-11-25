@@ -7,7 +7,7 @@ as `==`, a field assigned and re-read), a declared exception thrown with a paylo
 a tagged union matched through its variants, an implementation method over `inner` and a parameter; each result
 printed through `System.out`; the module's app is the jar (tests/jvm/java_test.att runs it)."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..source_builder import entry
 from . import java
 
@@ -421,7 +421,13 @@ def module(builder):
         println(builder.call_method(builder.use("cnt"), "add", i(5))),
     ]
     top.append(
-        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body))))
+        target_builder.module_must(
+            builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body)))
+        )
     )
-    top.append(builder.return_(tm.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))))
+    top.append(
+        builder.return_(
+            target_builder.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))
+        )
+    )
     return top
