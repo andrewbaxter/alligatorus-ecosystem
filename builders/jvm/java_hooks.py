@@ -47,7 +47,7 @@ from .java_core import (
     width_of,
     current_module,
 )
-from .java_decls import exception_transfer
+from .java_declarations import exception_transfer
 from .java_types import java_bool_type
 
 

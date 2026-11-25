@@ -1,22 +1,22 @@
-"""java.atz: the java target: an output target compiling to JVM class files through jvm_asm.atz, packed as an
-executable jar (jvm_jar.atz). Structured as js_es2020.atz: every value has one JVM type, declarations are the
-target's own classes, function dependencies are static methods in classes of their own, and the application
-gathers the classes it reaches (docs/java-target.md).
+"""java.atz: the java target: an output target compiling to JVM class files through jvm_asm.atz, packed as an executable
+jar (jvm_jar.atz). Structured as js_es2020.atz: every value has one JVM type, declarations are the target's own classes,
+function dependencies are static methods in classes of their own, and the application gathers the classes it reaches
+(docs/java-target.md).
 
 Types: `byte`, `short`, `char`, `int`, `long`, `float`, `double`, `bool`, `string`, `unit`, `void` (java_types.py),
-`fn{params, ret}` / `fn_throws{params, ret, throws}` (method handles), `array{elem}`. Declarations (java_decls.py):
-`record{fields}`, `record_declare{name}` / `record_impl{rec, fields}` (a final class with a named public field per key,
-a canonical constructor, `equals`/`hashCode`/`toString` through `ObjectMethods`), `exception_declare{name}` /
-`exception_impl{exc, fields}` (the same extending `java/lang/Exception`), `tagged_declare{name}` / `tagged_impl{ty,
-variants}` and `variant{ty, key}` (an abstract class with a final subclass per variant holding `value`: unions and
-options), `object{name}` / `members{object, methods, fields}` (an interface) and `method_ref{object, name}`, `impl{name,
-object, inner, methods}` / `impl_new{ty}` (an implementation class over an `inner` field, each method an instance
-method), `host_class{name}` / `host_interface{name}` (JDK types whose `members` declares methods and instance fields)
-and `host_new{cls, params}` (a JDK constructor), `static_fn{owner, name, ty}` (a static method of a class),
-`static_iface_fn{owner, name, ty}` (a static method declared on an interface: its `invokestatic` and method handle hold
-an `InterfaceMethodref`) and `static_field{owner, name, ty}` (JDK statics), `func_declare{name, params, ty}` /
-`func_impl{dep, body}` (a function dependency, a static method packed into a holder class), `array_new`, `null_of`,
-`is`, `cast`, `throw` and `panic`.
+`fn{parameters, ret}` / `fn_throws{parameters, ret, throws}` (method handles), `array{element}`. Declarations
+(java_declarations.py): `record{fields}`, `record_declare{name}` / `record_implementation{rec, fields}` (a final class
+with a named public field per key, a canonical constructor, `equals`/`hashCode`/`toString` through `ObjectMethods`),
+`exception_declare{name}` / `exception_implementation{exc, fields}` (the same extending `java/lang/Exception`),
+`tagged_declare{name}` / `tagged_impl{ty, variants}` and `variant{ty, key}` (an abstract class with a final subclass per
+variant holding `value`: unions and options), `object{name}` / `members{object, methods, fields}` (an interface) and
+`method_reference{object, name}`, `impl{name, object, inner, methods}` / `impl_new{ty}` (an implementation class over an
+`inner` field, each method an instance method), `host_class{name}` / `host_interface{name}` (JDK types whose `members`
+declares methods and instance fields) and `host_new{cls, params}` (a JDK constructor), `static_fn{owner, name, ty}` (a
+static method of a class), `static_iface_fn{owner, name, ty}` (a static method declared on an interface: its
+`invokestatic` and method handle hold an `InterfaceMethodref`) and `static_field{owner, name, ty}` (JDK statics),
+`func_declare{name, params, ty}` / `func_impl{dep, body}` (a function dependency, a static method packed into a holder
+class), `array_new`, `null_of`, `is`, `cast`, `throw` and `panic`.
 
 `java.new(())` -> a module `m`: `m.run(staged)` compiles the body as the application's `main`; `m.app(())` gathers the
 units the body reaches (transitively through the dependencies and declared types it uses), packs the function methods
@@ -99,7 +99,7 @@ from .java_core import (
     java_method_record,
     width_of,
 )
-from .java_decls import define_declarations, record_unit, tagged_unit, variant_units
+from .java_declarations import define_declarations, record_unit, tagged_unit, variant_units
 from .java_hooks import target_implementation
 from .java_jar import JAR_KINDS, fat_jar_statements, jar_functions, jar_objects, jar_record_type, define_jar
 from .java_types import NUMERIC, java_array_type, java_string_type, define_types

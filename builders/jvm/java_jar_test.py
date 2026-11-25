@@ -13,9 +13,9 @@ java_jar_app_test.atz (`app`): one line printed, the app built for tests/jvm/jav
 the fat jar (the fixture's resources, no directories, one manifest) and runs it. java_jar_fail_overload.atz
 (`overload`): a plain-name lookup of an overloaded method, a compile error (tests/jvm/java_jar_fail_overload.att).
 java_jar_fail_protected.atz (`protected`): a protected method of the fixture reached by its qualified key, a compile
-error: only public members are imported (tests/jvm/java_jar_fail_protected.att). java_jar_fail_dup.atz (`dup`): the
-fixture imported as two jar values, both reached, so the app has every path twice: a compile error
-(tests/jvm/java_jar_fail_dup.att)."""
+error: only public members are imported (tests/jvm/java_jar_fail_protected.att). java_jar_fail_duplicate.atz
+(`duplicate`): the fixture imported as two jar values, both reached, so the app has every path twice: a compile error
+(tests/jvm/java_jar_fail_duplicate.att)."""
 
 import pathlib
 
@@ -29,7 +29,7 @@ RUN = "run"
 APP = "app"
 OVERLOAD = "overload"
 PROTECTED = "protected"
-DUPLICATE = "dup"
+DUPLICATE = "duplicate"
 COORDINATES = [entry("group", "org.example.lib"), entry("artifact", "thing"), entry("version", "1.2.3")]
 DIGEST = "00112233445566778899aabbccddeeffAABBCCDDEEFF00112233445566778899"
 MAVEN_URL = "https://repo1.maven.org/maven2/org/example/lib/thing/1.2.3/thing-1.2.3.jar"

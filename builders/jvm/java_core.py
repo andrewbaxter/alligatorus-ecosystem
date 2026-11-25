@@ -1,5 +1,5 @@
 """java.atz, part one: the representation the java target compiles to, shared by its types (java_types.py), its
-declarations (java_decls.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
+declarations (java_declarations.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
 
 Code is a list of symbolic JVM instructions (`vinsn`: opcodes with their operands, labels as ints, members by
 name and descriptor, function symbols by name), replayed into a jvm_asm.atz method builder when the application
@@ -785,7 +785,7 @@ def objects(builder, library, shorthands, statements):
         statements.append(
             builder.implement_interface(builder.use(marker_object), object_type(builder, marker_object + "_m"))
         )
-    # the type objects (implemented by java_types.py and java_decls.py) and their identity markers
+    # the type objects (implemented by java_types.py and java_declarations.py) and their identity markers
     for object_name, descriptor in [
         ("vt_int", "java int type"),
         ("vt_long", "java long type"),

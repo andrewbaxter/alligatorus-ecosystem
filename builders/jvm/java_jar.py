@@ -78,7 +78,7 @@ from .java_core import (
     staged_constant,
     unit_of,
 )
-from .java_decls import member_type, members_type, named_hint
+from .java_declarations import member_type, members_type, named_hint
 from .java_types import java_array_type, java_string_type
 
 PUBLIC = ACCESS["public"]

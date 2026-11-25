@@ -196,7 +196,7 @@ FREE = {
         ("java_jar_app_test.atz", "java_jar_test", ("app",)),
         ("java_jar_fail_overload.atz", "java_jar_test", ("overload",)),
         ("java_jar_fail_protected.atz", "java_jar_test", ("protected",)),
-        ("java_jar_fail_dup.atz", "java_jar_test", ("dup",)),
+        ("java_jar_fail_duplicate.atz", "java_jar_test", ("duplicate",)),
     ],
     "ormning": [
         ("good_ormning_sqlite.atz", "sqlite", ()),
