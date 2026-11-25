@@ -39,7 +39,7 @@ class Awaiting:
         kit = self.kit
         return kit.if_(
             self.builder.not_(condition),
-            kit.library_call("c", "printf", kit.c_string("string_fail"), kit.number(next(self.checks), "type_i32")),
+            kit.library_call("libc", "printf", kit.c_string("string_fail"), kit.number(next(self.checks), "type_i32")),
             kit.set(
                 kit.at(kit.global_pointer("fails")),
                 kit.add(kit.at(kit.global_pointer("fails")), self.builder.number(1)),

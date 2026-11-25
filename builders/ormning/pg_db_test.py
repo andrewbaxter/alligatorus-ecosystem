@@ -2,37 +2,37 @@
 database, an llvm app over executor_uv.atz, postgres_uv.atz and good_ormning_pg_uv.atz
 (tests/ormning/good_ormning_pg_db_<case>.att runs it over tests/postgres/postgres_test.sh's temporary cluster).
 
-One stage up (`mk`) good_ormning_pg.atz builds the case's versions in order and, after each, the queries of that
+One stage up (`built`) good_ormning_pg.atz builds the case's versions in order and, after each, the queries of that
 version (the steps' and the migration callbacks') and the migration: constants at the top level.
 good_ormning_pg_uv.atz's `queries` makes the coroutines over them, each query with the macro's parameter order as its
 argument order (as the crate's macro passes it). Per checked query (an expectation reading outputs: `eq`, `unordered`,
 `partial`) the top level asserts, as the app compiles, that the built query types every compared output as the spec's
-`types` entry says (the Rust test's asserted type, pg_db_spec.py): host code matches the constant `mk.q_<query>` and
-compares each compared output's built `type` record with the spec's: the codec base of its prim (pg_uv.PRIM_BASES, so
-`auto` and `i64`, or `any_time` and `utctime_s`, are one), its custom type (a `ct:<id>` expects the custom's rust
-name `integration_tests::<id>`, a prim expects none), its `opt` and its `arr`; a mismatch is the app's compile error
-`<case>: step <N> output <name>: built type <prim>[ custom <name>][ opt][ arr], expected <the same of the spec's>`
-(`module_fail`), so a build typing an output otherwise than the test asserts (an `i32` count, a plain `sum`) fails to
-compile instead of passing on the value alone. The spec's type is also what the checks are generated from (an optional
-output is matched as the option, a time one compared by its milliseconds): the build is checked against the spec, never
-consulted for the checks' shape. A case
-with migration callbacks has the app's callback coroutine `cb(v, conn)` (`(version, pg.conn_mut) -> void throws
-rt.error`, `version` the migration's enumeration from `versions`): a `match` on the version with an arm per version of
-the case, awaiting that version's callback queries on `conn` in order (the spec's callback steps are parameterless
-queries expected to succeed, so a failing one throws out of the migration), given to `migration` as
-`callback_t.some(cb)`; a case without has `callback_t.none(())`.
+`types` entry says (the Rust test's asserted type, pg_db_spec.py): host code matches the constant `built.query_<query>`
+and compares each compared output's built `type` record with the spec's: the codec base of its primitive
+(pg_uv.PRIMITIVE_BASES, so `auto` and `i64`, or `any_time` and `utctime_s`, are one), its custom type (a `ct:<id>`
+expects the custom's rust name `integration_tests::<id>`, a primitive expects none), its `opt` and its `arr`; a mismatch
+is the app's compile error `<case>: step <N> output <name>: built type <primitive>[ custom <name>][ opt][ arr], expected
+<the same of the spec's>` (`module_fail`), so a build typing an output otherwise than the test asserts (an `i32` count,
+a plain `sum`) fails to compile instead of passing on the value alone. The spec's type is also what the checks are
+generated from (an optional output is matched as the option, a time one compared by its milliseconds): the build is
+checked against the spec, never consulted for the checks' shape. A case
+with migration callbacks has the app's callback coroutine `callback(version, connection)` (`(version_type,
+postgres.connection_mut) -> void throws dynamic.error`, `version_type` the migration's enumeration from `versions`): a
+`match` on the version with an arm per version of the case, awaiting that version's callback queries on `connection` in
+order (the spec's callback steps are parameterless queries expected to succeed, so a failing one throws out of the
+migration), given to `migration` as `callback_type.some(callback)`; a case without has `callback_type.none(())`.
 
-The steps run in the coroutine `steps(conn)`, whose body is the staged block of the steps' statements (the builder
+The steps run in the coroutine `steps(connection)`, whose body is the staged block of the steps' statements (the builder
 composes them; a `let` stays visible to the later ones). Parameters are made from the spec's values by their types
 (text and bytes as owned byte vecs, borrowed by the call; a time (utctime_s, utctime_ms, any_time: the spec's
 milliseconds since the epoch) the jiff `timestamp` of jiff_llvm.atz's `timestamp_from_millisecond`, its result union
 matched around the statements using it, the `err` arm (milliseconds outside jiff's range) failing the case and skipping
 them; `opt` an option, `arr` a vec); results are compared by the expected value's kind and the spec's output type
 (integers and floats as untyped literals, booleans as `i1`, text and bytes byte by byte, a time by
-`timestamp_as_millisecond` against the milliseconds; `("after", ms)` a greater time); a `maybe_one` row's checks are one
-statement matching the option once (a match consumes it), its `none` arm the failed check of the row. A failed check
-prints `fail <case>: <what>` and counts; a step expected to fail runs in its own catch (`fail <case>: step N
-succeeded`); any other runtime error ends the case with `fail <case>: threw <kind>` (the runtime error's kind,
+`timestamp_as_millisecond` against the milliseconds; `("after", milliseconds)` a greater time); a `maybe_one` row's
+checks are one statement matching the option once (a match consumes it), its `none` arm the failed check of the row. A
+failed check prints `fail <case>: <what>` and counts; a step expected to fail runs in its own catch (`fail <case>: step
+N succeeded`); any other dynamic error ends the case with `fail <case>: threw <kind>` (the dynamic error's kind,
 pg_uv.ERROR_KINDS; sqlite_db_test.py's `threw`), a failed connection `fail <case>: connect`. The exit status is the
 number of failures."""
 
@@ -47,21 +47,21 @@ from . import pg, pg_uv, test_common
 from . import pg_db_spec as spec
 from .pg_test import Case
 
-# the parameter prims -> their llvm value type binding (text and bytes: the client's owned byte vec `buf`)
+# the parameter primitives -> their llvm value type binding (text and bytes: the client's owned byte vec `buffer`)
 PRIMITIVE_TYPES = {
-    "i16": "t_i16",
-    "i32": "t_i32",
-    "i64": "t_i64",
-    "auto": "t_i64",
-    "u32": "t_u32",
-    "f32": "t_f32",
-    "f64": "t_f64",
-    "bool": "t_i1",
+    "i16": "type_i16",
+    "i32": "type_i32",
+    "i64": "type_i64",
+    "auto": "type_i64",
+    "u32": "type_u32",
+    "f32": "type_f32",
+    "f64": "type_f64",
+    "bool": "type_i1",
 }
 TEXT_PRIMITIVES = ("str", "bytes")
-# the time prims: jiff timestamps, the spec's values milliseconds since the epoch
+# the time primitives: jiff timestamps, the spec's values milliseconds since the epoch
 TIME_PRIMITIVES = ("utctime_s", "utctime_ms", "any_time")
-# the spec's prim names that differ from good_ormning_pg.atz's `type_prim` variants
+# the spec's primitive names that differ from good_ormning_pg.atz's `type_prim` variants
 GOOD_ORMNING_PRIMITIVES = {"str": "string"}
 # the expectations reading the result's outputs (their compared outputs' types are asserted)
 CHECKED = ("eq", "unordered", "partial")
@@ -75,15 +75,15 @@ class CaseDb(Case):
 
 
 def _primitive(type_):
-    """The base prim of the spec type `t` (a custom type's base)."""
+    """The base primitive of the spec type `type_` (a custom type's base)."""
     return dict(spec.CUSTOMS)[type_[0][3:]] if type_[0].startswith("ct:") else type_[0]
 
 
 def _element_key(primitive):
-    """The option/vec element binding suffix of a prim's values (`o_<key>`, `v_<key>`)."""
+    """The option/vec element binding suffix of a primitive's values (`option_<key>`, `vec_<key>`)."""
     if primitive in TIME_PRIMITIVES:
         raise ValueError("no case has an optional or array time parameter")
-    return "buf" if primitive in TEXT_PRIMITIVES else PRIMITIVE_TYPES[primitive][2:]
+    return "buffer" if primitive in TEXT_PRIMITIVES else PRIMITIVE_TYPES[primitive].removeprefix("type_")
 
 
 def _returns(query):
@@ -92,7 +92,7 @@ def _returns(query):
 
 
 def _output_names(outputs):
-    """The names of the spec outputs `outs` (`named`, or the aliased field of an `expr`)."""
+    """The names of the spec outputs `outputs` (`named`, or the aliased field of an `expr`)."""
     return [output[1] if output[0] == "named" else output[1][2] for output in outputs]
 
 
@@ -118,8 +118,8 @@ def _types(query, expect):
 
 
 def _spec_primitive(type_):
-    """The good-ormning prim (pg_uv.PRIM_BASES' key) of the spec type `t`, and the custom type's rust name (None for
-    a prim)."""
+    """The good-ormning primitive (pg_uv.PRIMITIVE_BASES' key) of the spec type `type_`, and the custom type's rust name
+    (None for a primitive)."""
     if type_[0].startswith("ct:"):
         custom_id = type_[0][3:]
         base = dict(spec.CUSTOMS)[custom_id]
@@ -128,7 +128,7 @@ def _spec_primitive(type_):
 
 
 def _type_description(type_):
-    """The spec type `t` as the type check's message states one: `<prim>[ custom <rust name>][ opt][ arr]`."""
+    """The spec type `type_` as the type check's message states one: `<primitive>[ custom <rust name>][ opt][ arr]`."""
     primitive, custom = _spec_primitive(type_)
     return (
         primitive + ("" if custom is None else " custom " + custom) + "".join(" " + modifier for modifier in type_[1:])
@@ -136,15 +136,15 @@ def _type_description(type_):
 
 
 def jiff_call(builder, name, argument):
-    """The jiff_llvm.atz function `name` (the app's `jiff` import) called on `arg`."""
+    """The jiff_llvm.atz function `name` (the app's `jiff` import) called on `argument`."""
     return builder.call(builder.lower(builder.field(builder.use("jiff"), name)), argument)
 
 
 def with_timestamp(builder, kit, milliseconds, binding, body, failed):
-    """Statement: `body` (a staged statement) with `bind` bound to the jiff `timestamp` of the milliseconds since the
-    epoch `ms` (`timestamp_from_millisecond`, its result union matched: `body` is the `ok` arm); the `err` arm (`ms`
-    outside jiff's range) runs the statement `failed` instead. (A valueless `return` is no control end in a valued
-    match, so the conversion encloses its use rather than yielding the timestamp.)"""
+    """Statement: `body` (a staged statement) with `binding` bound to the jiff `timestamp` of the milliseconds since the
+    epoch `milliseconds` (`timestamp_from_millisecond`, its result union matched: `body` is the `ok` arm); the `err` arm
+    (`milliseconds` outside jiff's range) runs the statement `failed` instead. (A valueless `return` is no control end
+    in a valued match, so the conversion encloses its use rather than yielding the timestamp.)"""
     made = jiff_call(builder, "timestamp_from_millisecond", kit.number(milliseconds, "type_i64"))
     return builder.match_of(
         made,
@@ -156,17 +156,17 @@ def with_timestamp(builder, kit, milliseconds, binding, body, failed):
 
 
 def milliseconds_of(builder, timestamp):
-    """The milliseconds since the epoch of the jiff `timestamp` `x`."""
+    """The milliseconds since the epoch of the jiff `timestamp` `timestamp`."""
     return jiff_call(builder, "timestamp_as_millisecond", timestamp)
 
 
 def _queries(case):
-    """The case's queries: [(name, version, query, step index or None)]: the query steps' `s<i>`, the migration
-    callbacks' `c<version>_<j>`."""
+    """The case's queries: [(name, version, query, step index or None)]: the query steps' `step_<i>`, the migration
+    callbacks' `callback_<version>_<j>`."""
     out = []
     for step_index, step in enumerate(case["steps"]):
         if step[0] == "query":
-            out.append(("s" + str(step_index), step[1], step[2], step_index))
+            out.append(("step_" + str(step_index), step[1], step[2], step_index))
         elif step[0] == "migrate":
             for number, steps in sorted(step[1].items()):
                 for j, callback_step in enumerate(steps):
@@ -177,29 +177,30 @@ def _queries(case):
                         or callback_step[4] != ("ok",)
                     ):
                         raise ValueError("a callback step that is not a parameterless query expected to succeed")
-                    out.append(("c" + str(number) + "_" + str(j), number, callback_step[2], None))
+                    out.append(("callback_" + str(number) + "_" + str(j), number, callback_step[2], None))
     return out
 
 
 def build_block(builder, renderer, versions, queries):
-    """The block (one stage up) making `{q_<query>: query_res, ..., mig: migration_res}` (the build results) with the
-    case renderer `c`: the `versions` (number, ops pairs) built in order and, after each, the `queries` (name, version
-    number, query triples) of that version; `mig` the migration of all the versions."""
+    """The block (one stage up) making `{query_<query>: query_res, ..., migration: migration_res}` (the build results)
+    with the case renderer `renderer`: the `versions` (number, ops pairs) built in order and, after each, the `queries`
+    (name, version number, query triples) of that version; `migration` the migration of all the versions."""
     use = builder.use
-    block = [builder.let("S", builder.import_local("S", pg.FILE))]
+    block = [builder.let("library", builder.import_local("library", pg.FILE))]
     block.append(
         builder.let(
-            "vs",
+            "versions",
             builder.list_new(builder.tuple(builder.module_builder.types_long(), renderer.library("version", "type"))),
         )
     )
     for number, ops in versions:
-        block += renderer.version(ops, "v")
+        block += renderer.version(ops, "version")
         block.append(
             builder.push(
-                use("vs"),
+                use("versions"),
                 builder.tuple(
-                    builder.module_builder.as_(builder.number(number), builder.module_builder.types_long()), use("v")
+                    builder.module_builder.as_(builder.number(number), builder.module_builder.types_long()),
+                    use("version"),
                 ),
             )
         )
@@ -207,38 +208,43 @@ def build_block(builder, renderer, versions, queries):
             if query_version == number:
                 block.append(
                     builder.let(
-                        "q_" + name,
-                        builder.call(renderer.library("build_query"), builder.tuple(use("v"), renderer.query(query))),
+                        "query_" + name,
+                        builder.call(
+                            renderer.library("build_query"), builder.tuple(use("version"), renderer.query(query))
+                        ),
                     )
                 )
-    block.append(builder.let("mig", builder.call(renderer.library("migrate"), use("vs"))))
+    block.append(builder.let("migration", builder.call(renderer.library("migrate"), use("versions"))))
     block.append(
         builder.return_(
-            builder.record(*[entry("q_" + name, use("q_" + name)) for name, _, _ in queries], entry("mig", use("mig")))
+            builder.record(
+                *[entry("query_" + name, use("query_" + name)) for name, _, _ in queries],
+                entry("migration", use("migration"))
+            )
         )
     )
     return builder.sequence(*block)
 
 
 def _type_checks(builder, case, step_index, name, output_names, types):
-    """Top-level statements asserting, as the app compiles, that the built query `mk.q_<name>` (step `si`) types the
-    compared outputs `types` ({output index: spec type}) as the spec says (the docstring's check: codec base, custom
-    type, `opt`, `arr`); `outs` the output names. The constant is matched as the host value it is; a failed build has
-    no outputs (`queries` reports it)."""
+    """Top-level statements asserting, as the app compiles, that the built query `built.query_<name>` (step
+    `step_index`) types the compared outputs `types` ({output index: spec type}) as the spec says (the docstring's
+    check: codec base, custom type, `opt`, `arr`); `output_names` the output names. The constant is matched as the host
+    value it is; a failed build has no outputs (`queries` reports it)."""
     use = builder.use
     loc = builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))
     checks = []
     for j, type_ in sorted(types.items()):
         primitive, custom = _spec_primitive(type_)
         built_type = builder.field(
-            builder.call_method(builder.field(use("r"), "returns"), "get", builder.int_of(j)), "type"
+            builder.call_method(builder.field(use("built_query"), "returns"), "get", builder.int_of(j)), "type"
         )
         built_prim = builder.field(built_type, "type", "type")
         built_custom = builder.field(built_type, "type", "custom")
         has_custom = builder.field(built_custom, "is_some")
         base = builder.match_of(
             built_prim,
-            "__pp",
+            "__primitive",
             None,
             *[
                 (primitive_name, builder.string_constant(codec_base))
@@ -265,7 +271,7 @@ def _type_checks(builder, case, step_index, name, output_names, types):
         built = builder.concatenate(
             builder.match_of(
                 built_prim,
-                "__pp",
+                "__primitive",
                 None,
                 *[(primitive_name, builder.string_constant(primitive_name)) for primitive_name in pg_uv.PRIMITIVE_BASES]
             ),
@@ -288,8 +294,8 @@ def _type_checks(builder, case, step_index, name, output_names, types):
         checks.append(builder.if_only(builder.not_(fits), target_builder.module_fail(builder, loc, message)))
     return [
         builder.match_of(
-            builder.field(use("mk"), "q_" + name),
-            "r",
+            builder.field(use("built"), "query_" + name),
+            "built_query",
             None,
             ("ok", builder.sequence(*checks)),
             ("err", builder.sequence()),
@@ -298,7 +304,7 @@ def _type_checks(builder, case, step_index, name, output_names, types):
 
 
 class _Steps:
-    """The staged statements of the steps' body (`stmts`, in order) and the constant texts they use."""
+    """The staged statements of the steps' body (`statements`, in order) and the constant texts they use."""
 
     def __init__(self, builder, kit, io, top, case):
         self.builder = builder
@@ -308,7 +314,7 @@ class _Steps:
         self.case = case
         self.statements = []
         self.texts = {}
-        # the list `st` appends to
+        # the list `append` appends to
         self.into = self.statements
 
     def nested(self, make):
@@ -324,7 +330,7 @@ class _Steps:
         value = value.decode("ascii") if isinstance(value, bytes) else value
         value.encode("ascii")
         if value not in self.texts:
-            self.texts[value] = "l_" + str(len(self.texts))
+            self.texts[value] = "literal_" + str(len(self.texts))
             self.kit.text(self.top, self.texts[value], value)
         return self.texts[value]
 
@@ -338,35 +344,38 @@ class _Steps:
         message = self.text("fail " + self.case + ": " + what)
         fails = kit.at(kit.global_pointer("fails"))
         return self.builder.sequence(
-            kit.library_call("c", "puts", kit.c_string(message)), kit.set(fails, kit.add(fails, self.builder.number(1)))
+            kit.library_call("libc", "puts", kit.c_string(message)),
+            kit.set(fails, kit.add(fails, self.builder.number(1))),
         )
 
     def check(self, condition, what):
         return self.kit.if_(self.builder.not_(condition), self.failed(what))
 
     def threw(self, error):
-        """Prints `fail <case>: threw <kind>` for the runtime error `err` (`rt.error`) and counts it."""
+        """Prints `fail <case>: threw <kind>` for the dynamic error `error` (`dynamic.error`) and counts it."""
         arms = [
             (kind, self.builder.sequence(self.failed("threw " + kind), self.builder.sequence()))
             for kind in pg_uv.ERROR_KINDS
         ]
-        return self.builder.match_of(error, "__k", None, *arms)
+        return self.builder.match_of(error, "__kind", None, *arms)
 
     def boolean(self, value):
         return self.builder.module_builder.as_(self.builder.boolean(value), self.kit.lower_use("type_i1"))
 
     def is_some(self, option, condition=None):
-        """Whether the option `x` holds a value (`__p`, with `cond(__p)` when given)."""
+        """Whether the option `option` holds a value (`__present`, with `condition(__present)` when given)."""
         builder = self.builder
-        some = self.boolean(True) if condition is None else condition(builder.use("__p"))
-        return builder.match_of(option, "__p", None, ("some", some), ("none", self.boolean(False)))
+        some = self.boolean(True) if condition is None else condition(builder.use("__present"))
+        return builder.match_of(option, "__present", None, ("some", some), ("none", self.boolean(False)))
 
     def is_none(self, option):
-        return self.builder.match_of(option, "__p", None, ("some", self.boolean(False)), ("none", self.boolean(True)))
+        return self.builder.match_of(
+            option, "__present", None, ("some", self.boolean(False)), ("none", self.boolean(True))
+        )
 
     def same(self, value, want, type_):
-        """Whether the output value `x` of the spec type `t` is the spec value `want` (not None), or for `("after",
-        ms)` a later time (a time is compared by its milliseconds)."""
+        """Whether the output value `value` of the spec type `type_` is the spec value `want` (not None), or for
+        `("after", milliseconds)` a later time (a time is compared by its milliseconds)."""
         builder = self.builder
         if _primitive(type_) in TIME_PRIMITIVES:
             if isinstance(want, tuple) and want[0] == "after":
@@ -381,8 +390,8 @@ class _Steps:
         raise ValueError(want)
 
     def output(self, type_, value, want, what, guard):
-        """The check of the output value `x` of the spec type `t` against `want` (None: NULL), as the type is
-        optional or not; `guard(stmt)` the statement in its context (reaching the row)."""
+        """The check of the output value `value` of the spec type `type_` against `want` (None: NULL), as the type is
+        optional or not; `guard(statement)` the statement in its context (reaching the row)."""
         if "arr" in type_[1:]:
             raise ValueError(type_)
         optional = "opt" in type_[1:]
@@ -398,9 +407,9 @@ class _Steps:
 
 
 def _argument(builder, kit, steps, out, times, binding, what, type_, value):
-    """The argument `value` (a spec value) of the spec type `t`: the staged expression, its lets onto `out`; a time's
-    `(bind, ms, what)` onto `times` (bound by `_with_times` around the statements using it, `what` naming it in a
-    failure)."""
+    """The argument `value` (a spec value) of the spec type `type_`: the staged expression, its lets onto `out`; a
+    time's `(binding, milliseconds, what)` onto `times` (bound by `_with_times` around the statements using it, `what`
+    naming it in a failure)."""
     primitive = _primitive(type_)
     modifiers = type_[1:]
     use = builder.use
@@ -424,13 +433,13 @@ def _argument(builder, kit, steps, out, times, binding, what, type_, value):
         out.append(builder.let(binding, scalar(value)))
     elif modifiers == ("opt",):
         made = (
-            builder.call(library_member("o", "none"), builder.tuple())
+            builder.call(library_member("option", "none"), builder.tuple())
             if value is None
-            else builder.call(library_member("o", "some"), scalar(value))
+            else builder.call(library_member("option", "some"), scalar(value))
         )
         out.append(builder.let(binding, made))
     elif modifiers == ("arr",):
-        out.append(builder.let(binding, builder.call(library_member("v", "new"), builder.tuple())))
+        out.append(builder.let(binding, builder.call(library_member("vec", "new"), builder.tuple())))
         out += [builder.call(builder.field(use(binding), "push"), scalar(element)) for element in value]
     else:
         raise ValueError(type_)
@@ -438,9 +447,9 @@ def _argument(builder, kit, steps, out, times, binding, what, type_, value):
 
 
 def _row_checks(steps, step_index, query, types, row, value, guard):
-    """The checks of the row value `x` against the spec row `row` (`{output: value}`, or the value of a one-output
-    query; for `partial` `{output: ("eq", value) | ("after", ms)}`), `types` the compared outputs' spec types by
-    index."""
+    """The checks of the row value `value` against the spec row `row` (`{output: value}`, or the value of a one-output
+    query; for `partial` `{output: ("eq", value) | ("after", milliseconds)}`), `types` the compared outputs' spec types
+    by index."""
     builder = steps.builder
     outputs = _returns(query)
     where = "step " + str(step_index)
@@ -453,8 +462,8 @@ def _row_checks(steps, step_index, query, types, row, value, guard):
 
 
 def _with_times(builder, kit, steps, times, body):
-    """The statements `body()` pushes, each time parameter of `times` (`_arg`'s `(bind, ms, what)`) bound around them
-    (`with_timestamp`, nested in order; a failed conversion fails the case and skips them)."""
+    """The statements `body()` pushes, each time parameter of `times` (`_argument`'s `(binding, milliseconds, what)`)
+    bound around them (`with_timestamp`, nested in order; a failed conversion fails the case and skips them)."""
     if not times:
         body()
         return
@@ -465,7 +474,7 @@ def _with_times(builder, kit, steps, times, body):
 
 
 def _query_step(builder, kit, steps, step_index, step):
-    """The statements of the query step `si`."""
+    """The statements of the query step `step_index`."""
     _, _, query, parameters, expect = step
     prefix_statements = []
     times = []
@@ -476,7 +485,7 @@ def _query_step(builder, kit, steps, step_index, step):
             steps,
             prefix_statements,
             times,
-            "a_%d_%d" % (step_index, j),
+            "argument_%d_%d" % (step_index, j),
             "step %d parameter %d" % (step_index, j),
             type_,
             value,
@@ -490,22 +499,23 @@ def _query_step(builder, kit, steps, step_index, step):
 
 
 def _query_run(builder, kit, steps, step_index, query, arguments, expect):
-    """The statements running the query step `si` on the arguments `args` and checking its result by `expect`."""
+    """The statements running the query step `step_index` on the arguments `arguments` and checking its result by
+    `expect`."""
     use = builder.use
     call = builder.call(
-        builder.lower(builder.field(use("qs"), "s" + str(step_index), "call")),
+        builder.lower(builder.field(use("queries"), "step_" + str(step_index), "call")),
         builder.tuple(use("connection"), *arguments) if arguments else use("connection"),
     )
     result_count = query[-1]
     where = "step " + str(step_index)
-    result_binding = "r_" + str(step_index)
+    result_binding = "result_" + str(step_index)
     kind = expect[0]
     if kind == "fail":
         statement = call if result_count == "none" else builder.let(result_binding, call)
         steps.append(
             builder.module_builder.try_catch_finally(
                 builder.sequence(statement, steps.failed(where + " succeeded"), builder.sequence()),
-                ("__e", builder.lower(builder.field(use("rt"), "error")), builder.sequence()),
+                ("__error", builder.lower(builder.field(use("dynamic"), "error")), builder.sequence()),
                 None,
             )
         )
@@ -527,8 +537,8 @@ def _query_run(builder, kit, steps, step_index, query, arguments, expect):
         return builder.call(builder.field(result, "at"), kit.number(index, "type_usize"))
 
     def rows_of(count):
-        """The many result's row count checked to be `n`: the guard of the row checks."""
-        ok_binding = "ok_" + str(step_index)
+        """The many result's row count checked to be `count`: the guard of the row checks."""
+        ok_binding = "rows_ok_" + str(step_index)
         steps.append(
             builder.let(ok_binding, builder.equal(builder.field(result, "len"), builder.number(count))),
             steps.check(use(ok_binding), where + " " + str(count) + " rows"),
@@ -554,7 +564,7 @@ def _query_run(builder, kit, steps, step_index, query, arguments, expect):
         optional = "opt" in type_[1:]
         for want in sorted(set(expect[1]), key=repr):
             count = sum(1 for expected in expect[1] if expected == want)
-            count_binding = "n_" + str(step_index)
+            count_binding = "count_" + str(step_index)
             what = where + " " + str(count) + " of " + repr(want)
 
             def matches(value, want=want):
@@ -611,26 +621,33 @@ def module(builder, case_name):
     use = builder.use
     top = []
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("jiff", builder.import_local("jiff", "jiff_llvm.atz")))
-    for query_name, text in [("s_path", "sock/.s.PGSQL.5432"), ("s_user", "at"), ("s_db", "postgres"), ("s_empty", "")]:
+    for query_name, text in [
+        ("string_path", "sock/.s.PGSQL.5432"),
+        ("string_user", "at"),
+        ("string_database", "postgres"),
+        ("string_empty", ""),
+    ]:
         kit.text(top, query_name, text)
     kit.global_zeroed(top, "fails", "type_i32")
     client_test.postgres_let(builder, top, client_uv.FILE)
     queries = _queries(case)
     top.append(
         builder.let(
-            "mk",
+            "built",
             builder.lower(
                 build_block(builder, CaseDb(builder), case["versions"], [query_entry[:3] for query_entry in queries])
             ),
         )
     )
-    top.append(builder.let("gopu", builder.import_local("gopu", pg_uv.FILE)))
-    top.append(builder.let("rt", builder.call(builder.field(use("gopu"), "dynamic"), use("pg"))))
+    top.append(builder.let("good_ormning_pg_uv", builder.import_local("good_ormning_pg_uv", pg_uv.FILE)))
+    top.append(
+        builder.let("dynamic", builder.call(builder.field(use("good_ormning_pg_uv"), "dynamic"), use("postgres")))
+    )
     # the macro's parameter order (the order of the query function's arguments)
     parameters = {
         query_name: [] if step_index is None else case["steps"][step_index][3]
@@ -641,7 +658,7 @@ def module(builder, case_name):
             entry(
                 query_name,
                 builder.record(
-                    entry("query", builder.field(use("mk"), "q_" + query_name)),
+                    entry("query", builder.field(use("built"), "query_" + query_name)),
                     entry(
                         "order",
                         builder.tuple(
@@ -655,10 +672,10 @@ def module(builder, case_name):
     )
     top.append(
         builder.let(
-            "qs",
+            "queries",
             builder.call(
-                builder.field(use("gopu"), "queries"),
-                builder.record(entry("rt", use("rt")), entry("queries", query_entries)),
+                builder.field(use("good_ormning_pg_uv"), "queries"),
+                builder.record(entry("dynamic", use("dynamic")), entry("queries", query_entries)),
             ),
         )
     )
@@ -669,39 +686,53 @@ def module(builder, case_name):
         if types is not None:
             top += _type_checks(builder, name, step_index, query_name, _output_names(_returns(query)), types)
     top.append(
-        builder.let("version", builder.call(builder.field(use("gopu"), "versions"), builder.field(use("mk"), "mig")))
+        builder.let(
+            "version_type",
+            builder.call(
+                builder.field(use("good_ormning_pg_uv"), "versions"), builder.field(use("built"), "migration")
+            ),
+        )
     )
     # the types the parameters are made of
-    for key, element in [("i32", use("type_i32")), ("i64", use("type_i64")), ("buf", builder.field(use("pg"), "buf"))]:
-        top.append(builder.let("o_" + key, builder.call(builder.field(use("option"), "type"), element)))
-        top.append(builder.let("v_" + key, builder.call(builder.field(use("vec"), "type"), element)))
+    for key, element in [
+        ("i32", use("type_i32")),
+        ("i64", use("type_i64")),
+        ("buffer", builder.field(use("postgres"), "buffer")),
+    ]:
+        top.append(builder.let("option_" + key, builder.call(builder.field(use("option"), "type"), element)))
+        top.append(builder.let("vec_" + key, builder.call(builder.field(use("vec"), "type"), element)))
     # the migration callback: the app's coroutine over the version and the transaction's connection, an arm per
     # version awaiting its callback queries
     callbacks = {}
     for query_name, query_version, _, step_index in queries:
         if step_index is None:
             callbacks.setdefault(query_version, []).append(query_name)
-    callback_type = builder.field(use("gopu"), "callback_t")
+    callback_type = builder.field(use("good_ormning_pg_uv"), "callback_type")
     if callbacks:
         top.append(
             builder.let(
-                "cb_fn_t",
+                "callback_function_type",
                 builder.call(
-                    kit.llvm("fn_throws"),
+                    kit.llvm("function_throws"),
                     builder.record(
-                        entry("parameters", builder.tuple(use("version"), builder.field(use("pg"), "conn_mut"))),
-                        entry("ret", use("type_void")),
-                        entry("throws", builder.field(use("rt"), "error")),
+                        entry(
+                            "parameters",
+                            builder.tuple(use("version_type"), builder.field(use("postgres"), "connection_mut")),
+                        ),
+                        entry("return_type", use("type_void")),
+                        entry("throws", builder.field(use("dynamic"), "error")),
                     ),
                 ),
             )
         )
         arms = [
             (
-                "v" + str(number),
+                "version_" + str(number),
                 builder.sequence(
                     *[
-                        builder.call(builder.lower(builder.field(use("qs"), query_name, "call")), use("connection"))
+                        builder.call(
+                            builder.lower(builder.field(use("queries"), query_name, "call")), use("connection")
+                        )
                         for query_name in callbacks.get(number, [])
                     ]
                 ),
@@ -712,52 +743,54 @@ def module(builder, case_name):
             builder,
             kit,
             top,
-            "cb",
-            ["v", "conn"],
-            "cb_fn_t",
-            builder.match_of(use("v"), "__u", None, *arms),
+            "callback",
+            ["version", "connection"],
+            "callback_function_type",
+            builder.match_of(use("version"), "__unused", None, *arms),
             spawned=False,
         )
-        callback = builder.call_method(callback_type, "some", use("cb"))
+        callback = builder.call_method(callback_type, "some", use("callback"))
     else:
         callback = builder.call_method(callback_type, "none", builder.tuple())
     top.append(
         builder.let(
-            "mig",
+            "migration",
             builder.call(
-                builder.field(use("gopu"), "migration"),
+                builder.field(use("good_ormning_pg_uv"), "migration"),
                 builder.record(
-                    entry("rt", use("rt")),
-                    entry("migration", builder.field(use("mk"), "mig")),
-                    entry("version", use("version")),
+                    entry("dynamic", use("dynamic")),
+                    entry("migration", builder.field(use("built"), "migration")),
+                    entry("version", use("version_type")),
                     entry("callback", callback),
                 ),
             ),
         )
     )
-    io = tasks.Io(builder, kit)
+    io = tasks.Io(builder, kit, loop="loop")
     steps = _Steps(builder, kit, io, top, name)
     for step_index, step in enumerate(case["steps"]):
         if step[0] == "migrate":
-            steps.append(builder.call(builder.lower(builder.field(use("mig"), "migrate", "call")), use("connection")))
+            steps.append(
+                builder.call(builder.lower(builder.field(use("migration"), "migrate", "call")), use("connection"))
+            )
         elif step[0] == "sql":
-            text_binding = "t_" + str(step_index)
+            text_binding = "text_" + str(step_index)
             steps.append(
                 builder.let(text_binding, io.text_buffer(steps.text(step[1]))),
                 builder.module_builder.try_catch_finally(
                     builder.sequence(
                         builder.let(
-                            "__q",
+                            "__query_result",
                             builder.call(
-                                builder.lower(builder.field(use("pg"), "query", "call")),
+                                builder.lower(builder.field(use("postgres"), "query", "call")),
                                 builder.tuple(use("connection"), use(text_binding)),
                             ),
                         ),
                         builder.sequence(),
                     ),
                     (
-                        "__e",
-                        builder.lower(builder.field(use("pg"), "error")),
+                        "__error",
+                        builder.lower(builder.field(use("postgres"), "error")),
                         steps.failed("step " + str(step_index) + " threw"),
                     ),
                     None,
@@ -767,57 +800,64 @@ def module(builder, case_name):
             _query_step(builder, kit, steps, step_index, step)
     top.append(
         builder.let(
-            "steps_fn_t",
+            "steps_function_type",
             builder.call(
-                kit.llvm("fn_throws"),
+                kit.llvm("function_throws"),
                 builder.record(
-                    entry("parameters", builder.tuple(builder.field(use("pg"), "conn_mut"))),
-                    entry("ret", use("type_void")),
-                    entry("throws", builder.field(use("rt"), "error")),
+                    entry("parameters", builder.tuple(builder.field(use("postgres"), "connection_mut"))),
+                    entry("return_type", use("type_void")),
+                    entry("throws", builder.field(use("dynamic"), "error")),
                 ),
             ),
         )
     )
     tasks.coroutine(
-        builder, kit, top, "steps", ["conn"], "steps_fn_t", builder.sequence(*steps.statements), spawned=False
+        builder,
+        kit,
+        top,
+        "steps",
+        ["connection"],
+        "steps_function_type",
+        builder.sequence(*steps.statements),
+        spawned=False,
     )
-    top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-    top.append(builder.let("checks_fn_t", kit.function_type(["t_loop"], "type_void")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("checks_function_type", kit.function_type(["type_loop"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     connect = builder.call(
-        builder.lower(builder.field(use("pg"), "connect", "call")),
-        builder.tuple(use("l"), use("t_path"), use("t_user"), use("t_db"), use("t_pw")),
+        builder.lower(builder.field(use("postgres"), "connect", "call")),
+        builder.tuple(use("loop"), use("text_path"), use("text_user"), use("text_database"), use("text_password")),
     )
     checks = builder.module_builder.try_catch_finally(
         builder.sequence(
-            builder.let("t_path", io.text_buffer("string_path")),
-            builder.let("t_user", io.text_buffer("s_user")),
-            builder.let("t_db", io.text_buffer("s_db")),
-            builder.let("t_pw", io.text_buffer("s_empty")),
+            builder.let("text_path", io.text_buffer("string_path")),
+            builder.let("text_user", io.text_buffer("string_user")),
+            builder.let("text_database", io.text_buffer("string_database")),
+            builder.let("text_password", io.text_buffer("string_empty")),
             builder.let("connection", connect),
             builder.module_builder.try_catch_finally(
                 builder.sequence(
                     builder.call(builder.lower(builder.field(use("steps"), "call")), use("connection")),
                     builder.sequence(),
                 ),
-                ("__e", builder.lower(builder.field(use("rt"), "error")), steps.threw(use("__e"))),
+                ("__error", builder.lower(builder.field(use("dynamic"), "error")), steps.threw(use("__error"))),
                 None,
             ),
-            builder.call(builder.lower(builder.field(use("pg"), "close", "call")), use("connection")),
+            builder.call(builder.lower(builder.field(use("postgres"), "close", "call")), use("connection")),
             builder.sequence(),
         ),
-        ("__e", builder.lower(builder.field(use("pg"), "error")), steps.failed("connect")),
+        ("__error", builder.lower(builder.field(use("postgres"), "error")), steps.failed("connect")),
         None,
     )
-    tasks.coroutine(builder, kit, top, "checks", ["l"], "checks_fn_t", checks)
+    tasks.coroutine(builder, kit, top, "checks", ["loop"], "checks_function_type", checks)
     body = tasks.main_body(
         builder,
         kit,
         kit.set(kit.at(kit.global_pointer("fails")), kit.number(0, "type_i32")),
-        builder.let("g", io.executor_call("group", kit.number(1, "type_i32"))),
-        builder.let("l0", io.executor_call("loop_at", use("g"), kit.number(0, "type_i32"))),
-        tasks.spawn(builder, kit, "checks", use("l0"), io.executor_call("loop_clone", use("l0"))),
-        builder.let("left", io.executor_call("run", use("g"))),
+        builder.let("group", io.executor_call("group", kit.number(1, "type_i32"))),
+        builder.let("loop_0", io.executor_call("loop_at", use("group"), kit.number(0, "type_i32"))),
+        tasks.spawn(builder, kit, "checks", use("loop_0"), io.executor_call("loop_clone", use("loop_0"))),
+        builder.let("left", io.executor_call("run", use("group"))),
         builder.module_builder.return_to("main", kit.add(builder.use("left"), kit.at(kit.global_pointer("fails")))),
     )
     top.append(platform_let(builder))
@@ -827,13 +867,13 @@ def module(builder, case_name):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", builder.use("ll")),
+                    entry("module", builder.use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", builder.use("main_fn_t")),
+                    entry("type", builder.use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

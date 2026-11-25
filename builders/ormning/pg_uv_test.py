@@ -1,6 +1,6 @@
 """good_ormning_pg_uv_test.atz: good_ormning_pg_uv.atz against a server (tests/ormning/good_ormning_pg_uv_test.att,
 over tests/postgres/postgres_test.sh's temporary cluster). The versions, the migration and the queries are built with
-good_ormning_pg.atz one stage up (`mk`, their results constants at the top level: `queries` takes them with each
+good_ormning_pg.atz one stage up (`built`, their results constants at the top level: `queries` takes them with each
 query's parameter names as its argument order, `versions` and `migration` the migration); the checks run as a
 coroutine on the executor: the migration (fresh, with the app's callback coroutine inserting a row at version 1, then
 again on the migrated database), `get_schema_version`
@@ -20,71 +20,81 @@ from . import pg_db_test, pg_uv
 from . import pg_db_spec as database_spec
 from .pg_test import Case
 
-VERSION_0 = [("table", "t"), ("field", "t", "k", ("i32",)), ("field", "t", "u", ("u32",))]
-VERSION_1 = VERSION_0 + [("field", "t", "s", ("str", ("fill", ("str", ""))))]
-KEY_EQUALS = database_spec.equals(database_spec.field_reference("t", "k"), database_spec.parameter("k", "i32"))
+VERSION_0 = [("table", "item"), ("field", "item", "key", ("i32",)), ("field", "item", "unsigned_value", ("u32",))]
+VERSION_1 = VERSION_0 + [("field", "item", "text_value", ("str", ("fill", ("str", ""))))]
+KEY_EQUALS = database_spec.equals(database_spec.field_reference("item", "key"), database_spec.parameter("key", "i32"))
 
 
 def _echo(*types):
-    """`select $1 as "x"` (`$2 as "y"`, ...) of parameters of the types (`(prim, mods...)`)."""
-    outputs = [database_spec.named(name, ("param", "p_" + name, type_)) for name, type_ in zip(["x", "y"], types)]
+    """`select $1 as "first"` (`$2 as "second"`) of parameters of the types (`(primitive, modifiers...)`)."""
+    outputs = [
+        database_spec.named(name, ("param", "parameter_" + name, type_))
+        for name, type_ in zip(["first", "second"], types)
+    ]
     return ("select", ("empty",), {"returns": outputs}, "one")
 
 
-# echo queries: (name, param type); the checks below pass and compare their values (the parameter is `p_x`)
+# echo queries: (name, parameter type); the checks below pass and compare their values (the parameter is
+# `parameter_first`)
 ECHO = [
-    ("e_i16", ("i16",)),
-    ("e_i32", ("i32",)),
-    ("e_i64", ("i64",)),
-    ("e_u32", ("u32",)),
-    ("e_f32", ("f32",)),
-    ("e_f64", ("f64",)),
-    ("e_bool", ("bool",)),
-    ("e_str", ("str",)),
-    ("e_bytes", ("bytes",)),
-    ("e_time", ("utctime_ms",)),
-    ("e_opt_i32", ("i32", "opt")),
-    ("e_opt_str", ("str", "opt")),
-    ("e_arr_i32", ("i32", "arr")),
-    ("e_arr_str", ("str", "arr")),
+    ("echo_i16", ("i16",)),
+    ("echo_i32", ("i32",)),
+    ("echo_i64", ("i64",)),
+    ("echo_u32", ("u32",)),
+    ("echo_f32", ("f32",)),
+    ("echo_f64", ("f64",)),
+    ("echo_bool", ("bool",)),
+    ("echo_str", ("str",)),
+    ("echo_bytes", ("bytes",)),
+    ("echo_time", ("utctime_ms",)),
+    ("echo_opt_i32", ("i32", "opt")),
+    ("echo_opt_str", ("str", "opt")),
+    ("echo_arr_i32", ("i32", "arr")),
+    ("echo_arr_str", ("str", "arr")),
 ]
 # the queries: (name, spec, the parameter names in the order the checks pass them)
 QUERIES = [
-    *[(name, _echo(type_), ["p_x"]) for name, type_ in ECHO],
-    ("e_rec", _echo(("i32",), ("str",)), ["p_x", "p_y"]),
+    *[(name, _echo(type_), ["parameter_first"]) for name, type_ in ECHO],
+    ("echo_row", _echo(("i32",), ("str",)), ["parameter_first", "parameter_second"]),
     # a fixed offset time (no parameter type: good_ormning_pg.atz's `types` has none), a literal: text to postgres
     (
-        "e_fixed",
-        ("select", ("empty",), {"returns": [database_spec.named("x", ("fixed", 1700000000123, 120))]}, "one"),
+        "echo_fixed",
+        ("select", ("empty",), {"returns": [database_spec.named("value", ("fixed", 1700000000123, 120))]}, "one"),
         [],
     ),
     (
-        "ins",
+        "insert",
         database_spec.insert(
-            "t",
+            "item",
             [
-                ("k", database_spec.parameter("k", "i32")),
-                ("u", database_spec.parameter("u", "u32")),
-                ("s", database_spec.parameter("s", "str")),
+                ("key", database_spec.parameter("key", "i32")),
+                ("unsigned_value", database_spec.parameter("unsigned_value", "u32")),
+                ("text_value", database_spec.parameter("text_value", "str")),
             ],
         ),
-        ["k", "u", "s"],
+        ["key", "unsigned_value", "text_value"],
     ),
-    ("get_one", database_spec.get("one", "t", "k", where=KEY_EQUALS), ["k"]),
-    ("get_opt", database_spec.get("maybe_one", "t", "s", where=KEY_EQUALS), ["k"]),
-    ("get_many", database_spec.get("many", "t", "k", where=KEY_EQUALS), ["k"]),
-    ("get_u", database_spec.get("one", "t", "u", where=KEY_EQUALS), ["k"]),
-    ("cb_ins", database_spec.insert("t", [("k", ("i32", 100)), ("u", ("u32", 1)), ("s", ("str", "cb"))]), []),
+    ("get_one", database_spec.get("one", "item", "key", where=KEY_EQUALS), ["key"]),
+    ("get_optional", database_spec.get("maybe_one", "item", "text_value", where=KEY_EQUALS), ["key"]),
+    ("get_many", database_spec.get("many", "item", "key", where=KEY_EQUALS), ["key"]),
+    ("get_unsigned", database_spec.get("one", "item", "unsigned_value", where=KEY_EQUALS), ["key"]),
+    (
+        "callback_insert",
+        database_spec.insert(
+            "item", [("key", ("i32", 100)), ("unsigned_value", ("u32", 1)), ("text_value", ("str", "cb"))]
+        ),
+        [],
+    ),
 ]
 TEXTS = [
-    ("s_hello", "hello"),
-    ("s_bytes", "\x01\x02\x7f"),
-    ("s_a", "a"),
-    ("s_bc", "bc"),
-    ("s_bee", "bee"),
-    ("s_one", "one"),
-    ("s_two", "two"),
-    ("s_upd", "update t set u = -1 where k = 9"),
+    ("string_hello", "hello"),
+    ("string_bytes", "\x01\x02\x7f"),
+    ("string_a", "a"),
+    ("string_bc", "bc"),
+    ("string_bee", "bee"),
+    ("string_one", "one"),
+    ("string_two", "two"),
+    ("string_update", "update item set unsigned_value = -1 where key = 9"),
 ]
 TIME_MILLISECONDS = 1700000000123
 
@@ -101,12 +111,12 @@ class _Checks:
         return self.harness.check(condition)
 
     def guarded(self, error_type, *statements):
-        """`stmts`, a check failing when they throw `err` (a (binding, member) pair: the error type)."""
+        """`statements`, a check failing when they throw `error_type` (a (binding, member) pair: the error type)."""
         builder = self.builder
         return builder.module_builder.try_catch_finally(
             builder.sequence(*statements, builder.sequence()),
             (
-                "__e",
+                "__error",
                 builder.lower(builder.field(builder.use(error_type[0]), error_type[1])),
                 builder.sequence(self.check(builder.boolean(False)), builder.sequence()),
             ),
@@ -114,12 +124,12 @@ class _Checks:
         )
 
     def throws(self, *statements):
-        """`stmts` must throw the runtime's error."""
+        """`statements` must throw the dynamic error."""
         builder = self.builder
         fail = self.check(builder.boolean(False))
         return builder.module_builder.try_catch_finally(
             builder.sequence(*statements, fail, builder.sequence()),
-            ("__e", builder.lower(builder.field(builder.use("rt"), "error")), builder.sequence()),
+            ("__error", builder.lower(builder.field(builder.use("dynamic"), "error")), builder.sequence()),
             None,
         )
 
@@ -127,7 +137,7 @@ class _Checks:
         """The query coroutine `name` awaited on the connection."""
         builder = self.builder
         return builder.call(
-            builder.lower(builder.field(builder.use("qs"), name, "call")),
+            builder.lower(builder.field(builder.use("queries"), name, "call")),
             builder.tuple(builder.use("connection"), *arguments) if arguments else builder.use("connection"),
         )
 
@@ -135,10 +145,12 @@ class _Checks:
         return bytes_same(self.builder, self.kit.lower_use, value, data)
 
     def some_is(self, option, condition):
-        """Whether the option `x` holds a value `__p` with `cond(__p)`."""
+        """Whether the option `option` holds a value `__present` with `condition(__present)`."""
         builder = self.builder
         false_value = builder.module_builder.as_(builder.boolean(False), self.kit.lower_use("type_i1"))
-        return builder.match_of(option, "__p", None, ("some", condition(builder.use("__p"))), ("none", false_value))
+        return builder.match_of(
+            option, "__present", None, ("some", condition(builder.use("__present"))), ("none", false_value)
+        )
 
     def is_none(self, option):
         builder = self.builder
@@ -146,11 +158,11 @@ class _Checks:
         def i1(value):
             return builder.module_builder.as_(builder.boolean(value), self.kit.lower_use("type_i1"))
 
-        return builder.match_of(option, "__p", None, ("some", i1(False)), ("none", i1(True)))
+        return builder.match_of(option, "__present", None, ("some", i1(False)), ("none", i1(True)))
 
 
 def _inner(builder, kit, io, checker):
-    """The checks on the connection `conn` (the runtime's errors caught outside)."""
+    """The checks on the connection `connection` (the dynamic errors caught outside)."""
     use = builder.use
     lower_use = kit.lower_use
     equal = kit.equal
@@ -164,71 +176,78 @@ def _inner(builder, kit, io, checker):
     def schema_version(binding):
         return builder.let(
             binding,
-            builder.call(builder.lower(builder.field(use("mig"), "get_schema_version", "call")), use("connection")),
+            builder.call(
+                builder.lower(builder.field(use("migration"), "get_schema_version", "call")), use("connection")
+            ),
         )
 
     def migrate():
-        return builder.call(builder.lower(builder.field(use("mig"), "migrate", "call")), use("connection"))
+        return builder.call(builder.lower(builder.field(use("migration"), "migrate", "call")), use("connection"))
 
     def count_key(binding, key):
-        """The rows with `k` = n (`get_many`) as `bind`, checked to be exactly one."""
+        """The rows with `key` = `key` (`get_many`) as `binding`, checked to be exactly one."""
         one = equal(builder.field(use(binding), "len"), kit.number(1, "type_usize"))
         return [builder.let(binding, checker.query("get_many", kit.number(key, "type_i32"))), checker.check(one)]
 
     def round_trip(name, argument, condition):
-        return [builder.let("r_" + name, checker.query(name, argument)), checker.check(condition(use("r_" + name)))]
+        return [
+            builder.let("result_" + name, checker.query(name, argument)),
+            checker.check(condition(use("result_" + name))),
+        ]
 
     true_value = builder.module_builder.as_(builder.boolean(True), lower_use("type_i1"))
-    raw_arguments = builder.tuple(use("connection"), use("t_upd"))
+    raw_arguments = builder.tuple(use("connection"), use("text_update"))
 
     def vec_at(value, index):
         return builder.call(builder.field(value, "at"), kit.number(index, "type_usize"))
 
     return builder.sequence(
-        # the migration: fresh (version 1's callback inserts k = 100), then on the migrated database
-        schema_version("sv0"),
-        checker.check(checker.is_none(use("sv0"))),
+        # the migration: fresh (version 1's callback inserts key = 100), then on the migrated database
+        schema_version("schema_version_0"),
+        checker.check(checker.is_none(use("schema_version_0"))),
         migrate(),
-        schema_version("sv1"),
-        checker.check(checker.some_is(use("sv1"), lambda value: equal(value, kit.number(1, "type_i64")))),
-        *count_key("cb0", 100),
+        schema_version("schema_version_1"),
+        checker.check(checker.some_is(use("schema_version_1"), lambda value: equal(value, kit.number(1, "type_i64")))),
+        *count_key("callback_rows_0", 100),
         migrate(),
-        *count_key("cb1", 100),
+        *count_key("callback_rows_1", 100),
         # a round trip of every codec base
-        *round_trip("e_i16", kit.number(-12345, "t_i16"), lambda result: equal(result, kit.number(-12345, "t_i16"))),
         *round_trip(
-            "e_i32",
+            "echo_i16", kit.number(-12345, "type_i16"), lambda result: equal(result, kit.number(-12345, "type_i16"))
+        ),
+        *round_trip(
+            "echo_i32",
             kit.number(-2000000000, "type_i32"),
             lambda result: equal(result, kit.number(-2000000000, "type_i32")),
         ),
         *round_trip(
-            "e_i64",
+            "echo_i64",
             kit.number(-9000000000000, "type_i64"),
             lambda result: equal(result, kit.number(-9000000000000, "type_i64")),
         ),
         *round_trip(
-            "e_u32",
+            "echo_u32",
             kit.number(4000000000, "type_u32"),
             lambda result: equal(result, kit.number(4000000000, "type_u32")),
         ),
-        *round_trip("e_f32", kit.number(1.5, "type_f32"), lambda result: equal(result, kit.number(1.5, "type_f32"))),
+        *round_trip("echo_f32", kit.number(1.5, "type_f32"), lambda result: equal(result, kit.number(1.5, "type_f32"))),
         *round_trip(
-            "e_f64", kit.number(-2.25, "type_f64"), lambda result: equal(result, kit.number(-2.25, "type_f64"))
+            "echo_f64", kit.number(-2.25, "type_f64"), lambda result: equal(result, kit.number(-2.25, "type_f64"))
         ),
-        *round_trip("e_bool", true_value, lambda result: equal(result, true_value)),
-        text("s_hello", "t_hello"),
-        *round_trip("e_str", use("t_hello"), lambda result: checker.same(result, "hello")),
-        text("s_bytes", "t_bytes"),
-        *round_trip("e_bytes", use("t_bytes"), lambda result: checker.same(result, "\x01\x02\x7f")),
+        *round_trip("echo_bool", true_value, lambda result: equal(result, true_value)),
+        text("string_hello", "text_hello"),
+        *round_trip("echo_str", use("text_hello"), lambda result: checker.same(result, "hello")),
+        text("string_bytes", "text_bytes"),
+        *round_trip("echo_bytes", use("text_bytes"), lambda result: checker.same(result, "\x01\x02\x7f")),
         pg_db_test.with_timestamp(
             builder,
             kit,
             TIME_MILLISECONDS,
-            "t_time",
+            "timestamp",
             builder.sequence(
                 *round_trip(
-                    "e_time",
-                    use("t_time"),
+                    "echo_time",
+                    use("timestamp"),
                     lambda result: equal(
                         pg_db_test.milliseconds_of(builder, result), kit.number(TIME_MILLISECONDS, "type_i64")
                     ),
@@ -237,73 +256,79 @@ def _inner(builder, kit, io, checker):
             checker.check(builder.boolean(False)),
         ),
         *round_trip(
-            "e_opt_i32",
-            builder.call(library_member("o_i32", "some"), kit.number(7, "type_i32")),
+            "echo_opt_i32",
+            builder.call(library_member("option_i32", "some"), kit.number(7, "type_i32")),
             lambda result: checker.some_is(result, lambda value: equal(value, kit.number(7, "type_i32"))),
         ),
         builder.let(
-            "r_opt_i32_none", checker.query("e_opt_i32", builder.call(library_member("o_i32", "none"), builder.tuple()))
+            "result_option_i32_none",
+            checker.query("echo_opt_i32", builder.call(library_member("option_i32", "none"), builder.tuple())),
         ),
-        checker.check(checker.is_none(use("r_opt_i32_none"))),
-        builder.let("o_hello", builder.call(library_member("o_buf", "some"), io.text_buffer("s_hello"))),
+        checker.check(checker.is_none(use("result_option_i32_none"))),
+        builder.let(
+            "option_hello", builder.call(library_member("option_buffer", "some"), io.text_buffer("string_hello"))
+        ),
         *round_trip(
-            "e_opt_str",
-            use("o_hello"),
+            "echo_opt_str",
+            use("option_hello"),
             lambda result: checker.some_is(result, lambda value: checker.same(value, "hello")),
         ),
-        builder.let("o_nothing", builder.call(library_member("o_buf", "none"), builder.tuple())),
-        builder.let("r_opt_str_none", checker.query("e_opt_str", use("o_nothing"))),
-        checker.check(checker.is_none(use("r_opt_str_none"))),
-        builder.let("a_i32", builder.call(library_member("v_i32", "new"), builder.tuple())),
-        *[builder.call(builder.field(use("a_i32"), "push"), kit.number(value, "type_i32")) for value in [3, -4, 5]],
-        builder.let("r_arr_i32", checker.query("e_arr_i32", use("a_i32"))),
-        checker.check(equal(builder.field(use("r_arr_i32"), "len"), kit.number(3, "type_usize"))),
+        builder.let("option_nothing", builder.call(library_member("option_buffer", "none"), builder.tuple())),
+        builder.let("result_option_string_none", checker.query("echo_opt_str", use("option_nothing"))),
+        checker.check(checker.is_none(use("result_option_string_none"))),
+        builder.let("array_i32", builder.call(library_member("vec_i32", "new"), builder.tuple())),
+        *[builder.call(builder.field(use("array_i32"), "push"), kit.number(value, "type_i32")) for value in [3, -4, 5]],
+        builder.let("result_array_i32", checker.query("echo_arr_i32", use("array_i32"))),
+        checker.check(equal(builder.field(use("result_array_i32"), "len"), kit.number(3, "type_usize"))),
         *[
-            checker.check(equal(vec_at(use("r_arr_i32"), index), kit.number(value, "type_i32")))
+            checker.check(equal(vec_at(use("result_array_i32"), index), kit.number(value, "type_i32")))
             for index, value in enumerate([3, -4, 5])
         ],
-        builder.let("a_str", builder.call(library_member("v_buf", "new"), builder.tuple())),
+        builder.let("array_string", builder.call(library_member("vec_buffer", "new"), builder.tuple())),
         *[
-            builder.call(builder.field(use("a_str"), "push"), io.text_buffer(text_name))
-            for text_name in ["s_a", "s_bc"]
+            builder.call(builder.field(use("array_string"), "push"), io.text_buffer(text_name))
+            for text_name in ["string_a", "string_bc"]
         ],
-        builder.let("r_arr_str", checker.query("e_arr_str", use("a_str"))),
-        checker.check(equal(builder.field(use("r_arr_str"), "len"), kit.number(2, "type_usize"))),
-        checker.check(checker.same(vec_at(use("r_arr_str"), 0), "a")),
-        checker.check(checker.same(vec_at(use("r_arr_str"), 1), "bc")),
+        builder.let("result_array_string", checker.query("echo_arr_str", use("array_string"))),
+        checker.check(equal(builder.field(use("result_array_string"), "len"), kit.number(2, "type_usize"))),
+        checker.check(checker.same(vec_at(use("result_array_string"), 0), "a")),
+        checker.check(checker.same(vec_at(use("result_array_string"), 1), "bc")),
         # a record row
-        text("s_bee", "t_bee"),
-        builder.let("r_rec", checker.query("e_rec", kit.number(5, "type_i32"), use("t_bee"))),
-        checker.check(equal(builder.field(use("r_rec"), "x"), kit.number(5, "type_i32"))),
-        checker.check(checker.same(builder.field(use("r_rec"), "y"), "bee")),
+        text("string_bee", "text_bee"),
+        builder.let("result_row", checker.query("echo_row", kit.number(5, "type_i32"), use("text_bee"))),
+        checker.check(equal(builder.field(use("result_row"), "first"), kit.number(5, "type_i32"))),
+        checker.check(checker.same(builder.field(use("result_row"), "second"), "bee")),
         # the res counts over the table
-        text("s_one", "t_one"),
-        text("s_two", "t_two"),
-        checker.query("ins", kit.number(1, "type_i32"), kit.number(10, "type_u32"), use("t_one")),
-        checker.query("ins", kit.number(2, "type_i32"), kit.number(20, "type_u32"), use("t_two")),
-        checker.query("ins", kit.number(2, "type_i32"), kit.number(21, "type_u32"), use("t_two")),
+        text("string_one", "text_one"),
+        text("string_two", "text_two"),
+        checker.query("insert", kit.number(1, "type_i32"), kit.number(10, "type_u32"), use("text_one")),
+        checker.query("insert", kit.number(2, "type_i32"), kit.number(20, "type_u32"), use("text_two")),
+        checker.query("insert", kit.number(2, "type_i32"), kit.number(21, "type_u32"), use("text_two")),
         checker.check(equal(checker.query("get_one", kit.number(1, "type_i32")), kit.number(1, "type_i32"))),
-        checker.throws(builder.let("r_one0", checker.query("get_one", kit.number(3, "type_i32")))),
-        checker.throws(builder.let("r_one2", checker.query("get_one", kit.number(2, "type_i32")))),
-        builder.let("r_opt1", checker.query("get_opt", kit.number(1, "type_i32"))),
-        checker.check(checker.some_is(use("r_opt1"), lambda value: checker.same(value, "one"))),
-        builder.let("r_opt3", checker.query("get_opt", kit.number(3, "type_i32"))),
-        checker.check(checker.is_none(use("r_opt3"))),
-        builder.let("r_many2", checker.query("get_many", kit.number(2, "type_i32"))),
-        checker.check(equal(builder.field(use("r_many2"), "len"), kit.number(2, "type_usize"))),
-        builder.let("r_many3", checker.query("get_many", kit.number(3, "type_i32"))),
-        checker.check(equal(builder.field(use("r_many3"), "len"), kit.number(0, "type_usize"))),
-        checker.check(equal(checker.query("get_u", kit.number(1, "type_i32")), kit.number(10, "type_u32"))),
+        checker.throws(builder.let("result_one_of_none", checker.query("get_one", kit.number(3, "type_i32")))),
+        checker.throws(builder.let("result_one_of_two", checker.query("get_one", kit.number(2, "type_i32")))),
+        builder.let("result_optional_1", checker.query("get_optional", kit.number(1, "type_i32"))),
+        checker.check(checker.some_is(use("result_optional_1"), lambda value: checker.same(value, "one"))),
+        builder.let("result_optional_3", checker.query("get_optional", kit.number(3, "type_i32"))),
+        checker.check(checker.is_none(use("result_optional_3"))),
+        builder.let("result_many_2", checker.query("get_many", kit.number(2, "type_i32"))),
+        checker.check(equal(builder.field(use("result_many_2"), "len"), kit.number(2, "type_usize"))),
+        builder.let("result_many_3", checker.query("get_many", kit.number(3, "type_i32"))),
+        checker.check(equal(builder.field(use("result_many_3"), "len"), kit.number(0, "type_usize"))),
+        checker.check(equal(checker.query("get_unsigned", kit.number(1, "type_i32")), kit.number(10, "type_u32"))),
         # a decode error: a u32 column holding -1
-        checker.query("ins", kit.number(9, "type_i32"), kit.number(5, "type_u32"), use("t_one")),
-        text("s_upd", "t_upd"),
+        checker.query("insert", kit.number(9, "type_i32"), kit.number(5, "type_u32"), use("text_one")),
+        text("string_update", "text_update"),
         checker.guarded(
-            ("pg", "error"),
-            builder.let("r_upd", builder.call(builder.lower(builder.field(use("pg"), "query", "call")), raw_arguments)),
+            ("postgres", "error"),
+            builder.let(
+                "result_update",
+                builder.call(builder.lower(builder.field(use("postgres"), "query", "call")), raw_arguments),
+            ),
         ),
-        checker.throws(builder.let("r_u9", checker.query("get_u", kit.number(9, "type_i32")))),
+        checker.throws(builder.let("result_unsigned_9", checker.query("get_unsigned", kit.number(9, "type_i32")))),
         # a decode error: a fixed offset time literal, which postgres types as text (oid 25)
-        checker.throws(builder.let("r_fixed", checker.query("e_fixed"))),
+        checker.throws(builder.let("result_fixed", checker.query("echo_fixed"))),
     )
 
 
@@ -312,33 +337,40 @@ def module(builder):
     use = builder.use
     top = []
     kit.bind(top)
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     top.append(builder.let("jiff", builder.import_local("jiff", "jiff_llvm.atz")))
-    for name, text in [("s_path", "sock/.s.PGSQL.5432"), ("s_user", "at"), ("s_db", "postgres"), ("s_empty", "")]:
+    for name, text in [
+        ("string_path", "sock/.s.PGSQL.5432"),
+        ("string_user", "at"),
+        ("string_database", "postgres"),
+        ("string_empty", ""),
+    ]:
         kit.text(top, name, text)
     for name, text in TEXTS:
         kit.text(top, name, text)
-    kit.text(top, "s_fail", "fail %d\n")
+    kit.text(top, "string_fail", "fail %d\n")
     kit.global_zeroed(top, "fails", "type_i32")
     client_test.postgres_let(builder, top, client_uv.FILE)
     # the versions, then every query built against the last one, and the migration
     queries = [(name, 1, spec) for name, spec, _ in QUERIES]
     top.append(
         builder.let(
-            "mk",
+            "built",
             builder.lower(pg_db_test.build_block(builder, Case(builder), [(0, VERSION_0), (1, VERSION_1)], queries)),
         )
     )
-    top.append(builder.let("gopu", builder.import_local("gopu", pg_uv.FILE)))
-    top.append(builder.let("rt", builder.call(builder.field(use("gopu"), "dynamic"), use("pg"))))
+    top.append(builder.let("good_ormning_pg_uv", builder.import_local("good_ormning_pg_uv", pg_uv.FILE)))
+    top.append(
+        builder.let("dynamic", builder.call(builder.field(use("good_ormning_pg_uv"), "dynamic"), use("postgres")))
+    )
     query_entries = [
         entry(
             name,
             builder.record(
-                entry("query", builder.field(use("mk"), "q_" + name)),
+                entry("query", builder.field(use("built"), "query_" + name)),
                 entry("order", builder.tuple(*[builder.string(argument_name) for argument_name in order])),
             ),
         )
@@ -346,91 +378,105 @@ def module(builder):
     ]
     top.append(
         builder.let(
-            "qs",
+            "queries",
             builder.call(
-                builder.field(use("gopu"), "queries"),
-                builder.record(entry("rt", use("rt")), entry("queries", builder.record(*query_entries))),
+                builder.field(use("good_ormning_pg_uv"), "queries"),
+                builder.record(entry("dynamic", use("dynamic")), entry("queries", builder.record(*query_entries))),
             ),
         )
     )
     top.append(
-        builder.let("version", builder.call(builder.field(use("gopu"), "versions"), builder.field(use("mk"), "mig")))
+        builder.let(
+            "version_type",
+            builder.call(
+                builder.field(use("good_ormning_pg_uv"), "versions"), builder.field(use("built"), "migration")
+            ),
+        )
     )
     # the types the checks make values of
-    for name, element in [("i32", use("type_i32")), ("buf", builder.field(use("pg"), "buf"))]:
-        top.append(builder.let("o_" + name, builder.call(builder.field(use("option"), "type"), element)))
-        top.append(builder.let("v_" + name, builder.call(builder.field(use("vec"), "type"), element)))
-    io = tasks.Io(builder, kit)
+    for name, element in [("i32", use("type_i32")), ("buffer", builder.field(use("postgres"), "buffer"))]:
+        top.append(builder.let("option_" + name, builder.call(builder.field(use("option"), "type"), element)))
+        top.append(builder.let("vec_" + name, builder.call(builder.field(use("vec"), "type"), element)))
+    io = tasks.Io(builder, kit, loop="loop")
     checker = _Checks(builder, kit, io)
     # the migration callback: the app's coroutine over the version and the transaction's connection; version 1 runs
-    # `cb_ins` on it
+    # `callback_insert` on it
     top.append(
         builder.let(
-            "cb_fn_t",
+            "callback_function_type",
             builder.call(
-                kit.llvm("fn_throws"),
+                kit.llvm("function_throws"),
                 builder.record(
-                    entry("parameters", builder.tuple(use("version"), builder.field(use("pg"), "conn_mut"))),
-                    entry("ret", use("type_void")),
-                    entry("throws", builder.field(use("rt"), "error")),
+                    entry(
+                        "parameters",
+                        builder.tuple(use("version_type"), builder.field(use("postgres"), "connection_mut")),
+                    ),
+                    entry("return_type", use("type_void")),
+                    entry("throws", builder.field(use("dynamic"), "error")),
                 ),
             ),
         )
     )
-    callback_insert = builder.call(builder.lower(builder.field(use("qs"), "cb_ins", "call")), use("c"))
+    callback_insert = builder.call(
+        builder.lower(builder.field(use("queries"), "callback_insert", "call")), use("connection")
+    )
     tasks.coroutine(
         builder,
         kit,
         top,
-        "cb",
-        ["v", "c"],
-        "cb_fn_t",
-        builder.match_of(use("v"), "__u", None, ("v0", builder.sequence()), ("v1", callback_insert)),
+        "callback",
+        ["version", "connection"],
+        "callback_function_type",
+        builder.match_of(
+            use("version"), "__unused", None, ("version_0", builder.sequence()), ("version_1", callback_insert)
+        ),
         spawned=False,
     )
-    callback = builder.call_method(builder.field(use("gopu"), "callback_t"), "some", use("cb"))
+    callback = builder.call_method(builder.field(use("good_ormning_pg_uv"), "callback_type"), "some", use("callback"))
     top.append(
         builder.let(
-            "mig",
+            "migration",
             builder.call(
-                builder.field(use("gopu"), "migration"),
+                builder.field(use("good_ormning_pg_uv"), "migration"),
                 builder.record(
-                    entry("rt", use("rt")),
-                    entry("migration", builder.field(use("mk"), "mig")),
-                    entry("version", use("version")),
+                    entry("dynamic", use("dynamic")),
+                    entry("migration", builder.field(use("built"), "migration")),
+                    entry("version", use("version_type")),
                     entry("callback", callback),
                 ),
             ),
         )
     )
-    top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-    top.append(builder.let("checks_fn_t", kit.function_type(["t_loop"], "type_void")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("checks_function_type", kit.function_type(["type_loop"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     checks = checker.guarded(
-        ("pg", "error"),
-        builder.let("t_path", io.text_buffer("string_path")),
-        builder.let("t_user", io.text_buffer("s_user")),
-        builder.let("t_db", io.text_buffer("s_db")),
-        builder.let("t_pw", io.text_buffer("s_empty")),
+        ("postgres", "error"),
+        builder.let("text_path", io.text_buffer("string_path")),
+        builder.let("text_user", io.text_buffer("string_user")),
+        builder.let("text_database", io.text_buffer("string_database")),
+        builder.let("text_password", io.text_buffer("string_empty")),
         builder.let(
             "connection",
             builder.call(
-                builder.lower(builder.field(use("pg"), "connect", "call")),
-                builder.tuple(use("l"), use("t_path"), use("t_user"), use("t_db"), use("t_pw")),
+                builder.lower(builder.field(use("postgres"), "connect", "call")),
+                builder.tuple(
+                    use("loop"), use("text_path"), use("text_user"), use("text_database"), use("text_password")
+                ),
             ),
         ),
-        checker.guarded(("rt", "error"), _inner(builder, kit, io, checker)),
-        builder.call(builder.lower(builder.field(use("pg"), "close", "call")), use("connection")),
+        checker.guarded(("dynamic", "error"), _inner(builder, kit, io, checker)),
+        builder.call(builder.lower(builder.field(use("postgres"), "close", "call")), use("connection")),
     )
-    tasks.coroutine(builder, kit, top, "checks", ["l"], "checks_fn_t", checks)
+    tasks.coroutine(builder, kit, top, "checks", ["loop"], "checks_function_type", checks)
     body = tasks.main_body(
         builder,
         kit,
         kit.set(kit.at(kit.global_pointer("fails")), kit.number(0, "type_i32")),
-        builder.let("g", io.executor_call("group", kit.number(1, "type_i32"))),
-        builder.let("l0", io.executor_call("loop_at", use("g"), kit.number(0, "type_i32"))),
-        tasks.spawn(builder, kit, "checks", use("l0"), io.executor_call("loop_clone", use("l0"))),
-        builder.let("left", io.executor_call("run", use("g"))),
+        builder.let("group", io.executor_call("group", kit.number(1, "type_i32"))),
+        builder.let("loop_0", io.executor_call("loop_at", use("group"), kit.number(0, "type_i32"))),
+        tasks.spawn(builder, kit, "checks", use("loop_0"), io.executor_call("loop_clone", use("loop_0"))),
+        builder.let("left", io.executor_call("run", use("group"))),
         builder.module_builder.return_to("main", kit.add(builder.use("left"), kit.at(kit.global_pointer("fails")))),
     )
     top.append(platform_let(builder))
@@ -440,13 +486,13 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", builder.use("ll")),
+                    entry("module", builder.use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", builder.use("main_fn_t")),
+                    entry("type", builder.use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

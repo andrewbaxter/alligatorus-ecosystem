@@ -569,8 +569,8 @@ def module(builder, case, library_file, spec):
 def macro_expr(renderer, spec, base):
     """The query macro's forms the db cases (sqlite_db_spec.py, pg_db_spec.py) need beyond the dialect's `Case.expr`
     (`base`, rendering every other form): `("null", "any_null")` (the macro's `null`, of type AnyNull) and `("agg",
-    call, cond or None, [(x, order)...])` (the function call `call` with the aggregate clauses `filter (where cond)`
-    and the in-argument `order by`)."""
+    call, condition or None, [(expression, order)...])` (the function call `call` with the aggregate clauses `filter
+    (where condition)` and the in-argument `order by`)."""
     if spec == ("null", "any_null"):
         builder, module_builder = renderer.builder, renderer.module_builder
         simple = builder.record(

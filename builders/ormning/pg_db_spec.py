@@ -2,25 +2,25 @@
 ported as data for good_ormning_pg_db_<case>.atz (pg_db_test.py), which runs each case on a real database through the
 async postgres client and good_ormning_pg_uv.atz's typed query functions.
 
-A case is `{name, db, versions, steps}`:
+A case is `{name, database, versions, steps}`:
 - `name`: the test's name without `test_`.
-- `db`: the crate's database name (`db_name` of build_pg.rs, the `good_module!` name).
+- `database`: the crate's database name (`db_name` of build_pg.rs, the `good_module!` name).
 - `versions`: `[(number, ops), ...]`, consecutive numbers in migration order, `ops` a version as in pg_spec.py (the
   version builder ops: `custom`, `table`, `field`, `index`, `pk`, `fk`), in build_pg.rs's builder call order.
 - `steps`, run in order on a fresh database:
   - `("migrate", callbacks)`: the crate's `migrate(db, callback)` (always to the latest version): `callbacks` is
     `{version: [query step, ...]}`, the callback's arm for that version (`dbm::Db<Name>Versions::V<n>`): its query steps
     run on the migration's transaction right after that version's statements and version number (`{}` is `None`).
-  - `("query", version, query, params, expect)`: `query` built against version `version` (the macro's version argument,
-    else the latest), then run with `params`, its result checked by `expect`.
+  - `("query", version, query, parameters, expect)`: `query` built against version `version` (the macro's version
+    argument, else the latest), then run with `parameters`, its result checked by `expect`.
     `query` is a pg_spec.py query (`("select", source, clauses, res_count)`, `("insert", table, values, clauses,
     res_count)`, `("update", table, values, clauses, res_count)`, `("delete", table, clauses, res_count)`) whose
     res_count is the macro's: `good_query!` none, `good_query_opt!` maybe_one, `good_query_one!` one,
     `good_query_many!` many.
-    `params` is `[(name, type, value), ...]` in the macro's parameter order (the order of the generated function's
-    arguments): every `("param", name, type)` of the query once, `type` its pg_spec.py type (`(prim or "ct:<custom
-    id>", mods...)`, mods `"opt"`, `"arr"`; the macro's `string` is `str`, `utctime_s_chrono` `utctime_s`, a custom
-    type name `ct:<name>`), `value` the value the test passes.
+    `parameters` is `[(name, type, value), ...]` in the macro's parameter order (the order of the generated function's
+    arguments): every `("param", name, type)` of the query once, `type` its pg_spec.py type (`(primitive or
+    "ct:<custom id>", modifiers...)`, modifiers `"opt"`, `"arr"`; the macro's `string` is `str`, `utctime_s_chrono`
+    `utctime_s`, a custom type name `ct:<name>`), `value` the value the test passes.
     `expect`:
     - `("ok",)`: the query succeeds, its result unchecked;
     - `("fail",)`: the query fails (the test's `.is_err()`);
@@ -32,38 +32,38 @@ A case is `{name, db, versions, steps}`:
     - `("unordered", rows, types)`: a many query returns `rows` in some order (the test sorts the result before
       comparing);
     - `("partial", [checks, ...], types)`: the query returns exactly `len(checks)` rows (one: its single row) and row
-      `i`'s outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after", ms)` (a
-      time later than `ms`); the other outputs are unchecked.
+      `i`'s outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after",
+      milliseconds)` (a time later than `milliseconds`); the other outputs are unchecked.
     A row is its value when the query has one output (the crate's generated function returns the value itself), else
     `{output name: value}`.
     `types`, the last element of an expectation reading outputs, is the expected type of every compared output (the
     driver asserts the built query's output types): a bare type when the query has one output, else `{output name:
     type}` naming exactly the compared outputs (`eq`: all of them; `partial`: the checked ones; an output the test
     never compares has no entry), None when no output is compared (`("eq", None, None)`, a maybe_one without row). A
-    type is written like a parameter's: `(prim or "ct:<custom id>", mods...)` (`("i64",)`, `("i32", "opt")`,
-    `("str", "opt")`, `("ct:MyI64",)`), the prim one of PRIMS. The types are the Rust test's assertions: the literal's
-    suffix (`1i64`, `4000000000u32`, `5.0f64`), `Some(..)` against a plain value (an optional output; a maybe_one's
-    `Some(row)` is the row's presence, not an option output), `String`/`&str` str, `true` bool, a float literal f64,
-    a compared variable's or struct field's declared type (`ref_date`, `MyI64(7)`, `x_0`), an unsuffixed int literal
-    the i32 of the compared field (the queries' fields are declared i32 in build_pg.rs) except where postgres fixes
-    the result type and the test's tokio-postgres decoding is strict about it (`count(..)` i64 like the `1i64`
-    assertions on `count(*)`, `with ordinality` i64, `generate_series(int, int)` and a `1` literal i32), an
+    type is written like a parameter's: `(primitive or "ct:<custom id>", modifiers...)` (`("i64",)`, `("i32", "opt")`,
+    `("str", "opt")`, `("ct:MyI64",)`), the primitive one of PRIMITIVES. The types are the Rust test's assertions: the
+    literal's suffix (`1i64`, `4000000000u32`, `5.0f64`), `Some(..)` against a plain value (an optional output; a
+    maybe_one's `Some(row)` is the row's presence, not an option output), `String`/`&str` str, `true` bool, a float
+    literal f64, a compared variable's or struct field's declared type (`ref_date`, `MyI64(7)`, `x_0`), an unsuffixed
+    int literal the i32 of the compared field (the queries' fields are declared i32 in build_pg.rs) except where
+    postgres fixes the result type and the test's tokio-postgres decoding is strict about it (`count(..)` i64 like the
+    `1i64` assertions on `count(*)`, `with ordinality` i64, `generate_series(int, int)` and a `1` literal i32), an
     `is_none()`/`None` on a one query the field's declared optional type.
   - `("sql", text)`: the statement `text` run as is on the connection (the test's raw `db.0.execute(text, &[])`).
 Values (parameters and results), by the type of the parameter or output: integers (i16, i32, i64, u32, auto) int,
 f32/f64 float, bool bool, str str, bytes bytes, None NULL (an opt value, a maybe_one without row), a list an arr value,
-a utctime (utctime_s, utctime_ms, any_time) int milliseconds since the epoch (UTC), a fixed offset time `(ms, offset
-minutes)`, a custom type its base type's value (the test's Rust newtype unwrapped).
+a utctime (utctime_s, utctime_ms, any_time) int milliseconds since the epoch (UTC), a fixed offset time `(milliseconds,
+offset minutes)`, a custom type its base type's value (the test's Rust newtype unwrapped).
 
 Queries are what the crate's query macro (macros/src/convert/pg.rs) makes of each test's SQL:
 - a column reference is `("fref", table, field)` (`Expr::Field`; table "" for a bare `"field"`);
 - a number literal is `("anyint", n)` if it parses as an i64 else `("anyfloat", x)`, a string `("str", text)`, `true`/
   `false` `("bool", b)`, `null` (also of `is [not] null`) `("null", "any_null")` (type AnyNull, which pg_spec.py's
-  `("null", prim)` can't name: the driver renders it); `-1` is `("prefix", "minus", ("anyint", 1))`, `(x)` `("paren",
-  x)`, `(a, b)` and `in (a, b)`'s list `("tuple", [...])`, `array[..]` `("array", [...])`, `x = any(y)` `("bin", "in",
-  x, y)`, `x in (select ..)` `("bin", "in", x, ("subsel", select))`;
+  `("null", primitive)` can't name: the driver renders it); `-1` is `("prefix", "minus", ("anyint", 1))`, `(x)`
+  `("paren", x)`, `(a, b)` and `in (a, b)`'s list `("tuple", [...])`, `array[..]` `("array", [...])`, `x = any(y)`
+  `("bin", "in", x, y)`, `x in (select ..)` `("bin", "in", x, ("subsel", select))`;
 - `count(*)` is `("fn", "count", ("i32", 1))`, `count(distinct x)` `("fn", "count_distinct", x)`, the macro's known
-  functions their helpers.rs helper (`("fn", ...)` of pg_spec.py: `fn_fixed` with its return prim and opt, ...);
+  functions their helpers.rs helper (`("fn", ...)` of pg_spec.py: `fn_fixed` with its return primitive and opt, ...);
   `filter (where c)` and an in-argument `order by` make `("agg", call, filter or None, [(x, order), ...])` (the call
   `call` with its filter and order by set, which pg_spec.py can't express: the driver renders it, like
   sqlite_db_test.py's);
@@ -91,7 +91,7 @@ Port differences from the Rust tests:
 - The tests' server (pglite through tokio-postgres) is the driver's: a postgres cluster per case.
 """
 
-# the prims of parameter and output types (the docstring's value kinds)
+# the primitives of parameter and output types (the docstring's value kinds)
 PRIMITIVES = [
     "i16",
     "i32",
@@ -147,7 +147,7 @@ YEAR_2020 = 1577836800000
 
 
 def custom(custom_id):
-    """The custom type `cid` of build_pg.rs (`rust_type("integration_tests::<cid>")`)."""
+    """The custom type `custom_id` of build_pg.rs (`rust_type("integration_tests::<custom_id>")`)."""
     return ("custom", custom_id, "integration_tests::" + custom_id, dict(CUSTOMS)[custom_id])
 
 
@@ -302,7 +302,7 @@ I64_OPT = ("i64", "opt")
 
 
 def parameter_types(tree, out):
-    """Collects the `("param", name, type)` of the query tree `x` into `out` (`{name: type}`)."""
+    """Collects the `("param", name, type)` of the query tree `tree` into `out` (`{name: type}`)."""
     if isinstance(tree, tuple) and len(tree) == 3 and tree[0] == "param" and isinstance(tree[1], str):
         out.setdefault(tree[1], tree[2])
     elif isinstance(tree, (tuple, list)):
@@ -314,7 +314,7 @@ def parameter_types(tree, out):
 
 
 def query_step(query, expect=OK, version=None, **parameters):
-    """A query step; `params` the parameter values in the macro's order (their types from the query), `version` None
+    """A query step; `parameters` the parameter values in the macro's order (their types from the query), `version` None
     for the latest version."""
     types = {}
     parameter_types(query, types)
@@ -345,7 +345,7 @@ def case(name, database, steps):
     latest = versions[-1][0]
     return {
         "name": name,
-        "db": "pg_gen_" + database,
+        "database": "pg_gen_" + database,
         "versions": versions,
         "steps": [resolve(step, latest) for step in steps],
     }
