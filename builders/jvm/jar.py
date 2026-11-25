@@ -492,7 +492,7 @@ def module(builder):
     top += head
     top.append(
         builder.let(
-            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("zip_m"))
+            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("zip_model"))
         )
     )
     top += schemas["jar"]
