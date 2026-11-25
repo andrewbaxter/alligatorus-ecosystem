@@ -10,16 +10,16 @@ an owned value inside a `foreach` body destroyed there (the loop body's binding 
 by another throwing coroutine whose exception the awaiter's `resume` raises in turn; a coroutine with an owned parameter
 destroyed before its first step (the parameter drops once) and run to completion; `new` frames (places in a binding)
 awaited in place through `llvm.address_of` and `init`ed again; the exit status is the number of failed checks. The
-failing variants misuse a frame as a value, which its type refuses (a frame is a place, never a register): ERR_REBIND
-rebinds a frame binding (`let b = a`), ERR_PASS passes one by value to a declared function taking the frame type,
-ERR_TEMP uses a `new` temporary as a value (a part of a tuple literal); each must fail to compile.
+failing variants misuse a frame as a value, which its type refuses (a frame is a place, never a register): ERROR_REBIND
+rebinds a frame binding (`let b = a`), ERROR_PASS passes one by value to a declared function taking the frame type,
+ERROR_TEMPORARY uses a `new` temporary as a value (a part of a tuple literal); each must fail to compile.
 """
 
 from .. import target_builder
 from .app import fails_check, frame_dependency, module_function, llvm_setup
 from ..root_mode import APP, IR, root_mode_finish
 
-ERROR_REBIND = "err_rebind"
+ERROR_REBIND = "error_rebind"
 ERROR_PASS = "error_pass"
 ERROR_TEMPORARY = "error_temporary"
 
@@ -356,8 +356,9 @@ def module(builder, mode=APP):
         )
     )
     top.append(frame("awaiter"))
-    # inplace(n): count(n) made in a binding (`new`: a place, never a value), awaited where it lives (in inplace's own
-    # frame, since its address escapes), then `init`ed again there and awaited again: count(n) + count(n + 1).
+    # inplace(limit): count(limit) made in a binding (`new`: a place, never a value), awaited where it lives (in
+    # inplace's own frame, since its address escapes), then `init`ed again there and awaited again: count(limit) +
+    # count(limit + 1).
     top.append(
         builder.let(
             "count_frame_pointer",
@@ -652,11 +653,11 @@ def module(builder, mode=APP):
         check(builder.equal(builder.use("moved_steps"), builder.number(5))),
     ]
     if mode == ERROR_REBIND:
-        inplace_checks.append(builder.let("mf2", builder.use("moved_frame_value")))
+        inplace_checks.append(builder.let("moved_frame_rebound", builder.use("moved_frame_value")))
     if mode == ERROR_PASS:
         top.append(
             builder.let(
-                "take_frame_fn_t",
+                "take_frame_function_type",
                 builder.call(
                     builder.field(builder.use("llvm"), "function"),
                     builder.record(
@@ -670,11 +671,11 @@ def module(builder, mode=APP):
             builder.let(
                 "take_frame",
                 builder.call(
-                    builder.field(builder.use("llvm"), "func_declare"),
+                    builder.field(builder.use("llvm"), "function_declare"),
                     builder.record(
                         builder.entry("name", builder.string("take_frame")),
                         builder.entry("parameters", builder.tuple(builder.string("frame_pointer"))),
-                        builder.entry("type", builder.use("take_frame_fn_t")),
+                        builder.entry("type", builder.use("take_frame_function_type")),
                     ),
                 ),
             )
@@ -688,7 +689,7 @@ def module(builder, mode=APP):
         )
     if mode == ERROR_TEMPORARY:
         inplace_checks.append(
-            builder.let("mt", builder.tuple(builder.call(lower_field("count", "new"), i32(1)), i32(2)))
+            builder.let("frame_tuple", builder.tuple(builder.call(lower_field("count", "new"), i32(1)), i32(2)))
         )
     body = builder.sequence(
         *base_checks,

@@ -42,10 +42,10 @@ def bind_text(builder, top):
 
 
 def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=True, local=False):
-    """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
-    `spawned`, its checked spawn as `<name>_spawn` (`ex.task`, any loop of the group: the parameters must be `send`;
-    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone) and its frame pointer
-    type as `<name>_frame_p`."""
+    """The coroutine `name` (module `llvm_module`) over its parameter names, its type binding `function_type` and its
+    body; when `spawned`, its checked spawn as `<name>_spawn` (`executor.task`, any loop of the group: the parameters
+    must be `send`; with `local`, `executor.task_local`: the calling thread's own loop, the parameters `detach` alone)
+    and its frame pointer type as `<name>_frame_pointer_type`."""
     top.append(
         builder.let(
             name,
@@ -74,27 +74,28 @@ def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=
         )
         top.append(
             builder.let(
-                name + "_frame_p", builder.call(kit.llvm("ptr"), builder.field(builder.use(name), "frame_type"))
+                name + "_frame_pointer_type",
+                builder.call(kit.llvm("pointer"), builder.field(builder.use(name), "frame_type")),
             )
         )
 
 
 def spawn(builder, kit, name, loop, *arguments):
-    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `ex.loop`, borrowed)
-    with `args`: its frame made in the caller's function (`new`, a place), its address (`<name>_frame_p`) given to the
-    task, which copies the bytes into its heap block."""
+    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `executor.loop`,
+    borrowed) with `arguments`: its frame made in the caller's function (`new`, a place), its address
+    (`<name>_frame_pointer_type`) given to the task, which copies the bytes into its heap block."""
     frame = builder.call(
         kit.lower_field(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]
     )
     return kit.call(
         name + "_spawn",
         loop,
-        convert(builder, kit.lower_field("llvm", "address_of"), frame, kit.lower_use(name + "_frame_p")),
+        convert(builder, kit.lower_field("llvm", "address_of"), frame, kit.lower_use(name + "_frame_pointer_type")),
     )
 
 
 def main_body(builder, kit, *statements):
-    """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
+    """The body of an app's `main` on the executor: `statements` in a block labeled `main` (left by `return_to("main",
     status)`, an i32), whose values are dropped when it ends (the group among them: dropping it tears the executor
     down, what libuv holds released, which the heap check counts); then the status returned."""
     return builder.sequence(
@@ -147,7 +148,7 @@ class Io:
         )
 
     def span(self, pointer, length):
-        """The `length` (usize) bytes at `pointer` (a `ptr(u8)`) as a byte slice (`executor.span`; the module binds
+        """The `length` (usize) bytes at `pointer` (a `pointer(u8)`) as a byte slice (`executor.span`; the module binds
         `byte_slice_of`, `bind_text`)."""
         builder = self.builder
         return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lower_use("byte_slice_of"))
@@ -158,7 +159,7 @@ class Io:
 
     def bytes_of(self, pointer, length):
         """A new owned byte vec (an `executor.buffer`: the byte vec text is) of the `length` (usize) bytes at `pointer`
-        (a `ptr(u8)`)."""
+        (a `pointer(u8)`)."""
         builder = self.builder
         kit = self.kit
         return builder.module_builder.labeled(
@@ -184,7 +185,7 @@ class Io:
         return self.executor_call("count", outcome)
 
     def event_wait(self, event):
-        """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
+        """Waits for `event` (an `executor.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
         return self.await_pending("event_wait", self.executor_call("event_wait", self.loop_handle(), event))
 
     def open(self, path, flags, mode):
@@ -249,7 +250,7 @@ class Io:
         return self.await_pending("fs_realpath", self.executor_call("fs_realpath", self.loop_handle(), path, buffer))
 
     def stdout_write(self, buffer, at, length):
-        """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
+        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to stdout (awaited)."""
         return self.await_operation(self.executor_call("stdout_write", self.loop_handle(), buffer, at, length))
 
     def print_(self, text):

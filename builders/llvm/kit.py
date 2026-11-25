@@ -13,7 +13,7 @@ from .extern import bind_types, llvm_field_accessor
 
 
 def _coroutine_fields(builder, function_type):
-    """The coroutine record's fields, its functions typed `fn_t()` (a fresh type expression each)."""
+    """The coroutine record's fields, its functions typed `function_type()` (a fresh type expression each)."""
     return [
         entry("frame_type", builder.module_builder.eval_type()),
         *[entry(name, function_type()) for name in ["init", "resume", "destroy", "result", "await", "call", "new"]],
@@ -27,9 +27,9 @@ def _coroutine_fields(builder, function_type):
 
 
 def co_record_t(builder):
-    """The host record type of a coroutine (`llvm.coro_fn`/`coro_dep` results, coro.py's `co_result_t` field for
-    field; its functions `eval_value`s): what host functions taking a coroutine declare (executor_uv's `task`,
-    good_ormning_pg_uv's `migration`)."""
+    """The host record type of a coroutine (`llvm.coroutine_function`/`coroutine_dependency` results, coroutine.py's
+    `coroutine_result_type` field for field; its functions `eval_value`s): what host functions taking a coroutine
+    declare (executor_uv's `task`, good_ormning_pg_uv's `migration`)."""
     return builder.record(*_coroutine_fields(builder, builder.module_builder.eval_value))
 
 
@@ -156,9 +156,9 @@ class Kit:
         )
 
     def atomic(self, out, name, kind, parameters, result, operation="", ordering="seq_cst", failure=""):
-        """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over
-        the parameter type bindings `params` and the result type binding `ret`; `op` the rmw operation, `ordering`
-        the memory ordering (`failure` a cmpxchg's on failure)."""
+        """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over the
+        parameter type bindings `parameters` and the result type binding `result`; `operation` the rmw operation,
+        `ordering` the memory ordering (`failure` a cmpxchg's on failure)."""
         builder = self.builder
         out.append(
             builder.let(
@@ -564,7 +564,8 @@ def library(builder, statements, type_exports, exports):
 
 
 def eq_any(builder, value, candidates, or_):
-    """Whether `x` equals one of the expressions `consts` (at least one), the comparisons joined by `or_(a, b)`."""
+    """Whether `value` equals one of the expressions `candidates` (at least one), the comparisons joined
+    by `or_(a, b)`."""
     condition = builder.equal(value, candidates[0])
     for candidate in candidates[1:]:
         condition = or_(condition, builder.equal(value, candidate))

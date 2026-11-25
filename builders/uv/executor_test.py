@@ -8,13 +8,13 @@ event is owned by `main` and cloned for each task that uses it. All print throug
 status is what `run` returns (0: every task completed) plus the failed checks. ERROR_RETURN and ERROR_THROW spawn a
 coroutine that returns a value or throws, ERROR_PENDING moves a buffer out while a read into it is pending, ERROR_BORROW
 spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
-address of the local past it: refused there): each must fail to compile. ERR_LEVELED spawns a coroutine handed a
+address of the local past it: refused there): each must fail to compile. ERROR_LEVELED spawns a coroutine handed a
 leveled owned record (destructor.leveled: level 1 of a set of `main`, holding a level 0 reference to a block `main`
-owns), ERR_LOANED one handed the owned result of a lifetime function (lifetimes.call_of) holding a loan on such a
+owns), ERROR_LOANED one handed the owned result of a lifetime function (lifetimes.call_of) holding a loan on such a
 block: a detached task may outlive `main`, so neither may reach it, and each must fail to compile (the escape probes
 of the threaded executor plan: executor_uv_core.atz's spawn checks `values.detach`)."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..llvm.kit import Kit
 from ..source_builder import entry
 from ..llvm.app import lifetime_function_dependencies
@@ -25,8 +25,8 @@ ERROR_RETURN = "error_return"
 ERROR_THROW = "error_throw"
 ERROR_PENDING = "error_pending"
 ERROR_BORROW = "error_borrow"
-ERROR_LEVELED = "err_leveled"
-ERROR_LOANED = "err_loaned"
+ERROR_LEVELED = "error_leveled"
+ERROR_LOANED = "error_loaned"
 
 
 def module(builder, mode=APP):
@@ -36,12 +36,12 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
     top.append(
-        builder.let("ticker_function_type", kit.function_type(["t_loop", "type_event", "type_i32"], "type_void"))
+        builder.let("ticker_function_type", kit.function_type(["type_loop", "type_event", "type_i32"], "type_void"))
     )
-    top.append(builder.let("waiter_function_type", kit.function_type(["t_loop", "type_event"], "type_void")))
-    top.append(builder.let("files_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+    top.append(builder.let("waiter_function_type", kit.function_type(["type_loop", "type_event"], "type_void")))
+    top.append(builder.let("files_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     for name, text in [
         ("string_tick", "tick 0\n"),
@@ -221,19 +221,25 @@ def module(builder, mode=APP):
 
     def loop_zero_clone():
         """A fresh handle of loop 0 (for a spawned frame)."""
-        return io.executor_call("loop_clone", use("l0"))
+        return io.executor_call("loop_clone", use("loop"))
 
     spawns = [
         tasks.spawn(
-            builder, kit, "ticker", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event")), i32(3)
+            builder,
+            kit,
+            "ticker",
+            use("loop"),
+            loop_zero_clone(),
+            io.executor_call("event_clone", use("event")),
+            i32(3),
         ),
         tasks.spawn(
-            builder, kit, "waiter", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event"))
+            builder, kit, "waiter", use("loop"), loop_zero_clone(), io.executor_call("event_clone", use("event"))
         ),
-        tasks.spawn(builder, kit, "files", use("l0"), loop_zero_clone(), i32(0)),
+        tasks.spawn(builder, kit, "files", use("loop"), loop_zero_clone(), i32(0)),
     ]
     if mode == ERROR_RETURN:
-        top.append(builder.let("return_function_type", kit.function_type(["t_loop", "type_i32"], "type_i32")))
+        top.append(builder.let("return_function_type", kit.function_type(["type_loop", "type_i32"], "type_i32")))
         tasks.coroutine(
             builder,
             kit,
@@ -244,7 +250,7 @@ def module(builder, mode=APP):
             builder.sequence(builder.return_(use("count"))),
             local=True,
         )
-        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), i32(1)))
+        spawns.append(tasks.spawn(builder, kit, "bad", use("loop"), loop_zero_clone(), i32(1)))
     if mode == ERROR_THROW:
         top.append(
             builder.let(
@@ -252,7 +258,7 @@ def module(builder, mode=APP):
                 builder.call(
                     kit.llvm("function_throws"),
                     builder.record(
-                        entry("parameters", builder.tuple(use("t_loop"), use("type_i32"))),
+                        entry("parameters", builder.tuple(use("type_loop"), use("type_i32"))),
                         entry("return_type", use("type_void")),
                         entry("throws", use("type_i32")),
                     ),
@@ -269,11 +275,11 @@ def module(builder, mode=APP):
             builder.sequence(builder.call(kit.lower_field("llvm", "throw"), use("count"))),
             local=True,
         )
-        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), i32(1)))
+        spawns.append(tasks.spawn(builder, kit, "bad", use("loop"), loop_zero_clone(), i32(1)))
     if mode == ERROR_BORROW:
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
         top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("type_i32"))))
-        top.append(builder.let("borrow_function_type", kit.function_type(["t_loop", "i32_mut"], "type_void")))
+        top.append(builder.let("borrow_function_type", kit.function_type(["type_loop", "i32_mut"], "type_void")))
         tasks.coroutine(
             builder,
             kit,
@@ -285,7 +291,7 @@ def module(builder, mode=APP):
             local=True,
         )
         spawns.extend(
-            [let("local", i32(1)), tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), use("local"))]
+            [let("local", i32(1)), tasks.spawn(builder, kit, "bad", use("loop"), loop_zero_clone(), use("local"))]
         )
     if mode in (ERROR_LEVELED, ERROR_LOANED):
         # a heap block owned by `main` (destructor_sys's `type`: the probes make an owned type over a raw pointer)
@@ -293,44 +299,44 @@ def module(builder, mode=APP):
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
         top.append(
             builder.let(
-                "blk_r",
+                "block_destructor",
                 builder.call(
                     builder.field(use("destructor"), "type"),
                     builder.record(
                         entry("under", use("type_pointer_void")),
-                        entry("destroy", builder.stage(kit.library_call("c", "free", use("self")))),
+                        entry("destroy", builder.stage(kit.library_call("libc", "free", use("self")))),
                     ),
                 ),
             )
         )
         for field_name in ["own", "ref"]:
-            top.append(builder.let("block_" + field_name, builder.field(use("blk_r"), field_name)))
-        kit.dependency(top, "noop", ["x"], ["type_i32"], "type_void", kit.return_())
+            top.append(builder.let("block_" + field_name, builder.field(use("block_destructor"), field_name)))
+        kit.dependency(top, "noop", ["value"], ["type_i32"], "type_void", kit.return_())
         spawns.append(
             let(
-                "a",
+                "block",
                 builder.module_builder.as_(
-                    kit.library_call("c", "malloc", kit.number(16, "type_usize")), kit.lower_use("blk_own")
+                    kit.library_call("libc", "malloc", kit.number(16, "type_usize")), kit.lower_use("block_own")
                 ),
             )
         )
     if mode == ERROR_LEVELED:
         top.append(
             builder.let(
-                "lifetimes",
+                "lifetime_set",
                 builder.call(
                     builder.field(use("lifetimes"), "set"),
-                    builder.record(entry("name", builder.string("lifetimes")), entry("count", builder.number(2))),
+                    builder.record(entry("name", builder.string("lifetime_set")), entry("count", builder.number(2))),
                 ),
             )
         )
         top.append(
             builder.let(
-                "L0",
+                "level_0",
                 builder.call(
                     builder.field(use("lifetimes"), "at"),
                     builder.record(
-                        entry("set", use("lifetimes")),
+                        entry("set", use("lifetime_set")),
                         entry("index", builder.number(0)),
                         entry("under", use("type_pointer_void")),
                     ),
@@ -339,32 +345,35 @@ def module(builder, mode=APP):
         )
         top.append(
             builder.let(
-                "rec_t",
-                builder.call(kit.llvm("record"), builder.record(entry("b", use("L0")), entry("x", use("type_i32")))),
+                "record_under",
+                builder.call(
+                    kit.llvm("record"),
+                    builder.record(entry("level_reference", use("level_0")), entry("value", use("type_i32"))),
+                ),
             )
         )
         top.append(
             builder.let(
-                "rec_r",
+                "record_destructor",
                 builder.call(
                     builder.field(use("destructor"), "type"),
                     builder.record(
-                        entry("under", use("rec_t")),
-                        entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "x")))),
+                        entry("under", use("record_under")),
+                        entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "value")))),
                     ),
                 ),
             )
         )
-        top.append(builder.let("rec_own", builder.field(use("rec_r"), "own")))
+        top.append(builder.let("record_own", builder.field(use("record_destructor"), "own")))
         top.append(
             builder.let(
-                "rec_l1",
+                "record_level_1",
                 builder.field(
                     builder.call(
                         builder.field(use("destructor"), "leveled"),
                         builder.record(
-                            entry("type", builder.field(use("rec_r"), "type")),
-                            entry("set", use("lifetimes")),
+                            entry("type", builder.field(use("record_destructor"), "type")),
+                            entry("set", use("lifetime_set")),
                             entry("level", builder.number(1)),
                         ),
                     ),
@@ -372,34 +381,44 @@ def module(builder, mode=APP):
                 ),
             )
         )
-        top.append(builder.let("leveled_fn_t", kit.function_type(["t_loop", "rec_l1"], "type_void")))
+        top.append(
+            builder.let("leveled_function_type", kit.function_type(["type_loop", "record_level_1"], "type_void"))
+        )
         tasks.coroutine(
             builder,
             kit,
             top,
             "bad",
-            ["l", "r"],
-            "leveled_fn_t",
-            builder.sequence(kit.call("noop", builder.field(use("r"), "x"))),
+            ["l", "record"],
+            "leveled_function_type",
+            builder.sequence(kit.call("noop", builder.field(use("record"), "value"))),
             local=True,
         )
         spawns.extend(
             [
                 let(
-                    "r",
+                    "record",
                     builder.module_builder.as_(
                         builder.module_builder.as_(
                             builder.record(
-                                entry("b", builder.module_builder.as_(use("a"), kit.lower_use("L0"))),
-                                entry("x", i32(1)),
+                                entry(
+                                    "level_reference",
+                                    builder.module_builder.as_(use("block"), kit.lower_use("level_0")),
+                                ),
+                                entry("value", i32(1)),
                             ),
-                            kit.lower_use("rec_own"),
+                            kit.lower_use("record_own"),
                         ),
-                        kit.lower_use("rec_l1"),
+                        kit.lower_use("record_level_1"),
                     ),
                 ),
                 tasks.spawn(
-                    builder, kit, "bad", use("l0"), loop_zero_clone(), builder.call_method_no_argument(use("r"), "move")
+                    builder,
+                    kit,
+                    "bad",
+                    use("loop"),
+                    loop_zero_clone(),
+                    builder.call_method_no_argument(use("record"), "move"),
                 ),
             ]
         )
@@ -408,73 +427,79 @@ def module(builder, mode=APP):
         # block's binding
         top.append(
             builder.let(
-                "prec_t",
+                "pointer_record_under",
                 builder.call(
                     kit.llvm("record"),
-                    builder.record(entry("b", use("type_pointer_void")), entry("x", use("type_i32"))),
+                    builder.record(entry("pointer", use("type_pointer_void")), entry("value", use("type_i32"))),
                 ),
             )
         )
         top.append(
             builder.let(
-                "prec_r",
+                "pointer_record_destructor",
                 builder.call(
                     builder.field(use("destructor"), "type"),
                     builder.record(
-                        entry("under", use("prec_t")),
-                        entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "x")))),
+                        entry("under", use("pointer_record_under")),
+                        entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "value")))),
                     ),
                 ),
             )
         )
         for field_name in ["type", "own"]:
-            top.append(builder.let("prec_" + field_name, builder.field(use("prec_r"), field_name)))
+            top.append(
+                builder.let("pointer_record_" + field_name, builder.field(use("pointer_record_destructor"), field_name))
+            )
         top.extend(
             lifetime_function_dependencies(
                 builder,
                 builder.use("llvm"),
                 use("lifetimes"),
                 "pend",
-                ["b"],
-                ["blk_ref"],
-                "prec_type",
+                ["block"],
+                ["block_ref"],
+                "pointer_record_type",
                 builder.sequence(
                     builder.return_(
                         builder.module_builder.as_(
                             builder.record(
                                 entry(
-                                    "b",
-                                    tm.sys_raw(
-                                        builder, use("b"), builder.lower(builder.field(use("destructor"), "raw_key"))
+                                    "pointer",
+                                    target_builder.sys_raw(
+                                        builder,
+                                        use("block"),
+                                        builder.lower(builder.field(use("destructor"), "raw_key")),
                                     ),
                                 ),
-                                entry("x", i32(1)),
+                                entry("value", i32(1)),
                             ),
-                            kit.lower_use("prec_own"),
+                            kit.lower_use("pointer_record_own"),
                         )
                     )
                 ),
             )
         )
-        top.append(builder.let("loaned_fn_t", kit.function_type(["t_loop", "prec_type"], "type_void")))
+        top.append(
+            builder.let("loaned_function_type", kit.function_type(["type_loop", "pointer_record_type"], "type_void"))
+        )
         tasks.coroutine(
             builder,
             kit,
             top,
             "bad",
-            ["l", "r"],
-            "loaned_fn_t",
-            builder.sequence(kit.call("noop", builder.field(use("r"), "x"))),
+            ["l", "record"],
+            "loaned_function_type",
+            builder.sequence(kit.call("noop", builder.field(use("record"), "value"))),
             local=True,
         )
         spawns.extend(
             [
-                let("local", kit.call("pend", use("a"))),
+                let("local", kit.call("pend", use("block"))),
                 tasks.spawn(
                     builder,
                     kit,
                     "bad",
-                    use("l0"),
+                    use("loop"),
                     loop_zero_clone(),
                     builder.call_method_no_argument(use("local"), "move"),
                 ),
@@ -484,11 +509,11 @@ def module(builder, mode=APP):
         builder,
         kit,
         kit.set(fails(), i32(0)),
-        let("g", io.executor_call("group", i32(1))),
-        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
+        let("group", io.executor_call("group", i32(1))),
+        let("loop", io.executor_call("loop_at", use("group"), i32(0))),
         let("event", io.executor_call("event_new", builder.tuple())),
         *spawns,
-        let("left", io.executor_call("run", use("g"))),
+        let("left", io.executor_call("run", use("group"))),
         builder.module_builder.return_to("main", kit.add(use("left"), fails())),
     )
     top.append(platform_let(builder))

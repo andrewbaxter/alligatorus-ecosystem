@@ -2593,7 +2593,7 @@ def _level_type_object(builder, out):
         lambda: inner_field(builder, "view"),
         "lifetime reference: the value has no fields",
     )
-    # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
+    # what the reference reads as where nothing fixes a type for it (values.atz's `under_aspect`)
     out.append(
         builder.implement_interface(
             builder.use("level_type"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())

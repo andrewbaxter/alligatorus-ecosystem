@@ -32,7 +32,7 @@ def module(builder, mode=APP):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
     top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
     # the descriptor pairs `pipe` fills are vec storage handed to libc: the sys-only key (registry.py SYS_IMPORTERS)
     top.append(builder.let("vec_sys", builder.import_local("vec_sys", vec.FILE_SYS)))
@@ -45,16 +45,16 @@ def module(builder, mode=APP):
         )
     )
     top.append(
-        builder.let("holder_function_type", kit.function_type(["t_loop", "type_event", "type_i32"], "type_void"))
+        builder.let("holder_function_type", kit.function_type(["type_loop", "type_event", "type_i32"], "type_void"))
     )
     top.append(
         builder.let(
             "reader_function_type",
-            kit.function_type(["t_loop", "type_event", "type_i32", "type_i32", "type_i32"], "type_void"),
+            kit.function_type(["type_loop", "type_event", "type_i32", "type_i32", "type_i32"], "type_void"),
         )
     )
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
-    top.append(builder.let("descriptor_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
+    top.append(builder.let("descriptor_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     for name, text in [
         ("string_x", "x"),
@@ -324,7 +324,7 @@ def module(builder, mode=APP):
     )
 
     def loop_zero_clone():
-        return io.executor_call("loop_clone", use("l0"))
+        return io.executor_call("loop_clone", use("loop"))
 
     def descriptor_at(i):
         return kit.call_method(use("descriptors"), "at", usize(i))
@@ -345,36 +345,36 @@ def module(builder, mode=APP):
         kit.library_call("libc_linux", "pipe", descriptors_at(0)),
         kit.library_call("libc_linux", "pipe", descriptors_at(2)),
         kit.library_call("libc_linux", "pipe", descriptors_at(4)),
-        let("g", io.executor_call("group", i32(1))),
-        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
+        let("group", io.executor_call("group", i32(1))),
+        let("loop", io.executor_call("loop_at", use("group"), i32(0))),
         let("event", io.executor_call("event_new", builder.tuple())),
         tasks.spawn(
             builder,
             kit,
             "holder",
-            use("l0"),
+            use("loop"),
             loop_zero_clone(),
             io.executor_call("event_clone", use("event")),
             descriptor_at(1),
         ),
-        count(kit.equal(io.executor_call("run", use("g")), builder.number(1))),
+        count(kit.equal(io.executor_call("run", use("group")), builder.number(1))),
         tasks.spawn(
             builder,
             kit,
             "reader",
-            use("l0"),
+            use("loop"),
             loop_zero_clone(),
             io.executor_call("event_clone", use("event")),
             descriptor_at(0),
             descriptor_at(2),
             descriptor_at(3),
         ),
-        count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
-        tasks.spawn(builder, kit, "stopper", use("l0"), loop_zero_clone(), i32(0)),
-        tasks.spawn(builder, kit, "forever", use("l0"), loop_zero_clone(), descriptor_at(5)),
-        count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
-        tasks.spawn(builder, kit, "end_of_file", use("l0"), loop_zero_clone(), descriptor_at(4)),
-        count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
+        count(kit.equal(io.executor_call("run", use("group")), builder.number(0))),
+        tasks.spawn(builder, kit, "stopper", use("loop"), loop_zero_clone(), i32(0)),
+        tasks.spawn(builder, kit, "forever", use("loop"), loop_zero_clone(), descriptor_at(5)),
+        count(kit.equal(io.executor_call("run", use("group")), builder.number(0))),
+        tasks.spawn(builder, kit, "end_of_file", use("loop"), loop_zero_clone(), descriptor_at(4)),
+        count(kit.equal(io.executor_call("run", use("group")), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )
     top.append(platform_let(builder))

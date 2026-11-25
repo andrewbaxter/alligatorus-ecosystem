@@ -111,8 +111,8 @@ def module(builder, route):
         ]
     elif route == "executor":
         tasks.bind_libraries(builder, kit, top)
-        top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-        top.append(builder.let("lose_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+        top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+        top.append(builder.let("lose_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
         io = tasks.Io(builder, kit)
         tasks.coroutine(
             builder,
@@ -125,12 +125,12 @@ def module(builder, route):
                 builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "type_usize"))), forget("buffer")
             ),
         )
-        # (the group is torn down when `g` drops at the end of `main`)
+        # (the group is torn down when `group` drops at the end of `main`)
         body = [
-            builder.let("g", io.executor_call("group", i32(1))),
-            builder.let("l0", io.executor_call("loop_at", use("g"), i32(0))),
-            tasks.spawn(builder, kit, "lose", use("l0"), io.executor_call("loop_clone", use("l0")), i32(0)),
-            builder.let("left", io.executor_call("run", use("g"))),
+            builder.let("group", io.executor_call("group", i32(1))),
+            builder.let("loop", io.executor_call("loop_at", use("group"), i32(0))),
+            tasks.spawn(builder, kit, "lose", use("loop"), io.executor_call("loop_clone", use("loop")), i32(0)),
+            builder.let("left", io.executor_call("run", use("group"))),
         ]
     elif route == "libc":
         import_("libc", "libc", "libc_hosted.atz")
@@ -143,8 +143,8 @@ def module(builder, route):
     elif route == "uv":
         tasks.bind_libraries(builder, kit, top)
         kit.text(top, "host_text", "127.0.0.1")
-        top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-        top.append(builder.let("look_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+        top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+        top.append(builder.let("look_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
         io = tasks.Io(builder, kit)
         tasks.coroutine(
             builder,
@@ -162,11 +162,11 @@ def module(builder, route):
         )
         # the group forgotten: what libuv keeps until a teardown stays live (the route's leak)
         body = [
-            builder.let("g", io.executor_call("group", i32(1))),
-            builder.let("l0", io.executor_call("loop_at", use("g"), i32(0))),
-            tasks.spawn(builder, kit, "look", use("l0"), io.executor_call("loop_clone", use("l0")), i32(0)),
-            builder.let("left", io.executor_call("run", use("g"))),
-            forget("g"),
+            builder.let("group", io.executor_call("group", i32(1))),
+            builder.let("loop", io.executor_call("loop_at", use("group"), i32(0))),
+            tasks.spawn(builder, kit, "look", use("loop"), io.executor_call("loop_clone", use("loop")), i32(0)),
+            builder.let("left", io.executor_call("run", use("group"))),
+            forget("group"),
         ]
     else:
         raise AssertionError(route)

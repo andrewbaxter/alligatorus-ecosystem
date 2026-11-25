@@ -2,39 +2,39 @@
 once, like any function, then splits its instruction list at every `suspend` into a state machine over a frame:
 
 - `suspend` (`llvm.suspend`, a callable) is one instruction in the body's list, numbered (its state); `await` (an
-  `await_t` value a `coroutine_function` result carries) is a loop at the call site resuming the awaited frame until it
-  completes, suspending in between;
-- the frame struct (`<sym>.frame`) holds `state` (i32), the parameters' slots, every other slot of the function
-  live across a suspension (accessed in two blocks, the second reachable from the first through a suspension, or
-  mentioned other than as a load/store address: its address escapes, so its liveness is not the name's), every
-  register defined in one block and used in another reachable from it through a suspension (stored at its
-  definition, reloaded at each use outside its block) or read by the drop glue below, and the result; the other
-  slots are the `resume` function's own allocas;
+  `type_await` value a `coroutine_function` result carries) is a loop at the call site resuming the awaited frame until
+  it completes, suspending in between;
+- the frame struct (`<sym>.frame`) holds `state` (i32), the parameters' slots, every other slot of the function live
+  across a suspension (accessed in two blocks, the second reachable from the first through a suspension, or mentioned
+  other than as a load/store address: its address escapes, so its liveness is not the name's), every register defined in
+  one block and used in another reachable from it through a suspension (stored at its definition, reloaded at each use
+  outside its block) or read by the drop glue below, and the result; the other slots are the `resume` function's own
+  allocas;
 - `<sym>.init(ptr frame, parameters...)` stores the parameters into their frame slots and the state 0;
 - a frame is never a register value: `new(parameters...)` (the `lco_new_t` value a coroutine's result carries, no
-  function of its own) makes a fresh slot of the frame type in the calling function and `init`s it there, and what
-  it yields is that place (an unbound slot: a binding adopts it, `addr_of` is its address), so a frame moves only
-  as memory (an executor copies the bytes of a frame never resumed into its heap task; once resumed a frame may
-  address itself through an escaped slot, so it stays where it is until it is finished or destroyed). Passing,
-  returning, loading or storing a whole frame would make the optimizer unpack it leaf by leaf (SROA, then
-  InstCombine superlinear on the insertvalue chains: minutes to hours on a large app), so the frame type refuses
-  it: the frame is llvm_ir's `lt_frame` (a struct-shaped type of its own, `_frame_type`), whose values a binding
-  adopts from `new`'s slot and a reference addresses, and nothing else takes: every path into a register (`h_ssa`,
-  `h_operand`: a rebinding, an argument, a return, an assignment, a composite part or an aggregate holding a frame)
-  is a compile error (`_frame_refuse`), as is a function parameter of the frame type (no parameter binding) and a
-  `new(...)` temporary used as a value (bound or addressed, or refused the same way);
-- `<sym>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the
-  matching suspension (0: the start; -1 or -2: finished, true at once; anything else: a trap), and runs the body with
-  each suspension storing its number and returning false, each return storing the result, the state -1 and
-  returning true, and each throw (the body's exception, see exception.py) storing the state -2 and raising. `resume`
-  throws what the coroutine's type declares;
-- `<sym>.destroy(ptr frame)` drops what a frame suspended at state `n` holds: the live bindings at that suspension
-  (the parameters at state 0), whose drop code (the glue, the compiler's `eval.drop_scope`) was compiled where the
-  suspension was, from the scope there: every entry and pending operand, each binding forked first so the body's own
-  tracking stands; it then sets the state -2. A finished frame needs nothing. The glue runs no `finally` block: a
-  destroy is a drop, not an exit of the body;
-- `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is
-  then at -2, so a result is read once.
+  function of its own) makes a fresh slot of the frame type in the calling function and `init`s it there, and what it
+  yields is that place (an unbound slot: a binding adopts it, `addr_of` is its address), so a frame moves only as memory
+  (an executor copies the bytes of a frame never resumed into its heap task; once resumed a frame may address itself
+  through an escaped slot, so it stays where it is until it is finished or destroyed). Passing, returning, loading or
+  storing a whole frame would make the optimizer unpack it leaf by leaf (SROA, then InstCombine superlinear on the
+  insertvalue chains: minutes to hours on a large app), so the frame type refuses it: the frame is llvm_ir's `lt_frame`
+  (a struct-shaped type of its own, `_frame_type`), whose values a binding adopts from `new`'s slot and a reference
+  addresses, and nothing else takes: every path into a register (`h_ssa`, `h_operand`: a rebinding, an argument, a
+  return, an assignment, a composite part or an aggregate holding a frame) is a compile error (`_frame_refuse`), as is a
+  function parameter of the frame type (no parameter binding) and a `new(...)` temporary used as a value (bound or
+  addressed, or refused the same way);
+- `<sym>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the matching
+  suspension (0: the start; -1 or -2: finished, true at once; anything else: a trap), and runs the body with each
+  suspension storing its number and returning false, each return storing the result, the state -1 and returning true,
+  and each throw (the body's exception, see exception.py) storing the state -2 and raising. `resume` throws what the
+  coroutine's type declares;
+- `<sym>.destroy(ptr frame)` drops what a frame suspended at state `n` holds: the live bindings at that suspension (the
+  parameters at state 0), whose drop code (the glue, the compiler's `eval.drop_scope`) was compiled where the suspension
+  was, from the scope there: every entry and pending operand, each binding forked first so the body's own tracking
+  stands; it then sets the state -2. A finished frame needs nothing. The glue runs no `finally` block: a destroy is a
+  drop, not an exit of the body;
+- `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is then at
+  -2, so a result is read once.
 
 `llvm.coroutine_dependency{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body
 compiles at the definition into a builder of its own, and each of the four functions is a function dependency over the
@@ -42,17 +42,17 @@ unit `<symbol>.<part>` (its cell), so a module using any of them links it, as a 
 (`dependency_definitions`). An aggregate parameter's part places (addresses over its slot, made with the parameter
 stores) are made again in `resume` and `destroy`, whose bodies and glue use them; `init` alone holds the stores.
 
-The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller
-sizes at compile time (`allocation_dependency` over `frame_type`), and `destroy` runs the compiler's drop glue per
-suspension, which the passes' frame (opaque size, no per-state destroy) does not express.
+The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller sizes
+at compile time (`allocation_dependency` over `frame_type`), and `destroy` runs the compiler's drop glue per suspension,
+which the passes' frame (opaque size, no per-state destroy) does not express.
 
-Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is
-the executor's: `init` assumes a fresh or finished frame (a suspended one must be destroyed first, since its live
-bindings are dropped by nothing else), and a frame an `await` loop (`type_await`) waits on through a pointer is not the
+Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is the
+executor's: `init` assumes a fresh or finished frame (a suspended one must be destroyed first, since its live bindings
+are dropped by nothing else), and a frame an `await` loop (`type_await`) waits on through a pointer is not the
 awaiter's: destroying the awaiter drops the awaiter's bindings, not that frame, which its owner destroys. A frame a
 `call` awaits in place (`type_await_in`, in a binding of the caller's) is the caller's: each suspension of that await
-(`type_suspend_in`) has the frame's `destroy` first in its glue, so destroying the caller there destroys the frame,
-with whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
+(`type_suspend_in`) has the frame's `destroy` first in its glue, so destroying the caller there destroys the frame, with
+whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
 """
 
 from .. import target_builder
@@ -137,7 +137,7 @@ def _option_llvm_value_type(builder):
 
 
 def _references_of(builder, value, out):
-    """Statement: the register `lv` names (its ssa name, or the pointer it lives at) pushed onto `out`."""
+    """Statement: the register `value` names (its ssa name, or the pointer it lives at) pushed onto `out`."""
     return builder.match_of(
         builder.call_method(value, "source", builder.tuple()),
         "payload",
@@ -993,9 +993,9 @@ def type_definitions(builder, statements):
     )
 
     def frame_argument_statements(callee, single_count):
-        """Host statements binding `ps` (the parameters of the callable type `fn_ty`, a host expression) and `elems`
-        (the call's arguments as code values: the argument itself when the callee takes `n_single` parameters, else
-        its tuple's parts)."""
+        """Host statements binding `parameter_types` (the parameters of the callable type `callee`, a host expression)
+        and `elements` (the call's arguments as code values: the argument itself when the callee takes `single_count`
+        parameters, else its tuple's parts)."""
         return [
             builder.let(
                 "parameter_types",
@@ -1033,15 +1033,15 @@ def type_definitions(builder, statements):
         ]
 
     def escape_check_statements(offset):
-        """Host statements refusing (the gathered errors `__esc`) an argument in `elems` that a reference parameter
-        of `ps` (one with values.atz's `under_i`: a borrow type; element `i` converts to parameter `i + offset`)
-        would keep in the frame while it refers to the caller's places: (a) a reference the borrow checker tracks
-        (values.atz's `escape_i` refuses: nothing bounds how long the frame holds its root), or (b) an argument that
-        is no reference (no `under_i`: an owned binding, which the call's conversion to the parameter borrows; a
-        plain value converts to no borrow type at all), whose address the frame would hold. A reference without a
-        root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw pointer parameter
-        (`ptr(T)`, no `under_i`) is not a reference the check sees: a pointer is the unsafe hatch of the sys layers,
-        for `new` and `init` as for every other call."""
+        """Host statements refusing (the gathered errors `__escape_errors`) an argument in `elements` that a reference
+        parameter of `parameter_types` (one with values.atz's `under_aspect`: a borrow type; element `i` converts to
+        parameter `i + offset`) would keep in the frame while it refers to the caller's places: (a) a reference the
+        borrow checker tracks (values.atz's `escape_aspect` refuses: nothing bounds how long the frame holds its root),
+        or (b) an argument that is no reference (no `under_aspect`: an owned binding, which the call's conversion to the
+        parameter borrows; a plain value converts to no borrow type at all), whose address the frame would hold. A
+        reference without a root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw
+        pointer parameter (`pointer(T)`, no `under_aspect`) is not a reference the check sees: a pointer is the unsafe
+        hatch of the sys layers, for `new` and `init` as for every other call."""
         return [
             target_builder.gather_let(builder, "__escape_errors"),
             count_let(builder, "element_index"),
@@ -1050,7 +1050,7 @@ def type_definitions(builder, statements):
                 "element",
                 builder.sequence(
                     builder.let(
-                        "pi",
+                        "parameter_index",
                         builder.module_builder.operator_add(
                             builder.field(builder.use("element_index"), "value"), builder.int_of(offset)
                         ),
@@ -1059,7 +1059,7 @@ def type_definitions(builder, statements):
                         and_bool(
                             builder,
                             builder.module_builder.operator_lt(
-                                builder.use("pi"), builder.field(builder.use("parameter_types"), "len")
+                                builder.use("parameter_index"), builder.field(builder.use("parameter_types"), "len")
                             ),
                             and_bool(
                                 builder,
@@ -1067,7 +1067,9 @@ def type_definitions(builder, statements):
                                 target_builder.has_aspect_type(
                                     builder,
                                     xx(builder),
-                                    builder.call_method(builder.use("parameter_types"), "get", builder.use("pi")),
+                                    builder.call_method(
+                                        builder.use("parameter_types"), "get", builder.use("parameter_index")
+                                    ),
                                     values_aspect("under_aspect"),
                                 ),
                             ),
@@ -1139,13 +1141,13 @@ def type_definitions(builder, statements):
         ]
 
     def new_frame_statements(init_type):
-        """Host statements (after `frame_arg_stmts(_, 2)`: `ps` are `init`'s parameters, `elems` the coroutine's
-        arguments) binding `__nf` to the frame made: a fresh slot of the frame type (the pointee of `init`'s first
-        parameter) in the current function, `init` (the callable type `init_ty`) called on its address and the
-        arguments (a tuple the call converts to the parameters as any call does: a borrow passed is reborrowed, the
-        argument borrows held for the call), and the value that slot (unbound: a binding adopts it, `addr_of` is its
-        address; a frame is never a register value, see the module docstring). Inside a coroutine body the slot's
-        address escapes into the call, so the split keeps it in the parent frame."""
+        """Host statements (after `frame_argument_statements(_, 2)`: `parameter_types` are `init`'s parameters,
+        `elements` the coroutine's arguments) binding `__new_frame` to the frame made: a fresh slot of the frame type
+        (the pointee of `init`'s first parameter) in the current function, `init` (the callable type `init_type`) called
+        on its address and the arguments (a tuple the call converts to the parameters as any call does: a borrow passed
+        is reborrowed, the argument borrows held for the call), and the value that slot (unbound: a binding adopts it,
+        `addr_of` is its address; a frame is never a register value, see the module docstring). Inside a coroutine body
+        the slot's address escapes into the call, so the split keeps it in the parent frame."""
         tuple_code = builder.if_else(
             builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(2)),
             code_none(builder, loc(builder)),
@@ -1156,12 +1158,14 @@ def type_definitions(builder, statements):
                 "frame_pointer_type", builder.call_method(builder.use("parameter_types"), "get", builder.int_of(0))
             ),
             builder.let(
-                "fr_t",
+                "frame_type",
                 aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "aspect_pointer", "pointee"),
             ),
-            builder.let("slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("fr_t"))),
             builder.let(
-                "nelems",
+                "slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("frame_type"))
+            ),
+            builder.let(
+                "init_elements",
                 builder.list_new(
                     target_builder.code_value_type(builder),
                     code_value_of(
@@ -1171,31 +1175,42 @@ def type_definitions(builder, statements):
                     ),
                 ),
             ),
-            builder.foreach(builder.use("elements"), "ne", builder.push(builder.use("nelems"), builder.use("ne"))),
-            builder.let("ntys", builder.list_new(eval_type(builder))),
-            builder.let("nkeys", builder.list_new(builder.module_builder.types_constkey())),
+            builder.foreach(
+                builder.use("elements"),
+                "argument_element",
+                builder.push(builder.use("init_elements"), builder.use("argument_element")),
+            ),
+            builder.let("init_element_types", builder.list_new(eval_type(builder))),
+            builder.let("init_element_keys", builder.list_new(builder.module_builder.types_constkey())),
             count_let(builder, "new_argument_index"),
             builder.foreach(
-                builder.use("nelems"),
-                "ne2",
+                builder.use("init_elements"),
+                "init_element",
                 builder.sequence(
-                    builder.push(builder.use("ntys"), code_value_value_type(builder, builder.use("ne2"))),
                     builder.push(
-                        builder.use("nkeys"),
+                        builder.use("init_element_types"), code_value_value_type(builder, builder.use("init_element"))
+                    ),
+                    builder.push(
+                        builder.use("init_element_keys"),
                         target_builder.index_key(builder, builder.field(builder.use("new_argument_index"), "value")),
                     ),
                     builder.increment(builder.field(builder.use("new_argument_index"), "value")),
                 ),
             ),
             builder.let(
-                "nty",
-                llvm_ir._composite_type(builder, builder.use("ntys"), builder.use("nkeys"), llvm_ir._held_new(builder)),
+                "init_tuple_type",
+                llvm_ir._composite_type(
+                    builder,
+                    builder.use("init_element_types"),
+                    builder.use("init_element_keys"),
+                    llvm_ir._held_new(builder),
+                ),
             ),
-            builder.let("init_v", empty(init_type)),
+            builder.let("init_value", empty(init_type)),
             # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer alone,
             # carrying the argument's code), any other the tuple
             builder.let(
-                "ntup",
+                "init_tuple",
                 builder.if_else(
                     builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(1)),
                     code_value_of(
@@ -1206,39 +1221,43 @@ def type_definitions(builder, statements):
                     code_value_of(
                         builder,
                         tuple_code,
-                        llvm_ir._llvm_value_components(builder, builder.use("nty"), builder.use("nelems")),
+                        llvm_ir._llvm_value_components(
+                            builder, builder.use("init_tuple_type"), builder.use("init_elements")
+                        ),
                     ),
                 ),
             ),
             builder.let(
-                "ncall",
+                "init_call",
                 unwrap_code_value_method(
                     builder,
                     const_eval_in(
                         builder,
                         xx(builder),
                         loc(builder),
-                        builder.stage(builder.call(grafted_value("init_v"), graft(builder, builder.use("ntup")))),
+                        builder.stage(
+                            builder.call(grafted_value("init_value"), graft(builder, builder.use("init_tuple")))
+                        ),
                     ),
                 ),
             ),
             builder.let(
-                "__nf",
+                "__new_frame",
                 code_value_of(
                     builder,
-                    code_value_code(builder, builder.use("ncall")),
-                    llvm_ir._llvm_value_slot(builder, builder.use("fr_t"), builder.use("slot")),
+                    code_value_code(builder, builder.use("init_call")),
+                    llvm_ir._llvm_value_slot(builder, builder.use("frame_type"), builder.use("slot")),
                 ),
             ),
         ]
 
-    # `lcall_t{init, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
-    # argument (as Rust's `f(args).await`): a frame made in a binding of the caller's (`new_frame_stmts` over `init`,
-    # unchecked: the call lends), awaited there (`lawait_in_t`), its result. The arguments convert to the parameters
-    # at `init` as a call's do, so a borrow passed is reborrowed for the call, and the call lasts until the await
-    # completes: the caller, suspended meanwhile, has its borrow back after it. The frame never leaves the call, so
-    # nothing it holds outlives it: a destroy of the caller while the await is suspended destroys the frame first
-    # (`lsuspend_in_t`).
+    # `type_call{init, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
+    # argument (as Rust's `f(args).await`): a frame made in a binding of the caller's (`new_frame_statements` over
+    # `init`, unchecked: the call lends), awaited there (`type_await_in`), its result. The arguments convert to the
+    # parameters at `init` as a call's do, so a borrow passed is reborrowed for the call, and the call lasts until the
+    # await completes: the caller, suspended meanwhile, has its borrow back after it. The frame never leaves the call,
+    # so nothing it holds outlives it: a destroy of the caller while the await is suspended destroys the frame first
+    # (`type_suspend_in`).
     callable_type(
         builder,
         statements,
@@ -1311,7 +1330,7 @@ def type_definitions(builder, statements):
                         builder.module_builder.labeled(
                             "__call_await",
                             builder.sequence(
-                                builder.let("__call_frame", graft(builder, builder.use("__nf"))),
+                                builder.let("__call_frame", graft(builder, builder.use("__new_frame"))),
                                 builder.module_builder.return_to(
                                     "__call_await",
                                     builder.call(grafted_value("await_here_value"), builder.use("__call_frame")),
@@ -1324,9 +1343,9 @@ def type_definitions(builder, statements):
         ],
         exception_type=throws_of(inner_field(builder, "resume")),
     )
-    # `lco_in_t{fn}`: a coroutine's `init` (`fn`), refusing what a reference parameter would keep in the frame of
-    # the caller's (`escape_check_stmts`): a frame can be spawned or stored, outliving what it borrows; `call` lends
-    # a borrow for the await instead.
+    # `type_coroutine_in{fn}`: a coroutine's `init` (`fn`), refusing what a reference parameter would keep in the frame
+    # of the caller's (`escape_check_statements`): a frame can be spawned or stored, outliving what it borrows; `call`
+    # lends a borrow for the await instead.
     callable_type(
         builder,
         statements,
@@ -1358,7 +1377,7 @@ def type_definitions(builder, statements):
     )
     # `lco_new_t{fn}`: a coroutine's `new` over its `init` (`fn`): the same check on the coroutine's arguments
     # (element `i` is `init`'s parameter `i + 1`, after the frame pointer), then the frame made in a fresh slot of the
-    # calling function (`new_frame_stmts`), the value being that place.
+    # calling function (`new_frame_statements`), the value being that place.
     callable_type(
         builder,
         statements,
@@ -1376,19 +1395,19 @@ def type_definitions(builder, statements):
             *frame_argument_statements(inner_field(builder, "fn"), 2),
             *escape_check_statements(1),
             *new_frame_statements(inner_field(builder, "fn")),
-            builder.return_(ok_code_value(builder, builder.use("__nf"))),
+            builder.return_(ok_code_value(builder, builder.use("__new_frame"))),
         ],
     )
-    # `lbox_t{fn, dep}`: the boxing of a coroutine (coroutine_dyn_llvm.atz, `h_coro_box`): the frame made in a fresh
-    # slot of the calling function over the coroutine's `init` (`fn`, the function a checked `lco_in_t` holds; the
-    # arguments convert at `init` as a call's do), then `dep` (a function over the frame's pointer: the block allocation
-    # moving the bytes) called on the slot's address; its value. No escape check (`escape_check_stmts`): the box's call
-    # is a lifetime function (lifetimes.atz's `call_of`) whose owned result holds a loan on every argument borrowed for
-    # the call, and both halves of the check are borrows the call makes: (a) a tracked reference argument is reborrowed
-    # into the parameter, (b) an owned binding passed to a reference parameter is borrowed by the conversion; either
-    # loan moves to the dyn value, which cannot outlive its roots. What the check does not see for `new` and `init` it
-    # does not see here either: a raw pointer parameter (no `under_i`) is the sys layers' unsafe hatch, bounded by
-    # nothing.
+    # `lbox_t{fn, dep}`: the boxing of a coroutine (coroutine_dynamic_llvm.atz, `h_coro_box`): the frame made in a fresh
+    # slot of the calling function over the coroutine's `init` (`fn`, the function a checked `type_coroutine_in` holds;
+    # the arguments convert at `init` as a call's do), then `dep` (a function over the frame's pointer: the block
+    # allocation moving the bytes) called on the slot's address; its value. No escape check (`escape_check_statements`):
+    # the box's call is a lifetime function (lifetimes.atz's `call_of`) whose owned result holds a loan on every
+    # argument borrowed for the call, and both halves of the check are borrows the call makes: (a) a tracked reference
+    # argument is reborrowed into the parameter, (b) an owned binding passed to a reference parameter is borrowed by the
+    # conversion; either loan moves to the dynamic value, which cannot outlive its roots. What the check does not see
+    # for `new` and `init` it does not see here either: a raw pointer parameter (no `under_aspect`) is the sys layers'
+    # unsafe hatch, bounded by nothing.
     callable_type(
         builder,
         statements,
@@ -1414,12 +1433,12 @@ def type_definitions(builder, statements):
         [
             *frame_argument_statements(inner_field(builder, "fn"), 2),
             *new_frame_statements(inner_field(builder, "fn")),
-            builder.let("dep_v", empty(inner_field(builder, "dep"))),
+            builder.let("dependency_value", empty(inner_field(builder, "dep"))),
             builder.let(
-                "__bp",
+                "__frame_pointer",
                 code_value_of(
                     builder,
-                    code_value_code(builder, builder.use("__nf")),
+                    code_value_code(builder, builder.use("__new_frame")),
                     llvm_ir._llvm_value_new(builder, builder.use("frame_pointer_type"), builder.use("slot")),
                 ),
             ),
@@ -1428,7 +1447,9 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     loc(builder),
-                    builder.stage(builder.call(grafted_value("dep_v"), graft(builder, builder.use("__bp")))),
+                    builder.stage(
+                        builder.call(grafted_value("dependency_value"), graft(builder, builder.use("__frame_pointer")))
+                    ),
                 )
             ),
         ],
@@ -1582,7 +1603,7 @@ def result_type(builder):
         entry("throws", bool_type(builder)),
         entry("returns", bool_type(builder)),
         entry("parameters", builder.list_type(eval_type(builder))),
-        entry("ret", eval_type(builder)),
+        entry("return_type", eval_type(builder)),
     )
 
 
@@ -2921,7 +2942,7 @@ def split_tail(builder, ok_type):
                     entry("throws", builder.field(builder.use("throws"), "is_some")),
                     entry("returns", builder.not_(builder.use("is_void"))),
                     entry("parameters", builder.use("parameter_types")),
-                    entry("ret", builder.use("function_result_type")),
+                    entry("return_type", builder.use("function_result_type")),
                 ),
             )
         ),
@@ -2933,10 +2954,11 @@ DEPENDENCY_PARTS = ["init", "resume", "destroy", "result"]
 
 
 def coroutine_result_type(builder):
-    """What `coro_fn` and `coro_dep` yield: the frame type, the four functions (`init` checked: `lco_in_t`), `new`
-    (the frame constructor over `init`: `lco_new_t`), the `await`, the `call`, the coroutine's declared function type
-    `ty` (its parameters, result and exception: what a library taking a coroutine reads, `llvm.h_fn_parts`) and its
-    declared parameter types `params` and result type `ret` (the language-level types of its `ty`: what a library
+    """What `coroutine_function` and `coroutine_dependency` yield: the frame type, the four functions (`init` checked:
+    `type_coroutine_in`), `new` (the frame constructor over `init`: `lco_new_t`), the `await`, the `call`, the
+    coroutine's declared function `type` (its parameters, result and exception: what a library taking a coroutine
+    reads, `llvm.h_fn_parts`) and its declared parameter types `parameters` and result type `return_type` (the
+    language-level types of its `type`: what a library
     checking what a frame holds asks about, never the frame struct's own parts), whether it throws and returns, where
     its body is."""
     return builder.record(
@@ -2949,19 +2971,20 @@ def coroutine_result_type(builder):
         entry("throws", bool_type(builder)),
         entry("returns", bool_type(builder)),
         entry("parameters", builder.list_type(eval_type(builder))),
-        entry("ret", eval_type(builder)),
+        entry("return_type", eval_type(builder)),
         entry("loc", target_builder.loc_type(builder)),
     )
 
 
 def dependency_definitions(builder, statements):
-    """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
-    library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
-    into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
-    splits it; each of its four functions is a function dependency (`lfdep`) over its own cell holding that unit,
-    named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an
-    await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
-    record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
+    """`c_coroutine_dependency{name, parameters, type, body, siphash_cell, fails}` (exported as
+    `llvm.coroutine_dependency`): a coroutine as dependencies, what a library module defines where an application's
+    module defines a `coroutine_function`. The body compiles at the definition into a builder of the dependency's
+    identity (`siphash_cell` the module's SipHash cell, as `function_dependency`), split as `coro_at` splits it; each
+    of its four functions is a function dependency over its own cell holding that unit, named `<symbol>.<part>` (the
+    symbol the identity's), so a module using any of them (a spawn, an await, a frame allocation) links that unit and,
+    through its needs, the frame type. The result is `coroutine_function`'s record (`coroutine_result_type`); the
+    body's compile errors are the module's (`function_module_throws`)."""
     llvm_ir._function_definition(
         builder,
         statements,
@@ -3127,7 +3150,7 @@ def dependency_definitions(builder, statements):
                     entry("throws", builder.field(builder.use("split"), "throws")),
                     entry("returns", builder.field(builder.use("split"), "returns")),
                     entry("parameters", builder.field(builder.use("split"), "parameters")),
-                    entry("ret", builder.field(builder.use("split"), "ret")),
+                    entry("return_type", builder.field(builder.use("split"), "return_type")),
                     entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                 )
             ),
@@ -3136,9 +3159,10 @@ def dependency_definitions(builder, statements):
 
 
 def outer_stage_definitions(builder, statements, exported, module_type):
-    """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
-    await, call, new, ty, throws, returns, params, ret, loc}` (see the module docstring); `await` is the `await_t`
-    value other coroutine bodies await this one with; `ty` is the declared function type, `params` and `ret` its
+    """`llvm.suspend` and `llvm.coroutine_function{module, name, parameters, type, body}` → `{frame_type, init,
+    resume, destroy, result, await, call, new, type, throws, returns, parameters, return_type, loc}` (see the module
+    docstring); `await` is the `type_await` value other coroutine bodies await this one with; `type` is the declared
+    function type, `parameters` and `return_type` its
     declared parameter and result types, `throws` and `returns` say whether it throws and has a result, `loc` is where
     its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
@@ -3174,8 +3198,8 @@ def outer_stage_definitions(builder, statements, exported, module_type):
         )
 
     def coroutine_in(object_name, function_name):
-        """Host expression: the checked `init` (`lco_in_t`) or the frame constructor `new` (`lco_new_t`) over the
-        global `function_name`, `init`'s."""
+        """Host expression: the checked `init` (`type_coroutine_in`) or the frame constructor `new` (`lco_new_t`) over
+        the global `function_name`, `init`'s."""
         return lower_wrapper(
             builder,
             builder.call(
@@ -3262,7 +3286,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                     entry("throws", builder.field(builder.use("split"), "throws")),
                     entry("returns", builder.field(builder.use("split"), "returns")),
                     entry("parameters", builder.field(builder.use("split"), "parameters")),
-                    entry("ret", builder.field(builder.use("split"), "ret")),
+                    entry("return_type", builder.field(builder.use("split"), "return_type")),
                     entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                     entry(
                         "await",

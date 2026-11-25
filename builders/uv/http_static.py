@@ -152,19 +152,20 @@ def module(builder, mode=APP):
     top.append(builder.let("type_pointer_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
-    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
-    top.append(builder.let("ticker_function_type", kit.function_type(["t_loop", "type_u64"], "type_void")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("ticker_function_type", kit.function_type(["type_loop", "type_u64"], "type_void")))
     top.append(
         builder.let(
-            "acceptor_function_type", kit.function_type(["t_loop", "type_stream", "type_u64", "type_u64"], "type_void")
+            "acceptor_function_type",
+            kit.function_type(["type_loop", "type_stream", "type_u64", "type_u64"], "type_void"),
         )
     )
     top.append(
         builder.let(
-            "handler_function_type", kit.function_type(["t_loop", "connection", "bytes", "type_u64"], "type_void")
+            "handler_function_type", kit.function_type(["type_loop", "connection", "bytes", "type_u64"], "type_void")
         )
     )
-    top.append(builder.let("stopper_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
     kit.global_zeroed(top, "exit_status", "type_i32")
     texts = [
@@ -999,7 +1000,7 @@ def module(builder, mode=APP):
     tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
 
     def first_loop_clone():
-        return io.executor_call("loop_clone", use("l0"))
+        return io.executor_call("loop_clone", use("first_loop"))
 
     body = tasks.main_body(
         builder,
@@ -1007,9 +1008,9 @@ def module(builder, mode=APP):
         http_glue.sigpipe_ignored(),
         *http_glue.environment_u64("port", DEFAULT_PORT, 1, PORT_MAX, "string_port_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("g", io.executor_call("group", i32(1))),
-        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
-        let("listener", io.executor_call("tcp_new", use("l0"))),
+        let("group", io.executor_call("group", i32(1))),
+        let("first_loop", io.executor_call("loop_at", use("group"), i32(0))),
+        let("listener", io.executor_call("tcp_new", use("first_loop"))),
         let("any", text("string_any")),
         let(
             "listen_status",
@@ -1026,20 +1027,20 @@ def module(builder, mode=APP):
             ),
             builder.module_builder.return_to("main", i32(1)),
         ),
-        tasks.spawn(builder, kit, "ticker", use("l0"), first_loop_clone(), u64(TICK_MS)),
+        tasks.spawn(builder, kit, "ticker", use("first_loop"), first_loop_clone(), u64(TICK_MS)),
         tasks.spawn(
             builder,
             kit,
             "acceptor",
-            use("l0"),
+            use("first_loop"),
             first_loop_clone(),
             builder.call_method_no_argument(use("listener"), "move"),
             use("port"),
             use("timeout"),
         ),
-        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop_clone(), kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop_clone(), kit.lower_field("uv", "sig_int")),
-        let("run_status", io.executor_call("run", use("g"))),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_int")),
+        let("run_status", io.executor_call("run", use("group"))),
         # a task that stopped the executor over a failure set the status
         builder.module_builder.return_to(
             "main",

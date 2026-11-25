@@ -908,7 +908,7 @@ def _callback_of(builder, statements):
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
-                    entry("elems", builder.list_new(eval_type(builder))),
+                    entry("elements", builder.list_new(eval_type(builder))),
                     entry("under", builder.use("triple_type")),
                     entry(
                         "destroy",

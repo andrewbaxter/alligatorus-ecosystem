@@ -378,7 +378,7 @@ class AppTest:
         )
 
     def sibling(self, name):
-        """The llvm library `name` (`<name>-llvm.atz`), imported in `top`."""
+        """The llvm library `name` (`<name>_llvm.atz`), imported in `top`."""
         self.top.append(self.builder.let(name, self.builder.import_local(name, name + "_llvm.atz")))
 
     def top_start(self):
@@ -417,7 +417,7 @@ class AppTest:
 
 
 def bytes_same(builder, lowered, value, data):
-    """Whether the byte vec expression `v` holds `data` (bytes or text); `lo(name)` a module binding."""
+    """Whether the byte vec expression `value` holds `data` (bytes or text); `lowered(name)` a module binding."""
     data = data.encode() if isinstance(data, str) else data
     condition = builder.equal(builder.field(value, "len"), builder.number(len(data)))
     for i, byte in enumerate(data):

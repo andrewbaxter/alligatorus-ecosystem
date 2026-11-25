@@ -1242,22 +1242,22 @@ def _owned_result(builder, destroy, take):
     `record_handle_type` with its destroy body `destroy` (a host stage expression), its borrow types and `new`
     (`new_constructor`); with `take`, the consuming field take over the owned type too (`take_constructor`)."""
     out = [
-        builder.let("__ft", builder.list_new(eval_type(builder))),
+        builder.let("__field_types", builder.list_new(eval_type(builder))),
         builder.foreach(
             builder.use("type_map"),
-            "__fe",
-            builder.push(builder.use("__ft"), builder.field(builder.use("__fe"), "value")),
+            "__field_entry",
+            builder.push(builder.use("__field_types"), builder.field(builder.use("__field_entry"), "value")),
         ),
         builder.let(
             "__owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "h_owning_elems")),
+                builder.lower(builder.field(builder.use("destructor"), "host_owning_elements")),
                 # the record moves (is shared) when every field does
                 builder.record(
                     entry("under", builder.use("record_handle_type")),
                     entry("destroy", destroy),
                     entry("new", builder.use("new_constructor")),
-                    entry("elems", builder.use("__ft")),
+                    entry("elements", builder.use("__field_types")),
                 ),
             ),
         ),

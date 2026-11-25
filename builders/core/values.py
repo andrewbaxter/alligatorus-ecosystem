@@ -71,7 +71,7 @@ Aspects on types (looked up through the type's aspect dispatch):
   may be read through shared references from several threads at once; `detach_i`: `detach`, a value may outlive
   every binding of the function it is in (nothing in it refers to a binding: no borrow, no lifetime level, no loan).
   A target's leaf types answer them (an integer: yes to all; a raw pointer: it may alias anything, so no `send`, no
-  `sync`, but `detach`); a composite answers through `parts_i` (the walks below); a safety library's types answer
+  `sync`, but `detach`); a composite answers through `parts_aspect` (the walks below); a safety library's types answer
   for what they track (lifetimes.atz's borrows and levels refuse `detach`; destructor.atz's owned types say what
   their constructor declared). A type with no answer and no parts is refused: the walks fail closed.
 - `suspend_i`: `suspend({xx, loc}) -> eresult(())`, answered by a type whose bindings may not stay live across a
@@ -88,7 +88,7 @@ caller), and `is_dynamic_value({xx, loc, cv}) -> bool`, whether `cv` holds such 
 -> eresult(int)` and `argument_release({xx, loc, type, id}) -> int`, a call argument's `argument_aspect` (id -1: a type
 holding no borrow); `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_aspect` (the value itself
 for a type without it). `send_check`, `sync_check` and `detach_check` (each `({xx, loc, type}) -> eresult(())`) walk a
-type for a thread aspect: the type's own answer when it has one, else every part (`parts_i`) checked, their errors
+type for a thread aspect: the type's own answer when it has one, else every part (`parts_aspect`) checked, their errors
 gathered under one naming the whole; a type with neither is an error (never assumed safe). `suspend_check({xx, loc}) ->
 eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and the scope's live
 temporaries (`eval.scope_temp_types`) and refuses when one holds a value whose type refuses `suspend_i`, itself or
@@ -443,7 +443,7 @@ THREAD_WHAT = {
 
 def _thread_check(builder, top, name):
     """`<name>_check({xx, loc, type}) -> eresult(())`: the type's own answer to the thread aspect `<name>_i`; else
-    every part (`parts_i`) walked, the parts' errors gathered under one naming the type; else an error: the type
+    every part (`parts_aspect`) walked, the parts' errors gathered under one naming the type; else an error: the type
     declares nothing and has no parts, so it is not assumed safe. `is_<name>(type)`: the constant bool, true when
     the walk accepts the type."""
     check = name + "_check"
@@ -501,7 +501,7 @@ def _thread_check(builder, top, name):
             builder.if_only(
                 builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "is_some"),
                 builder.sequence(
-                    target_builder.gather_let(builder, "__tc"),
+                    target_builder.gather_let(builder, "__part_errors"),
                     builder.foreach(
                         interface_call(
                             builder,
@@ -514,7 +514,7 @@ def _thread_check(builder, top, name):
                         ),
                         "__tuple_parts",
                         builder.module_builder.labeled(
-                            "__tpl",
+                            "__part_check",
                             builder.sequence(
                                 target_builder.unwrap_or(
                                     builder,
@@ -522,23 +522,25 @@ def _thread_check(builder, top, name):
                                         builder, part_check(builder.field(builder.use("__tuple_parts"), "value")), unit
                                     ),
                                     target_builder.fail_collect(
-                                        builder, "__tc", builder.module_builder.return_label("__tpl")
+                                        builder, "__part_errors", builder.module_builder.return_label("__part_check")
                                     ),
                                 )
                             ),
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.equal(builder.field(builder.use("__tc"), "len"), builder.int_of(0))),
+                        builder.not_(
+                            builder.equal(builder.field(builder.use("__part_errors"), "len"), builder.int_of(0))
+                        ),
                         builder.sequence(
-                            target_builder.fail_collect(builder, "__tc", builder.sequence())(
+                            target_builder.fail_collect(builder, "__part_errors", builder.sequence())(
                                 builder.concatenate(
                                     builder.string(label + ": a part of "),
                                     type_description(builder, argument(builder, "type")),
                                     builder.string(" may not " + THREAD_WHAT[name]),
                                 )
                             ),
-                            target_builder.fail_errors(builder, builder.use("__tc")),
+                            target_builder.fail_errors(builder, builder.use("__part_errors")),
                         ),
                     ),
                     return_method(builder, unit),
@@ -570,7 +572,7 @@ def _thread_check(builder, top, name):
                 "yes",
                 builder.match_eresult(
                     part_check(builder.use("argument_type")),
-                    "__r",
+                    "__result",
                     builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
                     builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
                 ),
@@ -584,7 +586,7 @@ def _thread_check(builder, top, name):
 
 def _suspend_check(builder, top):
     """`suspend_type_check({xx, loc, type}) -> eresult(())`: the type's own `suspend_i` answer when it has one, else
-    every part (`parts_i`) checked, else accepted (a type that answers nothing may stay live).
+    every part (`parts_aspect`) checked, else accepted (a type that answers nothing may stay live).
     `suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
     a composite binding too) whose held type (`held_i`) refuses that walk is an error, as is every temporary the scope
     keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
@@ -654,9 +656,9 @@ def _suspend_check(builder, top):
                         ),
                         unit,
                     ),
-                    "__sp",
+                    "__part_type",
                     # (a failing function's call: its errors leave this one)
-                    builder.sequence(type_check(builder.field(builder.use("__sp"), "value"))),
+                    builder.sequence(type_check(builder.field(builder.use("__part_type"), "value"))),
                 ),
             ),
             builder.return_(unit),
@@ -677,64 +679,68 @@ def _suspend_check(builder, top):
         "suspend_check",
         body(
             builder,
-            builder.let("__wl", builder.list_new(builder.module_builder.eval_binding())),
+            builder.let("__work_list", builder.list_new(builder.module_builder.eval_binding())),
             builder.foreach(
                 builder.call(builder.eval_builtin("scope_bindings"), xx(builder)),
-                "__sb",
-                builder.push(builder.use("__wl"), builder.use("__sb")),
+                "__scope_binding",
+                builder.push(builder.use("__work_list"), builder.use("__scope_binding")),
             ),
-            builder.let("__wi", builder.record(entry("count", builder.int_of(0)))),
+            builder.let("__work_index", builder.record(entry("count", builder.int_of(0)))),
             builder.module_builder.labeled(
-                "__wk",
+                "__walk",
                 builder.module_builder.loop(
                     builder.sequence(
                         builder.if_only(
                             builder.not_(
                                 builder.module_builder.operator_lt(
-                                    builder.field(builder.use("__wi"), "count"),
-                                    builder.field(builder.use("__wl"), "len"),
+                                    builder.field(builder.use("__work_index"), "count"),
+                                    builder.field(builder.use("__work_list"), "len"),
                                 )
                             ),
-                            builder.module_builder.return_label("__wk"),
+                            builder.module_builder.return_label("__walk"),
                         ),
                         builder.let(
-                            "__sb",
+                            "__scope_binding",
                             builder.call_method(
-                                builder.use("__wl"), "get", builder.field(builder.use("__wi"), "count")
+                                builder.use("__work_list"), "get", builder.field(builder.use("__work_index"), "count")
                             ),
                         ),
-                        builder.increment(builder.field(builder.use("__wi"), "count")),
+                        builder.increment(builder.field(builder.use("__work_index"), "count")),
                         builder.let(
-                            "__pp",
-                            target_builder.reinterpret_option(builder, builder.use("__sb"), parts_aspect, "__ppv"),
+                            "__parts_option",
+                            target_builder.reinterpret_option(
+                                builder, builder.use("__scope_binding"), parts_aspect, "__parts_value"
+                            ),
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__pp"), "is_some"),
+                            builder.field(builder.use("__parts_option"), "is_some"),
                             builder.foreach(
                                 interface_call(
                                     builder,
                                     parts_aspect,
                                     "binding_parts",
-                                    builder.field(builder.use("__pp"), "value"),
+                                    builder.field(builder.use("__parts_option"), "value"),
                                     unit,
                                 ),
-                                "__pb",
-                                builder.push(builder.use("__wl"), builder.use("__pb")),
+                                "__part_binding",
+                                builder.push(builder.use("__work_list"), builder.use("__part_binding")),
                             ),
                         ),
                         builder.let(
-                            "__h",
-                            target_builder.reinterpret_option(builder, builder.use("__sb"), held_interface, "__hv"),
+                            "__held",
+                            target_builder.reinterpret_option(
+                                builder, builder.use("__scope_binding"), held_interface, "__held_value"
+                            ),
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__h"), "is_some"),
+                            builder.field(builder.use("__held"), "is_some"),
                             builder.sequence(
                                 type_check(
                                     interface_call(
                                         builder,
                                         held_interface,
                                         "held_type",
-                                        builder.field(builder.use("__h"), "value"),
+                                        builder.field(builder.use("__held"), "value"),
                                         unit,
                                     )
                                 )
@@ -745,8 +751,8 @@ def _suspend_check(builder, top):
             ),
             builder.foreach(
                 builder.call(builder.eval_builtin("scope_temp_types"), xx(builder)),
-                "__tt",
-                builder.sequence(type_check(builder.use("__tt"))),
+                "__temporary_type",
+                builder.sequence(type_check(builder.use("__temporary_type"))),
             ),
             builder.return_(unit),
         ),

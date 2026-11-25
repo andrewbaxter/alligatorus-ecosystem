@@ -18,30 +18,32 @@ def module(builder, mode=APP):
     top = []
     kit.bind(top)
     use = builder.use
-    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
-    top.append(builder.let("c", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
-    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     kit.global_zeroed(top, "counter", "type_i32")
-    kit.atomic(top, "add", "rmw", ["t_pi32", "t_i32"], "type_i32", operation="add")
-    kit.atomic(top, "swap", "cmpxchg", ["t_pi32", "t_i32", "t_i32"], "type_i32", failure="monotonic")
-    kit.atomic(top, "put", "store", ["t_pi32", "t_i32"], "type_void", ordering="release")
+    kit.atomic(top, "add", "rmw", ["type_pointer_i32", "type_i32"], "type_i32", operation="add")
+    kit.atomic(top, "swap", "cmpxchg", ["type_pointer_i32", "type_i32", "type_i32"], "type_i32", failure="monotonic")
+    kit.atomic(top, "put", "store", ["type_pointer_i32", "type_i32"], "type_void", ordering="release")
     kit.atomic(top, "sync", "fence", [], "type_void")
-    kit.atomic(top, "get", "load", ["t_pi32"], "type_i32", ordering="acquire")
-    kit.text(top, "s_fmt", "%d %d %d %d\n")
+    kit.atomic(top, "get", "load", ["type_pointer_i32"], "type_i32", ordering="acquire")
+    kit.text(top, "string_format", "%d %d %d %d\n")
     body = builder.sequence(
-        builder.let("cp", kit.global_pointer("counter")),
-        kit.set(kit.at(use("cp")), kit.i32(0)),
-        kit.for_("i", 0, kit.i32(STEPS), "steps", kit.call("add", use("cp"), kit.i32(1))),
-        builder.let("n1", kit.call("add", use("cp"), kit.i32(0))),
-        builder.let("old", kit.call("swap", use("cp"), kit.i32(STEPS), kit.i32(EXCHANGED))),
-        builder.let("old2", kit.call("swap", use("cp"), kit.i32(STEPS), kit.i32(EXCHANGED + 2))),
-        kit.call("put", use("cp"), kit.i32(STORED)),
+        builder.let("counter_pointer", kit.global_pointer("counter")),
+        kit.set(kit.at(use("counter_pointer")), kit.i32(0)),
+        kit.for_("i", 0, kit.i32(STEPS), "steps", kit.call("add", use("counter_pointer"), kit.i32(1))),
+        builder.let("count", kit.call("add", use("counter_pointer"), kit.i32(0))),
+        builder.let("old_exchanged", kit.call("swap", use("counter_pointer"), kit.i32(STEPS), kit.i32(EXCHANGED))),
+        builder.let("old_unchanged", kit.call("swap", use("counter_pointer"), kit.i32(STEPS), kit.i32(EXCHANGED + 2))),
+        kit.call("put", use("counter_pointer"), kit.i32(STORED)),
         kit.call("sync", builder.tuple()),
-        builder.let("got", kit.call("get", use("cp"))),
+        builder.let("loaded", kit.call("get", use("counter_pointer"))),
         builder.call(
-            kit.lower_field("c", "printf"),
-            builder.tuple(kit.c_string("s_fmt"), use("n1"), use("old"), use("old2"), use("got")),
+            kit.lower_field("libc", "printf"),
+            builder.tuple(
+                kit.c_string("string_format"), use("count"), use("old_exchanged"), use("old_unchanged"), use("loaded")
+            ),
         ),
         builder.return_(kit.i32(0)),
     )
@@ -52,13 +54,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", use("ll")),
+                    entry("module", use("llvm_module")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", use("main_fn_t")),
+                    entry("type", use("main_function_type")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

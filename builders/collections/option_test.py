@@ -523,7 +523,7 @@ def _owned_lets(builder, top, library):
 
 
 def app_module(builder, library, lets, owned_lets, function, checks, owned):
-    """The app module over the library `library` (its binding name; its file is `<library>-llvm.atz`): `llvm_app` over
+    """The app module over the library `library` (its binding name; its file is `<library>_llvm.atz`): `llvm_app` over
     the rest."""
     return llvm_app(builder, (library, library + "_llvm.atz"), lets, owned_lets, function, checks, owned)
 

@@ -3321,7 +3321,7 @@ def _borrow_type_implementation(builder, out):
                     )
                     for thread_aspect_id in target_builder.thread_ids(builder)
                 ],
-                # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
+                # a reference carries its under's view (host_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
                     builder.equal(
@@ -3883,8 +3883,8 @@ def _borrow_type_implementation(builder, out):
             entry("sync", thread_check("sync")),
         )
     )
-    # A block's result leaving the block (values.atz's `carry_i`): its reservation becomes a borrow of its place at
-    # its kind (`promote_m`, checked), registered before the block's bindings drop and held by the carried value
+    # A block's result leaving the block (values.atz's `carry_aspect`): its reservation becomes a borrow of its place at
+    # its kind (`promote_in_method`, checked), registered before the block's bindings drop and held by the carried value
     # under the id its type already names (an `if`/`match` arm is converted to the landing's join first, so it holds
     # the join's reservation here: promoting in place keeps the type and the tracker in step; a labeled block's
     # return site is carried as its own type, and its cast to the join after the exit's cleanups moves the borrow
