@@ -6224,7 +6224,7 @@ def _raise_types(builder, out):
             )
         ),
     )
-    target_builder.raise_types(builder, out, "js", "j", "js_empty_binding", throw_call, panic_call)
+    target_builder.raise_types(builder, out, "js", "js_", "js_empty_binding", throw_call, panic_call)
 
 
 def _current_module_must(builder, xx_):
