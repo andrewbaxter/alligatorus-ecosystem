@@ -518,19 +518,7 @@ def _event_reads(e):
     byte_list = e.list_type(e.mb.types_byte())
     reads = []
     for file in SPEC_EVENT_FILES:
-        reads.append(
-            e.seq(
-                e.let("f", e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "events", file)),
-                e.ret(
-                    e.mb.as_(
-                        e.call_m(
-                            e.v("f"), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len")))
-                        ),
-                        byte_list,
-                    )
-                ),
-            )
-        )
+        reads.append(e.mb.as_(e.file_bytes(e.open_git(SPEC_REPO, SPEC_COMMIT, "ed/events/" + file)), byte_list))
     return e.list_new(byte_list, *reads)
 
 
@@ -3648,26 +3636,11 @@ def module(e):
     texts = []
     for file in SPEC_FILES:
         texts.append(
-            e.seq(
-                e.let(
-                    "f",
-                    e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "idl", file),
-                ),
-                e.ret(
-                    _utf8(
-                        e,
-                        e.mb.as_(
-                            e.call_m(
-                                e.v("f"),
-                                "read",
-                                e.rec(
-                                    e.p("offset", e.int_of(0)),
-                                    e.p("len", e.fld(e.v("f"), "len")),
-                                ),
-                            ),
-                            e.list_type(e.mb.types_byte()),
-                        ),
-                    )
+            _utf8(
+                e,
+                e.mb.as_(
+                    e.file_bytes(e.open_git(SPEC_REPO, SPEC_COMMIT, "ed/idl/" + file)),
+                    e.list_type(e.mb.types_byte()),
                 ),
             )
         )

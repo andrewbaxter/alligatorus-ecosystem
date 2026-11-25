@@ -120,10 +120,13 @@ def _accepts(cons, t_):
 class Mirror:
     """One schema (`name` its label, the prefix of its emitted bindings)."""
 
-    def __init__(self, e, name, fns=None):
+    def __init__(self, e, name, fns=None, big=None):
         self.e = e
         self.name = name
         self.fns = fns or {}
+        # the byte order of the ints `uint`/`sint`/`int_fields` make (a format has one): None for a schema that
+        # names it per node
+        self.big = big
         self.emitting = False
         self.ids = itertools.count()
         self.records = {}
@@ -132,6 +135,8 @@ class Mirror:
         self.enums = []
         self.blk = []
         self.scopes = []
+        # the schema the nodes are made in: `<name>_s`, or `<name>_<suffix>_s` during a suffixed build of `run_multi`
+        self.schema_var = f"{name}_s"
 
     # --- bindings ---
 
@@ -196,9 +201,10 @@ class Mirror:
         self.enums = []
         self.scopes = []
         self.blk = []
-        if emitting:
-            self.blk.append(self.e.let(f"{self.name}_s", self.ib("schema", self.e.tup())))
         return self
+
+    def _bind_schema(self):
+        self.blk.append(self.e.let(self.schema_var, self.ib("schema", self.e.tup())))
 
     def _emit_model(self):
         e = self.e
@@ -252,7 +258,7 @@ class Mirror:
             self.ib(
                 "scope",
                 e.rec(
-                    p("schema", e.v(f"{self.name}_s")),
+                    p("schema", e.v(self.schema_var)),
                     p("id", e.s(id_)),
                     p("prefix", e.s(prefix)),
                     p("read", e.b(read)),
@@ -266,7 +272,7 @@ class Mirror:
 
     def procedure(self, id_):
         e = self.e
-        v = self.let("pr", self.ib("procedure", e.rec(p("schema", e.v(f"{self.name}_s")), p("id", e.s(id_)))))
+        v = self.let("pr", self.ib("procedure", e.rec(p("schema", e.v(self.schema_var)), p("id", e.s(id_)))))
         return Scope(self, v, procedure=True)
 
     def connect(self, a, b):
@@ -299,6 +305,30 @@ class Mirror:
     def fn(self, name):
         """A target function of the test module, by name."""
         return self.fns[name]
+
+    # --- fixed-width ints in the schema's byte order ---
+
+    def _int_port(self, scope, id_, nbytes, signed):
+        if self.big is None:
+            raise ValueError(f"{self.name}: no byte order")
+        i = scope.int(id_, "big" if self.big else "little", signed)
+        self.connect(scope.serial().fixed_range(f"{id_}_bytes", nbytes).port(), i.input())
+        return i.output()
+
+    def uint(self, scope, id_, nbytes):
+        """An unsigned int of the next `nbytes` bytes (the range node `<id_>_bytes`): its output port."""
+        return self._int_port(scope, id_, nbytes, False)
+
+    def sint(self, scope, id_, nbytes):
+        """A signed int of the next `nbytes` bytes: its output port."""
+        return self._int_port(scope, id_, nbytes, True)
+
+    def int_fields(self, scope, obj, specs, prefix):
+        """Int fields of `obj` read in order: (name, bytes) unsigned or (name, bytes, True) signed; node ids are
+        `<prefix>_<name>` (unique among the scopes sharing values: an enum's variants)."""
+        for spec in specs:
+            name, nbytes = spec[0], spec[1]
+            self.connect(self._int_port(scope, f"{prefix}_{name}", nbytes, len(spec) > 2), obj.field(name))
 
 
 def _pf(m, var, field):
@@ -906,16 +936,39 @@ def root_type(m, prefix=""):
 def run_parts(m, build):
     """`m.run(build)` split: yields (the schema's binding and the model's statements, the schema's statements), so a
     caller may place statements needing the model's graph (target functions over its types) between them."""
-    build(m.reset(False))
-    records, unions = m.records, m.unions
-    for o in m.objs:
-        records[o.type_name] = [(f, o.fields[f].type()) for f in o.order]
-    for en in m.enums:
-        unions.setdefault(en.type_name, en.variant_types())
-    m.reset(True)
+    head, schemas = run_multi(m, [(None, build)])
+    return head, schemas[None]
+
+
+def run_multi(m, builds):
+    """`builds`: (suffix, build) pairs, schemas sharing one model (a value one schema's custom node reads with
+    another schema's generated functions must be of the one model). Every build runs once to infer the types, the
+    model is emitted once (with the schema `<name>_s`, the one a build with the suffix None fills), then each build's
+    statements are emitted, a suffixed build's with its own schema bound as `<name>_<suffix>_s`. Yields (the
+    schema `<name>_s` and the model's statements, {suffix: the schema's statements}); `root_type` sees every build's
+    scopes."""
+    records, unions = {}, {}
+    for _, build in builds:
+        build(m.reset(False))
+        for o in m.objs:
+            records[o.type_name] = [(f, o.fields[f].type()) for f in o.order]
+        for en in m.enums:
+            unions.setdefault(en.type_name, en.variant_types())
     m.records, m.unions = records, unions
+    m.reset(True)
+    m._bind_schema()
     m._emit_model()
     head = m.blk
-    m.blk = []
-    build(m)
-    return head, m.blk
+    out = {}
+    scopes = []
+    for suffix, build in builds:
+        m.reset(True)
+        if suffix is not None:
+            m.schema_var = f"{m.name}_{suffix}_s"
+            m._bind_schema()
+        build(m)
+        m.schema_var = f"{m.name}_s"
+        out[suffix] = m.blk
+        scopes += m.scopes
+    m.scopes = scopes
+    return head, out

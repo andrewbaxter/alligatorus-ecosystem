@@ -20,7 +20,7 @@ fields not yet given) before defining any declaration, then gives each struct it
 
 from collections import namedtuple
 
-from . import cases, kit_dynamic, kit_glsl, kit_js, kit_llvm, kits, spec, table
+from . import cases, kit_dynamic, kit_glsl, kit_java, kit_js, kit_llvm, kits, spec, table
 
 # `params`: (name, ty); `ret`: ty or None; `call(body)`: the body's const function call; `valued`: the call yields
 # the function's return value (else it is the body's statement and returns itself).
@@ -36,6 +36,7 @@ KITS = {
     kits.LLVM.target: kit_llvm,
     kits.JS.target: kit_js,
     kits.GLSL.target: kit_glsl,
+    kits.JAVA.target: kit_java,
 }
 
 

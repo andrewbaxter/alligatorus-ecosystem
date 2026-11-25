@@ -203,9 +203,10 @@ class EcoMb:
         )
 
     def import_local(self, key, path):
-        """Imports a local file: a registered module by its bare file name (its project's directory comes from the
+        """Imports a local module: a registered one by its bare file name (its project's directory comes from the
         registry, relative to this builder's project; a module with several builds by its name, the build this module
-        imports: registry.py `resolve`), or any other file by a path relative to this module's.
+        imports: registry.py `resolve`), or any other module by a path relative to this module's. A file that is not
+        a module (or a bundle) does not import: `open_git`/`open_http` read files.
         """
         return self.mb.field(
             self.mb.import_record([(self.mb.str(key), self.source_local(path))]),
@@ -236,25 +237,34 @@ class EcoMb:
         """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
         return self.import_local(key, platform_of(self.name, self.triple))
 
-    def import_git(self, key, url, commit):
-        entry = (
-            self.mb.str(key),
-            self.mb.source_git(self.mb.str(url), self.mb.str(commit)),
-        )
-        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+    def open_git(self, url, commit, path):
+        """The file handle of the file `path` (a/b/c) in the git repository `url` at `commit`."""
+        spec = self.mb.source_git(self.mb.str(url), self.mb.str(commit))
+        return self.mb.open_(self.mb.source_entry(spec, self.mb.str(path)))
 
-    def import_http(self, key, url, sha256):
-        """Imports the remote file at `url` whose SHA-256 digest is `sha256` (hex), under `key`."""
+    def open_http(self, url, sha256):
+        """The file handle of the remote file at `url` whose SHA-256 digest is `sha256` (hex)."""
         digest = bytes.fromhex(sha256)
         hash_ = self.mb.call(
             self.mb.builtin("source", "sha256"),
             self.mb.call(self.mb.builtin("zbase32", "decode"), self.mb.str(_zbase32(digest))),
         )
-        entry = (
-            self.mb.str(key),
-            self.mb.call(self.mb.builtin("source", "remote", "http"), self.mb.tuple([self.mb.str(url), hash_])),
+        return self.mb.open_(
+            self.mb.call(self.mb.builtin("source", "remote", "http"), self.mb.tuple([self.mb.str(url), hash_]))
         )
-        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+
+    def file_bytes(self, handle):
+        """The bytes of the file handle `handle` (`open_git`, `open_http`): opened and read in one expression."""
+        return self.seq(
+            self.let("__file", handle),
+            self.ret(
+                self.call_m(
+                    self.v("__file"),
+                    "read",
+                    self.rec(p("offset", self.int_of(0)), p("len", self.fld(self.v("__file"), "len"))),
+                )
+            ),
+        )
 
     def impl_interface(self, object_builder, iface_ref, *methods):
         staged = []

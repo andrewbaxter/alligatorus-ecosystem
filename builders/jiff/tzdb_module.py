@@ -13,7 +13,7 @@ FILE = "jiff-tzdb.atz"
 
 def module(e):
     """jiff-tzdb.atz: the bundled database, built as the module compiles (once: importers get the value): tz 2026e's
-    sources (an import_git at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened (`flat_lets`);
+    sources (each opened with `open_git` at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened (`flat_lets`);
     exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing to compile
     is a panic)."""
     x = [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE_BUILD)), *build(e)]
@@ -78,8 +78,7 @@ def build(e):
     """jiff-tzdb.atz's statements binding `tzdb_bundled`, the `tzdb_bundle` of the database, over the database
     builder's kit (kit_dynamic.FILE_BUILD) bound as `jiff`."""
     x = []
-    x.append(e.let("tzdb_git", e.import_git("tz", zic_db.TZ_REPO, zic_db.TZ_COMMIT)))
-    x += source_files(e, lambda: e.v("tzdb_git"))
+    x += source_files(e)
     built = e.match_of(
         e.call(e.fld(e.v("jiff"), "tzdb_bundle_compile"), e.v("tzdb_files")),
         "tzdb_r",
@@ -91,15 +90,10 @@ def build(e):
     return x
 
 
-def source_files(e, tz):
+def source_files(e):
     """Module-level statements binding `tzdb_files`, a `list(byte)` per source file (`text`s of the dynamic kit) of
-    the git import `tz()` (a thunk), in zic_db.TZ_FILES's order."""
+    the tz repository at zic_db.TZ_COMMIT (each opened with `open_git`), in zic_db.TZ_FILES's order."""
     out = [e.let("tzdb_files", e.list_new(kit_dynamic.text_t(e)))]
     for name in zic_db.TZ_FILES:
-        f = lambda name=name: e.fld(tz(), name)  # noqa: E731
-        out.append(
-            e.push(
-                e.v("tzdb_files"), e.call_m(f(), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(f(), "len"))))
-            )
-        )
+        out.append(e.push(e.v("tzdb_files"), e.file_bytes(e.open_git(zic_db.TZ_REPO, zic_db.TZ_COMMIT, name))))
     return out

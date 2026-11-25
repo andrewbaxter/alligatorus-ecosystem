@@ -172,6 +172,31 @@ SYS_IMPORTERS = (
 # The modules importing no llvm target, by project: (name, builder module, args).
 FREE = {
     "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
+    "compress": [
+        ("crc32.atz", "crc32", ()),
+        ("inflate.atz", "inflate", ()),
+        ("inflate-test.atz", "inflate_test", ()),
+        ("zip-read.atz", "zip_read", ()),
+        ("zip-read-test.atz", "zip_read_test", ()),
+    ],
+    "jvm": [
+        ("jvm-classfile.atz", "classfile", ()),
+        ("jvm-classfile-test.atz", "classfile_test", ()),
+        ("jvm-jar.atz", "jar", ()),
+        ("jvm-jar-test.atz", "jar_test", ()),
+        ("jvm-asm.atz", "asm", ()),
+        ("jvm-asm-test.atz", "asm_test", ()),
+        ("jvm-asm-fail-limit.atz", "asm_fail_test", ("limit",)),
+        ("jvm-asm-fail-unmarked.atz", "asm_fail_test", ("unmarked",)),
+        ("jvm-asm-fail-dead.atz", "asm_fail_test", ("dead",)),
+        ("java.atz", "java", ()),
+        ("java-test.atz", "java_test", ()),
+        ("java-jar-test.atz", "java_jar_test", ("run",)),
+        ("java-jar-app-test.atz", "java_jar_test", ("app",)),
+        ("java-jar-fail-overload.atz", "java_jar_test", ("overload",)),
+        ("java-jar-fail-protected.atz", "java_jar_test", ("protected",)),
+        ("java-jar-fail-dup.atz", "java_jar_test", ("dup",)),
+    ],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),

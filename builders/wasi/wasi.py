@@ -130,23 +130,11 @@ def _put_type(e, types, name, kind, repr_, elem):
 
 
 def _spec_text(e, file):
-    return e.seq(
-        e.let(
-            "f",
-            e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "preview1", "witx", file),
-        ),
-        e.ret(
-            _utf8(
-                e,
-                e.mb.as_(
-                    e.call_m(
-                        e.v("f"),
-                        "read",
-                        e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))),
-                    ),
-                    e.list_type(e.mb.types_byte()),
-                ),
-            )
+    return _utf8(
+        e,
+        e.mb.as_(
+            e.file_bytes(e.open_git(SPEC_REPO, SPEC_COMMIT, "preview1/witx/" + file)),
+            e.list_type(e.mb.types_byte()),
         ),
     )
 

@@ -194,17 +194,9 @@ def _bytes_t(e):
     return e.call(e.mb.types_array(), e.mb.types_byte())
 
 
-def _read(e, file):
-    """The bytes of the imported file `file` (opened and read in one expression)."""
-    return e.seq(
-        e.let("f", file),
-        e.ret(
-            e.mb.as_(
-                e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len")))),
-                _bytes_t(e),
-            )
-        ),
-    )
+def _read(e, handle):
+    """The bytes of the opened file `handle` as an `array(byte)`."""
+    return e.mb.as_(e.file_bytes(handle), _bytes_t(e))
 
 
 class Crt:
@@ -376,12 +368,11 @@ class Crt:
         utf8 = e.mb.eval_str_utf8()
         entries = [p("crt/build.sh", e.call(utf8, e.s(_script(self.dlmalloc_flags))))]
         entries += [p(f"{GEN}/{path}", e.call(utf8, e.s(text))) for path, text in _headers()]
-        musl = e.import_git("musl", MUSL_REPO, MUSL_COMMIT)
         for path in MUSL_SOURCES + MUSL_HEADERS:
-            entries.append(p("crt/musl/" + path, _read(e, e.fld(musl, *path.split("/")))))
-        entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))))
+            entries.append(p("crt/musl/" + path, _read(e, e.open_git(MUSL_REPO, MUSL_COMMIT, path))))
+        entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.open_http(DLMALLOC_URL, DLMALLOC_SHA256))))
         for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
-            entries.append(p(f"{RT}/{name}", _read(e, e.import_http(name, compiler_rt.URL + name, sha256))))
+            entries.append(p(f"{RT}/{name}", _read(e, e.open_http(compiler_rt.URL + name, sha256))))
         top.append(
             e.ret(
                 e.rec(

@@ -7,7 +7,6 @@ panics naming the file."""
 import json
 import pathlib
 
-from ..eco_mb import p
 from . import kit_dynamic
 
 TZ_REPO = "https://github.com/eggert/tz"
@@ -65,13 +64,10 @@ def module(e):
     fail = lambda what: mb.panic(e.cat(e.s("zic_db: "), what))  # noqa: E731
     x = [
         e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)),
-        e.let("tz", e.import_git("tz", TZ_REPO, TZ_COMMIT)),
         e.let("files", e.list_new(kit_dynamic.text_t(e))),
     ]
     for name in TZ_FILES:
-        f = lambda name=name: e.fld(e.v("tz"), name)  # noqa: E731
-        read = e.call_m(f(), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(f(), "len"))))
-        x.append(e.push(e.v("files"), read))
+        x.append(e.push(e.v("files"), e.file_bytes(e.open_git(TZ_REPO, TZ_COMMIT, name))))
     x.append(
         e.let(
             "out",
