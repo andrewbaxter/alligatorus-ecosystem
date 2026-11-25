@@ -205,10 +205,10 @@ def host_definitions(builder, statements):
                 builder.sequence(),
                 entry("load", push(builder, out, parameter_field(builder, "pointer"))),
                 entry("store", push(builder, out, parameter_field(builder, "pointer"))),
-                entry("atomic_load", push(builder, out, parameter_field(builder, "pointer"))),
-                entry("atomic_store", push(builder, out, parameter_field(builder, "pointer"))),
-                entry("atomicrmw", push(builder, out, parameter_field(builder, "pointer"))),
-                entry("cmpxchg", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("atomic_load", push(builder, out, parameter_field(builder, "ptr"))),
+                entry("atomic_store", push(builder, out, parameter_field(builder, "ptr"))),
+                entry("atomicrmw", push(builder, out, parameter_field(builder, "ptr"))),
+                entry("cmpxchg", push(builder, out, parameter_field(builder, "ptr"))),
             ),
             builder.return_(out),
         ),
@@ -496,7 +496,7 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "atomic_load",
                             entry("result", parameter_field(builder, "result")),
-                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                             entry("ordering", parameter_field(builder, "ordering")),
                             entry("align", parameter_field(builder, "align")),
                         ),
@@ -506,7 +506,7 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "atomic_store",
                             entry("value", substitute_value(parameter_field(builder, "value"))),
-                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                             entry("ordering", parameter_field(builder, "ordering")),
                             entry("align", parameter_field(builder, "align")),
                         ),
@@ -516,8 +516,8 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "atomicrmw",
                             entry("result", parameter_field(builder, "result")),
-                            entry("operator", parameter_field(builder, "operator")),
-                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("op", parameter_field(builder, "op")),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                             entry("value", substitute_value(parameter_field(builder, "value"))),
                             entry("ordering", parameter_field(builder, "ordering")),
                             entry("align", parameter_field(builder, "align")),
@@ -528,8 +528,8 @@ def host_definitions(builder, statements):
                         rebuilt(
                             "cmpxchg",
                             entry("result", parameter_field(builder, "result")),
-                            entry("agg", parameter_field(builder, "agg")),
-                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("aggregate", parameter_field(builder, "aggregate")),
+                            entry("ptr", substitute_reference(parameter_field(builder, "ptr"))),
                             entry("compare", substitute_value(parameter_field(builder, "compare"))),
                             entry("new", substitute_value(parameter_field(builder, "new"))),
                             entry("success", parameter_field(builder, "success")),
@@ -540,6 +540,22 @@ def host_definitions(builder, statements):
                     entry("fence", argument(builder, "instruction")),
                     entry(
                         "load",
+                        rebuilt(
+                            "load",
+                            entry("result", parameter_field(builder, "result")),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                        ),
+                    ),
+                    entry(
+                        "store",
+                        rebuilt(
+                            "store",
+                            entry("value", substitute_value(parameter_field(builder, "value"))),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                        ),
+                    ),
+                    entry(
+                        "getelementptr",
                         rebuilt(
                             "getelementptr",
                             entry("result", parameter_field(builder, "result")),
