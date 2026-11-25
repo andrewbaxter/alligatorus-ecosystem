@@ -5,19 +5,19 @@ from ..source_builder import entry
 from ..target_builder import unsigned_bytes
 
 
-def exec_(builder, command, args, files):
+def exec_(builder, command, arguments, files):
     """`builtins.exec` of `command` with `args` (strings) over `files` ((name, array(byte) expression) pairs)."""
-    str_t = builder.module_builder.types_string()
+    string_type = builder.module_builder.types_string()
     return builder.call(
         builder.module_builder.builtin("exec"),
         builder.record(
             entry("command", builder.string(command)),
-            entry("args", builder.string_list(*[builder.string(x) for x in args])),
-            entry("env", builder.map_new(str_t, str_t)),
+            entry("args", builder.string_list(*[builder.string(argument) for argument in arguments])),
+            entry("env", builder.map_new(string_type, string_type)),
             entry(
                 "files",
                 builder.map_new(
-                    str_t,
+                    string_type,
                     builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
                     *[entry(name, value) for name, value in files]
                 ),
@@ -43,7 +43,7 @@ def class_bytes(builder, run, name):
         "class_bytes",
         builder.sequence(
             builder.let(
-                "__f",
+                "__file",
                 builder.call_method(
                     builder.call_method_no_argument(run, "dir"), "open", builder.string(name + ".class")
                 ),
@@ -55,11 +55,11 @@ def class_bytes(builder, run, name):
                     builder.call(
                         builder.eval_builtin("bytes_to_list"),
                         builder.call_method(
-                            builder.use("__f"),
+                            builder.use("__file"),
                             "read",
                             builder.record(
                                 entry("offset", builder.int_of(0)),
-                                entry("len", builder.field(builder.use("__f"), "len")),
+                                entry("len", builder.field(builder.use("__file"), "len")),
                             ),
                         ),
                     ),

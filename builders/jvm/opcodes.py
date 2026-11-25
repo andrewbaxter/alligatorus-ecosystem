@@ -6,8 +6,8 @@ constant too). Reserved opcodes (`breakpoint`, `impdep1`, `impdep2`) are not ins
 NONE = "none"  # no operands
 I8 = "i8"  # a signed byte (`bipush`)
 I16 = "i16"  # a signed 16-bit value (`sipush`)
-U8_CP = "u8_cp"  # a constant pool index of one byte (`ldc`)
-U16_CP = "u16_cp"  # a constant pool index of two bytes
+U8_POOL_INDEX = "u8_pool_index"  # a constant pool index of one byte (`ldc`)
+U16_POOL_INDEX = "u16_pool_index"  # a constant pool index of two bytes
 U8_LOCAL = "u8_local"  # a local variable index
 IINC = "iinc"  # a local variable index and a signed byte
 BRANCH16 = "branch16"  # a signed 16-bit branch offset
@@ -20,7 +20,7 @@ NEWARRAY = "newarray"  # an array type code
 MULTIANEWARRAY = "multianewarray"  # an index and a dimension count
 WIDE = "wide"  # a modified instruction
 
-_NONE_OPS = [
+_NO_OPERAND_OPCODES = [
     ("nop", 0),
     ("aconst_null", 1),
     ("iconst_m1", 2),
@@ -33,17 +33,17 @@ _NONE_OPS = [
     ("dconst_0", 14),
     ("dconst_1", 15),
     *[
-        (f"{k}load_{i}", base + i)
-        for k, base in [("i", 26), ("l", 30), ("f", 34), ("d", 38), ("a", 42)]
+        (f"{letter}load_{i}", base + i)
+        for letter, base in [("i", 26), ("l", 30), ("f", 34), ("d", 38), ("a", 42)]
         for i in range(4)
     ],
-    *[(f"{k}aload", 46 + n) for n, k in enumerate("ilfdabcs")],
+    *[(f"{letter}aload", 46 + offset) for offset, letter in enumerate("ilfdabcs")],
     *[
-        (f"{k}store_{i}", base + i)
-        for k, base in [("i", 59), ("l", 63), ("f", 67), ("d", 71), ("a", 75)]
+        (f"{letter}store_{i}", base + i)
+        for letter, base in [("i", 59), ("l", 63), ("f", 67), ("d", 71), ("a", 75)]
         for i in range(4)
     ],
-    *[(f"{k}astore", 79 + n) for n, k in enumerate("ilfdabcs")],
+    *[(f"{letter}astore", 79 + offset) for offset, letter in enumerate("ilfdabcs")],
     ("pop", 87),
     ("pop2", 88),
     ("dup", 89),
@@ -54,14 +54,14 @@ _NONE_OPS = [
     ("dup2_x2", 94),
     ("swap", 95),
     *[
-        (f"{k}{op}", base + n)
-        for op, base in [("add", 96), ("sub", 100), ("mul", 104), ("div", 108), ("rem", 112), ("neg", 116)]
-        for n, k in enumerate("ilfd")
+        (f"{letter}{operation}", base + offset)
+        for operation, base in [("add", 96), ("sub", 100), ("mul", 104), ("div", 108), ("rem", 112), ("neg", 116)]
+        for offset, letter in enumerate("ilfd")
     ],
     *[
-        (f"{k}{op}", base + n)
-        for op, base in [("shl", 120), ("shr", 122), ("ushr", 124), ("and", 126), ("or", 128), ("xor", 130)]
-        for n, k in enumerate("il")
+        (f"{letter}{operation}", base + offset)
+        for operation, base in [("shl", 120), ("shr", 122), ("ushr", 124), ("and", 126), ("or", 128), ("xor", 130)]
+        for offset, letter in enumerate("il")
     ],
     ("i2l", 133),
     ("i2f", 134),
@@ -83,7 +83,7 @@ _NONE_OPS = [
     ("fcmpg", 150),
     ("dcmpl", 151),
     ("dcmpg", 152),
-    *[(f"{k}return", 172 + n) for n, k in enumerate("ilfda")],
+    *[(f"{letter}return", 172 + offset) for offset, letter in enumerate("ilfda")],
     ("return", 177),
     ("arraylength", 190),
     ("athrow", 191),
@@ -91,18 +91,18 @@ _NONE_OPS = [
     ("monitorexit", 195),
 ]
 
-_LOCAL_OPS = (
-    [(f"{k}load", 21 + n) for n, k in enumerate("ilfda")]
-    + [(f"{k}store", 54 + n) for n, k in enumerate("ilfda")]
+_LOCAL_OPCODES = (
+    [(f"{letter}load", 21 + offset) for offset, letter in enumerate("ilfda")]
+    + [(f"{letter}store", 54 + offset) for offset, letter in enumerate("ilfda")]
     + [("ret", 169)]
 )
 
 OPCODES = (
-    [(name, op, NONE) for name, op in _NONE_OPS]
-    + [("bipush", 16, I8), ("sipush", 17, I16), ("ldc", 18, U8_CP)]
+    [(name, opcode, NONE) for name, opcode in _NO_OPERAND_OPCODES]
+    + [("bipush", 16, I8), ("sipush", 17, I16), ("ldc", 18, U8_POOL_INDEX)]
     + [
-        (name, op, U16_CP)
-        for name, op in [
+        (name, opcode, U16_POOL_INDEX)
+        for name, opcode in [
             ("ldc_w", 19),
             ("ldc2_w", 20),
             ("getstatic", 178),
@@ -118,11 +118,11 @@ OPCODES = (
             ("instanceof", 193),
         ]
     ]
-    + [(name, op, U8_LOCAL) for name, op in _LOCAL_OPS]
+    + [(name, opcode, U8_LOCAL) for name, opcode in _LOCAL_OPCODES]
     + [("iinc", 132, IINC)]
     + [
-        (name, op, BRANCH16)
-        for name, op in [
+        (name, opcode, BRANCH16)
+        for name, opcode in [
             ("ifeq", 153),
             ("ifne", 154),
             ("iflt", 155),
@@ -156,8 +156,8 @@ OPCODES = (
 )
 
 # The instructions `wide` modifies: (mnemonic, opcode); `iinc` is the one with a constant.
-WIDE_OPS = _LOCAL_OPS + [("iinc", 132)]
+WIDE_OPCODES = _LOCAL_OPCODES + [("iinc", 132)]
 
-BY_NAME = {name: (op, shape) for name, op, shape in OPCODES}
+BY_NAME = {name: (opcode, shape) for name, opcode, shape in OPCODES}
 assert len(BY_NAME) == len(OPCODES)
-assert len({op for _, op, _ in OPCODES}) == len(OPCODES)
+assert len({opcode for _, opcode, _ in OPCODES}) == len(OPCODES)
